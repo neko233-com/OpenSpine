@@ -156,3 +156,8 @@ rigid region preview: hierarchy/viewport selection, metadata inspection,
 transactional setup geometry editing, undo/redo, animated attachment movement
 and native solid-color triangle framebuffer evidence. Texture files remain
 unread.
+
+`Skinning.TransformMesh` also accepts pre-evaluated world poses, validates
+standalone mesh limits, canonical weights and topology, and returns identical
+positions without revalidating the whole project. The expanded mesh test file
+passes 8/8 VM/native.

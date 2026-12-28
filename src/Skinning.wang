@@ -187,14 +187,29 @@ pub fn EvaluateMesh(model: project.Model, meshIndex: int32, clipIndex: int32, ti
     if (project.Validate(model) != "" || meshIndex < 0 || meshIndex >= model.Meshes.Len()) { return Fail("invalid project or mesh index"); }
     const mesh = model.Meshes[meshIndex];
     const poses = project.Evaluate(model,clipIndex,time);
+    return TransformMesh(poses,mesh);
+}
+// Mesh geometry with pre-evaluated world poses. Validates standalone input
+// (including exact stored weights and topology), no whole-project traversal.
+pub fn TransformMesh(poses: [project.Pose], mesh: project.MeshSlot) -> PositionsResult {
+    if (mesh.Vertices.Len() < 3 || mesh.Vertices.Len() > 1024 || mesh.Indices.Len() < 3 || mesh.Indices.Len() > 6144 || mesh.Indices.Len() % 3 != 0) { return Fail("invalid mesh bounds"); }
+    for i in 0..mesh.Indices.Len()/3 {
+        const a = mesh.Indices[i*3]; const b = mesh.Indices[i*3+1]; const c = mesh.Indices[i*3+2];
+        if (a == b || a == c || b == c) { return Fail("repeated index in triangle"); }
+    }
     var vertices: [WeightedVertex] = [];
     for i in 0..mesh.Vertices.Len() {
         const vertex = mesh.Vertices[i];
+        if (!LocalNumber(vertex.U) || !LocalNumber(vertex.V) || vertex.U < 0.0 || vertex.U > 1.0 || vertex.V < 0.0 || vertex.V > 1.0 || vertex.Influences.Len() <= 0 || vertex.Influences.Len() > 4) { return Fail("invalid mesh vertex"); }
+        var sum: int32 = 0; var previous: int32 = -1;
         var influences: [Influence] = [];
         for j in 0..vertex.Influences.Len() {
             const input = vertex.Influences[j];
+            if (input.BoneIndex <= previous || input.WeightUnits <= 0 || input.WeightUnits > 1000000) { return Fail("invalid mesh influence order or units"); }
+            previous = input.BoneIndex; sum += input.WeightUnits;
             influences.Push(new Influence { BoneIndex: input.BoneIndex, X: input.X, Y: input.Y, Weight: input.WeightUnits as float64 });
         }
+        if (sum != 1000000) { return Fail("unnormalized mesh weights"); }
         vertices.Push(new WeightedVertex { Influences: influences });
     }
     return SkinMesh(poses,vertices,mesh.Indices);
