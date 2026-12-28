@@ -25,6 +25,24 @@ wang build-bin tests/EditorRegionWindowProbe.wang --backend native --no-plugins 
 ./build/region-probe/openspine examples/ClockworkBirdRegions.spx build/region-new.spx build/region-frame.bmp
 ```
 
+## Weighted meshes (SPX/3)
+
+Open `examples/ClockworkBirdMeshPreview.spx`: the original sample combines the two rigid regions with a four-vertex / two-triangle weighted mesh. Select a mesh row or the purple first-triangle center marker. The read-only inspector displays stable ID, vertex and triangle counts, blended vertex/influence counts and asset metadata. Existing bone/region selection and property workflows remain intact. Actual CPU-skinned vertex positions come from `skin.TransformMesh` on the already evaluated poses and checked persisted indices; native wang-gui draws the two-dimensional filled triangles and their edges on GPU. The setup camera includes mesh bounds and stays stable during scrubbing. UV/path metadata is not read as an image. No GPU skinning, textured rendering, mesh authoring or atlas support is claimed.
+
+| Original setup pose | Animated preview at 249 ms |
+| --- | --- |
+| ![Native setup mesh framebuffer](EditorMeshSetupMac.png) | ![Native animated mesh framebuffer](EditorMeshAnimatedMac.png) |
+
+The exact original SPX/3 fixture is reproducible without proprietary art:
+
+```sh
+wang run tests/GenerateMeshPreview.wang -- examples/ClockworkBirdRegions.spx build/mesh-preview.spx
+wang build-bin tests/EditorMeshWindowProbe.wang --backend native --no-plugins -o build/mesh-probe
+./build/mesh-probe/openspine examples/ClockworkBirdMeshPreview.spx build/mesh-setup.bmp build/mesh-motion.bmp
+```
+
+Held compiler SHA-256 `dd31316fba78d8c990db11098b589ba6147e3691e6b8e23ffc1c981db18e0a22`; strict checks passed on editor, generator and probe, focused editor state VM/native 7/7. Actual Apple M4 OpenGL native registered-control probe selected the weighted mesh from two registered hit regions, switched between mesh/region/bone selection, verified the blended setup vertex at (80,-35), scrubbed at 249 ms, verified changed weighted CPU positions and unchanged serialized model. The two true 1120×760 native GPU framebuffers contained 25,238 and 27,109 exact selected mesh fill pixels respectively, with 11,951 differing fill positions. Raw BMP SHA-256 setup `12e4572213257de77c0510c333538368519bb52ab395a4b8fe4b1799dce853e5`, animated `99246ff2007c6e9f8ee922a084ac2e8dea7fa87b0eff21d9d07a0477a4b02b90`. The affected SPX/2 registered-control native probe also passed after this change. These are functional rendering receipts, not performance or GPU skinning benchmarks.
+
 ## Native evidence
 
 ![Initial real macOS native editor framebuffer](EditorNativeMac.png)
@@ -43,12 +61,14 @@ wang build-bin tests/EditorWindowProbe.wang --backend native --no-plugins -o bui
 ./build/editor-probe/openspine build/probe-new.spx build/probe-frame.bmp
 ```
 
-A separate wang-gui migration verified package/source tests VM 4/4 and native 4/4, plus a 760×500 GPU window readback. Direct strict checking of the entire underlying wang-gui source remains incomplete (563 inherited diagnostics observed). Linux/Windows native editor, physical input, sustained playback memory, constraints/IK UI, texture/image loading, meshes, skin weights, deform and atlas editing, drag/key deletion and proprietary Spine interoperability are not claimed by this first release.
+A separate wang-gui migration verified package/source tests VM 4/4 and native 4/4, plus a 760×500 GPU window readback. Direct strict checking of the entire underlying wang-gui source remains incomplete (563 inherited diagnostics observed). Linux/Windows native editor, physical input, sustained playback memory, constraints/IK UI, texture/image loading, mesh/weight authoring, deform and atlas editing, drag/key deletion and proprietary Spine interoperability are not claimed by this first release.
 
 # 中文使用说明
 
 OpenSpine 使用纯 Wang 与 wang-gui 创建真实桌面窗口。左侧为骨骼树，中间为实时骨架，右侧可编辑局部位移、旋转与长度，底部是关键帧时间轴。Setup 修改绑定姿势，Animate 编辑关键帧；点击时间轴定位，Play/Pause 或空格播放和暂停。Save 明确保存到命令行指定的 `.spx`；未保存修改存在时拒绝 Reload；退出不会自动写入。Undo/Redo 按钮提供精确项目快照恢复，最多 32 个状态 / 8 MiB 历史。撤销后新编辑截断重做分支，非法或无变化操作保留重做；播放时禁用撤销/重做，Save 保留历史，回到已保存状态恢复干净标记；Reload 成功后清空历史。未声明键盘撤销快捷键。无路径时仅预览原创示例，`--new` 仅接受不存在的新文件。
 
 SPX/2 刚性区域预览：打开原创 `examples/ClockworkBirdRegions.spx`，在层级中选择区域或点击视口金色中心点，查看绑定骨骼、稳定 ID 和素材路径元数据。Setup 模式可以事务式修改局部 X/Y、旋转、宽高，支持撤销/重做及保存重载；Animate 模式仅预览跟随动画的实际四角几何。原生 GPU 两个实色三角形组成四边形，未读取素材文件，不声称纹理或图集渲染。真实 M4 窗口验证宽度 65→70，保存重载、499 ms 动画实际几何，选中和未选中区域分别回读 11,996／20,328 像素。状态测试 VM/native 各 6 项。
+
+SPX/3 加权网格预览：原创四顶点、双三角形网格与两刚性区域一起展示。选择网格行或紫色中心标记，检查稳定 ID、顶点/三角形/混合顶点/影响数。CPU 使用已验证骨骼姿势计算加权点，GPU 仅原生实色三角形与边线，不声称 GPU 蒙皮、纹理或网格权重编辑。真实 M4 窗口回读绑定及 249 ms 动画两帧，选中网格实色像素分别 25,238/27,109，11,951 个填充位置变化；状态测试 VM/native 各 7 项，受影响的 SPX/2 原生探针复验通过。
 
 图为 macOS M4 硬件原生窗口真实回读：选择 Wing，修改姿势和动画并在 249 ms 插入关键帧，保存后重新加载。初版状态测试 VM/native 各 3 项；当前事务编辑及撤销/重做扩展后 VM/native 各 5 项，编辑器及探针严格检查通过。第二次原生探针验证绑定姿势和关键帧撤销/重做、精确序列化恢复、新分支、保存状态标记及重新加载。探针触发真实注册控件的业务逻辑，但没有声称实际鼠标/键盘硬件验收。上述其他平台、资源/网格蒙皮、约束、完整编辑操作、长时间播放和 Spine 兼容性仍待实现或验证。

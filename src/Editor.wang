@@ -37,17 +37,17 @@ fn Header(view:gui.Ui,state:editor.State,path:string) {
 }
 fn Hierarchy(view:gui.Ui,state:editor.State,height:int64) {
     gui.box(view,0,Top,Side,height,Panel);
-    gui.label(view,12,Top+10,Side-24,"SKELETON / REGIONS",Muted,Panel);
+    gui.label(view,12,Top+10,Side-24,"RIG / REGIONS / MESHES",Muted,Panel);
     gui.box(view,12,Top+37,Side-24,1,Rule);
     const rows=Math.Imax(0,(height-50)/30);
-    const bones=state.Model.Bones.Len();const slots=state.Model.Slots.Len();
+    const bones=state.Model.Bones.Len();const slots=state.Model.Slots.Len();const meshes=state.Model.Meshes.Len();
     var index=state.Scroll;
-    while(index<bones+slots && index<state.Scroll+rows){
+    while(index<bones+slots+meshes && index<state.Scroll+rows){
         const y=Top+44+(index-state.Scroll)*30;
         var bg=Panel;var color=Ink;
         if(index<bones){
             const bone=state.Model.Bones[index];
-            if(index==state.Bone && state.SlotId==""){bg=Selected;color=Accent;}
+            if(index==state.Bone && state.SlotId=="" && state.MeshId==""){bg=Selected;color=Accent;}
             gui.box(view,6,y,Side-12,28,bg);
             var depth:int32=0;var parent=bone.Parent;
             while(parent>=0 && parent<index && depth<8){depth+=1;parent=state.Model.Bones.Get(parent).Parent;}
@@ -55,13 +55,20 @@ fn Hierarchy(view:gui.Ui,state:editor.State,height:int64) {
             gui.box(view,inset-6,y+12,4,4,color);
             gui.label(view,inset,y+2,Side-inset-14,bone.Name,color,bg);
             gui.hit(view,"bone:"+ToString(index),6,y,Side-12,28);
-        }else{
+        }else if(index<bones+slots){
             const slot=state.Model.Slots[index-bones];
             if(slot.Id==state.SlotId){bg=Selected;color=Accent;}
             gui.box(view,6,y,Side-12,28,bg);
             gui.box(view,13,y+10,8,8,0xE2AA73);
             gui.label(view,29,y+2,Side-41,slot.Name,color,bg);
             gui.hit(view,"slot:"+ToString(index-bones),6,y,Side-12,28);
+        }else{
+            const mesh=state.Model.Meshes[index-bones-slots];
+            if(mesh.Id==state.MeshId){bg=Selected;color=Accent;}
+            gui.box(view,6,y,Side-12,28,bg);
+            gui.tri(view,13,y+18,17,y+9,22,y+18,0xBD9DFF);
+            gui.label(view,29,y+2,Side-41,mesh.Name,color,bg);
+            gui.hit(view,"mesh:"+ToString(index-bones-slots),6,y,Side-12,28);
         }
         index+=1;
     }
@@ -90,11 +97,31 @@ fn RegionProperties(view:gui.Ui,state:editor.State,x:int64,index:int32) {
     gui.label(view,x+12,Top+364,230,"Asset metadata (not loaded)",Muted,Panel);
     gui.label(view,x+12,Top+389,230,slot.AssetPath,Ink,Panel);
 }
+fn MeshProperties(view:gui.Ui,state:editor.State,x:int64,index:int32) {
+    const mesh=state.Model.Meshes[index];
+    gui.label(view,x+12,Top+50,230,mesh.Name,Accent,Panel);
+    gui.label(view,x+12,Top+82,230,"WEIGHTED MESH / preview",Muted,Panel);
+    gui.label(view,x+12,Top+116,230,"Vertices: "+ToString(mesh.Vertices.Len()),Ink,Panel);
+    gui.label(view,x+12,Top+143,230,"Triangles: "+ToString(mesh.Indices.Len()/3),Ink,Panel);
+    var weighted:int32=0;var influences:int32=0;
+    for i in 0..mesh.Vertices.Len(){
+        const n=mesh.Vertices[i].Influences.Len();influences+=n;
+        if(n>1){weighted+=1;}
+    }
+    gui.label(view,x+12,Top+170,230,"Blended vertices: "+ToString(weighted),Ink,Panel);
+    gui.label(view,x+12,Top+197,230,"Influences: "+ToString(influences),Ink,Panel);
+    gui.label(view,x+12,Top+224,230,"CPU skin / GPU solid fill",Muted,Panel);
+    gui.label(view,x+12,Top+251,230,"ID: "+mesh.Id,Muted,Panel);
+    gui.label(view,x+12,Top+278,230,"Asset metadata (not loaded)",Muted,Panel);
+    gui.label(view,x+12,Top+305,230,mesh.AssetPath,Ink,Panel);
+    gui.label(view,x+12,Top+350,230,"Geometry inspector read-only",Muted,Panel);
+}
 fn Properties(view:gui.Ui,state:editor.State,height:int64) {
     var x=view.width-Inspector;
     gui.box(view,x,Top,Inspector,height,Panel);
     gui.label(view,x+12,Top+10,Inspector-24,"PROPERTIES",Muted,Panel);
     gui.box(view,x+12,Top+37,Inspector-24,1,Rule);
+    var selectedMesh=state.SelectedMesh();if(selectedMesh>=0){MeshProperties(view,state,x,selectedMesh);return;}
     var selectedSlot=state.SelectedSlot();if(selectedSlot>=0){RegionProperties(view,state,x,selectedSlot);return;}
     if(state.Bone<0 || state.Bone>=state.Model.Bones.Len()){gui.label(view,x+12,Top+52,220,"Select a bone",Ink,Panel);return;}
     var bone=state.Model.Bones.Get(state.Bone);
@@ -145,6 +172,14 @@ fn Viewport(view:gui.Ui,state:editor.State,height:int64) {
             }
         }
     }
+    for i in 0..state.Model.Meshes.Len(){
+        const data=skin.TransformMesh(setup,state.Model.Meshes[i]);
+        if(data.Ok){
+            for j in 0..data.Points.Len(){
+                const p=data.Points[j];minX=Math.Min(minX,p.X);maxX=Math.Max(maxX,p.X);minY=Math.Min(minY,p.Y);maxY=Math.Max(maxY,p.Y);
+            }
+        }
+    }
     var scale=Math.Min((w as float64)*0.72/Math.Max(1.0,maxX-minX),(height as float64)*0.72/Math.Max(1.0,maxY-minY));
     scale=Math.Min(scale,5.0);
     centerX-=((minX+maxX)*0.5*scale) as int64;
@@ -172,6 +207,33 @@ fn Viewport(view:gui.Ui,state:editor.State,height:int64) {
             if(px>=x+8 && px<x+w-8 && py>=Top+8 && py<Top+height-8){gui.hit(view,"slot:"+ToString(i),px-8,py-8,17,17);}
         }
     }
+    // Exact checked CPU-skinned vertex positions; topology is never inferred
+    // from a file name, and UV/asset metadata is deliberately not sampled.
+    for i in 0..state.Model.Meshes.Len(){
+        const mesh=state.Model.Meshes[i];
+        const result=skin.TransformMesh(poses,mesh);
+        if(!result.Ok || result.Points.Len()!=mesh.Vertices.Len() || mesh.Indices.Len()%3!=0){continue;}
+        var fill:int64=0x594670;var edge:int64=0xBD9DFF;
+        if(mesh.Id==state.MeshId){fill=0x765E9B;edge=0xF1C9FF;}
+        var offset:int32=0;
+        while(offset+2<mesh.Indices.Len()){
+            const ia=mesh.Indices[offset];const ib=mesh.Indices[offset+1];const ic=mesh.Indices[offset+2];
+            if(ia>=0 && ib>=0 && ic>=0 && ia<result.Points.Len() && ib<result.Points.Len() && ic<result.Points.Len()){
+                const a=result.Points[ia];const b=result.Points[ib];const c=result.Points[ic];
+                const ax=Pixel(a.X,scale,centerX);const ay=Pixel(-a.Y,scale,centerY);
+                const bx=Pixel(b.X,scale,centerX);const by=Pixel(-b.Y,scale,centerY);
+                const cx=Pixel(c.X,scale,centerX);const cy=Pixel(-c.Y,scale,centerY);
+                gui.tri(view,ax,ay,bx,by,cx,cy,fill);
+                gui.line(view,ax,ay,bx,by,edge);gui.line(view,bx,by,cx,cy,edge);gui.line(view,cx,cy,ax,ay,edge);
+                if(offset==0){
+                    const px=(ax+bx+cx)/3;const py=(ay+by+cy)/3;
+                    gui.box(view,px-4,py-4,9,9,0xBD9DFF);
+                    if(px>=x+8 && px<x+w-8 && py>=Top+8 && py<Top+height-8){gui.hit(view,"mesh:"+ToString(i),px-8,py-8,17,17);}
+                }
+            }
+            offset+=3;
+        }
+    }
     for i in 0..poses.Len(){
         var p=poses.Get(i);var bone=state.Model.Bones.Get(i);
         var angle=p.Rotation*0.017453292519943295;
@@ -195,7 +257,7 @@ fn Viewport(view:gui.Ui,state:editor.State,height:int64) {
         if(startX>=x+8 && startX<x+w-8 && startY>=Top+8 && startY<Top+height-8){gui.hit(view,"bone:"+ToString(i),startX-8,startY-8,17,17);}
     }
     gui.clip(view,0,0,0,0);
-    gui.label(view,x+12,Top+8,w-24,"RIG VIEW  /  "+ToString(poses.Len())+" bones / "+ToString(state.Model.Slots.Len())+" regions",Muted,Background);
+    gui.label(view,x+12,Top+8,w-24,"RIG VIEW  /  "+ToString(poses.Len())+" bones / "+ToString(state.Model.Slots.Len())+" regions / "+ToString(state.Model.Meshes.Len())+" meshes",Muted,Background);
 }
 fn Timeline(view:gui.Ui,state:editor.State) {
     var y=view.height-Bottom;
@@ -255,6 +317,7 @@ fn Action(view:gui.Ui,state:editor.State,path:string,key:int64,target:string) {
     else if(target=="load"){state.Reload(path);}
     else if(target=="key"){state.SetKey(3,0.0);}
     else{
+        for i in 0..state.Model.Meshes.Len(){if(target=="mesh:"+ToString(i)){state.SelectMesh(i);return;}}
         for i in 0..state.Model.Slots.Len(){if(target=="slot:"+ToString(i)){state.SelectSlot(i);return;}}
         for i in 0..state.Model.Bones.Len(){if(target=="bone:"+ToString(i)){state.SelectBone(i);return;}}
         if(target.StartsWith("region")){
@@ -297,7 +360,7 @@ pub fn Run(initialPath:string,newFile:bool,capturePath:string) {
         if(view.close || view.key==27){break;}
         if(view.wheel!=0 && view.host.x<Side && view.host.y>=Top && view.host.y<view.height-Bottom){
             var visible=Math.Imax(1,(view.height-Top-Bottom-50)/30);
-            state.Scroll=Math.Imax(0,Math.Imin(state.Model.Bones.Len()+state.Model.Slots.Len()-visible,state.Scroll-view.wheel)) as int32;
+            state.Scroll=Math.Imax(0,Math.Imin(state.Model.Bones.Len()+state.Model.Slots.Len()+state.Model.Meshes.Len()-visible,state.Scroll-view.wheel)) as int32;
             view.dirty=true;
         }
         if(view.key==513 || view.key==32){Action(view,state,initialPath,view.key,view.target);view.dirty=true;}
@@ -397,4 +460,37 @@ pub fn RunRegionSmoke(input:string,output:string,capturePath:string) {
     Assert(setup.Ok && motion.Ok);Assert(Math.Abs(setup.Points[2].Y-motion.Points[2].Y)>10.0);
     Draw(view,state,output);view.capture_path=capturePath;gui.present(view);
     gui.shutdown(view);Io.Println("OpenSpine native rigid region actions passed");
+}
+
+// Native weighted mesh probe validates exact persisted topology, registered
+// selection and CPU-evaluated animated points with two real GPU frame captures.
+pub fn RunMeshSmoke(input:string,setupCapture:string,motionCapture:string) {
+    Assert(Fs.Exists(input) && setupCapture!="" && motionCapture!="" && setupCapture!=motionCapture);
+    var state=editor.Create();state.Reload(input);
+    AssertEq(state.Model.Meshes.Len(),1);AssertEq(state.Model.Slots.Len(),2);
+    AssertEq(state.Model.Meshes[0].Id,"mesh-preview");
+    AssertEq(state.Model.Meshes[0].Vertices.Len(),4);AssertEq(state.Model.Meshes[0].Indices.Len(),6);
+    const encoded=project.Encode(state.Model);Assert(encoded.StartsWith("SPX\t3\n"));
+    var view=gui.window("OpenSpine weighted mesh integration",1120,760);
+    gui.poll(view);Assert(view.width>=840 && view.height>=580);
+    Draw(view,state,input);gui.present(view);
+    var targets:int32=0;
+    for i in 0..view.hits.Len(){if(view.hits.Get(i).id=="mesh:0"){targets+=1;}}
+    AssertEq(targets,2);
+    ProbeClick(view,state,input,"slot:1");AssertEq(state.SelectedSlot(),1);
+    ProbeClick(view,state,input,"mesh:0");AssertEq(state.SelectedMesh(),0);AssertEq(state.SelectedSlot(),-1);
+    ProbeClick(view,state,input,"bone:1");AssertEq(state.SelectedMesh(),-1);
+    ProbeClick(view,state,input,"mesh:0");AssertEq(state.MeshId,"mesh-preview");
+    Draw(view,state,input);view.capture_path=setupCapture;gui.present(view);
+    const setup=skin.EvaluateMesh(state.Model,0,-1,0.0);Assert(setup.Ok);
+    AssertEq(setup.Points[1].X,80.0);AssertEq(setup.Points[1].Y,-35.0);
+    ProbeClick(view,state,input,"animate");Draw(view,state,input);gui.present(view);
+    view.host.x=Side+(view.width-Side-20-1)/4;
+    ProbeClick(view,state,input,"timeline");Assert(state.Time>0.24 && state.Time<0.26);
+    const motion=skin.EvaluateMesh(state.Model,0,state.Clip,state.Time);Assert(motion.Ok);
+    Assert(Math.Abs(setup.Points[1].Y-motion.Points[1].Y)>2.0);
+    Assert(Math.Abs(setup.Points[2].X-motion.Points[2].X)>2.0);
+    Assert(!state.Dirty);AssertEq(project.Encode(state.Model),encoded);
+    Draw(view,state,input);view.capture_path=motionCapture;gui.present(view);
+    gui.shutdown(view);Io.Println("OpenSpine native weighted mesh preview passed");
 }

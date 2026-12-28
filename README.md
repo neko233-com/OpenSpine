@@ -161,3 +161,13 @@ unread.
 standalone mesh limits, canonical weights and topology, and returns identical
 positions without revalidating the whole project. The expanded mesh test file
 passes 8/8 VM/native.
+
+The [native editor guide](docs/Editor.md) also includes SPX/3 weighted mesh
+preview (four vertices/two triangles). Checked CPU skinning positions are
+projected to actual GPU solid-color triangles, with mesh hierarchy/center
+selection and read-only metadata inspection. The native macOS setup/animated
+frames differed by 11,951 selected-mesh mask pixels; tested animation changed
+the real CPU-weighted positions while the serialized project remained
+unchanged. State VM/native 7/7; region native registered-control probe also
+passed. The GUI does not load texture files, author mesh vertices/weights,
+perform GPU skinning or validate physical mouse input.

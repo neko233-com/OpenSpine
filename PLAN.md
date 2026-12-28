@@ -34,6 +34,7 @@ or art was copied. The original SPX schema is intentionally independent.
 - [x] SPX/3 bounded weighted mesh slots with canonical normalized weights, UV, topology, stable IDs and native CLI creation/inspect/evaluation.
 - [x] Frozen compiler impacted Project/Edit/Region/Mesh/Skinning tests 33/33 VM and 33/33 native; native CLI sample roundtrip and failure preserves exact destination.
 - [x] Standalone checked pre-evaluated mesh viewport transform; expanded Mesh VM/native 8/8.
+- [x] SPX/3 actual CPU-weighted mesh preview, mesh selection and read-only inspector; state VM/native 7/7, native macOS setup/animated frame probe, region probe regression.
 - [ ] Sprite textures, mesh and skin editor authoring, clipping and persisted/editor/playback IK constraints.
 - [ ] Stepped/cubic curves, events, animation blending, root motion and richer timeline.
 - [ ] Versioned export/runtime reader and agent batch inspection/edit workflow.
