@@ -1,0 +1,22 @@
+# OpenSpine
+
+原生 Wang 二维骨骼动画编辑器及 Agent CLI。当前核心阶段使用原创
+SPX/1 工程格式，不宣称与 Spine 的专有工程兼容，不含第三方素材。
+
+参见 [英文 README](README.md)、[格式规范](docs/SPX.md) 与 [开发计划](PLAN.md)。
+
+```sh
+wang run src/Main.wang -- create examples/NewProject.spx
+wang run src/Main.wang -- validate examples/ClockworkBird.spx
+wang run src/Main.wang -- evaluate examples/ClockworkBird.spx Flap 0.25
+wang run src/Main.wang -- roundtrip examples/ClockworkBird.spx examples/Copy.spx
+wang build src/Main.wang -o build/CoreCli
+```
+
+create 生成原创三骨骼样例；create 和 roundtrip 使用用户指定目标路径原子写入，
+若存在则替换。evaluate 无写入，输出 TSV 世界坐标、角度、骨骼长度。文件访问受
+Wang 文件系统沙箱限制，读取后完整校验。当前格式支持绑定姿势、父子链、绝对局部
+变换关键帧及线性插值（角度不自动取最短路径，允许多圈）。
+
+macOS arm64 Wang 1.0.9 定向 VM/native 各 8/8 通过，原生 CLI 创建、验证、
+求值、逐字节往返和错误退出已实测；不等于跨平台或生产级签收。

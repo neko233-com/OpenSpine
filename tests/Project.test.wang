@@ -1,0 +1,105 @@
+import "../src/Project.wang" as project;
+import fs;
+@Test
+fn SampleRoundTrip() {
+    var m = project.NewSample();
+    AssertEq(project.Validate(m), "");
+    var encoded = project.Encode(m);
+    Assert(encoded.StartsWith("SPX\t1\nproject\tClockwork Bird\n"));
+    var read = project.Decode(encoded);
+    Assert(read.Ok);
+    AssertEq(project.Encode(read.Value), encoded);
+    AssertEq(read.Value.Bones.Len(), 3);
+    AssertEq(read.Value.Clips[0].Keys.Len(), 3);
+}
+@Test
+fn InterpolationAndHierarchy() {
+    var m = project.NewSample();
+    var poses = project.Evaluate(m, 0, 0.25);
+    AssertEq(poses.Len(),3);
+    Assert(Math.Abs(poses[1].Rotation-15.0)<0.000001);
+    Assert(Math.Abs(poses[2].X-97.7851787088)<0.00001);
+    Assert(Math.Abs(poses[2].Y-16.8232379317)<0.00001);
+    Assert(Math.Abs(poses[2].Rotation+10.0)<0.000001);
+    AssertEq(project.LocalPose(m,0,2.0,1).Rotation,-30.0);
+    AssertEq(project.LocalPose(m,-1,0.0,1).Rotation,0.0);
+}
+@Test
+fn ParentRotationAndRootOffset() {
+    var m = project.NewSample();
+    m.Bones[0].X = 5.0;
+    m.Bones[0].Y = 12.0;
+    m.Bones[0].Rotation = 90.0;
+    var p = project.Evaluate(m,-1,0.0);
+    Assert(Math.Abs(p[1].X-5.0)<0.00001);
+    Assert(Math.Abs(p[1].Y-47.0)<0.00001);
+    Assert(Math.Abs(p[2].Y-112.0)<0.00001);
+}
+@Test
+fn RejectInvalidHierarchyAndKeys() {
+    var m = project.NewSample();
+    m.Bones[0].Parent = 1;
+    Assert(project.Validate(m)!="");
+    AssertEq(project.Encode(m),"");
+    m.Bones[0].Parent = -1;
+    m.Clips[0].Keys.Push(m.Clips[0].Keys[0]);
+    Assert(project.Validate(m)!="");
+}
+@Test
+fn RejectMalformedWireAndExactValues() {
+    var encoded = project.Encode(project.NewSample());
+    Assert(!project.Decode(encoded.Replace("SPX\t1","SPX\t2")).Ok);
+    Assert(!project.Decode(encoded.Replace("end\n","end\ntrailing\n")).Ok);
+    Assert(!project.Decode(encoded.Replace("4041800000000000","7ff0000000000000")).Ok);
+    Assert(!project.Decode(encoded.Replace("4041800000000000","fffffffffffffffg")).Ok);
+    var m = project.NewSample();
+    m.Name = "羽 Wing";
+    m.Bones[0].X = Math.Float64FromBits(0x3fd5555555555555);
+    m.Bones[0].Y = Math.Float64FromBits(0x8000000000000000);
+    var read = project.Decode(project.Encode(m));
+    Assert(read.Ok);
+    AssertEq(read.Value.Name,m.Name);
+    AssertEq(Math.Float64ToBits(read.Value.Bones[0].X),0x3fd5555555555555);
+    AssertEq(Math.Float64ToBits(read.Value.Bones[0].Y),0x8000000000000000);
+}
+@Test
+fn LocalAtomicFileRoundTrip() {
+    var folder = fs.temp_dir("openspine-project-test");
+    var path = fs.join(folder,"Project.spx");
+    var m = project.NewSample();
+    AssertEq(project.Save(m,path),"");
+    var read = project.Load(path);
+    Assert(read.Ok);
+    AssertEq(project.Encode(read.Value),project.Encode(m));
+    m.Bones[0].Parent = 0;
+    Assert(project.Save(m,path)!="");
+    Assert(project.Load(path).Ok);
+    fs.grant("delete");
+    fs.remove_all(folder);
+    fs.revoke("delete");
+}
+@Test
+fn UnsortedKeysInterpolateFromBindAndHold() {
+    var m = project.NewSample();
+    m.Bones[1].Rotation = 10.0;
+    m.Clips[0].Keys = [];
+    m.Clips[0].Keys.Push(new project.Key { BoneIndex: 1, Time: 0.75, X: 35.0, Y: 0.0, Rotation: 730.0 });
+    m.Clips[0].Keys.Push(new project.Key { BoneIndex: 1, Time: 0.25, X: 35.0, Y: 0.0, Rotation: 90.0 });
+    AssertEq(project.Validate(m),"");
+    AssertEq(project.LocalPose(m,0,0.125,1).Rotation,50.0);
+    AssertEq(project.LocalPose(m,0,0.5,1).Rotation,410.0);
+    AssertEq(project.LocalPose(m,0,1.0,1).Rotation,730.0);
+}
+@Test
+fn RejectUnexpectedRecordsAndControlNames() {
+    var encoded = project.Encode(project.NewSample());
+    Assert(!project.Decode(encoded.Replace("end\n","\nend\n")).Ok);
+    Assert(!project.Decode(encoded.Replace("bone\tBody","unknown\tBody")).Ok);
+    Assert(!project.Decode(encoded.Replace("bone\tWing\t0","bone\tWing\t00")).Ok);
+    var model = project.NewSample();
+    model.Name = "Bad\tName";
+    Assert(project.Validate(model)!="");
+    model.Name = "Good";
+    model.Bones[1].Name = model.Bones[0].Name;
+    Assert(project.Validate(model)!="");
+}

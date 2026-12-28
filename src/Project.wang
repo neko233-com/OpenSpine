@@ -1,0 +1,246 @@
+import fs;
+import utf8;
+
+pub class Model {
+    Name: string;
+    Bones: [Bone];
+    Clips: [Clip];
+}
+pub class Bone {
+    Name: string;
+    Parent: int32;
+    X: float64;
+    Y: float64;
+    Rotation: float64;
+    Length: float64;
+}
+pub class Clip {
+    Name: string;
+    Duration: float64;
+    Keys: [Key];
+}
+pub class Key {
+    BoneIndex: int32;
+    Time: float64;
+    X: float64;
+    Y: float64;
+    Rotation: float64;
+}
+pub class Pose {
+    X: float64;
+    Y: float64;
+    Rotation: float64;
+    Length: float64;
+}
+pub class DecodeResult {
+    Ok: bool;
+    Value: Model;
+    Error: string;
+}
+pub fn NewEmpty(name: string) -> Model {
+    return new Model { Name: name, Bones: [], Clips: [] };
+}
+pub fn NewSample() -> Model {
+    var m = NewEmpty("Clockwork Bird");
+    m.Bones.Push(new Bone { Name: "Body", Parent: -1, X: 0.0, Y: 0.0, Rotation: 0.0, Length: 80.0 });
+    m.Bones.Push(new Bone { Name: "Wing", Parent: 0, X: 35.0, Y: 0.0, Rotation: 0.0, Length: 65.0 });
+    m.Bones.Push(new Bone { Name: "Feather", Parent: 1, X: 65.0, Y: 0.0, Rotation: -25.0, Length: 40.0 });
+    var c = new Clip { Name: "Flap", Duration: 1.0, Keys: [] };
+    c.Keys.Push(new Key { BoneIndex: 1, Time: 0.0, X: 35.0, Y: 0.0, Rotation: -30.0 });
+    c.Keys.Push(new Key { BoneIndex: 1, Time: 0.5, X: 35.0, Y: 0.0, Rotation: 60.0 });
+    c.Keys.Push(new Key { BoneIndex: 1, Time: 1.0, X: 35.0, Y: 0.0, Rotation: -30.0 });
+    m.Clips.Push(c);
+    return m;
+}
+fn ValidName(name: string) -> bool {
+    var b = name.AsBytes();
+    if (b.Len() == 0 || b.Len() > 128 || utf8.first_error(b) >= 0) { return false; }
+    for i in 0..b.Len() {
+        if (b[i] < 32 || b[i] == 127) { return false; }
+    }
+    return true;
+}
+fn ValidNumber(value: float64) -> bool {
+    return value >= -1000000.0 && value <= 1000000.0;
+}
+pub fn Validate(m: Model) -> string {
+    if (!ValidName(m.Name)) { return "invalid project name"; }
+    if (m.Bones.Len() == 0 || m.Bones.Len() > 256 || m.Clips.Len() > 32) { return "project count limit"; }
+    for i in 0..m.Bones.Len() {
+        var b = m.Bones[i];
+        if (!ValidName(b.Name) || b.Parent < -1 || b.Parent >= i) { return "invalid bone name or parent"; }
+        if (!ValidNumber(b.X) || !ValidNumber(b.Y) || !ValidNumber(b.Rotation) || !ValidNumber(b.Length) || b.Length < 0.0) { return "invalid bone values"; }
+        for j in 0..i { if (m.Bones[j].Name == b.Name) { return "duplicate bone name"; } }
+    }
+    var total: int32 = 0;
+    for i in 0..m.Clips.Len() {
+        var c = m.Clips[i];
+        if (!ValidName(c.Name) || !ValidNumber(c.Duration) || c.Duration <= 0.0) { return "invalid clip"; }
+        for j in 0..i { if (m.Clips[j].Name == c.Name) { return "duplicate clip name"; } }
+        total += c.Keys.Len();
+        if (total > 4096) { return "key count limit"; }
+        for j in 0..c.Keys.Len() {
+            var k = c.Keys[j];
+            if (k.BoneIndex < 0 || k.BoneIndex >= m.Bones.Len() || !ValidNumber(k.Time) || k.Time < 0.0 || k.Time > c.Duration || !ValidNumber(k.X) || !ValidNumber(k.Y) || !ValidNumber(k.Rotation)) { return "invalid key"; }
+            for t in 0..j {
+                if (c.Keys[t].BoneIndex == k.BoneIndex && c.Keys[t].Time == k.Time) { return "duplicate key time for bone"; }
+            }
+        }
+    }
+    return "";
+}
+fn EmptyPose() -> Pose { return new Pose { X: 0.0, Y: 0.0, Rotation: 0.0, Length: 0.0 }; }
+pub fn LocalPose(m: Model, clipIndex: int32, time: float64, boneIndex: int32) -> Pose {
+    if (boneIndex < 0 || boneIndex >= m.Bones.Len()) { return EmptyPose(); }
+    var b = m.Bones[boneIndex];
+    var p = new Pose { X: b.X, Y: b.Y, Rotation: b.Rotation, Length: b.Length };
+    if (clipIndex < 0 || clipIndex >= m.Clips.Len() || time != time) { return p; }
+    var clip = m.Clips[clipIndex];
+    var at = Math.Min(Math.Max(time, 0.0), clip.Duration);
+    var before: float64 = 0.0;
+    var after: float64 = clip.Duration + 1.0;
+    var right: int32 = -1;
+    for i in 0..clip.Keys.Len() {
+        var k = clip.Keys[i];
+        if (k.BoneIndex == boneIndex) {
+            if (k.Time <= at && k.Time >= before) {
+                before = k.Time; p.X = k.X; p.Y = k.Y; p.Rotation = k.Rotation;
+            }
+            if (k.Time > at && k.Time < after) { after = k.Time; right = i; }
+        }
+    }
+    if (right >= 0) {
+        var k = clip.Keys[right];
+        var t = (at-before)/(after-before);
+        p.X += (k.X-p.X)*t;
+        p.Y += (k.Y-p.Y)*t;
+        p.Rotation += (k.Rotation-p.Rotation)*t;
+    }
+    return p;
+}
+pub fn Evaluate(m: Model, clipIndex: int32, time: float64) -> [Pose] {
+    var result: [Pose] = [];
+    // Parent-first ordering guarantees a single bounded forward pass.
+    if (m.Bones.Len() > 256) { return result; }
+    for i in 0..m.Bones.Len() {
+        var b = m.Bones[i];
+        if (b.Parent >= i || b.Parent < -1) { return []; }
+        var p = LocalPose(m, clipIndex, time, i);
+        if (b.Parent >= 0) {
+            var q = result[b.Parent];
+            var radians = q.Rotation * 0.017453292519943295;
+            var nx = q.X + p.X*Math.Cos(radians) - p.Y*Math.Sin(radians);
+            var ny = q.Y + p.X*Math.Sin(radians) + p.Y*Math.Cos(radians);
+            p.X = nx; p.Y = ny; p.Rotation += q.Rotation;
+        }
+        result.Push(p);
+    }
+    return result;
+}
+// A fixed-width IEEE-754 bit string avoids locale and decimal conversion
+// differences between runtimes. Every accepted value round-trips exactly.
+fn FloatHex(value: float64) -> string {
+    var bits = Math.Float64ToBits(value);
+    var chars = "0123456789abcdef";
+    var result: string = "";
+    for i in 0..16 {
+        result = chars.Substr((bits % 16) as int32, 1) + result;
+        bits = bits / 16;
+    }
+    return result;
+}
+fn HexDigit(c: int32) -> int32 {
+    if (c >= 48 && c <= 57) { return c-48; }
+    if (c >= 97 && c <= 102) { return c-87; }
+    return -1;
+}
+fn ParseFloatHex(value: string) -> float64 {
+    var b = value.AsBytes();
+    if (b.Len() != 16) { return 1000001.0; }
+    var bits: uint64 = 0;
+    for i in 0..16 {
+        var digit = HexDigit(b[i] as int32);
+        if (digit < 0) { return 1000001.0; }
+        bits = bits * 16 + (digit as uint64);
+    }
+    return Math.Float64FromBits(bits);
+}
+fn ParseIndex(value: string) -> int32 {
+    if (value == "-1") { return -1; }
+    var b = value.AsBytes();
+    if (b.Len() == 0 || b.Len() > 4 || (b.Len() > 1 && b[0] == 48)) { return -2; }
+    var n: int32 = 0;
+    for i in 0..b.Len() {
+        var c = b[i] as int32;
+        if (c < 48 || c > 57) { return -2; }
+        n = n*10+c-48;
+    }
+    return n;
+}
+pub fn Encode(m: Model) -> string {
+    if (Validate(m) != "") { return ""; }
+    var lines: List<string> = List.New();
+    lines.Push("SPX\t1");
+    lines.Push("project\t"+m.Name);
+    for i in 0..m.Bones.Len() {
+        var b = m.Bones[i];
+        lines.Push("bone\t"+b.Name+"\t"+ToString(b.Parent)+"\t"+FloatHex(b.X)+"\t"+FloatHex(b.Y)+"\t"+FloatHex(b.Rotation)+"\t"+FloatHex(b.Length));
+    }
+    for i in 0..m.Clips.Len() {
+        var c = m.Clips[i];
+        lines.Push("clip\t"+c.Name+"\t"+FloatHex(c.Duration));
+        for j in 0..c.Keys.Len() {
+            var k = c.Keys[j];
+            lines.Push("key\t"+ToString(k.BoneIndex)+"\t"+FloatHex(k.Time)+"\t"+FloatHex(k.X)+"\t"+FloatHex(k.Y)+"\t"+FloatHex(k.Rotation));
+        }
+    }
+    lines.Push("end");
+    return lines.Join("\n")+"\n";
+}
+fn Failure(error: string) -> DecodeResult {
+    return new DecodeResult { Ok: false, Value: NewEmpty("Invalid"), Error: error };
+}
+pub fn Decode(text: string) -> DecodeResult {
+    var raw = text.AsBytes();
+    if (raw.Len() == 0 || raw.Len() > 1048576 || utf8.first_error(raw) >= 0) { return Failure("invalid file size or UTF-8"); }
+    var lines = text.Split("\n");
+    if (lines.Len() < 5 || lines.Len() > 4390 || lines.Get(0) != "SPX\t1" || lines.Get(lines.Len()-1) != "" || lines.Get(lines.Len()-2) != "end") { return Failure("invalid SPX version or termination"); }
+    var head = lines.Get(1).Split("\t");
+    if (head.Len() != 2 || head.Get(0) != "project") { return Failure("missing project"); }
+    var m = NewEmpty(head.Get(1));
+    var clipIndex: int32 = -1;
+    var total: int32 = 0;
+    for i in 2..lines.Len()-2 {
+        var fields = lines.Get(i).Split("\t");
+        if (fields.Get(0) == "bone" && fields.Len() == 7 && clipIndex < 0 && m.Bones.Len() < 256) {
+            m.Bones.Push(new Bone { Name: fields.Get(1), Parent: ParseIndex(fields.Get(2)), X: ParseFloatHex(fields.Get(3)), Y: ParseFloatHex(fields.Get(4)), Rotation: ParseFloatHex(fields.Get(5)), Length: ParseFloatHex(fields.Get(6)) });
+        } else if (fields.Get(0) == "clip" && fields.Len() == 3 && m.Clips.Len() < 32) {
+            m.Clips.Push(new Clip { Name: fields.Get(1), Duration: ParseFloatHex(fields.Get(2)), Keys: [] });
+            clipIndex += 1;
+        } else if (fields.Get(0) == "key" && fields.Len() == 6 && clipIndex >= 0 && total < 4096) {
+            m.Clips[clipIndex].Keys.Push(new Key { BoneIndex: ParseIndex(fields.Get(1)), Time: ParseFloatHex(fields.Get(2)), X: ParseFloatHex(fields.Get(3)), Y: ParseFloatHex(fields.Get(4)), Rotation: ParseFloatHex(fields.Get(5)) });
+            total += 1;
+        } else { return Failure("invalid record at line "+ToString(i+1)); }
+    }
+    var error = Validate(m);
+    if (error != "") { return Failure(error); }
+    return new DecodeResult { Ok: true, Value: m, Error: "" };
+}
+fn ProjectPath(path: string) -> bool {
+    return path.AsBytes().Len() > 4 && path.AsBytes().Len() <= 4096 && path.EndsWith(".spx");
+}
+pub fn Load(path: string) -> DecodeResult {
+    if (!ProjectPath(path)) { return Failure("expected .spx path"); }
+    var read = fs.read_byte_buf_limited(path, 1048576);
+    if (!read.ok) { return Failure("read failed: "+read.kind); }
+    if (utf8.first_error(read.data) >= 0) { return Failure("invalid UTF-8"); }
+    return Decode(read.data.AsString());
+}
+pub fn Save(m: Model, path: string) -> string {
+    if (!ProjectPath(path)) { return "expected .spx path"; }
+    var text = Encode(m);
+    if (text == "") { return Validate(m); }
+    var write = Sys.FsWriteTextAtomic(path, text);
+    if (!Json.AsBool(Json.Get(write,"ok"))) { return "write failed: "+Json.AsString(Json.Get(write,"kind")); }
+    return "";
+}

@@ -1,0 +1,29 @@
+# OpenSpine development plan
+
+Original Wang project. Reference repository OpenSpineEditor under the specified
+owners was not accessible in the initial inventory; no proprietary code, format
+or art was copied. The original SPX schema is intentionally independent.
+
+## Stage 1: core model and CLI
+- [x] Versioned deterministic, bounded SPX/1 codec with strict validation.
+- [x] Parent-first skeletal hierarchy, bind pose and world transform evaluation.
+- [x] Time-constrained clips, absolute local transform keys and linear interpolation.
+- [x] Atomic validated save and bounded load.
+- [x] Native CLI create/validate/evaluate/roundtrip and original sample.
+- [x] Wang 1.0.9 strict VM/native core tests (8/8 each; native no unsupported).
+- [x] Native CLI sample creation, pose fixture, byte-identical roundtrip and negative exits.
+- [ ] Transactional CLI editing and bounded undo/redo.
+
+## Stage 2: editor
+- [ ] Native wang-gui editor integrated against an exact compatible dependency.
+- [ ] Setup/animation modes, selection, transform editing, playback, timeline and key editing.
+- [ ] Explicit save/open, project change tracking and undo/redo.
+- [ ] Mouse-driven bone/handle creation, deletion, reparent, direct manipulation.
+
+## Stage 3: complete animation authoring
+- [ ] Stable asset GUIDs, attachment/slot/draw order and texture/atlas pipeline.
+- [ ] Sprites, weighted mesh deformation, skins, clipping and constraints/IK.
+- [ ] Stepped/cubic curves, events, animation blending, root motion and richer timeline.
+- [ ] Versioned export/runtime reader and agent batch inspection/edit workflow.
+- [ ] Windows and Linux native gates, macOS editor interaction acceptance.
+- [ ] Large-project performance and memory budgets, failure handling, production sign-off.

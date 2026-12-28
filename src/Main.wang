@@ -1,0 +1,66 @@
+import "./Project.wang" as project;
+import os;
+fn Fail(message: string) {
+    Io.Println("error: "+message);
+    os.exit(1);
+}
+// CLI accepts a bounded decimal number of seconds.
+fn Seconds(text: string) -> float64 {
+    var bytes = text.AsBytes();
+    if (bytes.Len() == 0 || bytes.Len() > 24) { return -1.0; }
+    var value: float64 = 0.0;
+    var fraction: float64 = 1.0;
+    var point = false;
+    var digits: int32 = 0;
+    for i in 0..bytes.Len() {
+        var c = bytes[i] as int32;
+        if (c == 46 && !point && digits > 0 && i+1 < bytes.Len()) {
+            point = true;
+        } else if (c >= 48 && c <= 57) {
+            digits += 1;
+            if (point) { fraction *= 0.1; value += ((c-48) as float64)*fraction; }
+            else { value = value*10.0+((c-48) as float64); }
+        } else { return -1.0; }
+        if (value > 1000000.0) { return -1.0; }
+    }
+    return value;
+}
+fn main() {
+    var args = os.args();
+    if (args.Len() == 0 || args.Get(0) == "help") {
+        Io.Println("OpenSpine CLI: create PATH.spx | validate PATH.spx | evaluate PATH.spx CLIP SECONDS | roundtrip INPUT.spx OUTPUT.spx");
+        return;
+    }
+    var command = args.Get(0);
+    if (command == "create" && args.Len() == 2) {
+        var error = project.Save(project.NewSample(), args.Get(1));
+        if (error != "") { Fail(error); return; }
+        Io.Println("created "+args.Get(1)); return;
+    }
+    if (!((command == "validate" && args.Len() == 2) || (command == "roundtrip" && args.Len() == 3) || (command == "evaluate" && args.Len() == 4))) {
+        Fail("invalid command or argument count; use help"); return;
+    }
+    var read = project.Load(args.Get(1));
+    if (!read.Ok) { Fail(read.Error); return; }
+    var model = read.Value;
+    if (command == "validate") {
+        Io.Println("valid\t"+model.Name+"\t"+ToString(model.Bones.Len())+"\t"+ToString(model.Clips.Len())); return;
+    }
+    if (command == "roundtrip") {
+        var error = project.Save(model,args.Get(2));
+        if (error != "") { Fail(error); return; }
+        Io.Println("saved "+args.Get(2)); return;
+    }
+    var clipIndex: int32 = -1;
+    for i in 0..model.Clips.Len() {
+        if (model.Clips[i].Name == args.Get(2)) { clipIndex = i; }
+    }
+    var time = Seconds(args.Get(3));
+    if (clipIndex < 0 || time < 0.0 || time > model.Clips[clipIndex].Duration) { Fail("unknown clip or out-of-range seconds"); return; }
+    var poses = project.Evaluate(model,clipIndex,time);
+    Io.Println("bone\tx\ty\trotationDegrees\tlength");
+    for i in 0..poses.Len() {
+        var p = poses[i];
+        Io.Println(model.Bones[i].Name+"\t"+ToString(p.X)+"\t"+ToString(p.Y)+"\t"+ToString(p.Rotation)+"\t"+ToString(p.Length));
+    }
+}
