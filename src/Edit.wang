@@ -131,3 +131,57 @@ pub fn Redo(history: History) -> EditResult {
     if (!CanRedo(history)) { return Failure("no redo"); }
     return Move(history, history.Cursor+1);
 }
+
+// Deliberately non-cascading: remove a leaf only after the caller explicitly
+// removes its animation keys and reparents dependents. Remap every retained
+// index atomically in the returned, independently owned model.
+pub fn RemoveBone(model: project.Model, index: int32) -> EditResult {
+    var copy = Copy(model);
+    if (!copy.Ok) { return copy; }
+    var m = copy.Value;
+    if (index < 0 || index >= m.Bones.Len() || m.Bones.Len() <= 1) { return Failure("unknown or last bone"); }
+    for i in 0..m.Bones.Len() {
+        if (m.Bones[i].Parent == index) { return Failure("bone has children; reparent first"); }
+    }
+    for i in 0..m.Clips.Len() {
+        var c = m.Clips[i];
+        for j in 0..c.Keys.Len() {
+            if (c.Keys[j].BoneIndex == index) { return Failure("bone has animation keys; remove keys first"); }
+        }
+    }
+    var bones: [project.Bone] = [];
+    for i in 0..m.Bones.Len() {
+        if (i != index) {
+            var b = m.Bones[i];
+            if (b.Parent > index) { b.Parent -= 1; }
+            bones.Push(b);
+        }
+    }
+    m.Bones = bones;
+    for i in 0..m.Clips.Len() {
+        var c = m.Clips[i];
+        for j in 0..c.Keys.Len() {
+            if (c.Keys[j].BoneIndex > index) { c.Keys[j].BoneIndex -= 1; }
+        }
+    }
+    return Checked(m);
+}
+pub fn SetClip(model: project.Model, index: int32, name: string, duration: float64) -> EditResult {
+    var copy = Copy(model);
+    if (!copy.Ok) { return copy; }
+    var m = copy.Value;
+    if (index < 0 || index >= m.Clips.Len()) { return Failure("unknown clip"); }
+    m.Clips[index].Name = name;
+    m.Clips[index].Duration = duration;
+    return Checked(m);
+}
+pub fn RemoveClip(model: project.Model, index: int32) -> EditResult {
+    var copy = Copy(model);
+    if (!copy.Ok) { return copy; }
+    var m = copy.Value;
+    if (index < 0 || index >= m.Clips.Len()) { return Failure("unknown clip"); }
+    var clips: [project.Clip] = [];
+    for i in 0..m.Clips.Len() { if (i != index) { clips.Push(m.Clips[i]); } }
+    m.Clips = clips;
+    return Checked(m);
+}

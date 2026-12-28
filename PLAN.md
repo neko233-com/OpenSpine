@@ -12,8 +12,8 @@ or art was copied. The original SPX schema is intentionally independent.
 - [x] Native CLI create/validate/evaluate/roundtrip and original sample.
 - [x] Wang 1.0.9 strict VM/native core tests (9/9 each; native no unsupported).
 - [x] Native CLI sample creation, pose fixture, byte-identical roundtrip and negative exits.
-- [x] Transactional CLI bone/clip/key editing, bounded core undo/redo.
-- [x] Edit VM/native 4/4 each and actual native editing plus failure preserves destination bytes.
+- [x] Transactional CLI new/inspect/bone/clip/key editing and safe deletion, bounded core undo/redo.
+- [x] Edit VM/native 6/6 each and actual native editing plus failure preserves destination bytes.
 
 ## Stage 2: editor
 - [x] Native wang-gui editor integrated against exact locked revision 3678d65.

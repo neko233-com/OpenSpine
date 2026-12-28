@@ -90,3 +90,12 @@ explicit save/reload. Use the exact dependency lock and the current
 PascalCase/const-capable compiler. Core CLI tests above used the installed
 Wang 1.0.9; the GUI gate used the current compiler. Physical mouse input,
 platform expansion, sustained playback and editor undo/redo remain open.
+
+`new PATH.spx PROJECT ROOT LENGTH` creates a named one-root empty animation
+project. `inspect PATH.spx` returns readable decimal TSV records for project,
+bones, clips and keys. `set-clip INPUT OUTPUT OLD_NAME NAME DURATION` renames
+or adjusts duration but rejects any existing key outside the new duration.
+`remove-clip INPUT OUTPUT CLIP` explicitly deletes that clip and all its keys.
+`remove-bone INPUT OUTPUT BONE` removes only a non-last leaf with no animation
+keys, remapping retained indices; dependencies must first be explicitly edited.
+CLI and focused VM/native 6/6 verified these flows.

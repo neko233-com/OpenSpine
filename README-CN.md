@@ -36,3 +36,8 @@ Agent CLI 已支持 add-bone、set-bone、add-clip、set-key、remove-key；
 时间轴定位、插帧、循环播放及明确保存/重载。
 参见 [编辑器使用说明与真实原生画面](docs/Editor.md)。GUI 使用当前编译器，
 并锁定指定 wang-gui 提交；真实实体鼠标、其他平台和持续播放验收仍未完成。
+
+另支持 new 新建单根工程，inspect 输出工程和动画明细，set-clip 改名/
+调整时长，remove-clip 删除指定片段，remove-bone 仅允许删除无子节点且无
+动画关键帧的非最后骨骼并正确调整保留索引。原生 CLI 和定向 VM/native 6/6
+验证这些操作，失败保持原文件。
