@@ -1,5 +1,7 @@
 import "../src/EditorState.wang" as editor;
 import "../src/Project.wang" as project;
+import "../src/Edit.wang" as edit;
+import "../src/Skinning.wang" as skin;
 
 @Test
 fn SetupSelectionMutationAndValidation() {
@@ -59,4 +61,22 @@ fn ResetHistoryAndPlaybackGuard() {
     Assert(state.TogglePlay());Assert(state.CanUndo());state.ResetHistory();Assert(!state.CanUndo());Assert(!state.CanRedo());Assert(!state.Dirty);
     var baseline=project.Encode(state.Model);
     state.SetSetup();Assert(state.AdjustSetup(0,5.0));Assert(state.Dirty);Assert(state.Undo());AssertEq(project.Encode(state.Model),baseline);Assert(!state.Dirty);
+}
+@Test
+fn RegionSelectionGeometryAndTransactionalHistory() {
+    var state=editor.Create();
+    var region=edit.SetRegion(state.Model,"wing-01","Wing Region",1,"Art/Wing.png",25.0,0.0,0.0,65.0,18.0);
+    Assert(region.Ok);state.Model=region.Value;state.ResetHistory();
+    var original=project.Encode(state.Model);Assert(original.StartsWith("SPX\t2\n"));
+    Assert(!state.SelectSlot(2));Assert(state.SelectSlot(0));AssertEq(state.SlotId,"wing-01");AssertEq(state.Bone,1);
+    var corners=skin.EvaluateRegion(state.Model,0,-1,0.0);Assert(corners.Ok);AssertEq(corners.Points.Len(),4);
+    Assert(state.AdjustRegion(3,5.0));AssertEq(state.Model.Slots[0].Width,70.0);Assert(state.Dirty);
+    var changed=project.Encode(state.Model);
+    Assert(!state.AdjustRegion(4,-999.0));AssertEq(project.Encode(state.Model),changed);
+    Assert(state.Undo());AssertEq(project.Encode(state.Model),original);AssertEq(state.SelectedSlot(),0);Assert(!state.Dirty);
+    Assert(state.Redo());AssertEq(project.Encode(state.Model),changed);AssertEq(state.SlotId,"wing-01");
+    Assert(state.Scrub(0.5));Assert(!state.AdjustRegion(3,5.0));
+    var motion=skin.EvaluateRegion(state.Model,0,0,0.5);Assert(motion.Ok);
+    Assert(Math.Abs(motion.Points[0].Y-corners.Points[0].Y)>1.0);
+    Assert(state.SelectBone(0));AssertEq(state.SelectedSlot(),-1);
 }

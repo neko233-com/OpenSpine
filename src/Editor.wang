@@ -1,6 +1,8 @@
 import gui;
 import os;
 import "./Project.wang" as project;
+import "./Skinning.wang" as skin;
+import "./Edit.wang" as edit;
 import "./EditorState.wang" as editor;
 @Version("1")
 
@@ -35,21 +37,32 @@ fn Header(view:gui.Ui,state:editor.State,path:string) {
 }
 fn Hierarchy(view:gui.Ui,state:editor.State,height:int64) {
     gui.box(view,0,Top,Side,height,Panel);
-    gui.label(view,12,Top+10,Side-24,"SKELETON",Muted,Panel);
+    gui.label(view,12,Top+10,Side-24,"SKELETON / REGIONS",Muted,Panel);
     gui.box(view,12,Top+37,Side-24,1,Rule);
-    var rows=Math.Imax(0,(height-50)/30);
+    const rows=Math.Imax(0,(height-50)/30);
+    const bones=state.Model.Bones.Len();const slots=state.Model.Slots.Len();
     var index=state.Scroll;
-    while(index<state.Model.Bones.Len() && index<state.Scroll+rows){
-        var bone=state.Model.Bones.Get(index);
-        var y=Top+44+(index-state.Scroll)*30;
-        var bg=Panel;var color=Ink;if(index==state.Bone){bg=Selected;color=Accent;}
-        gui.box(view,6,y,Side-12,28,bg);
-        var depth:int32=0;var parent=bone.Parent;
-        while(parent>=0 && parent<index && depth<8){depth+=1;parent=state.Model.Bones.Get(parent).Parent;}
-        var inset=18+depth*13;
-        gui.box(view,inset-6,y+12,4,4,color);
-        gui.label(view,inset,y+2,Side-inset-14,bone.Name,color,bg);
-        gui.hit(view,"bone:"+ToString(index),6,y,Side-12,28);
+    while(index<bones+slots && index<state.Scroll+rows){
+        const y=Top+44+(index-state.Scroll)*30;
+        var bg=Panel;var color=Ink;
+        if(index<bones){
+            const bone=state.Model.Bones[index];
+            if(index==state.Bone && state.SlotId==""){bg=Selected;color=Accent;}
+            gui.box(view,6,y,Side-12,28,bg);
+            var depth:int32=0;var parent=bone.Parent;
+            while(parent>=0 && parent<index && depth<8){depth+=1;parent=state.Model.Bones.Get(parent).Parent;}
+            const inset=18+depth*13;
+            gui.box(view,inset-6,y+12,4,4,color);
+            gui.label(view,inset,y+2,Side-inset-14,bone.Name,color,bg);
+            gui.hit(view,"bone:"+ToString(index),6,y,Side-12,28);
+        }else{
+            const slot=state.Model.Slots[index-bones];
+            if(slot.Id==state.SlotId){bg=Selected;color=Accent;}
+            gui.box(view,6,y,Side-12,28,bg);
+            gui.box(view,13,y+10,8,8,0xE2AA73);
+            gui.label(view,29,y+2,Side-41,slot.Name,color,bg);
+            gui.hit(view,"slot:"+ToString(index-bones),6,y,Side-12,28);
+        }
         index+=1;
     }
 }
@@ -61,11 +74,28 @@ fn Property(view:gui.Ui,state:editor.State,x:int64,y:int64,name:string,value:flo
         gui.button(view,id+"+",x+211,y-2,30,"+",Ink,Selected);
     }
 }
+fn RegionProperties(view:gui.Ui,state:editor.State,x:int64,index:int32) {
+    const slot=state.Model.Slots[index];
+    gui.label(view,x+12,Top+50,230,slot.Name,Accent,Panel);
+    var mode="REGION / local geometry";if(state.Animation){mode="REGION / preview only";}
+    gui.label(view,x+12,Top+82,230,mode,Muted,Panel);
+    const enabled=!state.Animation && !state.Playing;
+    Property(view,state,x,Top+120,"X",slot.X,"regionX",enabled);
+    Property(view,state,x,Top+158,"Y",slot.Y,"regionY",enabled);
+    Property(view,state,x,Top+196,"Rotation",slot.Rotation,"regionRotation",enabled);
+    Property(view,state,x,Top+234,"Width",slot.Width,"regionWidth",enabled);
+    Property(view,state,x,Top+272,"Height",slot.Height,"regionHeight",enabled);
+    gui.label(view,x+12,Top+314,230,"Bone: "+state.Model.Bones[slot.BoneIndex].Name,Muted,Panel);
+    gui.label(view,x+12,Top+339,230,"ID: "+slot.Id,Muted,Panel);
+    gui.label(view,x+12,Top+364,230,"Asset metadata (not loaded)",Muted,Panel);
+    gui.label(view,x+12,Top+389,230,slot.AssetPath,Ink,Panel);
+}
 fn Properties(view:gui.Ui,state:editor.State,height:int64) {
     var x=view.width-Inspector;
     gui.box(view,x,Top,Inspector,height,Panel);
     gui.label(view,x+12,Top+10,Inspector-24,"PROPERTIES",Muted,Panel);
     gui.box(view,x+12,Top+37,Inspector-24,1,Rule);
+    var selectedSlot=state.SelectedSlot();if(selectedSlot>=0){RegionProperties(view,state,x,selectedSlot);return;}
     if(state.Bone<0 || state.Bone>=state.Model.Bones.Len()){gui.label(view,x+12,Top+52,220,"Select a bone",Ink,Panel);return;}
     var bone=state.Model.Bones.Get(state.Bone);
     gui.label(view,x+12,Top+50,230,bone.Name,Accent,Panel);
@@ -104,12 +134,44 @@ fn Viewport(view:gui.Ui,state:editor.State,height:int64) {
         minX=Math.Min(minX,Math.Min(tx,p.X));maxX=Math.Max(maxX,Math.Max(tx,p.X));
         minY=Math.Min(minY,Math.Min(ty,p.Y));maxY=Math.Max(maxY,Math.Max(ty,p.Y));
     }
+    for i in 0..state.Model.Slots.Len(){
+        const slot=state.Model.Slots[i];
+        if(slot.BoneIndex<0 || slot.BoneIndex>=setup.Len()){continue;}
+        const bounds=skin.TransformRegionPose(setup[slot.BoneIndex],slot.X,slot.Y,slot.Width,slot.Height,slot.Rotation);
+        if(bounds.Ok){
+            for j in 0..bounds.Points.Len(){
+                const p=bounds.Points[j];
+                minX=Math.Min(minX,p.X);maxX=Math.Max(maxX,p.X);minY=Math.Min(minY,p.Y);maxY=Math.Max(maxY,p.Y);
+            }
+        }
+    }
     var scale=Math.Min((w as float64)*0.72/Math.Max(1.0,maxX-minX),(height as float64)*0.72/Math.Max(1.0,maxY-minY));
     scale=Math.Min(scale,5.0);
     centerX-=((minX+maxX)*0.5*scale) as int64;
     centerY+=((minY+maxY)*0.5*scale) as int64;
     gui.line(view,x,centerY,x+w,centerY,Rule);
     gui.line(view,centerX,Top,centerX,Top+height,Rule);
+    // Native filled quads from checked four-corner world geometry. AssetPath
+    // is display metadata; the editor intentionally never opens it.
+    for i in 0..state.Model.Slots.Len(){
+        const slot=state.Model.Slots[i];
+        if(slot.BoneIndex<0 || slot.BoneIndex>=poses.Len()){continue;}
+        const region=skin.TransformRegionPose(poses[slot.BoneIndex],slot.X,slot.Y,slot.Width,slot.Height,slot.Rotation);
+        if(region.Ok && region.Points.Len()==4){
+            const a=region.Points[0];const b=region.Points[1];const c=region.Points[2];const d=region.Points[3];
+            const ax=Pixel(a.X,scale,centerX);const ay=Pixel(-a.Y,scale,centerY);
+            const bx=Pixel(b.X,scale,centerX);const by=Pixel(-b.Y,scale,centerY);
+            const cx=Pixel(c.X,scale,centerX);const cy=Pixel(-c.Y,scale,centerY);
+            const dx=Pixel(d.X,scale,centerX);const dy=Pixel(-d.Y,scale,centerY);
+            var fill:int64=0x304665;var edge:int64=0x87A6D9;
+            if(slot.Id==state.SlotId){fill=0x3B665E;edge=Accent;}
+            gui.tri(view,ax,ay,bx,by,cx,cy,fill);gui.tri(view,ax,ay,cx,cy,dx,dy,fill);
+            gui.line(view,ax,ay,bx,by,edge);gui.line(view,bx,by,cx,cy,edge);gui.line(view,cx,cy,dx,dy,edge);gui.line(view,dx,dy,ax,ay,edge);
+            const px=(ax+cx)/2;const py=(ay+cy)/2;
+            gui.box(view,px-4,py-4,9,9,0xE2AA73);
+            if(px>=x+8 && px<x+w-8 && py>=Top+8 && py<Top+height-8){gui.hit(view,"slot:"+ToString(i),px-8,py-8,17,17);}
+        }
+    }
     for i in 0..poses.Len(){
         var p=poses.Get(i);var bone=state.Model.Bones.Get(i);
         var angle=p.Rotation*0.017453292519943295;
@@ -133,7 +195,7 @@ fn Viewport(view:gui.Ui,state:editor.State,height:int64) {
         if(startX>=x+8 && startX<x+w-8 && startY>=Top+8 && startY<Top+height-8){gui.hit(view,"bone:"+ToString(i),startX-8,startY-8,17,17);}
     }
     gui.clip(view,0,0,0,0);
-    gui.label(view,x+12,Top+8,w-24,"RIG VIEW  /  "+ToString(poses.Len())+" bones",Muted,Background);
+    gui.label(view,x+12,Top+8,w-24,"RIG VIEW  /  "+ToString(poses.Len())+" bones / "+ToString(state.Model.Slots.Len())+" regions",Muted,Background);
 }
 fn Timeline(view:gui.Ui,state:editor.State) {
     var y=view.height-Bottom;
@@ -193,7 +255,19 @@ fn Action(view:gui.Ui,state:editor.State,path:string,key:int64,target:string) {
     else if(target=="load"){state.Reload(path);}
     else if(target=="key"){state.SetKey(3,0.0);}
     else{
+        for i in 0..state.Model.Slots.Len(){if(target=="slot:"+ToString(i)){state.SelectSlot(i);return;}}
         for i in 0..state.Model.Bones.Len(){if(target=="bone:"+ToString(i)){state.SelectBone(i);return;}}
+        if(target.StartsWith("region")){
+            var index:int32=-1;var amount=5.0;
+            if(target=="regionX+" || target=="regionX-"){index=0;}
+            if(target=="regionY+" || target=="regionY-"){index=1;}
+            if(target=="regionRotation+" || target=="regionRotation-"){index=2;}
+            if(target=="regionWidth+" || target=="regionWidth-"){index=3;}
+            if(target=="regionHeight+" || target=="regionHeight-"){index=4;}
+            if(target.EndsWith("-")){amount=-amount;}
+            if(index>=0){state.AdjustRegion(index,amount);}
+            return;
+        }
         var property:int32=-1;var delta=5.0;
         if(target=="x+" || target=="x-"){property=0;}
         if(target=="y+" || target=="y-"){property=1;}
@@ -223,7 +297,7 @@ pub fn Run(initialPath:string,newFile:bool,capturePath:string) {
         if(view.close || view.key==27){break;}
         if(view.wheel!=0 && view.host.x<Side && view.host.y>=Top && view.host.y<view.height-Bottom){
             var visible=Math.Imax(1,(view.height-Top-Bottom-50)/30);
-            state.Scroll=Math.Imax(0,Math.Imin(state.Model.Bones.Len()-visible,state.Scroll-view.wheel)) as int32;
+            state.Scroll=Math.Imax(0,Math.Imin(state.Model.Bones.Len()+state.Model.Slots.Len()-visible,state.Scroll-view.wheel)) as int32;
             view.dirty=true;
         }
         if(view.key==513 || view.key==32){Action(view,state,initialPath,view.key,view.target);view.dirty=true;}
@@ -288,4 +362,39 @@ pub fn RunSmoke(path:string,capturePath:string) {
     ProbeClick(view,state,path,"load");AssertEq(state.Model.Bones[1].X,x+5.0);AssertEq(state.Model.Clips[0].Keys.Len(),keys+1);AssertEq(project.Encode(state.Model),branched);Assert(!state.CanUndo() && !state.CanRedo());
     Assert(state.SelectBone(1));Assert(state.Scrub(time));Draw(view,state,path);view.capture_path=capturePath;gui.present(view);
     gui.shutdown(view);Io.Println("OpenSpine native UI actions passed");
+}
+
+// Native integration uses an original persisted SPX/2 fixture and writes to a
+// caller-owned, previously non-existing path. No image assets are accessed.
+pub fn RunRegionSmoke(input:string,output:string,capturePath:string) {
+    Assert(Fs.Exists(input) && output.EndsWith(".spx") && !Fs.Exists(output) && capturePath!="");
+    var state=editor.Create();state.Reload(input);
+    AssertEq(state.Model.Slots.Len(),2);Assert(project.Encode(state.Model).StartsWith("SPX\t2\n"));
+    AssertEq(state.Model.Slots[1].Id,"wing-01");
+    var view=gui.window("OpenSpine region integration",1120,760);
+    gui.poll(view);Assert(view.width>=840 && view.height>=580);
+    Draw(view,state,input);gui.present(view);
+    var targetCount:int32=0;
+    for i in 0..view.hits.Len(){if(view.hits.Get(i).id=="slot:1"){targetCount+=1;}}
+    AssertEq(targetCount,2); // hierarchy row plus actual projected center marker.
+    ProbeClick(view,state,output,"slot:1");AssertEq(state.SlotId,"wing-01");AssertEq(state.Bone,1);
+    Draw(view,state,input);gui.present(view);
+    var width=state.Model.Slots[1].Width;var initial=project.Encode(state.Model);
+    ProbeClick(view,state,output,"regionWidth+");AssertEq(state.Model.Slots[1].Width,width+5.0);
+    var changed=project.Encode(state.Model);Assert(changed!=initial);
+    Draw(view,state,input);gui.present(view);
+    ProbeClick(view,state,output,"undo");AssertEq(project.Encode(state.Model),initial);Assert(!state.Dirty);AssertEq(state.SlotId,"wing-01");
+    Draw(view,state,input);gui.present(view);
+    ProbeClick(view,state,output,"redo");AssertEq(project.Encode(state.Model),changed);Assert(state.Dirty);
+    ProbeClick(view,state,output,"save");Assert(Fs.Exists(output));Assert(!state.Dirty);
+    ProbeClick(view,state,output,"load");AssertEq(project.Encode(state.Model),changed);AssertEq(state.Model.Slots[1].Id,"wing-01");
+    Draw(view,state,output);gui.present(view);
+    ProbeClick(view,state,output,"slot:1");ProbeClick(view,state,output,"animate");
+    Draw(view,state,output);gui.present(view);
+    view.host.x=Side+(view.width-Side-20-1)/2;
+    ProbeClick(view,state,output,"timeline");Assert(state.Time>0.49 && state.Time<0.51);
+    var setup=skin.EvaluateRegion(state.Model,1,-1,0.0);var motion=skin.EvaluateRegion(state.Model,1,state.Clip,state.Time);
+    Assert(setup.Ok && motion.Ok);Assert(Math.Abs(setup.Points[2].Y-motion.Points[2].Y)>10.0);
+    Draw(view,state,output);view.capture_path=capturePath;gui.present(view);
+    gui.shutdown(view);Io.Println("OpenSpine native rigid region actions passed");
 }

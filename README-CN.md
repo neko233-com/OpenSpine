@@ -68,3 +68,6 @@ evaluate-mesh、remove-mesh 可检查、求值、删除；通用 Edit.SetMesh AP
 
 本轮冻结编译器定向验证 Project 9、Edit 6、Region 4、Mesh 7、Skinning 7，
 VM/native 各 33/33，原生无 unsupported，Main 所有权检查通过。
+
+SPX/2 编辑器刚性挂件预览已验证：层级/视口选中、属性检查、局部几何事务编辑、
+撤销/重做、动画跟随及真实原生实色三角形回读；参见编辑器文档。未加载纹理。

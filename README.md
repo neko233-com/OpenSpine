@@ -150,3 +150,9 @@ only, and neither GPU rendering nor mesh editor authoring is claimed.
 Frozen compiler SHA-256 `9a29ea06c3687eaf88905c79f62195a5504a54e484c7c1507248a4c8641eb81f`:
 affected Project 9, Edit 6, Region 4, Mesh 7 and Skinning 7 tests, **33/33
 VM and 33/33 native**, no unsupported tests. Strict Main ownership check passed.
+
+The [editor guide](docs/Editor.md#rigid-regions-spx2) now includes real SPX/2
+rigid region preview: hierarchy/viewport selection, metadata inspection,
+transactional setup geometry editing, undo/redo, animated attachment movement
+and native solid-color triangle framebuffer evidence. Texture files remain
+unread.

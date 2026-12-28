@@ -27,6 +27,7 @@ or art was copied. The original SPX schema is intentionally independent.
 ## Stage 3: complete animation authoring
 - [x] Original versioned SPX/2 rigid region slots and stable per-slot IDs, bounded relative asset references, persisted evaluated corners and CLI editing.
 - [x] Region VM/native 4/4 each; actual native CLI byte-identical roundtrip, traversal rejection, and SPX/1 restoration.
+- [x] SPX/2 region editor selection, metadata, transactional property changes, undo/redo and animated solid-color GPU preview; state VM/native 6/6 and registered native window probe.
 - [ ] Project-wide asset GUIDs, draw order and texture/atlas pipeline.
 - [x] Bounded CPU rigid attachments and weighted mesh world positions, VM/native 7/7 each.
 - [x] Bounded analytic rigid two-bone IK solver, VM/native 8/8 each.

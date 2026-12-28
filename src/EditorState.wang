@@ -5,6 +5,7 @@ import "./Edit.wang" as edit;
 pub class State {
     Model:project.Model;
     Bone:int32;
+    SlotId:string;
     Clip:int32;
     Time:float64;
     Playing:bool;
@@ -16,7 +17,25 @@ pub class State {
     SavedSnapshot:string;
 pub fn SelectBone(index:int32)->bool {
     if(index<0 || index>=self.Model.Bones.Len()){return false;}
-    self.Bone=index;return true;
+    self.Bone=index;self.SlotId="";return true;
+}
+pub fn SelectedSlot()->int32 {if(self.SlotId==""){return -1;}return edit.FindSlot(self.Model,self.SlotId);}
+pub fn SelectSlot(index:int32)->bool {
+    if(index<0 || index>=self.Model.Slots.Len()){return false;}
+    const slot=self.Model.Slots[index];
+    self.SlotId=slot.Id;self.Bone=slot.BoneIndex;return true;
+}
+pub fn AdjustRegion(property:int32,amount:float64)->bool {
+    var index=self.SelectedSlot();
+    if(self.Animation || self.Playing || index<0 || property<0 || property>4){return false;}
+    const slot=self.Model.Slots[index];
+    var x=slot.X;var y=slot.Y;var rotation=slot.Rotation;var width=slot.Width;var height=slot.Height;
+    if(property==0){x+=amount;}else if(property==1){y+=amount;}else if(property==2){rotation+=amount;}else if(property==3){width+=amount;}else{height+=amount;}
+    var result=edit.SetRegion(self.Model,slot.Id,slot.Name,slot.BoneIndex,slot.AssetPath,x,y,rotation,width,height);
+    if(!result.Ok){self.Status=result.Error;return false;}
+    var error=edit.Record(self.History,result.Value);
+    if(error!=""){self.Status=error;return false;}
+    self.Model=result.Value;self.UpdateDirty();self.Status="Updated rigid region";return true;
 }
 pub fn SelectClip(index:int32)->bool {
     if(index<0 || index>=self.Model.Clips.Len()){return false;}
@@ -63,11 +82,12 @@ pub fn CanUndo()->bool {return !self.Playing && edit.CanUndo(self.History);}
 pub fn CanRedo()->bool {return !self.Playing && edit.CanRedo(self.History);}
 fn RestoreSelection() {
     self.Playing=false;
+    var selected=self.SelectedSlot();if(selected>=0){self.Bone=self.Model.Slots[selected].BoneIndex;}else{self.SlotId="";}
     if(self.Bone>=self.Model.Bones.Len()){self.Bone=self.Model.Bones.Len()-1;}
     if(self.Clip>=self.Model.Clips.Len()){self.Clip=self.Model.Clips.Len()-1;}
     if(self.Clip<0){self.Animation=false;self.Time=0.0;}
     else if(self.Time>self.Duration()){self.Time=self.Duration();}
-    if(self.Scroll>=self.Model.Bones.Len()){self.Scroll=0;}
+    if(self.Scroll>=self.Model.Bones.Len()+self.Model.Slots.Len()){self.Scroll=0;}
 }
 pub fn Undo()->bool {
     if(!self.CanUndo()){return false;}
@@ -122,7 +142,7 @@ pub fn Reload(path:string) {
     if(self.Dirty){self.Status="Unsaved changes: save first, reload refused.";return;}
     var loaded=project.Load(path);
     if(!loaded.Ok){self.Status=loaded.Error;return;}
-    self.Model=loaded.Value;self.Bone=0;self.Clip=-1;
+    self.Model=loaded.Value;self.Bone=0;self.SlotId="";self.Clip=-1;
     if(self.Model.Clips.Len()>0){self.Clip=0;}
     self.Time=0.0;self.Playing=false;self.Animation=false;self.Scroll=0;self.ResetHistory();self.Status="Reloaded .spx";
 }
@@ -132,5 +152,5 @@ pub fn Create()->State {
     var selected:int32=-1; if(model.Bones.Len()>0){selected=0;}
     var clip:int32=-1; if(model.Clips.Len()>0){clip=0;}
     var history=edit.BeginHistory(model);var saved=project.Encode(model);
-    return new State{Model:model,Bone:selected,Clip:clip,Time:0.0,Playing:false,Animation:false,Dirty:false,Scroll:0,Status:"Ready",History:history,SavedSnapshot:saved};
+    return new State{Model:model,Bone:selected,SlotId:"",Clip:clip,Time:0.0,Playing:false,Animation:false,Dirty:false,Scroll:0,Status:"Ready",History:history,SavedSnapshot:saved};
 }
