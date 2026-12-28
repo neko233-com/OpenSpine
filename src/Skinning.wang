@@ -1,0 +1,163 @@
+import "./Project.wang" as project;
+
+// Rigid 2D world poses: degrees CCW, +Y up, positions in model units.
+// Influences store a point in each bone's LOCAL coordinates (inverse bind
+// transform must already have been applied). This is not linear blending
+// of the bone angles and does not imply any external file-format support.
+pub class Point2 {
+    X: float64;
+    Y: float64;
+}
+pub class Influence {
+    BoneIndex: int32;
+    X: float64;
+    Y: float64;
+    Weight: float64;
+}
+pub class WeightedVertex {
+    Influences: [Influence];
+}
+pub class PositionsResult {
+    Ok: bool;
+    Points: [Point2];
+    Error: string;
+}
+class RigidTransform {
+    X: float64;
+    Y: float64;
+    Cosine: float64;
+    Sine: float64;
+}
+class TransformResult {
+    Ok: bool;
+    Value: [RigidTransform];
+}
+fn Fail(message: string) -> PositionsResult {
+    return new PositionsResult { Ok: false, Points: [], Error: message };
+}
+
+fn LocalNumber(v: float64) -> bool {
+    // Wang ordered NaN comparisons trap; reject IEEE special values first.
+    if ((Math.Float64ToBits(v) / 4503599627370496) % 2048 == 2047) { return false; }
+    return v >= -1000000.0 && v <= 1000000.0;
+}
+fn WorldNumber(v: float64) -> bool {
+    // World poses may accumulate up to 256 bounded local joint transforms.
+    if ((Math.Float64ToBits(v) / 4503599627370496) % 2048 == 2047) { return false; }
+    return v >= -1000000000.0 && v <= 1000000000.0;
+}
+fn BuildTransforms(poses: [project.Pose]) -> TransformResult {
+    var transforms: [RigidTransform] = [];
+    if (poses.Len() == 0 || poses.Len() > 256) {
+        return new TransformResult { Ok: false, Value: [] };
+    }
+    for i in 0..poses.Len() {
+        const pose = poses[i];
+        if (!WorldNumber(pose.X) || !WorldNumber(pose.Y) || !WorldNumber(pose.Rotation)) {
+            return new TransformResult { Ok: false, Value: [] };
+        }
+        const a = pose.Rotation * 0.017453292519943295;
+        transforms.Push(new RigidTransform { X: pose.X, Y: pose.Y, Cosine: Math.Cos(a), Sine: Math.Sin(a) });
+    }
+    return new TransformResult { Ok: true, Value: transforms };
+}
+// Transforms 1..16,384 vertices using 1..4 distinct influences per vertex.
+// Weights must be finite in [0,1e6], with at least one strictly positive.
+// All bone indices and coordinates are checked even for zero weights.
+// Max-relative scaling avoids overflow and normalizes tiny positive sums;
+// accumulation order is the input order. Errors never expose partial results.
+pub fn SkinVertices(poses: [project.Pose], vertices: [WeightedVertex]) -> PositionsResult {
+    if (vertices.Len() == 0 || vertices.Len() > 16384) { return Fail("invalid vertex count"); }
+    const transforms = BuildTransforms(poses);
+    if (!transforms.Ok) { return Fail("invalid world poses"); }
+    var output: [Point2] = [];
+    for i in 0..vertices.Len() {
+        const vertex = vertices[i];
+        if (vertex.Influences.Len() == 0 || vertex.Influences.Len() > 4) {
+            return Fail("invalid influence count");
+        }
+        var maximum: float64 = 0.0;
+        for j in 0..vertex.Influences.Len() {
+            const influence = vertex.Influences[j];
+            if (influence.BoneIndex < 0 || influence.BoneIndex >= transforms.Value.Len()) {
+                return Fail("invalid bone index");
+            }
+            if (!LocalNumber(influence.X) || !LocalNumber(influence.Y)
+                || !LocalNumber(influence.Weight) || influence.Weight < 0.0) {
+                return Fail("invalid influence values");
+            }
+            for k in 0..j {
+                if (vertex.Influences[k].BoneIndex == influence.BoneIndex) {
+                    return Fail("duplicate bone influence");
+                }
+            }
+            if (influence.Weight > maximum) { maximum = influence.Weight; }
+        }
+        if (maximum <= 0.0) { return Fail("zero weight sum"); }
+        var x: float64 = 0.0;
+        var y: float64 = 0.0;
+        var sum: float64 = 0.0;
+        // One precomputed rigid transform per pose, no trig in vertex loop.
+        for j in 0..vertex.Influences.Len() {
+            const influence = vertex.Influences[j];
+            const transform = transforms.Value[influence.BoneIndex];
+            const weight = influence.Weight / maximum;
+            x += (transform.X + influence.X * transform.Cosine - influence.Y * transform.Sine) * weight;
+            y += (transform.Y + influence.X * transform.Sine + influence.Y * transform.Cosine) * weight;
+            sum += weight;
+        }
+        output.Push(new Point2 { X: x / sum, Y: y / sum });
+    }
+    return new PositionsResult { Ok: true, Points: output, Error: "" };
+}
+// Triangle topology is external and unchanged; reject missing, excessive,
+// incomplete or out-of-range triangle indices before producing positions.
+pub fn SkinMesh(poses: [project.Pose], vertices: [WeightedVertex], indices: [int32]) -> PositionsResult {
+    if (vertices.Len() < 3 || vertices.Len() > 16384) { return Fail("invalid mesh vertex count"); }
+    if (indices.Len() == 0 || indices.Len() > 98304 || indices.Len() % 3 != 0) {
+        return Fail("invalid triangle index count");
+    }
+    for i in 0..indices.Len() {
+        if (indices[i] < 0 || indices[i] >= vertices.Len()) {
+            return Fail("invalid triangle index");
+        }
+    }
+    return SkinVertices(poses, vertices);
+}
+// A local point attached to one bone. Successful result has exactly one point.
+pub fn TransformAttachment(poses: [project.Pose], boneIndex: int32, x: float64, y: float64) -> PositionsResult {
+    if (!LocalNumber(x) || !LocalNumber(y)) { return Fail("invalid attachment position"); }
+    const transforms = BuildTransforms(poses);
+    if (!transforms.Ok) { return Fail("invalid world poses"); }
+    if (boneIndex < 0 || boneIndex >= transforms.Value.Len()) { return Fail("invalid attachment bone index"); }
+    const t = transforms.Value[boneIndex];
+    const point = new Point2 { X: t.X+x*t.Cosine-y*t.Sine, Y: t.Y+x*t.Sine+y*t.Cosine };
+    return new PositionsResult { Ok: true, Points: [point], Error: "" };
+}
+// Rectangle attachment centered at (centerX,centerY) in bone-local space,
+// rotated CCW about its own center. Corner order: bottom-left, bottom-right,
+// top-right, top-left, before rotation. Sizes must be strictly positive.
+pub fn TransformRegion(poses: [project.Pose], boneIndex: int32, centerX: float64, centerY: float64, width: float64, height: float64, rotation: float64) -> PositionsResult {
+    if (!LocalNumber(centerX) || !LocalNumber(centerY) || !LocalNumber(width)
+        || !LocalNumber(height) || !LocalNumber(rotation) || width <= 0.0 || height <= 0.0) {
+        return Fail("invalid region values");
+    }
+    const transforms = BuildTransforms(poses);
+    if (!transforms.Ok) { return Fail("invalid world poses"); }
+    if (boneIndex < 0 || boneIndex >= transforms.Value.Len()) { return Fail("invalid attachment bone index"); }
+    const t = transforms.Value[boneIndex];
+    const a = rotation*0.017453292519943295;
+    const c = Math.Cos(a);
+    const s = Math.Sin(a);
+    const halfWidth = width*0.5;
+    const halfHeight = height*0.5;
+    const offsetsX: [float64] = [-halfWidth, halfWidth, halfWidth, -halfWidth];
+    const offsetsY: [float64] = [-halfHeight, -halfHeight, halfHeight, halfHeight];
+    var points: [Point2] = [];
+    for i in 0..4 {
+        const lx = centerX + offsetsX[i]*c - offsetsY[i]*s;
+        const ly = centerY + offsetsX[i]*s + offsetsY[i]*c;
+        points.Push(new Point2 { X: t.X+lx*t.Cosine-ly*t.Sine, Y: t.Y+lx*t.Sine+ly*t.Cosine });
+    }
+    return new PositionsResult { Ok: true, Points: points, Error: "" };
+}

@@ -38,7 +38,7 @@ wang test tests/Project.test.wang --strict -j 1
 wang test tests/Project.test.wang --strict --native -j 1
 ```
 
-Both modes passed 8/8 (native 0 unsupported); native CLI creation, validation,
+Both modes passed 9/9 (native 0 unsupported); native CLI creation, validation,
 pose evaluation and byte-identical roundtrip passed, plus missing file and
 unknown clip exit failures. These are local macOS arm64 receipts, not a
 cross-platform or production certification. See PLAN for outstanding editor,
@@ -68,3 +68,15 @@ This history is in-memory only, not persisted to SPX.
 Targeted edit tests 4/4 VM/native; native executable added/renamed a bone,
 added a clip, set and removed a key, produced expected poses, and rejected
 invalid hierarchy and malformed time without changing the destination bytes.
+
+### Runtime geometry primitives
+
+`src/Skinning.wang` provides rigid point/rectangular region attachments and
+CPU weighted mesh positions using evaluated world poses. Inputs are bounded to
+16,384 vertices, at most four distinct bone influences each and 98,304 triangle
+indices; positive weights are normalized by relative scaling. Invalid inputs
+(including NaN/infinity, zero total weight and invalid indices) return an empty
+failed result, not partial geometry. Seven focused VM/native tests passed,
+including an original triangle and integration with the evaluated sample.
+This is geometry math only: textures, GPU rendering, skin/mesh project
+serialization, scale/shear and editor authoring remain open.

@@ -18,7 +18,7 @@ create 生成原创三骨骼样例；create 和 roundtrip 使用用户指定目�
 Wang 文件系统沙箱限制，读取后完整校验。当前格式支持绑定姿势、父子链、绝对局部
 变换关键帧及线性插值（角度不自动取最短路径，允许多圈）。
 
-macOS arm64 Wang 1.0.9 定向 VM/native 各 8/8 通过，原生 CLI 创建、验证、
+macOS arm64 Wang 1.0.9 定向 VM/native 各 9/9 通过，原生 CLI 创建、验证、
 求值、逐字节往返和错误退出已实测；不等于跨平台或生产级签收。
 
 Agent CLI 已支持 add-bone、set-bone、add-clip、set-key、remove-key；
@@ -26,3 +26,8 @@ Agent CLI 已支持 add-bone、set-bone、add-clip、set-key、remove-key；
 允许输入输出路径一致，不合法操作不改变原文件。核心提供 32 个快照、
 最多 8 MiB 序列化数据的内存撤销/重做（不持久化）；定向 VM/native 各 4/4，
 原生 CLI 骨骼、动画片段、关键帧编辑及失败保留原文件已验证。
+
+`src/Skinning.wang` 提供刚性点/矩形挂件与 CPU 蒙皮顶点计算：最多 16,384
+顶点、每顶点四个不同骨骼影响、98,304 三角形索引；权重归一化并拒绝非有限数、
+零权重和非法索引，不返回部分结果。定向 VM/native 各 7/7。当前是几何计算，
+不包括贴图、GPU 渲染、SPX 蒙皮存储、缩放与剪切及编辑器创作流程。

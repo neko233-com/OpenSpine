@@ -10,7 +10,7 @@ or art was copied. The original SPX schema is intentionally independent.
 - [x] Time-constrained clips, absolute local transform keys and linear interpolation.
 - [x] Atomic validated save and bounded load.
 - [x] Native CLI create/validate/evaluate/roundtrip and original sample.
-- [x] Wang 1.0.9 strict VM/native core tests (8/8 each; native no unsupported).
+- [x] Wang 1.0.9 strict VM/native core tests (9/9 each; native no unsupported).
 - [x] Native CLI sample creation, pose fixture, byte-identical roundtrip and negative exits.
 - [x] Transactional CLI bone/clip/key editing, bounded core undo/redo.
 - [x] Edit VM/native 4/4 each and actual native editing plus failure preserves destination bytes.
@@ -23,7 +23,8 @@ or art was copied. The original SPX schema is intentionally independent.
 
 ## Stage 3: complete animation authoring
 - [ ] Stable asset GUIDs, attachment/slot/draw order and texture/atlas pipeline.
-- [ ] Sprites, weighted mesh deformation, skins, clipping and constraints/IK.
+- [x] Bounded CPU rigid attachments and weighted mesh world positions, VM/native 7/7 each.
+- [ ] Sprites, persisted mesh and skin authoring, clipping and constraints/IK.
 - [ ] Stepped/cubic curves, events, animation blending, root motion and richer timeline.
 - [ ] Versioned export/runtime reader and agent batch inspection/edit workflow.
 - [ ] Windows and Linux native gates, macOS editor interaction acceptance.
