@@ -1,0 +1,75 @@
+import "../src/Project.wang" as project;
+import "../src/Edit.wang" as edit;
+@Test
+fn TransactionalBoneAndClip() {
+    var source = project.NewSample();
+    var added = edit.AddBone(source,"Tip",2,40.0,0.0,90.0,25.0);
+    Assert(added.Ok);
+    AssertEq(added.Value.Bones.Len(),4);
+    AssertEq(source.Bones.Len(),3);
+    var bad = edit.SetBone(added.Value,0,"Body",1,0.0,0.0,0.0,80.0);
+    Assert(!bad.Ok);
+    AssertEq(added.Value.Bones[0].Parent,-1);
+    Assert(!edit.AddBone(added.Value,"Tip",0,0.0,0.0,0.0,1.0).Ok);
+    var clip = edit.AddClip(added.Value,"Rest",2.0);
+    Assert(clip.Ok);
+    AssertEq(clip.Value.Clips.Len(),2);
+    Assert(!edit.AddClip(clip.Value,"Rest",2.0).Ok);
+}
+@Test
+fn KeyUpdateAndRemoval() {
+    var source = project.NewSample();
+    var inserted = edit.SetKey(source,0,1,0.25,35.0,0.0,123.0);
+    Assert(inserted.Ok);
+    AssertEq(inserted.Value.Clips[0].Keys.Len(),4);
+    AssertEq(project.LocalPose(inserted.Value,0,0.25,1).Rotation,123.0);
+    var updated = edit.SetKey(inserted.Value,0,1,0.25,35.0,0.0,321.0);
+    Assert(updated.Ok);
+    AssertEq(updated.Value.Clips[0].Keys.Len(),4);
+    AssertEq(project.LocalPose(updated.Value,0,0.25,1).Rotation,321.0);
+    AssertEq(project.LocalPose(inserted.Value,0,0.25,1).Rotation,123.0);
+    Assert(!edit.SetKey(updated.Value,0,1,1.2,35.0,0.0,0.0).Ok);
+    var removed = edit.RemoveKey(updated.Value,0,1,0.25);
+    Assert(removed.Ok);
+    AssertEq(project.Encode(removed.Value),project.Encode(source));
+    Assert(!edit.RemoveKey(removed.Value,0,1,0.25).Ok);
+}
+@Test
+fn UndoRedoAndBranchIsolation() {
+    var source = project.NewSample();
+    var h = edit.BeginHistory(source);
+    Assert(!edit.CanUndo(h));
+    source.Bones[0].X = 10.0;
+    AssertEq(edit.Record(h,source),"");
+    source.Bones[0].X = 20.0;
+    AssertEq(edit.Record(h,source),"");
+    var prior = edit.Undo(h);
+    Assert(prior.Ok);
+    AssertEq(prior.Value.Bones[0].X,10.0);
+    var forward = edit.Redo(h);
+    Assert(forward.Ok);
+    AssertEq(forward.Value.Bones[0].X,20.0);
+    prior = edit.Undo(h);
+    prior.Value.Bones[0].X = 15.0;
+    AssertEq(edit.Record(h,prior.Value),"");
+    Assert(!edit.CanRedo(h));
+    AssertEq(edit.Undo(h).Value.Bones[0].X,10.0);
+    AssertEq(edit.Undo(h).Value.Bones[0].X,0.0);
+    Assert(!edit.Undo(h).Ok);
+    AssertEq(source.Bones[0].X,20.0);
+}
+@Test
+fn HistoryCapacityAndInvalidEdit() {
+    var model = project.NewSample();
+    var h = edit.BeginHistory(model);
+    for i in 1..40 {
+        model.Bones[0].X = i as float64;
+        AssertEq(edit.Record(h,model),"");
+    }
+    AssertEq(h.Snapshots.Len(),32);
+    AssertEq(h.Cursor,31);
+    model.Bones[0].Parent = 1;
+    Assert(edit.Record(h,model)!="");
+    AssertEq(h.Cursor,31);
+    AssertEq(edit.Undo(h).Value.Bones[0].X,38.0);
+}

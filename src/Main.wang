@@ -1,18 +1,22 @@
 import "./Project.wang" as project;
+import "./Edit.wang" as edit;
 import os;
 fn Fail(message: string) {
     Io.Println("error: "+message);
     os.exit(1);
 }
-// CLI accepts a bounded decimal number of seconds.
-fn Seconds(text: string) -> float64 {
+// Bounded signed decimal arguments. Sentinel is outside project limits.
+fn Number(text: string) -> float64 {
     var bytes = text.AsBytes();
-    if (bytes.Len() == 0 || bytes.Len() > 24) { return -1.0; }
+    if (bytes.Len() == 0 || bytes.Len() > 24) { return 1000001.0; }
     var value: float64 = 0.0;
     var fraction: float64 = 1.0;
     var point = false;
     var digits: int32 = 0;
-    for i in 0..bytes.Len() {
+    var sign: float64 = 1.0;
+    var begin: int32 = 0;
+    if (bytes[0] == 45) { sign = -1.0; begin = 1; }
+    for i in begin..bytes.Len() {
         var c = bytes[i] as int32;
         if (c == 46 && !point && digits > 0 && i+1 < bytes.Len()) {
             point = true;
@@ -20,15 +24,59 @@ fn Seconds(text: string) -> float64 {
             digits += 1;
             if (point) { fraction *= 0.1; value += ((c-48) as float64)*fraction; }
             else { value = value*10.0+((c-48) as float64); }
-        } else { return -1.0; }
-        if (value > 1000000.0) { return -1.0; }
+        } else { return 1000001.0; }
+        if (value > 1000000.0) { return 1000001.0; }
     }
-    return value;
+    if (digits == 0) { return 1000001.0; }
+    return sign*value;
+}
+fn WriteEdit(result: edit.EditResult, path: string) {
+    if (!result.Ok) { Fail(result.Error); return; }
+    var error = project.Save(result.Value,path);
+    if (error != "") { Fail(error); return; }
+    Io.Println("saved "+path);
+}
+fn Edit(model: project.Model, args: List<string>) {
+    var command = args.Get(0);
+    if (command == "add-bone" || command == "set-bone") {
+        var shift: int32 = 0;
+        var bone: int32 = -1;
+        if (command == "set-bone") {
+            shift = 1;
+            bone = edit.FindBone(model,args.Get(3));
+            if (bone < 0) { Fail("unknown bone"); return; }
+        }
+        var name = args.Get(3+shift);
+        var parentName = args.Get(4+shift);
+        var parent: int32 = -1;
+        if (parentName != "-") {
+            parent = edit.FindBone(model,parentName);
+            if (parent < 0) { Fail("unknown parent"); return; }
+        }
+        var x = Number(args.Get(5+shift));
+        var y = Number(args.Get(6+shift));
+        var rotation = Number(args.Get(7+shift));
+        var length = Number(args.Get(8+shift));
+        if (shift == 0) { WriteEdit(edit.AddBone(model,name,parent,x,y,rotation,length),args.Get(2)); }
+        else { WriteEdit(edit.SetBone(model,bone,name,parent,x,y,rotation,length),args.Get(2)); }
+    } else if (command == "add-clip") {
+        WriteEdit(edit.AddClip(model,args.Get(3),Number(args.Get(4))),args.Get(2));
+    } else {
+        var clip = edit.FindClip(model,args.Get(3));
+        var bone = edit.FindBone(model,args.Get(4));
+        var time = Number(args.Get(5));
+        if (bone < 0 || clip < 0) { Fail("unknown clip or bone"); return; }
+        if (command == "set-key") {
+            WriteEdit(edit.SetKey(model,clip,bone,time,Number(args.Get(6)),Number(args.Get(7)),Number(args.Get(8))),args.Get(2));
+        } else {
+            WriteEdit(edit.RemoveKey(model,clip,bone,time),args.Get(2));
+        }
+    }
 }
 fn main() {
     var args = os.args();
     if (args.Len() == 0 || args.Get(0) == "help") {
-        Io.Println("OpenSpine CLI: create PATH.spx | validate PATH.spx | evaluate PATH.spx CLIP SECONDS | roundtrip INPUT.spx OUTPUT.spx");
+        Io.Println("OpenSpine CLI\ncreate PATH.spx\nvalidate PATH.spx\nevaluate PATH.spx CLIP SECONDS\nroundtrip INPUT.spx OUTPUT.spx\nadd-bone INPUT OUTPUT NAME PARENT_OR_- X Y ROT LENGTH\nset-bone INPUT OUTPUT OLD_NAME NAME PARENT_OR_- X Y ROT LENGTH\nadd-clip INPUT OUTPUT NAME DURATION\nset-key INPUT OUTPUT CLIP BONE TIME X Y ROT\nremove-key INPUT OUTPUT CLIP BONE TIME");
         return;
     }
     var command = args.Get(0);
@@ -37,12 +85,18 @@ fn main() {
         if (error != "") { Fail(error); return; }
         Io.Println("created "+args.Get(1)); return;
     }
-    if (!((command == "validate" && args.Len() == 2) || (command == "roundtrip" && args.Len() == 3) || (command == "evaluate" && args.Len() == 4))) {
+    var editing = (command == "add-bone" && args.Len() == 9) ||
+        (command == "set-bone" && args.Len() == 10) ||
+        (command == "add-clip" && args.Len() == 5) ||
+        (command == "set-key" && args.Len() == 9) ||
+        (command == "remove-key" && args.Len() == 6);
+    if (!((command == "validate" && args.Len() == 2) || (command == "roundtrip" && args.Len() == 3) || (command == "evaluate" && args.Len() == 4) || editing)) {
         Fail("invalid command or argument count; use help"); return;
     }
     var read = project.Load(args.Get(1));
     if (!read.Ok) { Fail(read.Error); return; }
     var model = read.Value;
+    if (editing) { Edit(model,args); return; }
     if (command == "validate") {
         Io.Println("valid\t"+model.Name+"\t"+ToString(model.Bones.Len())+"\t"+ToString(model.Clips.Len())); return;
     }
@@ -51,11 +105,8 @@ fn main() {
         if (error != "") { Fail(error); return; }
         Io.Println("saved "+args.Get(2)); return;
     }
-    var clipIndex: int32 = -1;
-    for i in 0..model.Clips.Len() {
-        if (model.Clips[i].Name == args.Get(2)) { clipIndex = i; }
-    }
-    var time = Seconds(args.Get(3));
+    var clipIndex = edit.FindClip(model,args.Get(2));
+    var time = Number(args.Get(3));
     if (clipIndex < 0 || time < 0.0 || time > model.Clips[clipIndex].Duration) { Fail("unknown clip or out-of-range seconds"); return; }
     var poses = project.Evaluate(model,clipIndex,time);
     Io.Println("bone\tx\ty\trotationDegrees\tlength");

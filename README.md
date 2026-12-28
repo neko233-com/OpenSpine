@@ -43,3 +43,28 @@ pose evaluation and byte-identical roundtrip passed, plus missing file and
 unknown clip exit failures. These are local macOS arm64 receipts, not a
 cross-platform or production certification. See PLAN for outstanding editor,
 skin/mesh, animation and platform functionality.
+
+### Transactional agent editing
+
+Each command validates an independently edited project before writing the
+explicit output file; the same input/output path is permitted for atomic
+in-place edits. Failed edits leave the existing file unchanged.
+
+```sh
+wang run src/Main.wang -- add-bone examples/ClockworkBird.spx examples/Edited.spx Tip Feather 40 0 45 15
+wang run src/Main.wang -- set-bone examples/Edited.spx examples/Edited.spx Tip Tail Feather 40 0 -45 20
+wang run src/Main.wang -- add-clip examples/Edited.spx examples/Edited.spx Glide 2
+wang run src/Main.wang -- set-key examples/Edited.spx examples/Edited.spx Glide Tail 0.5 40 0 90
+wang run src/Main.wang -- remove-key examples/Edited.spx examples/Edited.spx Glide Tail 0.5
+```
+
+Parent argument `-` specifies a root. Decimal CLI numbers are finite, bounded
+and non-exponent notation. Key operations use the bone/clip names and the same
+time value to identify an existing key. Core `src/Edit.wang` API also offers
+bounded snapshot undo/redo (32 states/8 MiB serialized data; runtime memory
+overhead not measured). A new edit after undo discards the redo branch.
+This history is in-memory only, not persisted to SPX.
+
+Targeted edit tests 4/4 VM/native; native executable added/renamed a bone,
+added a clip, set and removed a key, produced expected poses, and rejected
+invalid hierarchy and malformed time without changing the destination bytes.
