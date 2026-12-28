@@ -1,0 +1,105 @@
+import "./Project.wang" as project;
+@Version("1")
+
+pub class State {
+    Model:project.Model;
+    Bone:int32;
+    Clip:int32;
+    Time:float64;
+    Playing:bool;
+    Animation:bool;
+    Dirty:bool;
+    Scroll:int32;
+    Status:string;
+pub fn SelectBone(index:int32)->bool {
+    if(index<0 || index>=self.Model.Bones.Len()){return false;}
+    self.Bone=index;return true;
+}
+pub fn SelectClip(index:int32)->bool {
+    if(index<0 || index>=self.Model.Clips.Len()){return false;}
+    self.Clip=index;self.Time=0.0;self.Playing=false;self.Animation=true;return true;
+}
+pub fn Duration()->float64 {
+    if(self.Clip<0 || self.Clip>=self.Model.Clips.Len()){return 0.0;}
+    return self.Model.Clips.Get(self.Clip).Duration;
+}
+pub fn Scrub(time:float64)->bool {
+    var duration=self.Duration();
+    if(duration<=0.0 || time!=time){return false;}
+    self.Playing=false;self.Animation=true;self.Time=time;
+    if(self.Time<0.0){self.Time=0.0;}
+    if(self.Time>duration){self.Time=duration;}
+    return true;
+}
+pub fn TogglePlay()->bool {
+    if(self.Duration()<=0.0){return false;}
+    self.Animation=true;self.Playing=!self.Playing;
+    if(self.Time>=self.Duration()){self.Time=0.0;}
+    return true;
+}
+pub fn Tick(seconds:float64) {
+    var duration=self.Duration();
+    if(!self.Playing || seconds<0.0 || seconds>1.0 || seconds!=seconds || duration<=0.0){return;}
+    self.Time+=seconds;
+    if(self.Time>=duration){self.Time=self.Time-duration;if(self.Time>=duration){self.Time=0.0;}}
+}
+pub fn SetSetup() {
+    self.Animation=false;self.Playing=false;
+}
+pub fn AdjustSetup(property:int32,amount:float64)->bool {
+    if(self.Animation || self.Bone<0 || self.Bone>=self.Model.Bones.Len() || property<0 || property>3){return false;}
+    var bone=self.Model.Bones.Get(self.Bone);
+    var x=bone.X;var y=bone.Y;var rotation=bone.Rotation;var length=bone.Length;
+    if(property==0){bone.X+=amount;}
+    else if(property==1){bone.Y+=amount;}
+    else if(property==2){bone.Rotation+=amount;}
+    else{bone.Length+=amount;}
+    var problem=project.Validate(self.Model);
+    if(problem!=""){bone.X=x;bone.Y=y;bone.Rotation=rotation;bone.Length=length;self.Status=problem;return false;}
+    self.Dirty=true;self.Status="Updated setup transform";return true;
+}
+
+// Absolute local animation keys. Existing keys at the cursor are replaced.
+pub fn SetKey(property:int32,amount:float64)->bool {
+    if(!self.Animation || self.Playing || self.Bone<0 || self.Bone>=self.Model.Bones.Len() || self.Clip<0 || self.Clip>=self.Model.Clips.Len() || property<0 || property>3){return false;}
+    var clip=self.Model.Clips.Get(self.Clip);
+    var pose=project.LocalPose(self.Model,self.Clip,self.Time,self.Bone);
+    var x=pose.X;var y=pose.Y;var rotation=pose.Rotation;
+    if(property==0){x+=amount;}else if(property==1){y+=amount;}else if(property==2){rotation+=amount;}
+    for i in 0..clip.Keys.Len(){
+        var existing=clip.Keys.Get(i);
+        if(existing.BoneIndex==self.Bone && existing.Time==self.Time){
+            var oldX=existing.X;var oldY=existing.Y;var oldRotation=existing.Rotation;
+            existing.X=x;existing.Y=y;existing.Rotation=rotation;
+            var issue=project.Validate(self.Model);
+            if(issue!=""){existing.X=oldX;existing.Y=oldY;existing.Rotation=oldRotation;self.Status=issue;return false;}
+            self.Dirty=true;self.Status="Updated key at cursor";return true;
+        }
+    }
+    clip.Keys.Push(new project.Key{BoneIndex:self.Bone,Time:self.Time,X:x,Y:y,Rotation:rotation});
+    var issue=project.Validate(self.Model);
+    if(issue!=""){clip.Keys.Pop();self.Status=issue;return false;}
+    self.Dirty=true;self.Status="Inserted key at cursor";return true;
+}
+
+pub fn Save(path:string) {
+    if(path==""){self.Status="Open editor with --new FILE.spx or FILE.spx to save.";return;}
+    var problem=project.Save(self.Model,path);
+    if(problem==""){self.Dirty=false;self.Status="Saved .spx";}else{self.Status=problem;}
+}
+pub fn Reload(path:string) {
+    if(path==""){self.Status="No project path selected.";return;}
+    if(self.Dirty){self.Status="Unsaved changes: save first, reload refused.";return;}
+    var loaded=project.Load(path);
+    if(!loaded.Ok){self.Status=loaded.Error;return;}
+    self.Model=loaded.Value;self.Bone=0;self.Clip=-1;
+    if(self.Model.Clips.Len()>0){self.Clip=0;}
+    self.Time=0.0;self.Playing=false;self.Animation=false;self.Scroll=0;self.Dirty=false;self.Status="Reloaded .spx";
+}
+}
+pub fn Create()->State {
+    var model=project.NewSample();
+    var selected:int32=-1; if(model.Bones.Len()>0){selected=0;}
+    var clip:int32=-1; if(model.Clips.Len()>0){clip=0;}
+    return new State{Model:model,Bone:selected,Clip:clip,Time:0.0,Playing:false,Animation:false,Dirty:false,Scroll:0,Status:"Ready"};
+}

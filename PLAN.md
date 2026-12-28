@@ -16,9 +16,11 @@ or art was copied. The original SPX schema is intentionally independent.
 - [x] Edit VM/native 4/4 each and actual native editing plus failure preserves destination bytes.
 
 ## Stage 2: editor
-- [ ] Native wang-gui editor integrated against an exact compatible dependency.
-- [ ] Setup/animation modes, selection, transform editing, playback, timeline and key editing.
-- [ ] Explicit save/open, project change tracking and undo/redo.
+- [x] Native wang-gui editor integrated against exact locked revision 3678d65.
+- [x] Strict editor/probe checks, state VM/native 3/3 each, macOS M4 OpenGL 1120×760 actual window and readback.
+- [x] Setup/animation modes, selection, transform editing, playback, timeline and key insertion/update (registered controls invoked programmatically).
+- [x] Explicit save/reload and change tracking (native registered-control probe).
+- [ ] Undo/redo wired to editor and physical input acceptance.
 - [ ] Mouse-driven bone/handle creation, deletion, reparent, direct manipulation.
 
 ## Stage 3: complete animation authoring

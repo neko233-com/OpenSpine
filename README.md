@@ -80,3 +80,13 @@ failed result, not partial geometry. Seven focused VM/native tests passed,
 including an original triangle and integration with the evaluated sample.
 This is geometry math only: textures, GPU rendering, skin/mesh project
 serialization, scale/shear and editor authoring remain open.
+
+### Desktop editor
+
+See [Editor guide and actual macOS framebuffer](docs/Editor.md).
+The native wang-gui editor supports setup and animation modes, bone selection,
+local property editing, timeline cursor/key insertion, looped playback, and
+explicit save/reload. Use the exact dependency lock and the current
+PascalCase/const-capable compiler. Core CLI tests above used the installed
+Wang 1.0.9; the GUI gate used the current compiler. Physical mouse input,
+platform expansion, sustained playback and editor undo/redo remain open.

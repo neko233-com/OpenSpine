@@ -1,0 +1,268 @@
+import gui;
+import os;
+import "./Project.wang" as project;
+import "./EditorState.wang" as editor;
+@Version("1")
+
+var Background:int64=0x10151E;
+var Panel:int64=0x1A2330;
+var Rule:int64=0x334052;
+var Ink:int64=0xEBF3FF;
+var Muted:int64=0xA0B0C1;
+var Accent:int64=0x69E6C4;
+var Selected:int64=0x2A4850;
+var Top:int64=64;
+var Side:int64=220;
+var Inspector:int64=256;
+var Bottom:int64=194;
+
+fn Format(value:float64)->string { var n=(value*10.0) as int64; var prefix=""; if(n<0){prefix="-";n=-n;} return prefix+ToString(n/10)+"."+ToString(n%10); }
+fn Header(view:gui.Ui,state:editor.State,path:string) {
+    gui.box(view,0,0,view.width,Top,Panel);
+    gui.label(view,16,8,130,"OPENSPINE",Accent,Panel);
+    gui.label(view,16,33,136,"RIG + MOTION",Muted,Panel);
+    gui.button(view,"setup",158,17,76,"Setup",Ink,Panel);
+    gui.button(view,"animate",238,17,90,"Animate",Ink,Panel);
+    var playText="Play";if(state.Playing){playText="Pause";}
+    gui.button(view,"play",332,17,76,playText,Ink,Panel);
+    gui.button(view,"save",412,17,68,"Save",Ink,Panel);
+    gui.button(view,"load",484,17,78,"Reload",Ink,Panel);
+    var title=state.Model.Name;if(state.Dirty){title=title+" *";}
+    if(path==""){title=title+"  /  sample";}
+    gui.label(view,576,20,Math.Imax(0,view.width-590),title,Ink,Panel);
+}
+fn Hierarchy(view:gui.Ui,state:editor.State,height:int64) {
+    gui.box(view,0,Top,Side,height,Panel);
+    gui.label(view,12,Top+10,Side-24,"SKELETON",Muted,Panel);
+    gui.box(view,12,Top+37,Side-24,1,Rule);
+    var rows=Math.Imax(0,(height-50)/30);
+    var index=state.Scroll;
+    while(index<state.Model.Bones.Len() && index<state.Scroll+rows){
+        var bone=state.Model.Bones.Get(index);
+        var y=Top+44+(index-state.Scroll)*30;
+        var bg=Panel;var color=Ink;if(index==state.Bone){bg=Selected;color=Accent;}
+        gui.box(view,6,y,Side-12,28,bg);
+        var depth:int32=0;var parent=bone.Parent;
+        while(parent>=0 && parent<index && depth<8){depth+=1;parent=state.Model.Bones.Get(parent).Parent;}
+        var inset=18+depth*13;
+        gui.box(view,inset-6,y+12,4,4,color);
+        gui.label(view,inset,y+2,Side-inset-14,bone.Name,color,bg);
+        gui.hit(view,"bone:"+ToString(index),6,y,Side-12,28);
+        index+=1;
+    }
+}
+fn Property(view:gui.Ui,state:editor.State,x:int64,y:int64,name:string,value:float64,id:string,enabled:bool) {
+    gui.label(view,x+12,y,102,name,Muted,Panel);
+    gui.label(view,x+106,y,70,Format(value),Ink,Panel);
+    if(enabled){
+        gui.button(view,id+"-",x+177,y-2,30,"-",Ink,Selected);
+        gui.button(view,id+"+",x+211,y-2,30,"+",Ink,Selected);
+    }
+}
+fn Properties(view:gui.Ui,state:editor.State,height:int64) {
+    var x=view.width-Inspector;
+    gui.box(view,x,Top,Inspector,height,Panel);
+    gui.label(view,x+12,Top+10,Inspector-24,"PROPERTIES",Muted,Panel);
+    gui.box(view,x+12,Top+37,Inspector-24,1,Rule);
+    if(state.Bone<0 || state.Bone>=state.Model.Bones.Len()){gui.label(view,x+12,Top+52,220,"Select a bone",Ink,Panel);return;}
+    var bone=state.Model.Bones.Get(state.Bone);
+    gui.label(view,x+12,Top+50,230,bone.Name,Accent,Panel);
+    var pose=project.LocalPose(state.Model,-1,0.0,state.Bone);
+    if(state.Animation){pose=project.LocalPose(state.Model,state.Clip,state.Time,state.Bone);}
+    var mode="SETUP / local transform";if(state.Animation){mode="ANIMATION / local key";}
+    gui.label(view,x+12,Top+82,230,mode,Muted,Panel);
+    Property(view,state,x,Top+120,"X",pose.X,"x",!state.Playing);
+    Property(view,state,x,Top+158,"Y",pose.Y,"y",!state.Playing);
+    Property(view,state,x,Top+196,"Rotation",pose.Rotation,"rotation",!state.Playing);
+    Property(view,state,x,Top+234,"Length",bone.Length,"length",!state.Animation);
+    if(state.Animation && !state.Playing){gui.button(view,"key",x+12,Top+274,230,"Set key at cursor",Ink,Selected);}
+    gui.label(view,x+12,Top+322,230,"Parent: "+ToString(bone.Parent),Muted,Panel);
+    gui.label(view,x+12,Top+350,230,"X/Y: 5 units | angle: 5 deg",Muted,Panel);
+}
+fn Pixel(value:float64,scale:float64,offset:int64)->int64 {
+    return offset+(value*scale) as int64;
+}
+fn Viewport(view:gui.Ui,state:editor.State,height:int64) {
+    var x=Side;var w=view.width-Side-Inspector;
+    if(w<1 || height<1){return;}
+    gui.box(view,x,Top,w,height,Background);
+    gui.clip(view,x,Top,w,height);
+    var grid=x+20;while(grid<x+w){gui.line(view,grid,Top,grid,Top+height,0x202A38);grid+=40;}
+    grid=Top+20;while(grid<Top+height){gui.line(view,x,grid,x+w,grid,0x202A38);grid+=40;}
+    var centerX=x+w/2;
+    var centerY=Top+height/2;
+    var clip:int32=-1; if(state.Animation){clip=state.Clip;}
+    var poses=project.Evaluate(state.Model,clip,state.Time);
+    // Center on the setup pose, preserving a stable camera during scrubbing/play.
+    var setup=project.Evaluate(state.Model,-1,0.0);
+    var minX:float64=0.0;var maxX:float64=0.0;var minY:float64=0.0;var maxY:float64=0.0;
+    for i in 0..setup.Len(){
+        var p=setup.Get(i);var angle=p.Rotation*0.017453292519943295;
+        var tx=p.X+Math.Cos(angle)*p.Length;var ty=p.Y+Math.Sin(angle)*p.Length;
+        minX=Math.Min(minX,Math.Min(tx,p.X));maxX=Math.Max(maxX,Math.Max(tx,p.X));
+        minY=Math.Min(minY,Math.Min(ty,p.Y));maxY=Math.Max(maxY,Math.Max(ty,p.Y));
+    }
+    var scale=Math.Min((w as float64)*0.72/Math.Max(1.0,maxX-minX),(height as float64)*0.72/Math.Max(1.0,maxY-minY));
+    scale=Math.Min(scale,5.0);
+    centerX-=((minX+maxX)*0.5*scale) as int64;
+    centerY+=((minY+maxY)*0.5*scale) as int64;
+    gui.line(view,x,centerY,x+w,centerY,Rule);
+    gui.line(view,centerX,Top,centerX,Top+height,Rule);
+    for i in 0..poses.Len(){
+        var p=poses.Get(i);var bone=state.Model.Bones.Get(i);
+        var angle=p.Rotation*0.017453292519943295;
+        var startX=Pixel(p.X,scale,centerX);var startY=Pixel(-p.Y,scale,centerY);
+        var endX=Pixel(p.X+Math.Cos(angle)*bone.Length,scale,centerX);
+        var endY=Pixel(-(p.Y+Math.Sin(angle)*bone.Length),scale,centerY);
+        var color:int64=0x8BA5D0;if(i==state.Bone){color=Accent;}
+        if(bone.Parent>=0 && bone.Parent<poses.Len()){
+            var parent=poses.Get(bone.Parent);
+            gui.line(view,Pixel(parent.X,scale,centerX),Pixel(-parent.Y,scale,centerY),startX,startY,Rule);
+        }
+        // Draw a tapered bone, not a fabricated bitmap.
+        var dx=(endX-startX) as float64;var dy=(endY-startY) as float64;
+        var length=Math.Sqrt(dx*dx+dy*dy);
+        if(length>0.5){
+            var xx=(-dy/length*5.0) as int64;var yy=(dx/length*5.0) as int64;
+            gui.tri(view,startX+xx,startY+yy,startX-xx,startY-yy,endX,endY,color);
+        }
+        gui.box(view,startX-4,startY-4,9,9,color);
+        gui.box(view,endX-2,endY-2,5,5,color);
+        if(startX>=x+8 && startX<x+w-8 && startY>=Top+8 && startY<Top+height-8){gui.hit(view,"bone:"+ToString(i),startX-8,startY-8,17,17);}
+    }
+    gui.clip(view,0,0,0,0);
+    gui.label(view,x+12,Top+8,w-24,"RIG VIEW  /  "+ToString(poses.Len())+" bones",Muted,Background);
+}
+fn Timeline(view:gui.Ui,state:editor.State) {
+    var y=view.height-Bottom;
+    gui.box(view,0,y,view.width,Bottom,Panel);
+    gui.box(view,0,y,view.width,1,Rule);
+    gui.label(view,14,y+10,120,"TIMELINE",Accent,Panel);
+    var clipName="No clip";if(state.Clip>=0 && state.Clip<state.Model.Clips.Len()){clipName=state.Model.Clips.Get(state.Clip).Name;}
+    gui.label(view,14,y+42,180,clipName,Ink,Panel);
+    gui.button(view,"clipPrev",14,y+72,86,"< Clip",Ink,Selected);
+    gui.button(view,"clipNext",108,y+72,86,"Clip >",Ink,Selected);
+    gui.label(view,14,y+112,180,ToString((state.Time*1000.0) as int64)+" ms",Muted,Panel);
+    var left=Side;var width=view.width-left-20;var duration=state.Duration();
+    if(width>0 && duration>0.0){
+        gui.box(view,left,y+46,width,82,Background);
+        var tick:int64=0;while(tick<=10){
+            var x=left+(width-1)*tick/10;
+            gui.line(view,x,y+40,x,y+128,Rule);
+            if(tick<10){gui.label(view,x+3,y+15,Math.Imin(70,width/10-4),ToString((duration*100.0*(tick as float64)) as int64)+" ms",Muted,Panel);}
+            tick+=1;
+        }
+        var clip=state.Model.Clips.Get(state.Clip);
+        for i in 0..clip.Keys.Len(){
+            var key=clip.Keys.Get(i);
+            if(key.BoneIndex==state.Bone){
+                var x=left+(key.Time/duration*(width-1) as float64) as int64;var yy=y+74;
+                gui.tri(view,x,yy-6,x+6,yy,x,yy+6,Accent);
+                gui.tri(view,x,yy-6,x-6,yy,x,yy+6,Accent);
+            }
+        }
+        var cursor=left+(state.Time/duration*(width-1) as float64) as int64;
+        gui.line(view,cursor,y+40,cursor,y+127,0xFFB86C);
+        gui.hit(view,"timeline",left,y+40,width,90);
+    }
+    gui.label(view,14,y+152,Math.Imax(10,view.width-28),state.Status,Muted,Panel);
+}
+fn Draw(view:gui.Ui,state:editor.State,path:string){
+    gui.begin(view);
+    gui.box(view,0,0,view.width,view.height,Background);
+    if(view.width<840 || view.height<580){gui.label(view,20,30,view.width-40,"Resize window to at least 840 x 580",Ink,Background);return;}
+    var height=view.height-Top-Bottom;
+    Header(view,state,path);Hierarchy(view,state,height);Viewport(view,state,height);Properties(view,state,height);Timeline(view,state);
+}
+fn Action(view:gui.Ui,state:editor.State,path:string,key:int64,target:string) {
+    if(key!=513 && key!=32){return;}
+    if(key==32 || target=="play"){state.TogglePlay();}
+    else if(target=="setup"){state.SetSetup();}
+    else if(target=="animate"){if(state.Clip>=0){state.SelectClip(state.Clip);}}
+    else if(target=="clipPrev"){state.SelectClip(state.Clip-1);}
+    else if(target=="clipNext"){state.SelectClip(state.Clip+1);}
+    else if(target=="timeline"){
+        var width=view.width-Side-20;
+        if(width>1){state.Scrub((view.host.x-Side) as float64/(width-1) as float64*state.Duration());}
+    }
+    else if(target=="save"){state.Save(path);}
+    else if(target=="load"){state.Reload(path);}
+    else if(target=="key"){state.SetKey(3,0.0);}
+    else{
+        for i in 0..state.Model.Bones.Len(){if(target=="bone:"+ToString(i)){state.SelectBone(i);return;}}
+        var property:int32=-1;var delta=5.0;
+        if(target=="x+" || target=="x-"){property=0;}
+        if(target=="y+" || target=="y-"){property=1;}
+        if(target=="rotation+" || target=="rotation-"){property=2;}
+        if(target=="length+" || target=="length-"){property=3;}
+        if(target.EndsWith("-")){delta=-delta;}
+        if(property>=0){
+            if(state.Animation){if(property<3){state.SetKey(property,delta);}}
+            else{state.AdjustSetup(property,delta);}
+        }
+    }
+    return;
+}
+pub fn Run(initialPath:string,newFile:bool,capturePath:string) {
+    var model=project.NewSample();
+    if(initialPath!="" && !newFile){
+        var loaded=project.Load(initialPath);
+        if(!loaded.Ok){Io.Println(loaded.Error);os.exit(2);return;}
+        model=loaded.Value;
+    }
+    if(newFile && (initialPath=="" || Fs.Exists(initialPath))){Io.Println("New project requires a non-existing .spx path");os.exit(2);return;}
+    var state=editor.Create();state.Model=model;state.Bone=0;state.Clip=-1;if(state.Model.Clips.Len()>0){state.Clip=0;}
+    var view=gui.window("OpenSpine",1120,760);
+    var previous=os.monotonic_ms();var lastDraw:int64=0;
+    while(!view.close){
+        gui.poll(view);
+        if(view.close || view.key==27){break;}
+        if(view.wheel!=0 && view.host.x<Side && view.host.y>=Top && view.host.y<view.height-Bottom){
+            var visible=Math.Imax(1,(view.height-Top-Bottom-50)/30);
+            state.Scroll=Math.Imax(0,Math.Imin(state.Model.Bones.Len()-visible,state.Scroll-view.wheel)) as int32;
+            view.dirty=true;
+        }
+        if(view.key==513 || view.key==32){Action(view,state,initialPath,view.key,view.target);view.dirty=true;}
+        var now=os.monotonic_ms();
+        if(state.Playing && now-lastDraw>=33){state.Tick((now-previous) as float64/1000.0);view.dirty=true;previous=now;}
+        if(!state.Playing){previous=now;}
+        if(view.dirty && view.width>0 && view.height>0){
+            Draw(view,state,initialPath);
+            if(capturePath!=""){view.capture_path=capturePath;}
+            gui.present(view);lastDraw=now;
+            if(capturePath!=""){break;}
+        }
+        Time.SleepMs(12);
+    }
+    gui.shutdown(view);
+}
+
+// Integration probe: execute only registered controls in the owned native window.
+fn ProbeClick(view:gui.Ui,state:editor.State,path:string,target:string) {
+    var registered=false;
+    for i in 0..view.hits.Len(){if(view.hits.Get(i).id==target){registered=true;}}
+    Assert(registered);Action(view,state,path,513,target);
+}
+pub fn RunSmoke(path:string,capturePath:string) {
+    Assert(path.EndsWith(".spx") && !Fs.Exists(path));Assert(capturePath!="");
+    var state=editor.Create();var view=gui.window("OpenSpine integration probe",1120,760);
+    gui.poll(view);Assert(view.width>=840 && view.height>=580);
+    Draw(view,state,path);gui.present(view);
+    ProbeClick(view,state,path,"bone:1");AssertEq(state.Bone,1);
+    Draw(view,state,path);gui.present(view);
+    var x=state.Model.Bones[1].X;
+    ProbeClick(view,state,path,"x+");AssertEq(state.Model.Bones[1].X,x+5.0);Assert(state.Dirty);
+    ProbeClick(view,state,path,"animate");Assert(state.Animation);
+    Draw(view,state,path);gui.present(view);
+    view.host.x=Side+(view.width-Side-20-1)/4;
+    ProbeClick(view,state,path,"timeline");Assert(state.Time>0.2 && state.Time<0.3);
+    Draw(view,state,path);gui.present(view);
+    var keys=state.Model.Clips[0].Keys.Len();var time=state.Time;
+    ProbeClick(view,state,path,"rotation+");AssertEq(state.Model.Clips[0].Keys.Len(),keys+1);
+    ProbeClick(view,state,path,"play");Assert(state.Playing);state.Tick(0.1);
+    ProbeClick(view,state,path,"play");Assert(!state.Playing);
+    ProbeClick(view,state,path,"save");Assert(Fs.Exists(path));Assert(!state.Dirty);
+    ProbeClick(view,state,path,"load");AssertEq(state.Model.Bones[1].X,x+5.0);AssertEq(state.Model.Clips[0].Keys.Len(),keys+1);
+    Assert(state.SelectBone(1));Assert(state.Scrub(time));Draw(view,state,path);view.capture_path=capturePath;gui.present(view);
+    gui.shutdown(view);Io.Println("OpenSpine native UI actions passed");
+}
