@@ -29,7 +29,8 @@ or art was copied. The original SPX schema is intentionally independent.
 - [x] Region VM/native 4/4 each; actual native CLI byte-identical roundtrip, traversal rejection, and SPX/1 restoration.
 - [ ] Project-wide asset GUIDs, draw order and texture/atlas pipeline.
 - [x] Bounded CPU rigid attachments and weighted mesh world positions, VM/native 7/7 each.
-- [ ] Sprites, persisted mesh and skin authoring, clipping and constraints/IK.
+- [x] Bounded analytic rigid two-bone IK solver, VM/native 8/8 each.
+- [ ] Sprites, persisted mesh and skin authoring, clipping and persisted/editor/playback IK constraints.
 - [ ] Stepped/cubic curves, events, animation blending, root motion and richer timeline.
 - [ ] Versioned export/runtime reader and agent batch inspection/edit workflow.
 - [ ] Windows and Linux native gates, macOS editor interaction acceptance.

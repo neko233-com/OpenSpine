@@ -121,3 +121,9 @@ Editor undo/redo now uses the bounded core snapshot history: setup and key
 changes, branch edits, saved/dirty state, save/reload semantics are exercised by
 five state tests in both VM and native and a real macOS registered-control
 window probe. Physical input remains a separate check.
+
+`src/InverseKinematics.wang` adds a bounded analytic rigid two-bone solver:
+explicit bend sign, nearest reachable endpoint, stable degeneracy handling and
+finite input validation. Returns joint/end positions and root/child angles;
+eight VM/native tests passed. IK constraints are not yet persisted, editable
+or applied automatically to project animation playback.
