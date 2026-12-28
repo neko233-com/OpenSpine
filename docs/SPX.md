@@ -69,3 +69,40 @@ SPX/2 with no region is rejected as noncanonical. The existing original sample
 remains byte-identical SPX/1 and both versions are fully decoded/validated.
 Region asset references do not imply a texture loader; weighted mesh persistence,
 mesh authoring and rendering are future stages.
+
+## SPX version 3: weighted mesh slots
+
+Version 3 extends the same deterministic format. Any project containing at
+least one mesh writes version 3; regions may coexist and retain their version
+2 representation, preceding all meshes. If the final mesh is removed, encode
+writes version 2 when regions remain or version 1 otherwise.
+
+Each mesh contains these records, in this order:
+
+- `mesh<TAB>ID<TAB>NAME<TAB>ASSET_PATH`
+- One `vertex<TAB>U<TAB>V<TAB>BONE_INDEX<TAB>X<TAB>Y<TAB>WEIGHT_UNITS[...]` per vertex.
+  Repeat the four influence fields 1–4 times. UV is normalized [0,1]; X and Y
+  are bone-local, with inverse bind transformation already applied.
+- One `triangle<TAB>A<TAB>B<TAB>C` per triangle. Indices are local zero-based
+  vertex indices, distinct within each triangle.
+
+Mesh and region IDs share one namespace. Mesh IDs and relative asset references
+follow region restrictions; changing a mesh by ID retains its position. Bone
+influences are in strictly ascending bone-index order (no duplicates), using
+positive canonical decimal integer weight millionths. Each vertex must sum to
+exactly 1,000,000, so the stored weights are deterministically normalized,
+without serializing rounded floating-point weight sums. Binary64 U/V and
+local positions use the same finite exact hex encoding as the previous
+versions. Geometry limit across the project: 32 meshes, 1,024 vertices and
+6,144 indices (2,048 triangles), a minimum of three vertices and three indices
+per mesh. This intentionally small persistence limit is separate from the
+larger runtime skinning batch limits. Overall 1 MiB file limit still holds.
+Empty/noncanonical sections, vertices after triangles, invalid references,
+weights, nonfinite coordinates and repeated/out-of-range triangle indices
+are rejected.
+
+No asset files are fetched, embedded or decoded. This is indexed topology
+and weighted world-position evaluation, not manifold validation, UV packing,
+GPU rendering, or mesh deformation authoring. `examples/ClockworkBirdMesh.spx`
+is the original 877-byte three-vertex sample with deliberately metadata-only
+asset path.

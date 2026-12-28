@@ -127,3 +127,26 @@ explicit bend sign, nearest reachable endpoint, stable degeneracy handling and
 finite input validation. Returns joint/end positions and root/child angles;
 eight VM/native tests passed. IK constraints are not yet persisted, editable
 or applied automatically to project animation playback.
+
+### Persisted weighted meshes (SPX/3)
+
+```sh
+wang run src/Main.wang -- set-mesh-sample examples/ClockworkBird.spx examples/MyMesh.spx mesh-01 Triangle Art/Triangle.png Body Wing
+wang run src/Main.wang -- inspect examples/ClockworkBirdMesh.spx
+wang run src/Main.wang -- evaluate-mesh examples/ClockworkBirdMesh.spx mesh-01 Flap 0
+wang run src/Main.wang -- remove-mesh examples/MyMesh.spx examples/MyMesh.spx mesh-01
+```
+
+The sample command requires two different existing bones and creates precisely
+one tiny original triangle, not a general mesh generator. The transactional
+`Edit.SetMesh` API accepts user-authored bounded topology, UV and normalized
+integer weight millionths. Shared stable slot IDs and bone-reference remapping
+preserve edit behavior; traversal and invalid geometry fail without modifying
+the destination. At Flap 0, the blended vertex is approximately (27.5490381,
+-0.25); in bind pose it is exactly (27.75,0.5). The original SPX/1 and region
+SPX/2 remain unchanged; a mesh adds SPX/3. Mesh texture paths are metadata
+only, and neither GPU rendering nor mesh editor authoring is claimed.
+
+Frozen compiler SHA-256 `9a29ea06c3687eaf88905c79f62195a5504a54e484c7c1507248a4c8641eb81f`:
+affected Project 9, Edit 6, Region 4, Mesh 7 and Skinning 7 tests, **33/33
+VM and 33/33 native**, no unsupported tests. Strict Main ownership check passed.

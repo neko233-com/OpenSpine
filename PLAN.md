@@ -30,7 +30,9 @@ or art was copied. The original SPX schema is intentionally independent.
 - [ ] Project-wide asset GUIDs, draw order and texture/atlas pipeline.
 - [x] Bounded CPU rigid attachments and weighted mesh world positions, VM/native 7/7 each.
 - [x] Bounded analytic rigid two-bone IK solver, VM/native 8/8 each.
-- [ ] Sprites, persisted mesh and skin authoring, clipping and persisted/editor/playback IK constraints.
+- [x] SPX/3 bounded weighted mesh slots with canonical normalized weights, UV, topology, stable IDs and native CLI creation/inspect/evaluation.
+- [x] Frozen compiler impacted Project/Edit/Region/Mesh/Skinning tests 33/33 VM and 33/33 native; native CLI sample roundtrip and failure preserves exact destination.
+- [ ] Sprite textures, mesh and skin editor authoring, clipping and persisted/editor/playback IK constraints.
 - [ ] Stepped/cubic curves, events, animation blending, root motion and richer timeline.
 - [ ] Versioned export/runtime reader and agent batch inspection/edit workflow.
 - [ ] Windows and Linux native gates, macOS editor interaction acceptance.

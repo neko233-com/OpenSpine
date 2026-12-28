@@ -10,7 +10,7 @@ fn Failure(message: string) -> EditResult {
 }
 fn Copy(model: project.Model) -> EditResult {
     var serialized = project.Encode(model);
-    if (serialized == "") { return Failure(project.Validate(model)); }
+    if (serialized == "") { var error = project.Validate(model); if (error != "") { return Failure(error); } return Failure("encoded project exceeds size limit"); }
     var copy = project.Decode(serialized);
     if (!copy.Ok) { return Failure(copy.Error); }
     return new EditResult { Ok: true, Value: copy.Value, Error: "" };
@@ -157,6 +157,13 @@ pub fn RemoveBone(model: project.Model, index: int32) -> EditResult {
     for i in 0..m.Slots.Len() {
         if (m.Slots[i].BoneIndex == index) { return Failure("bone has region slots; remove slots first"); }
     }
+    for i in 0..m.Meshes.Len() {
+        var mesh = m.Meshes[i];
+        for j in 0..mesh.Vertices.Len() {
+            var vertex = mesh.Vertices[j];
+            for k in 0..vertex.Influences.Len() { if (vertex.Influences[k].BoneIndex == index) { return Failure("bone has mesh influences; remove mesh first"); } }
+        }
+    }
     var bones: [project.Bone] = [];
     for i in 0..m.Bones.Len() {
         if (i != index) {
@@ -166,6 +173,13 @@ pub fn RemoveBone(model: project.Model, index: int32) -> EditResult {
         }
     }
     m.Bones = bones;
+    for i in 0..m.Meshes.Len() {
+        var mesh = m.Meshes[i];
+        for j in 0..mesh.Vertices.Len() {
+            var vertex = mesh.Vertices[j];
+            for k in 0..vertex.Influences.Len() { if (vertex.Influences[k].BoneIndex > index) { vertex.Influences[k].BoneIndex -= 1; } }
+        }
+    }
     for i in 0..m.Slots.Len() {
         if (m.Slots[i].BoneIndex > index) { m.Slots[i].BoneIndex -= 1; }
     }
@@ -222,4 +236,55 @@ pub fn RemoveRegion(model: project.Model, id: string) -> EditResult {
     for i in 0..m.Slots.Len() { if (i != index) { slots.Push(m.Slots[i]); } }
     m.Slots = slots;
     return Checked(m);
+}
+
+pub fn FindMesh(model: project.Model, id: string) -> int32 {
+    for i in 0..model.Meshes.Len() { if (model.Meshes[i].Id == id) { return i; } }
+    return -1;
+}
+pub fn SetMesh(model: project.Model, mesh: project.MeshSlot) -> EditResult {
+    var copy = Copy(model);
+    if (!copy.Ok) { return copy; }
+    var m = copy.Value;
+    // Copy caller-owned data before attaching it to the trial model.
+    var vertices: [project.MeshVertex] = [];
+    if (mesh.Vertices.Len() > 1024 || mesh.Indices.Len() > 6144) { return Failure("mesh geometry limit"); }
+    for i in 0..mesh.Vertices.Len() {
+        var v = mesh.Vertices[i];
+        if (v.Influences.Len() > 4) { return Failure("mesh influence limit"); }
+        var influences: [project.MeshInfluence] = [];
+        for j in 0..v.Influences.Len() {
+            var k = v.Influences[j];
+            influences.Push(new project.MeshInfluence { BoneIndex: k.BoneIndex, X: k.X, Y: k.Y, WeightUnits: k.WeightUnits });
+        }
+        vertices.Push(new project.MeshVertex { U: v.U, V: v.V, Influences: influences });
+    }
+    var indices: [int32] = [];
+    for i in 0..mesh.Indices.Len() { indices.Push(mesh.Indices[i]); }
+    var owned = new project.MeshSlot { Id: mesh.Id, Name: mesh.Name, AssetPath: mesh.AssetPath, Vertices: vertices, Indices: indices };
+    var index = FindMesh(m,mesh.Id);
+    if (index < 0) { m.Meshes.Push(owned); } else { m.Meshes[index] = owned; }
+    return Checked(m);
+}
+pub fn RemoveMesh(model: project.Model, id: string) -> EditResult {
+    var copy = Copy(model);
+    if (!copy.Ok) { return copy; }
+    var m = copy.Value;
+    var index = FindMesh(m,id);
+    if (index < 0) { return Failure("unknown mesh ID"); }
+    var meshes: [project.MeshSlot] = [];
+    for i in 0..m.Meshes.Len() { if (i != index) { meshes.Push(m.Meshes[i]); } }
+    m.Meshes = meshes;
+    return Checked(m);
+}
+// A tiny original triangle with two selected distinct bones in ascending
+// order. It is an example fixture, not an automatic mesh generator.
+pub fn SampleMesh(id: string, name: string, asset: string, firstBone: int32, secondBone: int32) -> project.MeshSlot {
+    var a = firstBone;
+    var b = secondBone;
+    if (a > b) { a = secondBone; b = firstBone; }
+    var v0 = new project.MeshVertex { U: 0.0, V: 0.0, Influences: [new project.MeshInfluence { BoneIndex: a, X: 2.0, Y: 0.0, WeightUnits: 1000000 }] };
+    var v1 = new project.MeshVertex { U: 1.0, V: 0.0, Influences: [new project.MeshInfluence { BoneIndex: a, X: 0.0, Y: 2.0, WeightUnits: 250000 }, new project.MeshInfluence { BoneIndex: b, X: 2.0, Y: 0.0, WeightUnits: 750000 }] };
+    var v2 = new project.MeshVertex { U: 0.0, V: 1.0, Influences: [new project.MeshInfluence { BoneIndex: b, X: 0.0, Y: 0.0, WeightUnits: 1000000 }] };
+    return new project.MeshSlot { Id: id, Name: name, AssetPath: asset, Vertices: [v0,v1,v2], Indices: [0,1,2] };
 }

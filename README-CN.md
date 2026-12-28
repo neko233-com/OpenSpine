@@ -56,3 +56,15 @@ remove-region 已支持，求值四个世界坐标角点；定向 VM/native 各 
 双骨骼解析 IK 已有独立核心求解器（明确弯曲方向、可达范围夹取、退化和
 非有限输入处理），返回关节/末端世界位置及角度，定向 VM/native 各 8/8。
 尚未接入工程约束持久化、编辑器和自动动画回放。
+
+SPX/3 加权网格工程持久化已接入真实 CPU 蒙皮：项目总量最多 32 网格、
+1,024 顶点、6,144 索引；每顶点 1–4 个按骨骼编号升序的不同影响，权重
+使用总和为 1,000,000 的正整数百万分比，稳定 ID 与 region 共用命名空间。
+CLI set-mesh-sample 生成原创三顶点网格样例，inspect、
+evaluate-mesh、remove-mesh 可检查、求值、删除；通用 Edit.SetMesh API
+接收自定义拓扑。真实 CLI 输出混合顶点 (27.5490381,-0.25)，非法输入
+不修改原文件，保留原 SPX/1、SPX/2 语义。贴图不读取，GPU 渲染与网格编辑器
+创作仍待完成。
+
+本轮冻结编译器定向验证 Project 9、Edit 6、Region 4、Mesh 7、Skinning 7，
+VM/native 各 33/33，原生无 unsupported，Main 所有权检查通过。

@@ -1,0 +1,152 @@
+import "../src/Project.wang" as project;
+import "../src/Edit.wang" as edit;
+import "../src/Skinning.wang" as skin;
+import fs;
+@Test
+fn MeshRoundtripAndWeightedPose() {
+    const base = project.NewSample();
+    const changed = edit.SetMesh(base,edit.SampleMesh("mesh-01","Triangle","Art/Triangle.png",0,1));
+    Assert(changed.Ok);
+    AssertEq(base.Meshes.Len(),0);
+    const encoded = project.Encode(changed.Value);
+    Assert(encoded.StartsWith("SPX\t3\n"));
+    const decoded = project.Decode(encoded);
+    Assert(decoded.Ok);
+    AssertEq(project.Encode(decoded.Value),encoded);
+    AssertEq(decoded.Value.Meshes[0].Vertices[1].Influences[1].WeightUnits,750000);
+    const bind = skin.EvaluateMesh(decoded.Value,0,-1,0.0);
+    Assert(bind.Ok);
+    AssertEq(bind.Points.Len(),3);
+    AssertEq(bind.Points[0].X,2.0);
+    AssertEq(bind.Points[1].X,27.75);
+    AssertEq(bind.Points[1].Y,0.5);
+    AssertEq(bind.Points[2].X,35.0);
+    const animated = skin.EvaluateMesh(decoded.Value,0,0,0.0);
+    Assert(animated.Ok);
+    Assert(Math.Abs(animated.Points[1].X-27.54903810567666)<0.0000001);
+    Assert(Math.Abs(animated.Points[1].Y+0.25)<0.0000001);
+    const removed = edit.RemoveMesh(decoded.Value,"mesh-01");
+    Assert(removed.Ok);
+    AssertEq(project.Encode(removed.Value),project.Encode(base));
+}
+@Test
+fn PreserveVersionTwoAndStableIds() {
+    const base = project.NewSample();
+    const region = edit.SetRegion(base,"region","Wing",1,"Art/Wing.png",1.0,0.0,0.0,10.0,5.0);
+    Assert(region.Ok);
+    const original = project.Encode(region.Value);
+    Assert(original.StartsWith("SPX\t2\n"));
+    Assert(!edit.SetMesh(region.Value,edit.SampleMesh("region","Conflict","Art/A.png",0,1)).Ok);
+    const mesh = edit.SetMesh(region.Value,edit.SampleMesh("mesh","Triangle","Art/T.png",1,0));
+    Assert(mesh.Ok);
+    Assert(!edit.SetRegion(mesh.Value,"mesh","Conflict",0,"Art/A.png",0.0,0.0,0.0,1.0,1.0).Ok);
+    const read = project.Decode(project.Encode(mesh.Value));
+    Assert(read.Ok);
+    AssertEq(read.Value.Slots.Len(),1);
+    AssertEq(read.Value.Meshes.Len(),1);
+    const updated = edit.SetMesh(read.Value,edit.SampleMesh("mesh","Renamed","Art/T.png",0,1));
+    Assert(updated.Ok);
+    AssertEq(updated.Value.Meshes.Len(),1);
+    AssertEq(updated.Value.Meshes[0].Id,"mesh");
+    AssertEq(updated.Value.Meshes[0].Name,"Renamed");
+    AssertEq(project.Encode(edit.RemoveMesh(updated.Value,"mesh").Value),original);
+}
+@Test
+fn RejectInvalidMeshData() {
+    const m = project.NewSample();
+    var input = edit.SampleMesh("mesh","Triangle","../Secret.png",0,1);
+    Assert(!edit.SetMesh(m,input).Ok);
+    input.AssetPath = "Art/T.png";
+    input.Vertices[1].Influences[1].WeightUnits = 749999;
+    Assert(!edit.SetMesh(m,input).Ok);
+    input.Vertices[1].Influences[1].WeightUnits = 750000;
+    input.Vertices[1].Influences[0].BoneIndex = 1;
+    Assert(!edit.SetMesh(m,input).Ok);
+    input.Vertices[1].Influences[0].BoneIndex = 0;
+    input.Vertices[1].Influences[1].BoneIndex = 8;
+    Assert(!edit.SetMesh(m,input).Ok);
+    input.Vertices[1].Influences[1].BoneIndex = 1;
+    input.Vertices[0].Influences[0].X = Math.Float64FromBits(0x7ff8000000000000);
+    Assert(!edit.SetMesh(m,input).Ok);
+    input.Vertices[0].Influences[0].X = 2.0;
+    input.Vertices[0].U = 1.01;
+    Assert(!edit.SetMesh(m,input).Ok);
+    input.Vertices[0].U = 0.0;
+    input.Indices = [0,0,1];
+    Assert(!edit.SetMesh(m,input).Ok);
+    input.Indices = [0,1,5];
+    Assert(!edit.SetMesh(m,input).Ok);
+    input.Indices = [0,1,2];
+    input.Vertices[0].Influences = [];
+    Assert(!edit.SetMesh(m,input).Ok);
+    AssertEq(m.Meshes.Len(),0);
+}
+@Test
+fn RejectNoncanonicalWireAndProtectAtomicFile() {
+    const base = project.NewSample();
+    const mesh = edit.SetMesh(base,edit.SampleMesh("mesh","Triangle","Art/T.png",0,1));
+    Assert(mesh.Ok);
+    const encoded = project.Encode(mesh.Value);
+    Assert(!project.Decode(encoded.Replace("SPX\t3","SPX\t2")).Ok);
+    Assert(!project.Decode(encoded.Replace("1000000","01000000")).Ok);
+    Assert(!project.Decode(encoded.Replace("750000","750001")).Ok);
+    Assert(!project.Decode(encoded.Replace("triangle\t0\t1\t2","triangle\t0\t1\t8")).Ok);
+    Assert(!project.Decode(encoded.Replace("Art/T.png","Art/../T.png")).Ok);
+    const folder = fs.temp_dir("openspine-mesh-test");
+    const path = fs.join(folder,"Mesh.spx");
+    AssertEq(project.Save(mesh.Value,path),"");
+    var read = project.Load(path);
+    Assert(read.Ok);
+    AssertEq(project.Encode(read.Value),encoded);
+    read.Value.Meshes[0].Indices[2] = 8;
+    Assert(project.Save(read.Value,path)!="");
+    AssertEq(project.Encode(project.Load(path).Value),encoded);
+    fs.grant("delete"); fs.remove_all(folder); fs.revoke("delete");
+}
+@Test
+fn MeshReferencesRemapAndUndo() {
+    const base = project.NewSample();
+    const added = edit.AddBone(base,"Tail",1,4.0,0.0,0.0,5.0);
+    Assert(added.Ok);
+    const mesh = edit.SetMesh(added.Value,edit.SampleMesh("mesh","Triangle","Art/T.png",0,3));
+    Assert(mesh.Ok);
+    Assert(!edit.RemoveBone(mesh.Value,3).Ok);
+    const removed = edit.RemoveBone(mesh.Value,2);
+    Assert(removed.Ok);
+    AssertEq(removed.Value.Meshes[0].Vertices[1].Influences[1].BoneIndex,2);
+    AssertEq(removed.Value.Bones[2].Name,"Tail");
+    var history = edit.BeginHistory(added.Value);
+    AssertEq(edit.Record(history,mesh.Value),"");
+    AssertEq(edit.Undo(history).Value.Meshes.Len(),0);
+    AssertEq(edit.Redo(history).Value.Meshes.Len(),1);
+}
+@Test
+fn SinglePoseRegionMatchesFullTransform() {
+    const m = project.NewSample();
+    const poses = project.Evaluate(m,0,0.25);
+    const full = skin.TransformRegion(poses,1,5.0,2.0,8.0,3.0,30.0);
+    const single = skin.TransformRegionPose(poses[1],5.0,2.0,8.0,3.0,30.0);
+    Assert(full.Ok && single.Ok);
+    for i in 0..4 {
+        AssertEq(full.Points[i].X,single.Points[i].X);
+        AssertEq(full.Points[i].Y,single.Points[i].Y);
+    }
+    Assert(!skin.TransformRegionPose(poses[1],0.0,0.0,-1.0,1.0,0.0).Ok);
+}
+@Test
+fn GeometryLimitsRejectBeforePublication() {
+    const model = project.NewSample();
+    var mesh = edit.SampleMesh("mesh","Triangle","Art/T.png",0,1);
+    const first = mesh.Vertices[0];
+    while (mesh.Vertices.Len() < 1025) { mesh.Vertices.Push(first); }
+    Assert(!edit.SetMesh(model,mesh).Ok);
+    mesh = edit.SampleMesh("mesh","Triangle","Art/T.png",0,1);
+    while (mesh.Indices.Len() < 6145) { mesh.Indices.Push(0); }
+    Assert(!edit.SetMesh(model,mesh).Ok);
+    mesh = edit.SampleMesh("mesh","Triangle","Art/T.png",0,1);
+    for i in 0..4 {
+        mesh.Vertices[0].Influences.Push(new project.MeshInfluence { BoneIndex: 0, X: 0.0, Y: 0.0, WeightUnits: 1 });
+    }
+    Assert(!edit.SetMesh(model,mesh).Ok);
+    AssertEq(model.Meshes.Len(),0);
+}
