@@ -1,5 +1,6 @@
 import "./Project.wang" as project;
 import "./Edit.wang" as edit;
+import "./Skinning.wang" as skin;
 import os;
 fn Fail(message: string) {
     Io.Println("error: "+message);
@@ -59,6 +60,12 @@ fn Edit(model: project.Model, args: List<string>) {
         var length = Number(args.Get(8+shift));
         if (shift == 0) { WriteEdit(edit.AddBone(model,name,parent,x,y,rotation,length),args.Get(2)); }
         else { WriteEdit(edit.SetBone(model,bone,name,parent,x,y,rotation,length),args.Get(2)); }
+    } else if (command == "set-region") {
+        var bone = edit.FindBone(model,args.Get(5));
+        if (bone < 0) { Fail("unknown bone"); return; }
+        WriteEdit(edit.SetRegion(model,args.Get(3),args.Get(4),bone,args.Get(6),Number(args.Get(7)),Number(args.Get(8)),Number(args.Get(9)),Number(args.Get(10)),Number(args.Get(11))),args.Get(2));
+    } else if (command == "remove-region") {
+        WriteEdit(edit.RemoveRegion(model,args.Get(3)),args.Get(2));
     } else if (command == "remove-bone") {
         WriteEdit(edit.RemoveBone(model,edit.FindBone(model,args.Get(3))),args.Get(2));
     } else if (command == "set-clip") {
@@ -93,11 +100,15 @@ fn Inspect(model: project.Model) {
             Io.Println("key\t"+c.Name+"\t"+model.Bones[k.BoneIndex].Name+"\t"+ToString(k.Time)+"\t"+ToString(k.X)+"\t"+ToString(k.Y)+"\t"+ToString(k.Rotation));
         }
     }
+    for i in 0..model.Slots.Len() {
+        var s = model.Slots[i];
+        Io.Println("region\t"+s.Id+"\t"+s.Name+"\t"+model.Bones[s.BoneIndex].Name+"\t"+s.AssetPath+"\t"+ToString(s.X)+"\t"+ToString(s.Y)+"\t"+ToString(s.Rotation)+"\t"+ToString(s.Width)+"\t"+ToString(s.Height));
+    }
 }
 fn main() {
     var args = os.args();
     if (args.Len() == 0 || args.Get(0) == "help") {
-        Io.Println("OpenSpine CLI\ncreate PATH.spx\nnew PATH.spx PROJECT ROOT LENGTH\nvalidate PATH.spx\ninspect PATH.spx\nevaluate PATH.spx CLIP SECONDS\nroundtrip INPUT.spx OUTPUT.spx\nadd-bone INPUT OUTPUT NAME PARENT_OR_- X Y ROT LENGTH\nset-bone INPUT OUTPUT OLD_NAME NAME PARENT_OR_- X Y ROT LENGTH\nadd-clip INPUT OUTPUT NAME DURATION\nset-key INPUT OUTPUT CLIP BONE TIME X Y ROT\nremove-key INPUT OUTPUT CLIP BONE TIME\nremove-bone INPUT OUTPUT BONE\nset-clip INPUT OUTPUT OLD_NAME NAME DURATION\nremove-clip INPUT OUTPUT CLIP");
+        Io.Println("OpenSpine CLI\ncreate PATH.spx\nnew PATH.spx PROJECT ROOT LENGTH\nvalidate PATH.spx\ninspect PATH.spx\nevaluate PATH.spx CLIP SECONDS\nroundtrip INPUT.spx OUTPUT.spx\nadd-bone INPUT OUTPUT NAME PARENT_OR_- X Y ROT LENGTH\nset-bone INPUT OUTPUT OLD_NAME NAME PARENT_OR_- X Y ROT LENGTH\nadd-clip INPUT OUTPUT NAME DURATION\nset-key INPUT OUTPUT CLIP BONE TIME X Y ROT\nremove-key INPUT OUTPUT CLIP BONE TIME\nremove-bone INPUT OUTPUT BONE\nset-clip INPUT OUTPUT OLD_NAME NAME DURATION\nremove-clip INPUT OUTPUT CLIP\nset-region INPUT OUTPUT ID NAME BONE RELATIVE_ASSET X Y ROT WIDTH HEIGHT\nremove-region INPUT OUTPUT ID\nevaluate-region INPUT ID CLIP SECONDS");
         return;
     }
     var command = args.Get(0);
@@ -120,8 +131,10 @@ fn main() {
         (command == "remove-key" && args.Len() == 6) ||
         (command == "remove-bone" && args.Len() == 4) ||
         (command == "set-clip" && args.Len() == 6) ||
-        (command == "remove-clip" && args.Len() == 4);
-    if (!(((command == "validate" || command == "inspect") && args.Len() == 2) || (command == "roundtrip" && args.Len() == 3) || (command == "evaluate" && args.Len() == 4) || editing)) {
+        (command == "remove-clip" && args.Len() == 4) ||
+        (command == "set-region" && args.Len() == 12) ||
+        (command == "remove-region" && args.Len() == 4);
+    if (!(((command == "validate" || command == "inspect") && args.Len() == 2) || (command == "roundtrip" && args.Len() == 3) || (command == "evaluate" && args.Len() == 4) || (command == "evaluate-region" && args.Len() == 5) || editing)) {
         Fail("invalid command or argument count; use help"); return;
     }
     var read = project.Load(args.Get(1));
@@ -136,6 +149,19 @@ fn main() {
         var error = project.Save(model,args.Get(2));
         if (error != "") { Fail(error); return; }
         Io.Println("saved "+args.Get(2)); return;
+    }
+    if (command == "evaluate-region") {
+        var slot = edit.FindSlot(model,args.Get(2));
+        var clip = edit.FindClip(model,args.Get(3));
+        var seconds = Number(args.Get(4));
+        if (slot < 0 || clip < 0 || seconds < 0.0 || seconds > model.Clips[clip].Duration) { Fail("unknown slot, clip or out-of-range time"); return; }
+        var corners = skin.EvaluateRegion(model,slot,clip,seconds);
+        if (!corners.Ok) { Fail(corners.Error); return; }
+        Io.Println("vertex\tx\ty");
+        for i in 0..corners.Points.Len() {
+            Io.Println(ToString(i)+"\t"+ToString(corners.Points[i].X)+"\t"+ToString(corners.Points[i].Y));
+        }
+        return;
     }
     var clipIndex = edit.FindClip(model,args.Get(2));
     var time = Number(args.Get(3));

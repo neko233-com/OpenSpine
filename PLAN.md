@@ -24,7 +24,9 @@ or art was copied. The original SPX schema is intentionally independent.
 - [ ] Mouse-driven bone/handle creation, deletion, reparent, direct manipulation.
 
 ## Stage 3: complete animation authoring
-- [ ] Stable asset GUIDs, attachment/slot/draw order and texture/atlas pipeline.
+- [x] Original versioned SPX/2 rigid region slots and stable per-slot IDs, bounded relative asset references, persisted evaluated corners and CLI editing.
+- [x] Region VM/native 4/4 each; actual native CLI byte-identical roundtrip, traversal rejection, and SPX/1 restoration.
+- [ ] Project-wide asset GUIDs, draw order and texture/atlas pipeline.
 - [x] Bounded CPU rigid attachments and weighted mesh world positions, VM/native 7/7 each.
 - [ ] Sprites, persisted mesh and skin authoring, clipping and constraints/IK.
 - [ ] Stepped/cubic curves, events, animation blending, root motion and richer timeline.

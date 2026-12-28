@@ -41,3 +41,10 @@ Agent CLI 已支持 add-bone、set-bone、add-clip、set-key、remove-key；
 调整时长，remove-clip 删除指定片段，remove-bone 仅允许删除无子节点且无
 动画关键帧的非最后骨骼并正确调整保留索引。原生 CLI 和定向 VM/native 6/6
 验证这些操作，失败保持原文件。
+
+新 SPX/2 支持持久化刚性 region：稳定 ID、骨骼引用、名字、相对资产路径、
+局部矩形中心/旋转/宽高。拒绝绝对路径和目录穿越，记录不读取/内嵌贴图。
+原无挂件 SPX/1 样例逐字节保持不变。CLI set-region/evaluate-region/
+remove-region 已支持，求值四个世界坐标角点；定向 VM/native 各 4/4，
+原生 CLI 往返、非法路径失败保护与删除后恢复 SPX/1 已验证。仍未实现贴图
+渲染、加权网格工程存储、完整创作编辑。最新 CLI 需要支持 const 的当前编译器。

@@ -5,6 +5,18 @@ pub class Model {
     Name: string;
     Bones: [Bone];
     Clips: [Clip];
+    Slots: [RegionSlot];
+}
+pub class RegionSlot {
+    Id: string;
+    Name: string;
+    BoneIndex: int32;
+    AssetPath: string;
+    X: float64;
+    Y: float64;
+    Rotation: float64;
+    Width: float64;
+    Height: float64;
 }
 pub class Bone {
     Name: string;
@@ -38,7 +50,7 @@ pub class DecodeResult {
     Error: string;
 }
 pub fn NewEmpty(name: string) -> Model {
-    return new Model { Name: name, Bones: [], Clips: [] };
+    return new Model { Name: name, Bones: [], Clips: [], Slots: [] };
 }
 pub fn NewSample() -> Model {
     var m = NewEmpty("Clockwork Bird");
@@ -67,9 +79,25 @@ fn ValidNumber(value: float64) -> bool {
     if (!IsFinite(value)) { return false; }
     return value >= -1000000.0 && value <= 1000000.0;
 }
+fn ValidId(id: string) -> bool {
+    var b = id.AsBytes();
+    if (b.Len() == 0 || b.Len() > 64) { return false; }
+    for i in 0..b.Len() {
+        var c = b[i];
+        if (!((c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 45 || c == 95)) { return false; }
+    }
+    return true;
+}
+fn ValidAsset(path: string) -> bool {
+    var b = path.AsBytes();
+    if (b.Len() == 0 || b.Len() > 512 || utf8.first_error(b) >= 0) { return false; }
+    for i in 0..b.Len() { if (b[i] < 32 || b[i] == 127 || b[i] == 92 || b[i] == 58) { return false; } }
+    var normalized = fs.virtual_path(path);
+    return normalized.ok && normalized.value == path;
+}
 pub fn Validate(m: Model) -> string {
     if (!ValidName(m.Name)) { return "invalid project name"; }
-    if (m.Bones.Len() == 0 || m.Bones.Len() > 256 || m.Clips.Len() > 32) { return "project count limit"; }
+    if (m.Bones.Len() == 0 || m.Bones.Len() > 256 || m.Clips.Len() > 32 || m.Slots.Len() > 256) { return "project count limit"; }
     for i in 0..m.Bones.Len() {
         var b = m.Bones[i];
         if (!ValidName(b.Name) || b.Parent < -1 || b.Parent >= i) { return "invalid bone name or parent"; }
@@ -90,6 +118,12 @@ pub fn Validate(m: Model) -> string {
                 if (c.Keys[t].BoneIndex == k.BoneIndex && c.Keys[t].Time == k.Time) { return "duplicate key time for bone"; }
             }
         }
+    }
+    for i in 0..m.Slots.Len() {
+        var s = m.Slots[i];
+        if (!ValidId(s.Id) || !ValidName(s.Name) || !ValidAsset(s.AssetPath) || s.BoneIndex < 0 || s.BoneIndex >= m.Bones.Len()) { return "invalid slot reference or asset path"; }
+        if (!ValidNumber(s.X) || !ValidNumber(s.Y) || !ValidNumber(s.Rotation) || !ValidNumber(s.Width) || !ValidNumber(s.Height) || s.Width <= 0.0 || s.Height <= 0.0) { return "invalid slot geometry"; }
+        for j in 0..i { if (m.Slots[j].Id == s.Id) { return "duplicate slot ID"; } }
     }
     return "";
 }
@@ -184,7 +218,7 @@ fn ParseIndex(value: string) -> int32 {
 pub fn Encode(m: Model) -> string {
     if (Validate(m) != "") { return ""; }
     var lines: List<string> = List.New();
-    lines.Push("SPX\t1");
+    if (m.Slots.Len() == 0) { lines.Push("SPX\t1"); } else { lines.Push("SPX\t2"); }
     lines.Push("project\t"+m.Name);
     for i in 0..m.Bones.Len() {
         var b = m.Bones[i];
@@ -198,6 +232,10 @@ pub fn Encode(m: Model) -> string {
             lines.Push("key\t"+ToString(k.BoneIndex)+"\t"+FloatHex(k.Time)+"\t"+FloatHex(k.X)+"\t"+FloatHex(k.Y)+"\t"+FloatHex(k.Rotation));
         }
     }
+    for i in 0..m.Slots.Len() {
+        var s = m.Slots[i];
+        lines.Push("region\t"+s.Id+"\t"+s.Name+"\t"+ToString(s.BoneIndex)+"\t"+s.AssetPath+"\t"+FloatHex(s.X)+"\t"+FloatHex(s.Y)+"\t"+FloatHex(s.Rotation)+"\t"+FloatHex(s.Width)+"\t"+FloatHex(s.Height));
+    }
     lines.Push("end");
     return lines.Join("\n")+"\n";
 }
@@ -208,24 +246,30 @@ pub fn Decode(text: string) -> DecodeResult {
     var raw = text.AsBytes();
     if (raw.Len() == 0 || raw.Len() > 1048576 || utf8.first_error(raw) >= 0) { return Failure("invalid file size or UTF-8"); }
     var lines = text.Split("\n");
-    if (lines.Len() < 5 || lines.Len() > 4390 || lines.Get(0) != "SPX\t1" || lines.Get(lines.Len()-1) != "" || lines.Get(lines.Len()-2) != "end") { return Failure("invalid SPX version or termination"); }
+    if (lines.Len() < 5 || lines.Len() > 4646 || (lines.Get(0) != "SPX\t1" && lines.Get(0) != "SPX\t2") || lines.Get(lines.Len()-1) != "" || lines.Get(lines.Len()-2) != "end") { return Failure("invalid SPX version or termination"); }
     var head = lines.Get(1).Split("\t");
     if (head.Len() != 2 || head.Get(0) != "project") { return Failure("missing project"); }
     var m = NewEmpty(head.Get(1));
+    var versionTwo = lines.Get(0) == "SPX\t2";
     var clipIndex: int32 = -1;
+    var slotsStarted = false;
     var total: int32 = 0;
     for i in 2..lines.Len()-2 {
         var fields = lines.Get(i).Split("\t");
-        if (fields.Get(0) == "bone" && fields.Len() == 7 && clipIndex < 0 && m.Bones.Len() < 256) {
+        if (fields.Get(0) == "bone" && fields.Len() == 7 && clipIndex < 0 && !slotsStarted && m.Bones.Len() < 256) {
             m.Bones.Push(new Bone { Name: fields.Get(1), Parent: ParseIndex(fields.Get(2)), X: ParseFloatHex(fields.Get(3)), Y: ParseFloatHex(fields.Get(4)), Rotation: ParseFloatHex(fields.Get(5)), Length: ParseFloatHex(fields.Get(6)) });
-        } else if (fields.Get(0) == "clip" && fields.Len() == 3 && m.Clips.Len() < 32) {
+        } else if (fields.Get(0) == "clip" && fields.Len() == 3 && !slotsStarted && m.Clips.Len() < 32) {
             m.Clips.Push(new Clip { Name: fields.Get(1), Duration: ParseFloatHex(fields.Get(2)), Keys: [] });
             clipIndex += 1;
-        } else if (fields.Get(0) == "key" && fields.Len() == 6 && clipIndex >= 0 && total < 4096) {
+        } else if (fields.Get(0) == "key" && fields.Len() == 6 && clipIndex >= 0 && !slotsStarted && total < 4096) {
             m.Clips[clipIndex].Keys.Push(new Key { BoneIndex: ParseIndex(fields.Get(1)), Time: ParseFloatHex(fields.Get(2)), X: ParseFloatHex(fields.Get(3)), Y: ParseFloatHex(fields.Get(4)), Rotation: ParseFloatHex(fields.Get(5)) });
             total += 1;
+        } else if (fields.Get(0) == "region" && fields.Len() == 10 && versionTwo && m.Slots.Len() < 256) {
+            slotsStarted = true;
+            m.Slots.Push(new RegionSlot { Id: fields.Get(1), Name: fields.Get(2), BoneIndex: ParseIndex(fields.Get(3)), AssetPath: fields.Get(4), X: ParseFloatHex(fields.Get(5)), Y: ParseFloatHex(fields.Get(6)), Rotation: ParseFloatHex(fields.Get(7)), Width: ParseFloatHex(fields.Get(8)), Height: ParseFloatHex(fields.Get(9)) });
         } else { return Failure("invalid record at line "+ToString(i+1)); }
     }
+    if (versionTwo && m.Slots.Len() == 0) { return Failure("SPX/2 requires a region"); }
     var error = Validate(m);
     if (error != "") { return Failure(error); }
     return new DecodeResult { Ok: true, Value: m, Error: "" };

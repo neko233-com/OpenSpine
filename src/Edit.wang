@@ -87,50 +87,55 @@ pub fn RemoveKey(model: project.Model, clip: int32, bone: int32, time: float64) 
 pub class History {
     Snapshots: [string];
     Cursor: int32;
+    pub fn Record(model: project.Model) -> string {
+        var snapshot = project.Encode(model);
+        if (snapshot == "") { return project.Validate(model); }
+        if (self.Cursor < -1 || self.Cursor >= self.Snapshots.Len()) { return "invalid history"; }
+        if (self.Cursor >= 0 && self.Snapshots[self.Cursor] == snapshot) { return ""; }
+        var keep = self.Cursor+1;
+        var size = snapshot.AsBytes().Len();
+        var first = keep;
+        while (first > 0 && keep-first < 31) {
+            var n = self.Snapshots[first-1].AsBytes().Len();
+            if (size+n > 8388608) { break; }
+            size += n;
+            first -= 1;
+        }
+        var snapshots: [string] = [];
+        for i in first..keep { snapshots.Push(self.Snapshots[i]); }
+        snapshots.Push(snapshot);
+        self.Snapshots = snapshots;
+        self.Cursor = snapshots.Len()-1;
+        return "";
+    }
+    pub fn CanUndo() -> bool { return self.Cursor > 0 && self.Cursor < self.Snapshots.Len(); }
+    pub fn CanRedo() -> bool { return self.Cursor >= 0 && self.Cursor+1 < self.Snapshots.Len(); }
+    fn Move(target: int32) -> EditResult {
+        if (target < 0 || target >= self.Snapshots.Len()) { return Failure("history boundary"); }
+        var read = project.Decode(self.Snapshots[target]);
+        if (!read.Ok) { return Failure(read.Error); }
+        self.Cursor = target;
+        return new EditResult { Ok: true, Value: read.Value, Error: "" };
+    }
+    pub fn Undo() -> EditResult {
+        if (!self.CanUndo()) { return Failure("no undo"); }
+        return self.Move(self.Cursor-1);
+    }
+    pub fn Redo() -> EditResult {
+        if (!self.CanRedo()) { return Failure("no redo"); }
+        return self.Move(self.Cursor+1);
+    }
 }
 pub fn BeginHistory(model: project.Model) -> History {
     var snapshot = project.Encode(model);
     if (snapshot == "") { return new History { Snapshots: [], Cursor: -1 }; }
     return new History { Snapshots: [snapshot], Cursor: 0 };
 }
-pub fn Record(history: History, model: project.Model) -> string {
-    var snapshot = project.Encode(model);
-    if (snapshot == "") { return project.Validate(model); }
-    if (history.Cursor < -1 || history.Cursor >= history.Snapshots.Len()) { return "invalid history"; }
-    if (history.Cursor >= 0 && history.Snapshots[history.Cursor] == snapshot) { return ""; }
-    var keep = history.Cursor+1;
-    var size = snapshot.AsBytes().Len();
-    var first = keep;
-    while (first > 0 && keep-first < 31) {
-        var n = history.Snapshots[first-1].AsBytes().Len();
-        if (size+n > 8388608) { break; }
-        size += n;
-        first -= 1;
-    }
-    var snapshots: [string] = [];
-    for i in first..keep { snapshots.Push(history.Snapshots[i]); }
-    snapshots.Push(snapshot);
-    history.Snapshots = snapshots;
-    history.Cursor = snapshots.Len()-1;
-    return "";
-}
-pub fn CanUndo(history: History) -> bool { return history.Cursor > 0 && history.Cursor < history.Snapshots.Len(); }
-pub fn CanRedo(history: History) -> bool { return history.Cursor >= 0 && history.Cursor+1 < history.Snapshots.Len(); }
-fn Move(history: History, target: int32) -> EditResult {
-    if (target < 0 || target >= history.Snapshots.Len()) { return Failure("history boundary"); }
-    var read = project.Decode(history.Snapshots[target]);
-    if (!read.Ok) { return Failure(read.Error); }
-    history.Cursor = target;
-    return new EditResult { Ok: true, Value: read.Value, Error: "" };
-}
-pub fn Undo(history: History) -> EditResult {
-    if (!CanUndo(history)) { return Failure("no undo"); }
-    return Move(history, history.Cursor-1);
-}
-pub fn Redo(history: History) -> EditResult {
-    if (!CanRedo(history)) { return Failure("no redo"); }
-    return Move(history, history.Cursor+1);
-}
+pub fn Record(history: History, model: project.Model) -> string { return history.Record(model); }
+pub fn CanUndo(history: History) -> bool { return history.CanUndo(); }
+pub fn CanRedo(history: History) -> bool { return history.CanRedo(); }
+pub fn Undo(history: History) -> EditResult { return history.Undo(); }
+pub fn Redo(history: History) -> EditResult { return history.Redo(); }
 
 // Deliberately non-cascading: remove a leaf only after the caller explicitly
 // removes its animation keys and reparents dependents. Remap every retained
@@ -149,6 +154,9 @@ pub fn RemoveBone(model: project.Model, index: int32) -> EditResult {
             if (c.Keys[j].BoneIndex == index) { return Failure("bone has animation keys; remove keys first"); }
         }
     }
+    for i in 0..m.Slots.Len() {
+        if (m.Slots[i].BoneIndex == index) { return Failure("bone has region slots; remove slots first"); }
+    }
     var bones: [project.Bone] = [];
     for i in 0..m.Bones.Len() {
         if (i != index) {
@@ -158,6 +166,9 @@ pub fn RemoveBone(model: project.Model, index: int32) -> EditResult {
         }
     }
     m.Bones = bones;
+    for i in 0..m.Slots.Len() {
+        if (m.Slots[i].BoneIndex > index) { m.Slots[i].BoneIndex -= 1; }
+    }
     for i in 0..m.Clips.Len() {
         var c = m.Clips[i];
         for j in 0..c.Keys.Len() {
@@ -183,5 +194,32 @@ pub fn RemoveClip(model: project.Model, index: int32) -> EditResult {
     var clips: [project.Clip] = [];
     for i in 0..m.Clips.Len() { if (i != index) { clips.Push(m.Clips[i]); } }
     m.Clips = clips;
+    return Checked(m);
+}
+
+pub fn FindSlot(model: project.Model, id: string) -> int32 {
+    for i in 0..model.Slots.Len() { if (model.Slots[i].Id == id) { return i; } }
+    return -1;
+}
+// ID is immutable for update and independent of display name or bone rename.
+pub fn SetRegion(model: project.Model, id: string, name: string, bone: int32, asset: string, x: float64, y: float64, rotation: float64, width: float64, height: float64) -> EditResult {
+    var copy = Copy(model);
+    if (!copy.Ok) { return copy; }
+    var m = copy.Value;
+    var index = FindSlot(m,id);
+    var region = new project.RegionSlot { Id: id, Name: name, BoneIndex: bone, AssetPath: asset, X: x, Y: y, Rotation: rotation, Width: width, Height: height };
+    if (index < 0) { m.Slots.Push(region); }
+    else { m.Slots[index] = region; }
+    return Checked(m);
+}
+pub fn RemoveRegion(model: project.Model, id: string) -> EditResult {
+    var copy = Copy(model);
+    if (!copy.Ok) { return copy; }
+    var m = copy.Value;
+    var index = FindSlot(m,id);
+    if (index < 0) { return Failure("unknown slot ID"); }
+    var slots: [project.RegionSlot] = [];
+    for i in 0..m.Slots.Len() { if (i != index) { slots.Push(m.Slots[i]); } }
+    m.Slots = slots;
     return Checked(m);
 }

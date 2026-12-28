@@ -99,3 +99,20 @@ or adjusts duration but rejects any existing key outside the new duration.
 `remove-bone INPUT OUTPUT BONE` removes only a non-last leaf with no animation
 keys, remapping retained indices; dependencies must first be explicitly edited.
 CLI and focused VM/native 6/6 verified these flows.
+
+### Persisted rigid slots (SPX/2)
+
+```sh
+wang run src/Main.wang -- set-region examples/ClockworkBird.spx examples/Region.spx wing-01 "Wing Art" Wing Art/Wing.png 5 0 0 4 2
+wang run src/Main.wang -- evaluate-region examples/Region.spx wing-01 Flap 0.25
+wang run src/Main.wang -- remove-region examples/Region.spx examples/Region.spx wing-01
+```
+
+The relative asset reference is metadata, never fetched or embedded. The
+registered region ID stays stable on update and bone renaming; leaf deletion
+rejects references and remaps retained bone indices. Output: four evaluated
+world corners, not texture pixels. Version 2 is canonical when regions exist;
+the original no-region sample stays byte-identical version 1. Four focused
+region tests passed VM/native, and native CLI save/evaluate/roundtrip and
+traversal rejection preserving the destination were verified. Latest CLI
+including geometry requires the current const-capable Wang compiler.

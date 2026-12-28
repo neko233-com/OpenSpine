@@ -44,3 +44,28 @@ versions are rejected rather than silently migrating.
 Version 1 does not yet contain image attachments, meshes, curves, physics,
 skin definitions, draw order, deformation or event tracks. Those require a
 versioned schema extension, not an undocumented opaque field.
+
+## SPX version 2: rigid region slots
+
+SPX/2 retains the same records and numeric representation. It adds one or more
+`region` records after the last bone/clip/key, before `end`:
+
+`region<TAB>ID<TAB>NAME<TAB>BONE_INDEX<TAB>ASSET_PATH<TAB>X<TAB>Y<TAB>ROTATION<TAB>WIDTH<TAB>HEIGHT`
+
+At most 256 regions. ID is unique, 1–64 ASCII alphanumeric, underscore or
+hyphen characters, and independent of display name; edits use the ID and
+preserve record position. NAME uses normal name rules; bone index must exist.
+Removing a referenced bone is rejected; removing another leaf remaps indices
+transactionally. Asset paths are relative normalized UTF-8 virtual paths,
+1–512 bytes, forward slashes; absolute, drive, traversal, repeated separators,
+Windows reserved components and control characters are rejected. No file is
+read or embedded by a region record. Geometry is finite and bounded as above;
+width/height strictly positive. Coordinates and rotation locate the rectangle's
+center and angle in bone-local space. Region order is retained.
+
+SPX/1 remains canonical for models without regions; adding the first region
+automatically upgrades to SPX/2. Deleting the final region writes SPX/1 again.
+SPX/2 with no region is rejected as noncanonical. The existing original sample
+remains byte-identical SPX/1 and both versions are fully decoded/validated.
+Region asset references do not imply a texture loader; weighted mesh persistence,
+mesh authoring and rendering are future stages.
