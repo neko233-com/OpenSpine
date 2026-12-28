@@ -27,9 +27,11 @@ fn Header(view:gui.Ui,state:editor.State,path:string) {
     gui.button(view,"play",332,17,76,playText,Ink,Panel);
     gui.button(view,"save",412,17,68,"Save",Ink,Panel);
     gui.button(view,"load",484,17,78,"Reload",Ink,Panel);
+    if(state.CanUndo()){gui.button(view,"undo",566,17,68,"Undo",Ink,Selected);}else{gui.label(view,575,20,65,"Undo",Muted,Panel);}
+    if(state.CanRedo()){gui.button(view,"redo",638,17,68,"Redo",Ink,Selected);}else{gui.label(view,647,20,65,"Redo",Muted,Panel);}
     var title=state.Model.Name;if(state.Dirty){title=title+" *";}
     if(path==""){title=title+"  /  sample";}
-    gui.label(view,576,20,Math.Imax(0,view.width-590),title,Ink,Panel);
+    gui.label(view,718,20,Math.Imax(0,view.width-732),title,Ink,Panel);
 }
 fn Hierarchy(view:gui.Ui,state:editor.State,height:int64) {
     gui.box(view,0,Top,Side,height,Panel);
@@ -185,6 +187,8 @@ fn Action(view:gui.Ui,state:editor.State,path:string,key:int64,target:string) {
         var width=view.width-Side-20;
         if(width>1){state.Scrub((view.host.x-Side) as float64/(width-1) as float64*state.Duration());}
     }
+    else if(target=="undo"){state.Undo();}
+    else if(target=="redo"){state.Redo();}
     else if(target=="save"){state.Save(path);}
     else if(target=="load"){state.Reload(path);}
     else if(target=="key"){state.SetKey(3,0.0);}
@@ -211,7 +215,7 @@ pub fn Run(initialPath:string,newFile:bool,capturePath:string) {
         model=loaded.Value;
     }
     if(newFile && (initialPath=="" || Fs.Exists(initialPath))){Io.Println("New project requires a non-existing .spx path");os.exit(2);return;}
-    var state=editor.Create();state.Model=model;state.Bone=0;state.Clip=-1;if(state.Model.Clips.Len()>0){state.Clip=0;}
+    var state=editor.Create();state.Model=model;state.Bone=0;state.Clip=-1;if(state.Model.Clips.Len()>0){state.Clip=0;}state.ResetHistory();
     var view=gui.window("OpenSpine",1120,760);
     var previous=os.monotonic_ms();var lastDraw:int64=0;
     while(!view.close){
@@ -250,8 +254,13 @@ pub fn RunSmoke(path:string,capturePath:string) {
     Draw(view,state,path);gui.present(view);
     ProbeClick(view,state,path,"bone:1");AssertEq(state.Bone,1);
     Draw(view,state,path);gui.present(view);
-    var x=state.Model.Bones[1].X;
+    var original=project.Encode(state.Model);var x=state.Model.Bones[1].X;
     ProbeClick(view,state,path,"x+");AssertEq(state.Model.Bones[1].X,x+5.0);Assert(state.Dirty);
+    var setup=project.Encode(state.Model);
+    Draw(view,state,path);gui.present(view);
+    ProbeClick(view,state,path,"undo");AssertEq(project.Encode(state.Model),original);Assert(!state.Dirty);
+    Draw(view,state,path);gui.present(view);
+    ProbeClick(view,state,path,"redo");AssertEq(project.Encode(state.Model),setup);Assert(state.Dirty);
     ProbeClick(view,state,path,"animate");Assert(state.Animation);
     Draw(view,state,path);gui.present(view);
     view.host.x=Side+(view.width-Side-20-1)/4;
@@ -259,10 +268,24 @@ pub fn RunSmoke(path:string,capturePath:string) {
     Draw(view,state,path);gui.present(view);
     var keys=state.Model.Clips[0].Keys.Len();var time=state.Time;
     ProbeClick(view,state,path,"rotation+");AssertEq(state.Model.Clips[0].Keys.Len(),keys+1);
+    var keyed=project.Encode(state.Model);
+    Draw(view,state,path);gui.present(view);
+    ProbeClick(view,state,path,"undo");AssertEq(project.Encode(state.Model),setup);AssertEq(state.Time,time);
+    Draw(view,state,path);gui.present(view);
+    ProbeClick(view,state,path,"redo");AssertEq(project.Encode(state.Model),keyed);
+    Draw(view,state,path);gui.present(view);
+    ProbeClick(view,state,path,"undo");AssertEq(project.Encode(state.Model),setup);
+    Draw(view,state,path);gui.present(view);
+    ProbeClick(view,state,path,"rotation-");Assert(!state.CanRedo());
+    var branched=project.Encode(state.Model);Assert(branched!=keyed);Assert(branched!=setup);
     ProbeClick(view,state,path,"play");Assert(state.Playing);state.Tick(0.1);
     ProbeClick(view,state,path,"play");Assert(!state.Playing);
-    ProbeClick(view,state,path,"save");Assert(Fs.Exists(path));Assert(!state.Dirty);
-    ProbeClick(view,state,path,"load");AssertEq(state.Model.Bones[1].X,x+5.0);AssertEq(state.Model.Clips[0].Keys.Len(),keys+1);
+    ProbeClick(view,state,path,"save");Assert(Fs.Exists(path));Assert(!state.Dirty);Assert(state.CanUndo());
+    Draw(view,state,path);gui.present(view);
+    ProbeClick(view,state,path,"undo");Assert(state.Dirty);
+    Draw(view,state,path);gui.present(view);
+    ProbeClick(view,state,path,"redo");AssertEq(project.Encode(state.Model),branched);Assert(!state.Dirty);
+    ProbeClick(view,state,path,"load");AssertEq(state.Model.Bones[1].X,x+5.0);AssertEq(state.Model.Clips[0].Keys.Len(),keys+1);AssertEq(project.Encode(state.Model),branched);Assert(!state.CanUndo() && !state.CanRedo());
     Assert(state.SelectBone(1));Assert(state.Scrub(time));Draw(view,state,path);view.capture_path=capturePath;gui.present(view);
     gui.shutdown(view);Io.Println("OpenSpine native UI actions passed");
 }

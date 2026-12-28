@@ -20,7 +20,8 @@ or art was copied. The original SPX schema is intentionally independent.
 - [x] Strict editor/probe checks, state VM/native 3/3 each, macOS M4 OpenGL 1120×760 actual window and readback.
 - [x] Setup/animation modes, selection, transform editing, playback, timeline and key insertion/update (registered controls invoked programmatically).
 - [x] Explicit save/reload and change tracking (native registered-control probe).
-- [ ] Undo/redo wired to editor and physical input acceptance.
+- [x] Editor bounded snapshot undo/redo, state VM/native 5/5 and actual native registered control probe including branched edits, save, reload.
+- [ ] Physical input acceptance.
 - [ ] Mouse-driven bone/handle creation, deletion, reparent, direct manipulation.
 
 ## Stage 3: complete animation authoring

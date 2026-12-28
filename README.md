@@ -116,3 +116,8 @@ the original no-region sample stays byte-identical version 1. Four focused
 region tests passed VM/native, and native CLI save/evaluate/roundtrip and
 traversal rejection preserving the destination were verified. Latest CLI
 including geometry requires the current const-capable Wang compiler.
+
+Editor undo/redo now uses the bounded core snapshot history: setup and key
+changes, branch edits, saved/dirty state, save/reload semantics are exercised by
+five state tests in both VM and native and a real macOS registered-control
+window probe. Physical input remains a separate check.

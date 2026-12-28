@@ -48,3 +48,7 @@ Agent CLI 已支持 add-bone、set-bone、add-clip、set-key、remove-key；
 remove-region 已支持，求值四个世界坐标角点；定向 VM/native 各 4/4，
 原生 CLI 往返、非法路径失败保护与删除后恢复 SPX/1 已验证。仍未实现贴图
 渲染、加权网格工程存储、完整创作编辑。最新 CLI 需要支持 const 的当前编译器。
+
+编辑器已接入核心有界撤销/重做历史；绑定姿势、关键帧、分支编辑、脏状态及
+保存/重载流程经 VM/native 各 5/5 与真实 macOS 注册控件探针验证。
+实体输入仍单独待验。

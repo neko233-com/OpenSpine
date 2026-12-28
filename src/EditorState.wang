@@ -1,4 +1,5 @@
 import "./Project.wang" as project;
+import "./Edit.wang" as edit;
 @Version("1")
 
 pub class State {
@@ -11,6 +12,8 @@ pub class State {
     Dirty:bool;
     Scroll:int32;
     Status:string;
+    History:edit.History;
+    SavedSnapshot:string;
 pub fn SelectBone(index:int32)->bool {
     if(index<0 || index>=self.Model.Bones.Len()){return false;}
     self.Bone=index;return true;
@@ -46,46 +49,73 @@ pub fn Tick(seconds:float64) {
 pub fn SetSetup() {
     self.Animation=false;self.Playing=false;
 }
+// The history cursor and dirty marker track exact serialized project states,
+// independently of preview selection, play state or current time.
+pub fn ResetHistory() {
+    self.History=edit.BeginHistory(self.Model);
+    self.SavedSnapshot=project.Encode(self.Model);
+    self.Dirty=false;
+}
+fn UpdateDirty() {
+    self.Dirty=project.Encode(self.Model)!=self.SavedSnapshot;
+}
+pub fn CanUndo()->bool {return !self.Playing && edit.CanUndo(self.History);}
+pub fn CanRedo()->bool {return !self.Playing && edit.CanRedo(self.History);}
+fn RestoreSelection() {
+    self.Playing=false;
+    if(self.Bone>=self.Model.Bones.Len()){self.Bone=self.Model.Bones.Len()-1;}
+    if(self.Clip>=self.Model.Clips.Len()){self.Clip=self.Model.Clips.Len()-1;}
+    if(self.Clip<0){self.Animation=false;self.Time=0.0;}
+    else if(self.Time>self.Duration()){self.Time=self.Duration();}
+    if(self.Scroll>=self.Model.Bones.Len()){self.Scroll=0;}
+}
+pub fn Undo()->bool {
+    if(!self.CanUndo()){return false;}
+    var previous=edit.Undo(self.History);
+    if(!previous.Ok){self.Status=previous.Error;return false;}
+    self.Model=previous.Value;self.RestoreSelection();self.UpdateDirty();self.Status="Undo";return true;
+}
+pub fn Redo()->bool {
+    if(!self.CanRedo()){return false;}
+    var next=edit.Redo(self.History);
+    if(!next.Ok){self.Status=next.Error;return false;}
+    self.Model=next.Value;self.RestoreSelection();self.UpdateDirty();self.Status="Redo";return true;
+}
 pub fn AdjustSetup(property:int32,amount:float64)->bool {
     if(self.Animation || self.Bone<0 || self.Bone>=self.Model.Bones.Len() || property<0 || property>3){return false;}
     var bone=self.Model.Bones.Get(self.Bone);
     var x=bone.X;var y=bone.Y;var rotation=bone.Rotation;var length=bone.Length;
-    if(property==0){bone.X+=amount;}
-    else if(property==1){bone.Y+=amount;}
-    else if(property==2){bone.Rotation+=amount;}
-    else{bone.Length+=amount;}
-    var problem=project.Validate(self.Model);
-    if(problem!=""){bone.X=x;bone.Y=y;bone.Rotation=rotation;bone.Length=length;self.Status=problem;return false;}
-    self.Dirty=true;self.Status="Updated setup transform";return true;
+    if(property==0){x+=amount;}
+    else if(property==1){y+=amount;}
+    else if(property==2){rotation+=amount;}
+    else{length+=amount;}
+    var result=edit.SetBone(self.Model,self.Bone,bone.Name,bone.Parent,x,y,rotation,length);
+    if(!result.Ok){self.Status=result.Error;return false;}
+    var problem=edit.Record(self.History,result.Value);
+    if(problem!=""){self.Status=problem;return false;}
+    self.Model=result.Value;self.UpdateDirty();self.Status="Updated setup transform";return true;
 }
 
 // Absolute local animation keys. Existing keys at the cursor are replaced.
 pub fn SetKey(property:int32,amount:float64)->bool {
     if(!self.Animation || self.Playing || self.Bone<0 || self.Bone>=self.Model.Bones.Len() || self.Clip<0 || self.Clip>=self.Model.Clips.Len() || property<0 || property>3){return false;}
-    var clip=self.Model.Clips.Get(self.Clip);
+    var before=self.Model.Clips.Get(self.Clip).Keys.Len();
     var pose=project.LocalPose(self.Model,self.Clip,self.Time,self.Bone);
     var x=pose.X;var y=pose.Y;var rotation=pose.Rotation;
     if(property==0){x+=amount;}else if(property==1){y+=amount;}else if(property==2){rotation+=amount;}
-    for i in 0..clip.Keys.Len(){
-        var existing=clip.Keys.Get(i);
-        if(existing.BoneIndex==self.Bone && existing.Time==self.Time){
-            var oldX=existing.X;var oldY=existing.Y;var oldRotation=existing.Rotation;
-            existing.X=x;existing.Y=y;existing.Rotation=rotation;
-            var issue=project.Validate(self.Model);
-            if(issue!=""){existing.X=oldX;existing.Y=oldY;existing.Rotation=oldRotation;self.Status=issue;return false;}
-            self.Dirty=true;self.Status="Updated key at cursor";return true;
-        }
-    }
-    clip.Keys.Push(new project.Key{BoneIndex:self.Bone,Time:self.Time,X:x,Y:y,Rotation:rotation});
-    var issue=project.Validate(self.Model);
-    if(issue!=""){clip.Keys.Pop();self.Status=issue;return false;}
-    self.Dirty=true;self.Status="Inserted key at cursor";return true;
+    var result=edit.SetKey(self.Model,self.Clip,self.Bone,self.Time,x,y,rotation);
+    if(!result.Ok){self.Status=result.Error;return false;}
+    var problem=edit.Record(self.History,result.Value);
+    if(problem!=""){self.Status=problem;return false;}
+    self.Model=result.Value;self.UpdateDirty();
+    if(self.Model.Clips.Get(self.Clip).Keys.Len()>before){self.Status="Inserted key at cursor";}else{self.Status="Updated key at cursor";}
+    return true;
 }
 
 pub fn Save(path:string) {
     if(path==""){self.Status="Open editor with --new FILE.spx or FILE.spx to save.";return;}
     var problem=project.Save(self.Model,path);
-    if(problem==""){self.Dirty=false;self.Status="Saved .spx";}else{self.Status=problem;}
+    if(problem==""){self.SavedSnapshot=project.Encode(self.Model);self.Dirty=false;self.Status="Saved .spx";}else{self.Status=problem;}
 }
 pub fn Reload(path:string) {
     if(path==""){self.Status="No project path selected.";return;}
@@ -94,12 +124,13 @@ pub fn Reload(path:string) {
     if(!loaded.Ok){self.Status=loaded.Error;return;}
     self.Model=loaded.Value;self.Bone=0;self.Clip=-1;
     if(self.Model.Clips.Len()>0){self.Clip=0;}
-    self.Time=0.0;self.Playing=false;self.Animation=false;self.Scroll=0;self.Dirty=false;self.Status="Reloaded .spx";
+    self.Time=0.0;self.Playing=false;self.Animation=false;self.Scroll=0;self.ResetHistory();self.Status="Reloaded .spx";
 }
 }
 pub fn Create()->State {
     var model=project.NewSample();
     var selected:int32=-1; if(model.Bones.Len()>0){selected=0;}
     var clip:int32=-1; if(model.Clips.Len()>0){clip=0;}
-    return new State{Model:model,Bone:selected,Clip:clip,Time:0.0,Playing:false,Animation:false,Dirty:false,Scroll:0,Status:"Ready"};
+    var history=edit.BeginHistory(model);var saved=project.Encode(model);
+    return new State{Model:model,Bone:selected,Clip:clip,Time:0.0,Playing:false,Animation:false,Dirty:false,Scroll:0,Status:"Ready",History:history,SavedSnapshot:saved};
 }
