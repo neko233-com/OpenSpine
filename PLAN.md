@@ -40,3 +40,35 @@ or art was copied. The original SPX schema is intentionally independent.
 - [ ] Versioned export/runtime reader and agent batch inspection/edit workflow.
 - [ ] Windows and Linux native gates, macOS editor interaction acceptance.
 - [ ] Large-project performance and memory budgets, failure handling, production sign-off.
+
+## Stage 4: JSON editor interoperability
+
+- [x] Distinguish JSON editor projects from native SPX/1–3; no implicit conversion.
+- [x] Explicit read-only inspection and stdout-only bounded single-skeleton bind-pose conversion, strict rejected unsupported data and companion state.
+- [x] Synthetic VM/native 3/3 each, native Project codec regression 9/9 each, native CLI source digest unchanged and companion rejection.
+- [ ] Lossless JSON envelope/unknown fields/numeric lexemes, multiple skeletons, version handling.
+- [ ] Resource-relative images/audio/atlas, portable packages, import/export fidelity.
+- [ ] Authoring sidecar preservation, revision/digest validation and transactional save/recovery.
+- [ ] Full runtime/animation/skin/constraint/mesh compatibility, richer graph/dopesheet and headless workflows.
+- [ ] Independent representative project corpus and source-editor workflow parity acceptance.
+
+### Workflow coverage checkpoints (not a parity percentage)
+
+| Workflow | Current local evidence |
+|---|---|
+| Project lifecycle and format | Native SPX save/load; narrow read-only JSON conversion |
+| Skeleton setup | Core/CLI and native viewport |
+| Slots and regions | Rigid regions, preview/edit controls |
+| Skin and mesh | Bounded weighted mesh persistence and read-only preview; full authoring open |
+| Images and atlas | Metadata references only |
+| Constraint evaluation | Pure two-bone IK math only |
+| Constraint editing/persistence | Open |
+| Animation transform tracks | Linear bone keys and timeline |
+| Curve graph and dopesheet | Basic timeline only; graph/curve editors open |
+| Events and richer tracks | Open |
+| Editor history | Bounded undo/redo |
+| Resource/author state | Native project files only; richer state open |
+| Import/export | Narrow bind-pose conversion; other exchange formats open |
+| Automation CLI/agent workflow | Native model editing and inspections; full agent integration open |
+| Performance and large projects | Small scoped validation, no production performance claim |
+| Cross-platform/physical interaction | macOS registered-control probes; physical/other platforms open |

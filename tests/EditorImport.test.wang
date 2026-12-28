@@ -1,0 +1,53 @@
+import "../src/EditorImport.wang" as legacy;
+import "../src/Project.wang" as project;
+import fs;
+
+fn Fixture() -> string {
+    return r#"{"format":"spine-editor-x-project","version":1,"activeSkeleton":"Clock","skeletons":[{"name":"Clock","assetRoot":".","document":{"bones":[{"name":"Hub","x":2.5,"rotation":90},{"name":"Hand","parent":"Hub","x":4,"y":-1.25,"length":10}],"slots":[],"skins":[],"animations":{}}}]}"#;
+}
+@Test
+fn ConvertSyntheticBindPose() {
+    const read = legacy.ConvertLegacy(Fixture());
+    Assert(read.Ok);
+    AssertEq(read.Value.Name,"Clock");
+    AssertEq(read.Value.Bones.Len(),2);
+    AssertEq(read.Value.Bones[1].Parent,0);
+    AssertEq(read.Value.Bones[1].Y,-1.25);
+    const p = project.Evaluate(read.Value,-1,0.0);
+    Assert(Math.Abs(p[1].X-3.75)<0.000001);
+    Assert(Math.Abs(p[1].Y-4.0)<0.000001);
+    Assert(project.Decode(project.Encode(read.Value)).Ok);
+    Assert(!project.Decode(Fixture()).Ok);
+}
+@Test
+fn RefuseDataLossAndAmbiguity() {
+    const source = Fixture();
+    Assert(!legacy.ConvertLegacy(source.Replace(r#""version":1"#,r#""version":2"#)).Ok);
+    Assert(!legacy.ConvertLegacy(source.Replace(r#""version":1"#,r#""version":1,"version":1"#)).Ok);
+    Assert(!legacy.ConvertLegacy(source.Replace(r#""name":"Hub""#,r#""name":"Hub","\u006eame":"Hub""#)).Ok);
+    Assert(!legacy.ConvertLegacy(source.Replace(r#""slots":[]"#,r#""slots":[{}]"#)).Ok);
+    Assert(!legacy.ConvertLegacy(source.Replace(r#""assetRoot":".""#,r#""assetRoot":"../assets""#)).Ok);
+    Assert(!legacy.ConvertLegacy(source.Replace(r#""parent":"Hub""#,r#""parent":"Missing""#)).Ok);
+    Assert(!legacy.ConvertLegacy(source.Replace(r#""x":2.5"#,r#""x":1e99"#)).Ok);
+    Assert(!legacy.ConvertLegacy(source.Replace(r#""x":2.5"#,r#""scaleX":2"#)).Ok);
+    Assert(!legacy.ConvertLegacy(source.Replace(r#""x":2.5"#,r#""shearX":3"#)).Ok);
+    Assert(!legacy.ConvertLegacy(source.Replace(r#""version":1"#,r#""version":1,"unknown":null"#)).Ok);
+    Assert(!legacy.ConvertLegacy(source.Replace(r#""animations":{}"#,r#""animations":{},"skeleton":{"spine":"4.3"}"#)).Ok);
+    Assert(!legacy.ConvertLegacy(source.Replace(r#""animations":{}"#,r#""animations":{"Walk":{}}"#)).Ok);
+    Assert(!legacy.ConvertLegacy(source.Replace(r#""activeSkeleton":"Clock""#,r#""activeSkeleton":"Other""#)).Ok);
+}
+@Test
+fn SourceAndSidecarRemainUnchanged() {
+    const folder = fs.temp_dir("openspine-editor-import");
+    const input = fs.join(folder,"Input.spx");
+    const source = Fixture();
+    fs.write_text(input,source);
+    const read = legacy.ReadLegacy(input);
+    Assert(read.Ok);
+    AssertEq(fs.read_text(input),source);
+    fs.write_text(input+".spineeditorx.json",r#"{}"#);
+    Assert(!legacy.ReadLegacy(input).Ok);
+    AssertEq(fs.read_text(input),source);
+    AssertEq(fs.read_text(input+".spineeditorx.json"),r#"{}"#);
+    fs.grant("delete"); fs.remove_all(folder); fs.revoke("delete");
+}
