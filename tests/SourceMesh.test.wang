@@ -1,0 +1,32 @@
+import "../src/Project.wang" as project;
+import "../src/EditorImport.wang" as legacy;
+import "../src/Skinning.wang" as skin;
+fn Fixture()->string{
+    return r#"{"format":"spine-editor-x-project","version":1,"skeletons":[{"name":"Mesh","document":{"skeleton":{"spine":"4.3"},"bones":[{"name":"Root","length":10},{"name":"One","parent":"Root"},{"name":"Two","parent":"Root"},{"name":"Three","parent":"Root"}],"slots":[{"name":"Body","bone":"Root","attachment":"Weighted"},{"name":"Region","bone":"Root","attachment":"Region"}],"skins":[{"name":"default","attachments":{"Body":{"Weighted":{"type":"mesh","path":"Art/Mesh.png","uvs":[0,0,1,0,0,1],"triangles":[0,1,2],"vertices":[4,3,-70,-70,0.25,1,-70,-70,0.25,2,-70,-70,0.25,0,-70,-70,0.25,1,0,100,-70,1,1,0,-20,100,1]},"Rigid":{"type":"mesh","path":"Art/Rigid.png","uvs":[0,0,1,0,0,1],"triangles":[0,1,2],"vertices":[-70,-70,100,-70,-20,100]}},"Region":{"Region":{"type":"region","path":"Art/Region.png","x":-200,"width":10,"height":10}}}}],"animations":{"Move":{"bones":{"Three":{"translate":[{"x":0},{"time":1,"x":200}]}},"slots":{"Body":{"attachment":[{"time":0.75,"name":"Rigid"}]}},"drawOrder":[{"time":0.5,"offsets":[{"slot":"Body","offset":1}]}]}}}}]}"#;
+}
+@Test
+fn ImportBoundedSourceMeshesWithSwitchAndDrawOrder(){
+    const read=legacy.ConvertLegacy(Fixture());Assert(read.Ok);const m=read.Value;
+    AssertEq(m.Meshes.Len(),2);AssertEq(m.Slots.Len(),1);AssertEq(m.SlotGroups.Len(),1);
+    AssertEq(m.DrawOrder[0],m.Meshes[0].Id);AssertEq(m.DrawOrder[1],m.Meshes[1].Id);AssertEq(m.DrawOrder[2],"Region");
+    AssertEq(m.Meshes[0].Vertices[0].Influences.Len(),4);
+    for i in 0..4{AssertEq(m.Meshes[0].Vertices[0].Influences[i].BoneIndex,i);AssertEq(m.Meshes[0].Vertices[0].Influences[i].WeightUnits,250000);}
+    AssertEq(m.Meshes[1].Vertices[0].Influences[0].BoneIndex,0);
+    AssertEq(m.Meshes[1].Vertices[0].Influences[0].WeightUnits,1000000);
+    const pose=skin.EvaluateMesh(m,0,0,0.5);Assert(pose.Ok);
+    Assert(Math.Abs(pose.Points[0].X+45.0)<0.000001);Assert(Math.Abs(pose.Points[0].Y+70.0)<0.000001);
+    const order=project.VisibleAttachmentOrderAt(m,0,0.5);AssertEq(order[0].Id,"Region");AssertEq(order[1].Id,m.Meshes[0].Id);
+    const after=project.VisibleAttachmentOrderAt(m,0,0.75);AssertEq(after[1].Id,m.Meshes[1].Id);
+    const encoded=project.Encode(m);AssertEq(project.Encode(project.Decode(encoded).Value),encoded);
+}
+@Test
+fn RejectMalformedAndUnsupportedSourceMeshes(){
+    const text=Fixture();
+    Assert(!legacy.ConvertLegacy(text.Replace("0.25,1,-70","0.24,1,-70")).Ok);
+    Assert(!legacy.ConvertLegacy(text.Replace("3,-70,-70,0.25,1","1,-70,-70,0.25,1")).Ok);
+    Assert(!legacy.ConvertLegacy(text.Replace("3,-70,-70,0.25,1","8,-70,-70,0.25,1")).Ok);
+    Assert(!legacy.ConvertLegacy(text.Replace("4,3,-70","5,3,-70")).Ok);
+    Assert(!legacy.ConvertLegacy(text.Replace("0,1,2","0,1,3")).Ok);
+    Assert(!legacy.ConvertLegacy(text.Replace(r#""triangles":[0,1,2]"#,r#""hull":3,"triangles":[0,1,2]"#)).Ok);
+    Assert(!legacy.ConvertLegacy(text.Replace(r#""animations":{"Move":{"bones"#,r#""animations":{"Move":{"deform":{},"bones"#)).Ok);
+}

@@ -385,7 +385,7 @@ remove-slot-group INPUT OUTPUT GROUP, set-attachment-key INPUT OUTPUT CLIP
 TIME GROUP ACTIVE_OR_EMPTY, remove-attachment-key INPUT OUTPUT CLIP TIME
 GROUP, inspect-slot-groups, inspect-attachment-keys, inspect-visible INPUT
 [CLIP SECONDS]. Use empty argument "" for hidden, not a magic attachment
-ID. Native groups support the explicit default-skin source subset below; multiple skins and mesh/color source conversion remain open.
+ID. Native groups support the explicit default-skin source subset below; multiple skins, color and broader mesh source features remain open.
 
 
 ### Original default-skin region alternatives and attachment keys
@@ -432,3 +432,24 @@ model and atomic save. Invalid references, duplicate bones, nonpositive units,
 incorrect total, invalid UV, malformed/duplicate triangle indices, and
 referenced deletion fail closed. No automatic geometry generation, winding,
 manifold, or non-self-intersection guarantee. Input is unchanged on failure.
+
+### Bounded original 4.3 mesh source conversion
+
+The explicit original-editor JSON conversion now accepts default-skin
+attachments with `type: "mesh"`, checked relative `path`, normalized
+`uvs` pairs, `triangles` indices and `vertices`. Unweighted vertices
+contain exactly two slot-bone-local coordinates per UV pair. Weighted records
+contain a count followed by distinct `boneIndex,x,y,weight` tuples, with
+one to four influences. The source reader accepts bounded plain decimals
+up to six fractional digits, canonicalizes bone order and requires exactly
+one million integer weight units per vertex. The referenced original runtime
+uses float32 local vertices/UV/weight and directly sums weighted world
+coordinates; we narrow local geometry/UV to float32 but use exact integer
+normalization, so do not claim bit-identical source float32 accumulation
+for arbitrary weight decimals. Nonunit totals are refused instead of
+renormalized and silently altering source shape. Mesh groups, setup and
+animated active/hidden choice, and mixed region/mesh draw order are preserved
+with the existing SPX/3–13 representation as appropriate. No implicit image
+or atlas loads. Hull, edges, width/height metadata, linked mesh, deform,
+animated color, multi-skin and unrecognized fields are rejected rather than
+discarded. Original source/companion never changed; new output only.

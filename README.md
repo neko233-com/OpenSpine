@@ -537,7 +537,7 @@ Null/missing key name hides; unknown or explicit empty names, unsupported
 skin/type/tint, and collapsed frame times fail closed. Source drawOrder
 offsets move logical slots, expanding member blocks. Actual imported
 fixture: 17,462 pixels switch/hide and exact Undo, logical group rows and
-readable active names. No multi-skin/weighted-mesh source conversion claim.
+readable active names. No multi-skin or full weighted-mesh source conversion claim; see the bounded subset below.
 
 ### Exact mesh authoring
 Native SPX indexed triangles now support arbitrary bounded creation, vertex
@@ -545,3 +545,8 @@ position/UV edits, exact 1–4 influence weights, triangle replacement/removal
 and safe unreferenced vertex deletion through the CLI. Modeling Inspector
 supports full influence addition/transfer/removal and vertex geometry with
 Undo. [Commands and limits](docs/SPX.md#arbitrary-mesh-authoring).
+
+Original 4.3 default-skin mesh conversion now supports bounded unweighted
+and one-to-four-influence weighted mesh geometry, mixed draw order and
+discrete attachment alternatives. Unsupported authoring metadata and
+nonunit weights fail closed. [Source compatibility](docs/SPX.md#bounded-original-43-mesh-source-conversion).

@@ -112,16 +112,65 @@ fn SourceAnimatedSlots(scan:jsonwire.Scan,index:int32)->AnimatedSlots{
     }
     return new AnimatedSlots{Ok:true,Names:names};
 }
-class RegionImport { Error:string; Slots:[project.RegionSlot]; Groups:[project.SlotGroup]; }
-fn RegionFailure(message:string)->RegionImport{return new RegionImport{Error:message,Slots:[],Groups:[]};}
+class RegionImport { Error:string; Slots:[project.RegionSlot]; Meshes:[project.MeshSlot]; Groups:[project.SlotGroup]; Order:[string]; }
+fn RegionFailure(message:string)->RegionImport{return new RegionImport{Error:message,Slots:[],Meshes:[],Groups:[],Order:[]};}
 fn AlternateId(slot:string,attachment:string,salt:int32)->string{
     const hash=Crypto.Sha256(ToString(slot.AsBytes().Len())+":"+slot+":"+attachment+":"+ToString(salt));
     return "A"+hash.AsBytes().Slice(0,63).AsString();
 }
+class MeshNumbers{Ok:bool;Values:[float64];}
+fn MeshArray(scan:jsonwire.Scan,index:int32,limit:int32)->MeshNumbers{
+    var result=new MeshNumbers{Ok:false,Values:[]};if(Kind(scan,index)!="array_start"){return result;}
+    var i=index+1;while(Kind(scan,i)!="array_end"){
+        if(result.Values.Len()>=limit){return result;}const n=Numeric(scan,i,0.0);if(!n.Ok){return result;}result.Values.Push(n.Value);
+        i+=1;if(Kind(scan,i)=="comma"){i+=1;}else if(Kind(scan,i)!="array_end"){return result;}
+    }result.Ok=true;return result;
+}
+class MeshImport{Ok:bool;Value:project.MeshSlot;}
+fn MeshFailure()->MeshImport{return new MeshImport{Ok:false,Value:new project.MeshSlot{Id:"",Name:"",AssetPath:"",Vertices:[],Indices:[]}};}
+fn ImportMesh(scan:jsonwire.Scan,entry:Field,id:string,bone:int32,boneCount:int32,prefix:string)->MeshImport{
+    const fields=Object(scan,entry.Value,"type|path|uvs|triangles|vertices");
+    if(!fields.Ok || Text(scan,FieldAt(fields,"type"))!="mesh"){return MeshFailure();}
+    const path=Text(scan,FieldAt(fields,"path"));const local=fs.virtual_path(path);
+    if(path=="" || !local.ok || local.value!=path){return MeshFailure();}
+    const uvs=MeshArray(scan,FieldAt(fields,"uvs"),2048);const raw=MeshArray(scan,FieldAt(fields,"vertices"),17408);
+    const tris=MeshArray(scan,FieldAt(fields,"triangles"),6144);const count=uvs.Values.Len()/2;
+    if(!uvs.Ok || !raw.Ok || !tris.Ok || count<3 || uvs.Values.Len()%2!=0 || tris.Values.Len()<3 || tris.Values.Len()%3!=0){return MeshFailure();}
+    var indices:[int32]=[];for i in 0..tris.Values.Len(){
+        const n=tris.Values[i];if(n<0.0 || n>=count as float64 || n!=(n as int32) as float64){return MeshFailure();}indices.Push(n as int32);
+    }
+    var vertices:[project.MeshVertex]=[];var cursor:int32=0;const weighted=raw.Values.Len()!=uvs.Values.Len();
+    for i in 0..count{
+        var influences:[project.MeshInfluence]=[];
+        if(!weighted){
+            influences.Push(new project.MeshInfluence{BoneIndex:bone,X:(raw.Values[i*2] as float32) as float64,Y:(raw.Values[i*2+1] as float32) as float64,WeightUnits:1000000});
+        }else{
+            if(cursor>=raw.Values.Len()){return MeshFailure();}
+            const n=raw.Values[cursor];cursor+=1;if(n<1.0 || n>4.0 || n!=(n as int32) as float64 || cursor+(n as int32)*4>raw.Values.Len()){return MeshFailure();}
+            var input:[project.MeshInfluence]=[];var units:int32=0;
+            for j in 0..n as int32{
+                const b=raw.Values[cursor];const x=raw.Values[cursor+1];const y=raw.Values[cursor+2];const w=raw.Values[cursor+3];cursor+=4;
+                if(b<0.0 || b>=boneCount as float64 || b!=(b as int32) as float64 || w<=0.0 || w>1.0){return MeshFailure();}
+                for k in 0..input.Len(){if(input[k].BoneIndex==b as int32){return MeshFailure();}}
+                const weight=(w*1000000.0+0.5) as int32;if(weight<=0){return MeshFailure();}units+=weight;
+                input.Push(new project.MeshInfluence{BoneIndex:b as int32,X:(x as float32) as float64,Y:(y as float32) as float64,WeightUnits:weight});
+            }
+            // Original renderer multiplies float32 weights without renormalizing.
+            // Only exact normalized six-decimal source totals are convertible;
+            // reject nonunit totals rather than silently move the original mesh.
+            if(units!=1000000){return MeshFailure();}
+            for b in 0..boneCount{for j in 0..input.Len(){if(input[j].BoneIndex==b){const e=input[j];influences.Push(new project.MeshInfluence{BoneIndex:b,X:e.X,Y:e.Y,WeightUnits:e.WeightUnits});}}}
+        }
+        const u=uvs.Values[i*2];const v=uvs.Values[i*2+1];if(u<0.0 || u>1.0 || v<0.0 || v>1.0){return MeshFailure();}
+        vertices.Push(new project.MeshVertex{U:(u as float32) as float64,V:(v as float32) as float64,Influences:influences});
+    }
+    if(weighted && cursor!=raw.Values.Len()){return MeshFailure();}
+    return new MeshImport{Ok:true,Value:new project.MeshSlot{Id:id,Name:entry.Name,AssetPath:prefix+path,Vertices:vertices,Indices:indices}};
+}
 fn ImportRegions(scan:jsonwire.Scan,slots:int32,skins:int32,model:project.Model,prefix:string,animated:[string])->RegionImport{
-    var regions:[project.RegionSlot]=[];var groups:[project.SlotGroup]=[];
-    if(EmptyOrAbsent(scan,slots,"array") && EmptyOrAbsent(scan,skins,"array")){return new RegionImport{Error:"",Slots:regions,Groups:groups};}
-    if(Kind(scan,slots)!="array_start" || Kind(scan,skins)!="array_start" || Kind(scan,skins+1)!="object_start" || Kind(scan,Next(scan,skins+1))!="array_end"){return RegionFailure("exactly one default region skin required");}
+    var regions:[project.RegionSlot]=[];var groups:[project.SlotGroup]=[];var meshes:[project.MeshSlot]=[];var order:[string]=[];
+    if(EmptyOrAbsent(scan,slots,"array") && EmptyOrAbsent(scan,skins,"array")){return new RegionImport{Error:"",Slots:regions,Meshes:meshes,Groups:groups,Order:order};}
+    if(Kind(scan,slots)!="array_start" || Kind(scan,skins)!="array_start" || Kind(scan,skins+1)!="object_start" || Kind(scan,Next(scan,skins+1))!="array_end"){return RegionFailure("exactly one default skin required");}
     const skin=Object(scan,skins+1,"name|attachments");
     const attachments=Object(scan,FieldAt(skin,"attachments"),"*");
     if(!skin.Ok || Text(scan,FieldAt(skin,"name"))!="default" || !attachments.Ok){return RegionFailure("unsupported skin fields or name");}
@@ -145,12 +194,12 @@ fn ImportRegions(scan:jsonwire.Scan,slots:int32,skins:int32,model:project.Model,
         for b in 0..model.Bones.Len(){if(model.Bones[b].Name==boneName){bone=b;}}
         if(bone<0){return RegionFailure("unknown slot bone");}
         const row=Object(scan,FieldAt(attachments,name),"*");
-        if(!row.Ok || row.Value.Len()==0){return RegionFailure("source slot has no supported default regions");}
+        if(!row.Ok || row.Value.Len()==0){return RegionFailure("source slot has no supported default attachments");}
         var groupNeeded=row.Value.Len()!=1 || reference!=name || row.Value[0].Name!=name;
         for a in 0..animated.Len(){if(animated[a]==name){groupNeeded=true;}}
         var members:[string]=[];var setup="";
         for j in 0..row.Value.Len(){
-            if(regions.Len()>=256){return RegionFailure("native region count limit");}
+            if(regions.Len()+meshes.Len()>=288){return RegionFailure("native attachment count limit");}
             const entry=row.Value[j];var id=name;
             if(entry.Name!=name){
                 var salt:int32=0;id=AlternateId(name,entry.Name,salt);
@@ -158,6 +207,12 @@ fn ImportRegions(scan:jsonwire.Scan,slots:int32,skins:int32,model:project.Model,
                 if(reserved.Has(id) || used.Has(id)){return RegionFailure("alternate attachment ID collision");}
             }else if(used.Has(id)){return RegionFailure("duplicate geometry ID");}
             used.Set(id,true);
+            const general=Object(scan,entry.Value,"*");if(!general.Ok){return RegionFailure("invalid attachment fields");}
+            if(Text(scan,FieldAt(general,"type"))=="mesh"){
+                const mesh=ImportMesh(scan,entry,id,bone,model.Bones.Len(),prefix);if(!mesh.Ok || meshes.Len()>=32){return RegionFailure("unsupported or invalid original mesh geometry/weights/fields");}
+                meshes.Push(mesh.Value);members.Push(id);order.Push(id);if(entry.Name==reference){setup=id;}continue;
+            }
+            if(regions.Len()>=256){return RegionFailure("native region count limit");}
             const region=Object(scan,entry.Value,"type|path|x|y|rotation|width|height");
             const kind=FieldAt(region,"type");if(!region.Ok || (kind>=0 && Text(scan,kind)!="region")){return RegionFailure("unsupported alternate attachment fields/type");}
             const path=Text(scan,FieldAt(region,"path"));const local=fs.virtual_path(path);
@@ -166,13 +221,13 @@ fn ImportRegions(scan:jsonwire.Scan,slots:int32,skins:int32,model:project.Model,
             const rotation=Numeric(scan,FieldAt(region,"rotation"),0.0);const width=Numeric(scan,FieldAt(region,"width"),0.0);const height=Numeric(scan,FieldAt(region,"height"),0.0);
             if(!x.Ok || !y.Ok || !rotation.Ok || !width.Ok || !height.Ok){return RegionFailure("invalid region geometry");}
             regions.Push(new project.RegionSlot{Id:id,Name:entry.Name,BoneIndex:bone,AssetPath:prefix+path,X:x.Value,Y:y.Value,Rotation:rotation.Value,Width:width.Value,Height:height.Value});
-            members.Push(id);if(entry.Name==reference){setup=id;}
+            members.Push(id);order.Push(id);if(entry.Name==reference){setup=id;}
         }
         if(reference!="" && setup==""){return RegionFailure("setup attachment missing from default skin");}
         if(groupNeeded){groups.Push(new project.SlotGroup{Id:name,Setup:setup,Members:members});}
         i=Next(scan,i);if(Kind(scan,i)=="comma"){i+=1;}else if(Kind(scan,i)!="array_end"){return RegionFailure("invalid slot array");}
     }
-    return new RegionImport{Error:"",Slots:regions,Groups:groups};
+    return new RegionImport{Error:"",Slots:regions,Meshes:meshes,Groups:groups,Order:order};
 }
 // Relative linear timelines can be represented exactly at the union of their
 // key times using the native absolute-local-key format. Sampled 4.3 segments
@@ -281,8 +336,9 @@ fn ImportEventDefinitions(scan:jsonwire.Scan,index:int32)->EventDefinitionImport
 class SourceLogicalSlot { Name:string; Members:[string]; }
 fn LogicalSlots(model:project.Model)->[SourceLogicalSlot]{
     var slots:[SourceLogicalSlot]=[];var seen:Map<string,bool> = Map.New();
-    for i in 0..model.Slots.Len(){
-        const id=model.Slots[i].Id;const group=project.AttachmentGroupIndex(model,id);
+    const order=project.AttachmentOrder(model);
+    for i in 0..order.Len(){
+        const id=order[i].Id;const group=project.AttachmentGroupIndex(model,id);
         if(group<0){slots.Push(new SourceLogicalSlot{Name:id,Members:[id]});}
         else{
             const g=model.SlotGroups[group];if(seen.Has(g.Id)){continue;}seen.Set(g.Id,true);
@@ -294,7 +350,7 @@ fn LogicalSlots(model:project.Model)->[SourceLogicalSlot]{
 class SourceOrder { Ok:bool; Ids:[string]; }
 fn ImportDrawOrder(scan:jsonwire.Scan,index:int32,model:project.Model)->SourceOrder{
     var failed=new SourceOrder{Ok:false,Ids:[]};const logical=LogicalSlots(model);const count=logical.Len();
-    if(count==0 || model.Meshes.Len()>0){return failed;}
+    if(count==0){return failed;}
     var positions:[int32]=[];var moved:[bool]=[];
     for i in 0..count{positions.Push(-1);moved.Push(false);}
     if(index>=0 && Kind(scan,index)!="null"){
@@ -326,6 +382,7 @@ fn OwnedAttachmentKeys(keys:List<project.AttachmentKey>)->[project.AttachmentKey
 }
 fn SourceAttachmentId(model:project.Model,group:project.SlotGroup,name:string)->string{
     for i in 0..model.Slots.Len(){const slot=model.Slots[i];if(slot.Name==name){for j in 0..group.Members.Len(){if(group.Members[j]==slot.Id){return slot.Id;}}}}
+    for i in 0..model.Meshes.Len(){const mesh=model.Meshes[i];if(mesh.Name==name){for j in 0..group.Members.Len(){if(group.Members[j]==mesh.Id){return mesh.Id;}}}}
     return "";
 }
 fn ImportAnimations(scan: jsonwire.Scan,index: int32,model: project.Model,allowSampled:bool) -> AnimationImport {
@@ -531,7 +588,12 @@ pub fn ConvertLegacy(text: string) -> ImportResult {
     const animated=SourceAnimatedSlots(scan,FieldAt(doc,"animations"));if(!animated.Ok){return Error("invalid source animation slot list");}
     const regions = ImportRegions(scan,FieldAt(doc,"slots"),FieldAt(doc,"skins"),model,profile.Prefix,animated.Names);
     if (regions.Error != "") { return Error(regions.Error); }
-    model.Slots=regions.Slots;model.SlotGroups=regions.Groups;
+    model.Slots=regions.Slots;model.Meshes=regions.Meshes;model.SlotGroups=regions.Groups;
+    // Only record an explicit order when source order differs from native
+    // implicit region-then-mesh storage, keeping old import bytes unchanged.
+    const implicit=project.AttachmentOrder(model);var explicit=false;
+    for j in 0..implicit.Len(){if(implicit[j].Id!=regions.Order[j]){explicit=true;}}
+    if(explicit){model.DrawOrder=regions.Order;}
     const definitions=ImportEventDefinitions(scan,FieldAt(doc,"events"));if(definitions.Error!=""){return Error(definitions.Error);}
     model.EventDefinitions=definitions.Definitions;
     const meta=Object(scan,FieldAt(doc,"skeleton"),"*");const version=Text(scan,FieldAt(meta,"spine"));

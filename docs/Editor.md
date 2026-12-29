@@ -625,3 +625,16 @@ verified setup point equality and animated CPU position change independently
 of the GPU triangle mask. The real framebuffer changed 2,647 selected-mesh
 pixels at the same animation time, and registered Undo restored the exact
 mask and original encoded model. No physical pointer or GPU skinning claim.
+
+### Original weighted mesh preview
+
+The supported original JSON mesh subset imports directly into the same
+editable native weighted representation, including unweighted mesh
+alternatives and mixed region/mesh draw order. The exact original vertex
+encoding/runtime was consulted privately; all public fixtures are independent
+synthetic projects. Actual M4 CGL frame readback showed 7,732 changed
+weighted-mesh mask pixels at the sampled motion and 43,064 changed mask pixels
+when the original attachment timeline switched to its rigid alternative.
+CPU positions were checked independently (the synthetic first vertex moved
+from X=-70 to X=-45 at t=0.5). No arbitrary nonunit weights, hull/edges,
+deform, multiple skins or bit-identical original renderer claim.
