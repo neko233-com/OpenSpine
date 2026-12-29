@@ -175,7 +175,7 @@ perform GPU skinning or validate physical mouse input.
 ### Explicit JSON editor project conversion
 
 Two different project families currently use the `.spx` extension. Native
-OpenSpine SPX/1–5 is tab-separated; JSON editor-project version 1 is a different
+OpenSpine SPX/1–6 is tab-separated; JSON editor-project version 1 is a different
 format. Ordinary open/validate rejects JSON rather than confusing the formats.
 A separately invoked converter accepts a deliberately narrow bind-pose, rigid region, and linear translation/rotation subset:
 
@@ -210,7 +210,7 @@ with strictly increasing key times and positive clip duration. Independently
 timed tracks are merged at the union of their key times; shorter tracks hold
 their final value. Rotation accepts angle or value (not both), only bounded
 angles within ±180° and consecutive changes strictly below 180° to avoid
-wrap/mixing ambiguity. Nonlinear curves, scale, events, mixing, and all other
+wrap/mixing ambiguity. Linear and stepped outgoing segments are supported; cubic curves, scale, events, mixing, and all other
 tracks reject the conversion. Numeric values
 are converted to native binary64, not original JSON lexical preservation.
 A companion author-state file, or inability to verify its absence, rejects
@@ -369,3 +369,10 @@ root token and opaque numeric metadata, verified `Art/Images/Dial.png` path,
 byte-exact SPX/5 roundtrip, absent-root case and unsupported-input rejection.
 [Format](docs/SPX.md#spx-version-5-frozen-source-profile),
 `python3 tools/VerifySourceProfile.py build/cli/openspine`.
+
+Native SPX/6 adds outgoing per-component step masks (X=1, Y=2, rotation=4; sum
+0–7, default linear). `set-step INPUT OUTPUT CLIP BONE TIME MASK` edits an
+existing key; source translate/rotate curves marked `stepped` are merged at
+union key times without interpolating a held component. Cubic curves and
+last-source-key outgoing curves reject. VM/native step1/1, importer9/9; actual
+native CLI mixed pose at 0.5/1.5/2.5/3 and invalid mask leaves exact output.

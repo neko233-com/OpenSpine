@@ -46,7 +46,8 @@ or art was copied.
 - [x] Native SPX/4 one static world-target contiguous two-bone IK constraint, persisted/validated CLI edit and evaluated animation pose; old SPX/1–3 byte-exact, rejected unsupported chain/translation/cycle, undo and actual native CLI.
 - [x] Setup static two-bone IK inspector: hierarchy/target selection, eligible child creation, world X/Y and bend controls, animation preview, save/reload, deletion/undo; VM/native 14/14 and actual native window.
 - [ ] General texture/atlas/cache pipeline, skin/mesh free geometry and multi-influence weight painting, clipping, multiple IK constraints/mix/animated target and other constraint types.
-- [ ] Stepped/cubic curves, events, animation blending, root motion and richer timeline.
+- [x] Native SPX/6 outgoing per-component stepped interpolation with linear default; mixed source translate/rotate time-union import, explicit mask edit and key update/deletion preservation; VM/native focused step1/1, import9/9 and native actual CLI pose.
+- [ ] Cubic curves, events, animation blending, root motion and richer timeline.
 - [ ] Versioned export/runtime reader and agent batch inspection/edit workflow.
 - [ ] Windows and Linux native gates, macOS editor interaction acceptance.
 - [ ] Large-project performance and memory budgets, failure handling, production sign-off.

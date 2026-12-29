@@ -148,3 +148,15 @@ explicit new output in the original directory; no absolute path, traversal,
 implicit resource lookup, asset moving or copying. This profile is historical
 source provenance, not a live source mirror; native edits do not rewrite it
 or imply source-format export/reconstruction.
+
+## SPX version 6: outgoing component step mask
+
+When any key has a nonzero step mask, version 6 writes all `key` records with
+a final decimal mask field: X=1, Y=2, rotation=4, sum 0–7. A masked component
+holds its left key value until the next exact key; unmasked components remain
+linear. Zero masks everywhere emit prior canonical version (1–5); version 6
+requires at least one nonzero mask. IK and source profile may coexist.
+Updating existing key values retains mask; deleting keys deletes their masks.
+Source importer supports `curve:"stepped"` or absent linear curves and
+merges independent translation/rotation times preserving outgoing modes;
+unsupported curves and step on final source key reject. No Bézier or mixer semantics.
