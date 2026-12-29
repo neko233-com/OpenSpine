@@ -269,3 +269,7 @@ and `remove-ik INPUT OUTPUT ID`. Actual native CLI setup/animation target
 exact existing output bytes, and removal returns original SPX/1. Persisted IK
 3/3, solver 8/8, affected import 7/7 in VM/native.
 [Format scope](docs/SPX.md#spx-version-4-one-static-two-bone-ik-constraint).
+
+Setup includes the static IK inspector with direct hierarchy/target selection,
+world-coordinate and bend controls, playback preview, persisted save/reload
+and reversible removal. [Native acceptance](docs/Editor.md#static-two-bone-ik-inspector).

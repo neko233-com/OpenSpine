@@ -44,7 +44,8 @@ or art was copied.
 - [x] Setup explicit rigid region-to-mesh creation with identical ID/asset/binding and evaluated geometry, canonical four UVs/two triangles, mesh deletion and undo; VM/native 11/11 and native registered controls.
 - [x] Selected mesh vertex two-bone weight authoring with exact integer units and inverse-bind setup point preservation; reject existing 3/4 influence vertices, VM/native state 12/12 + 1/1 guard and native registered controls.
 - [x] Native SPX/4 one static world-target contiguous two-bone IK constraint, persisted/validated CLI edit and evaluated animation pose; old SPX/1–3 byte-exact, rejected unsupported chain/translation/cycle, undo and actual native CLI.
-- [ ] General texture/atlas/cache pipeline, skin/mesh free geometry and multi-influence weight painting, clipping, IK editor/multi-constraint/mix/animated target and other constraint types.
+- [x] Setup static two-bone IK inspector: hierarchy/target selection, eligible child creation, world X/Y and bend controls, animation preview, save/reload, deletion/undo; VM/native 14/14 and actual native window.
+- [ ] General texture/atlas/cache pipeline, skin/mesh free geometry and multi-influence weight painting, clipping, multiple IK constraints/mix/animated target and other constraint types.
 - [ ] Stepped/cubic curves, events, animation blending, root motion and richer timeline.
 - [ ] Versioned export/runtime reader and agent batch inspection/edit workflow.
 - [ ] Windows and Linux native gates, macOS editor interaction acceptance.

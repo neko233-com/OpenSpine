@@ -220,3 +220,25 @@ converted a region, applied a blend step, navigated vertices, undid blend and
 conversion, then deleted original region restoring exact saved bytes.
 Strict ownership checks passed; physical input and large-mesh authoring
 performance remain unverified.
+
+## Static two-bone IK inspector
+
+Select a child at its parent tip in Setup to enable Add IK. The editor creates
+one SPX/4 constraint with the current world end point and inferred bend,
+then selects its hierarchy row. A viewport cross marks the target and can
+select the constraint. The inspector edits world X/Y in 5-unit steps, flips
+bend, and removes the constraint; all edits participate in exact snapshot
+undo/redo. Existing animation root positions drive evaluated IK, while
+constraint editing is disabled in animation/playback. Save/reload persists
+SPX/4; removal restores FK and original format. More than one constraint,
+mixing, animated targets, noncontiguous chain geometry and other types remain
+unsupported.
+
+State VM/native 14/14. Actual macOS M4 native registered-control probe: add
+IK from Feather, change world Y, flip bend, assert solved endpoint equals
+target in Setup and scrubbed animation, save/reload, remove and undo to exact
+saved SPX/4 bytes. 1120×760 setup frame SHA-256
+`b701ef5f68fc0e8afba3bd53150f54f3a7282aee04c8d33167d8c1cc49ac9ced`, motion
+`6fcf73405adc843dab6d45a87a46cdf0092458e491872ea67d2c4c3753471fa0`.
+Actual window registered controls were invoked programmatically; physical
+mouse target dragging and original editor full IK parity remain unverified.

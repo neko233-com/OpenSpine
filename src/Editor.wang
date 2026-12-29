@@ -80,17 +80,17 @@ fn Header(view:gui.Ui,state:editor.State,path:string) {
 }
 fn Hierarchy(view:gui.Ui,state:editor.State,height:int64) {
     gui.box(view,0,Top,Side,height,Panel);
-    gui.label(view,12,Top+10,Side-24,"RIG / REGIONS / MESHES",Muted,Panel);
+    gui.label(view,12,Top+10,Side-24,"RIG / ASSETS / CONSTRAINT",Muted,Panel);
     gui.box(view,12,Top+37,Side-24,1,Rule);
     const rows=Math.Imax(0,(height-86)/30);
     const bones=state.Model.Bones.Len();const slots=state.Model.Slots.Len();const meshes=state.Model.Meshes.Len();
     var index=state.Scroll;
-    while(index<bones+slots+meshes && index<state.Scroll+rows){
+    while(index<bones+slots+meshes+state.Model.Ik.Len() && index<state.Scroll+rows){
         const y=Top+44+(index-state.Scroll)*30;
         var bg=Panel;var color=Ink;
         if(index<bones){
             const bone=state.Model.Bones[index];
-            if(index==state.Bone && state.SlotId=="" && state.MeshId==""){bg=Selected;color=Accent;}
+            if(index==state.Bone && state.SlotId=="" && state.MeshId=="" && !state.IkSelected){bg=Selected;color=Accent;}
             gui.box(view,6,y,Side-12,28,bg);
             var depth:int32=0;var parent=bone.Parent;
             while(parent>=0 && parent<index && depth<8){depth+=1;parent=state.Model.Bones.Get(parent).Parent;}
@@ -105,13 +105,16 @@ fn Hierarchy(view:gui.Ui,state:editor.State,height:int64) {
             gui.box(view,13,y+10,8,8,0xE2AA73);
             gui.label(view,29,y+2,Side-41,slot.Name,color,bg);
             gui.hit(view,"slot:"+ToString(index-bones),6,y,Side-12,28);
-        }else{
+        }else if(index<bones+slots+meshes){
             const mesh=state.Model.Meshes[index-bones-slots];
             if(mesh.Id==state.MeshId){bg=Selected;color=Accent;}
             gui.box(view,6,y,Side-12,28,bg);
             gui.tri(view,13,y+18,17,y+9,22,y+18,0xBD9DFF);
             gui.label(view,29,y+2,Side-41,mesh.Name,color,bg);
             gui.hit(view,"mesh:"+ToString(index-bones-slots),6,y,Side-12,28);
+        }else{
+            if(state.IkSelected){bg=Selected;color=Accent;}
+            gui.box(view,6,y,Side-12,28,bg);gui.label(view,18,y+2,Side-30,"IK / "+state.Model.Ik[0].Id,color,bg);gui.hit(view,"ikSelect",6,y,Side-12,28);
         }
         index+=1;
     }
@@ -182,11 +185,23 @@ fn MeshProperties(view:gui.Ui,state:editor.State,x:int64,index:int32,preview:Pre
     gui.label(view,x+12,Top+310,230,"ID: "+mesh.Id,Muted,Panel);
     gui.label(view,x+12,Top+335,230,mesh.AssetPath,Ink,Panel);
 }
+fn IkProperties(view:gui.Ui,state:editor.State,x:int64){
+    const chain=state.Model.Ik[0];const enabled=state.CanEditIk();
+    gui.label(view,x+12,Top+50,230,chain.Id,Accent,Panel);
+    gui.label(view,x+12,Top+82,230,"STATIC TWO-BONE IK",Muted,Panel);
+    gui.label(view,x+12,Top+108,230,"Root: "+state.Model.Bones[chain.Root].Name,Ink,Panel);
+    gui.label(view,x+12,Top+134,230,"Child: "+state.Model.Bones[chain.Child].Name,Ink,Panel);
+    Property(view,state,x,Top+168,"World X",chain.TargetX,"ikX",enabled);
+    Property(view,state,x,Top+206,"World Y",chain.TargetY,"ikY",enabled);
+    gui.label(view,x+12,Top+244,128,"Bend: "+ToString(chain.Bend),Ink,Panel);
+    if(enabled){gui.button(view,"ikBend",x+152,Top+242,90,"Flip",Ink,Selected);gui.button(view,"ikDelete",x+12,Top+280,230,"Remove IK",Ink,Selected);}
+}
 fn Properties(view:gui.Ui,state:editor.State,height:int64,preview:PreviewSession) {
     var x=view.width-Inspector;
     gui.box(view,x,Top,Inspector,height,Panel);
     gui.label(view,x+12,Top+10,Inspector-24,"PROPERTIES",Muted,Panel);
     gui.box(view,x+12,Top+37,Inspector-24,1,Rule);
+    if(state.IkSelected && state.Model.Ik.Len()==1){IkProperties(view,state,x);return;}
     var selectedMesh=state.SelectedMesh();if(selectedMesh>=0){MeshProperties(view,state,x,selectedMesh,preview);return;}
     var selectedSlot=state.SelectedSlot();if(selectedSlot>=0){RegionProperties(view,state,x,selectedSlot,preview);return;}
     if(state.Bone<0 || state.Bone>=state.Model.Bones.Len()){gui.label(view,x+12,Top+52,220,"Select a bone",Ink,Panel);return;}
@@ -206,7 +221,8 @@ fn Properties(view:gui.Ui,state:editor.State,height:int64,preview:PreviewSession
         gui.label(view,x+12,Top+280,156,"Parent: "+parentName,Muted,Panel);
         if(bone.Parent>=0){gui.button(view,"parentPrevious",x+177,Top+278,30,"-",Ink,Selected);}
         if(bone.Parent+1<state.Bone){gui.button(view,"parentNext",x+211,Top+278,30,"+",Ink,Selected);}
-        gui.button(view,"regionAdd",x+12,Top+310,230,"Add region",Ink,Selected);
+        gui.button(view,"regionAdd",x+12,Top+296,112,"Add region",Ink,Selected);
+        if(state.CanAddIk()){gui.button(view,"ikAdd",x+132,Top+296,112,"Add IK",Ink,Selected);}
     }else{gui.label(view,x+12,Top+322,230,"Parent: "+ToString(bone.Parent),Muted,Panel);}
     gui.label(view,x+12,Top+350,230,"X/Y: 5 units | angle: 5 deg",Muted,Panel);
 }
@@ -357,6 +373,11 @@ fn Viewport(view:gui.Ui,state:editor.State,height:int64,preview:PreviewSession) 
         gui.box(view,endX-2,endY-2,5,5,color);
         if(startX>=x+8 && startX<x+w-8 && startY>=Top+8 && startY<Top+height-8){gui.hit(view,"bone:"+ToString(i),startX-8,startY-8,17,17);}
     }
+    if(state.Model.Ik.Len()==1){
+        const chain=state.Model.Ik[0];const tx=Pixel(chain.TargetX,scale,centerX);const ty=Pixel(-chain.TargetY,scale,centerY);
+        gui.line(view,tx-8,ty,tx+8,ty,0xFFB86C);gui.line(view,tx,ty-8,tx,ty+8,0xFFB86C);
+        if(tx>=x+8 && tx<x+w-8 && ty>=Top+8 && ty<Top+height-8){gui.hit(view,"ikSelect",tx-8,ty-8,17,17);}
+    }
     gui.clip(view,0,0,0,0);
     gui.label(view,x+12,Top+8,w-24,"RIG VIEW  /  "+ToString(poses.Len())+" bones / "+ToString(state.Model.Slots.Len())+" regions / "+ToString(state.Model.Meshes.Len())+" meshes",Muted,Background);
 }
@@ -468,6 +489,14 @@ fn Action(view:gui.Ui,state:editor.State,path:string,key:int64,target:string,pre
     if(target=="blendBoneNext"){state.SelectBlendBone(1);return;}
     if(target=="blendWeightPrev"){state.AdjustBlend(-1);return;}
     if(target=="blendWeightNext"){state.AdjustBlend(1);return;}
+    if(target=="ikAdd"){state.AddIkFromChild();return;}
+    if(target=="ikSelect"){state.SelectIk();return;}
+    if(target=="ikDelete"){state.DeleteIk();return;}
+    if(target=="ikX+"){state.AdjustIk(0,5.0);return;}
+    if(target=="ikX-"){state.AdjustIk(0,-5.0);return;}
+    if(target=="ikY+"){state.AdjustIk(1,5.0);return;}
+    if(target=="ikY-"){state.AdjustIk(1,-5.0);return;}
+    if(target=="ikBend"){state.AdjustIk(2,0.0);return;}
     if(target=="key"){state.SetKey(3,0.0);return;}
     for i in 0..state.Model.Meshes.Len(){if(target=="mesh:"+ToString(i)){state.SelectMesh(i);return;}}
     for i in 0..state.Model.Slots.Len(){if(target=="slot:"+ToString(i)){state.SelectSlot(i);return;}}
@@ -510,7 +539,7 @@ pub fn Run(initialPath:string,newFile:bool,capturePath:string) {
         if(view.close || (view.key==27 && state.AssetMode==0)){break;}
         if(state.AssetMode==0 && view.wheel!=0 && view.host.x<Side && view.host.y>=Top && view.host.y<view.height-Bottom){
             var visible=Math.Imax(1,(view.height-Top-Bottom-86)/30);
-            state.Scroll=Math.Imax(0,Math.Imin(state.Model.Bones.Len()+state.Model.Slots.Len()+state.Model.Meshes.Len()-visible,state.Scroll-view.wheel)) as int32;
+            state.Scroll=Math.Imax(0,Math.Imin(state.Model.Bones.Len()+state.Model.Slots.Len()+state.Model.Meshes.Len()+state.Model.Ik.Len()-visible,state.Scroll-view.wheel)) as int32;
             view.dirty=true;
         }
         if((state.AssetMode!=0 && (view.key!=0 || view.text!="")) || view.key==513 || view.key==32){Action(view,state,initialPath,view.key,view.target,preview);view.dirty=true;}
@@ -717,4 +746,26 @@ pub fn RunMeshTextureSmoke(input:string,setupCapture:string,motionCapture:string
     AssertEq(project.Encode(state.Model),original);Assert(!state.Dirty);
     ProbeClick(view,state,input,"bone:1",preview);Draw(view,state,input,preview);gui.present(view);AssertEq(preview.Texture.width,0);
     preview.Clear(view);gui.shutdown(view);Io.Println("OpenSpine native weighted PNG preview passed");
+}
+
+fn AssertIkTarget(state:editor.State){
+    const chain=state.Model.Ik[0];var clip:int32=-1;if(state.Animation){clip=state.Clip;}
+    const pose=project.Evaluate(state.Model,clip,state.Time);const child=pose[chain.Child];const angle=child.Rotation*0.017453292519943295;
+    Assert(Math.Abs(child.X+child.Length*Math.Cos(angle)-chain.TargetX)<0.000001);Assert(Math.Abs(child.Y+child.Length*Math.Sin(angle)-chain.TargetY)<0.000001);
+}
+pub fn RunIkSmoke(path:string,setupCapture:string,motionCapture:string){
+    Assert(!Fs.Exists(path));var state=editor.Create();const original=project.Encode(state.Model);
+    var view=gui.window("OpenSpine IK integration",1120,760);var preview=NewPreview();gui.poll(view);
+    Draw(view,state,path,preview);gui.present(view);ProbeClick(view,state,path,"bone:2",preview);
+    Draw(view,state,path,preview);gui.present(view);ProbeClick(view,state,path,"ikAdd",preview);Assert(state.IkSelected);AssertEq(state.Model.Ik.Len(),1);AssertIkTarget(state);
+    Draw(view,state,path,preview);gui.present(view);ProbeClick(view,state,path,"ikY+",preview);AssertIkTarget(state);
+    Draw(view,state,path,preview);gui.present(view);ProbeClick(view,state,path,"ikBend",preview);AssertIkTarget(state);
+    Draw(view,state,path,preview);view.capture_path=setupCapture;gui.present(view);
+    ProbeClick(view,state,path,"animate",preview);Draw(view,state,path,preview);gui.present(view);view.host.x=Side+(view.width-Side-20-1)/2;
+    ProbeClick(view,state,path,"timeline",preview);Assert(state.Time>0.49 && state.Time<0.51);AssertIkTarget(state);Draw(view,state,path,preview);view.capture_path=motionCapture;gui.present(view);
+    ProbeClick(view,state,path,"save",preview);Assert(!state.Dirty);const persisted=project.Encode(state.Model);Assert(persisted.StartsWith("SPX\t4\n"));
+    ProbeClick(view,state,path,"load",preview);AssertEq(project.Encode(state.Model),persisted);
+    Draw(view,state,path,preview);gui.present(view);ProbeClick(view,state,path,"ikSelect",preview);Draw(view,state,path,preview);gui.present(view);ProbeClick(view,state,path,"ikDelete",preview);AssertEq(project.Encode(state.Model),original);
+    Draw(view,state,path,preview);gui.present(view);ProbeClick(view,state,path,"undo",preview);AssertEq(project.Encode(state.Model),persisted);Assert(!state.Dirty);
+    preview.Clear(view);gui.shutdown(view);Io.Println("OpenSpine native IK inspector passed");
 }
