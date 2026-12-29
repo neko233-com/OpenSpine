@@ -1094,3 +1094,63 @@ pub fn PaintMeshWeights(model:project.Model,id:string,bone:int32,amounts:[int32]
     }
     if(changed==0){return Failure("no eligible brush weights changed");}return Checked(m);
 }
+
+// Non-bone timeline identities are the same exact semantic marker IDs used
+// by the native editor and Agent inventory. Kind 0 is an occurrence (same
+// timestamp remains legal); the other kinds reject destination collisions.
+pub class TrackKeyRef{Ok:bool;Kind:int32;Index:int32;Clip:int32;Time:float64;Source:bool;Id:string;}
+fn MissingTrack()->TrackKeyRef{return new TrackKeyRef{Ok:false,Kind:-1,Index:-1,Clip:-1,Time:0.0,Source:false,Id:""};}
+pub fn TrackKeyCount(m:project.Model,kind:int32)->int32{
+    if(kind==0){return m.EventKeys.Len();}
+    if(kind==1){return m.DrawKeys.Len();}
+    if(kind==2){return m.AttachmentKeys.Len();}
+    if(kind==3){return m.SkinKeys.Len();}
+    if(kind==4){return m.TintKeys.Len();}
+    if(kind==5){return m.ScaleKeys.Len();}
+    if(kind==6){return m.ShearKeys.Len();}
+    if(kind==7){return m.DeformKeys.Len();}
+    if(kind==8){return m.IkKeys.Len();}
+    return 0;
+}
+pub fn TrackKeyAt(m:project.Model,kind:int32,index:int32)->TrackKeyRef{
+    if(index<0||index>=TrackKeyCount(m,kind)){return MissingTrack();}
+    if(kind==0){const k=m.EventKeys[index];return new TrackKeyRef{Ok:true,Kind:kind,Index:index,Clip:k.ClipIndex,Time:k.Time,Source:false,Id:"eventKey:"+k.Id};}
+    if(kind==1){const k=m.DrawKeys[index];return new TrackKeyRef{Ok:true,Kind:kind,Index:index,Clip:k.ClipIndex,Time:k.Time,Source:false,Id:project.DrawKeyIdentity(m,index)};}
+    if(kind==2){const k=m.AttachmentKeys[index];return new TrackKeyRef{Ok:true,Kind:kind,Index:index,Clip:k.ClipIndex,Time:k.Time,Source:false,Id:project.AttachmentKeyIdentity(m,index)};}
+    if(kind==3){const k=m.SkinKeys[index];return new TrackKeyRef{Ok:true,Kind:kind,Index:index,Clip:k.ClipIndex,Time:k.Time,Source:false,Id:project.SkinKeyIdentity(m,index)};}
+    if(kind==4){const k=m.TintKeys[index];return new TrackKeyRef{Ok:true,Kind:kind,Index:index,Clip:k.ClipIndex,Time:k.Time,Source:k.Source,Id:project.TintKeyIdentity(m,index)};}
+    if(kind==5){const k=m.ScaleKeys[index];return new TrackKeyRef{Ok:true,Kind:kind,Index:index,Clip:k.ClipIndex,Time:k.Time,Source:k.Source,Id:project.ScaleKeyIdentity(m,index)};}
+    if(kind==6){const k=m.ShearKeys[index];return new TrackKeyRef{Ok:true,Kind:kind,Index:index,Clip:k.ClipIndex,Time:k.Time,Source:k.Source,Id:project.ShearKeyIdentity(m,index)};}
+    if(kind==7){const k=m.DeformKeys[index];return new TrackKeyRef{Ok:true,Kind:kind,Index:index,Clip:k.ClipIndex,Time:k.Time,Source:k.Mode>0,Id:project.DeformKeyIdentity(m,index)};}
+    if(kind==8){const k=m.IkKeys[index];return new TrackKeyRef{Ok:true,Kind:kind,Index:index,Clip:k.ClipIndex,Time:k.Time,Source:false,Id:project.IkKeyIdentity(m,index)};}
+    return MissingTrack();
+}
+pub fn FindTrackKey(m:project.Model,id:string)->TrackKeyRef{
+    if(id.AsBytes().Len()>256){return MissingTrack();}var kind:int32=-1;
+    if(id.StartsWith("eventKey:")){kind=0;}
+    if(id.StartsWith("drawKey:")){kind=1;}
+    if(id.StartsWith("attachmentKey:")){kind=2;}
+    if(id.StartsWith("skinKey:")){kind=3;}
+    if(id.StartsWith("tintKey:")){kind=4;}
+    if(id.StartsWith("scaleKey:")){kind=5;}
+    if(id.StartsWith("shearKey:")){kind=6;}
+    if(id.StartsWith("deformKey:")){kind=7;}
+    if(id.StartsWith("ikKey:")){kind=8;}
+    for i in 0..TrackKeyCount(m,kind){const k=TrackKeyAt(m,kind,i);if(k.Id==id){return k;}}return MissingTrack();
+}
+pub fn TrackDestination(key:TrackKeyRef,time:float64)->float64{if(key.Source){return (time as float32) as float64;}return time;}
+pub fn MoveTrackKey(m:project.Model,id:string,destination:float64)->EditResult{
+    const key=FindTrackKey(m,id);if(!key.Ok||key.Clip<0||key.Clip>=m.Clips.Len()||destination!=destination||destination<0.0||destination>m.Clips[key.Clip].Duration){return Failure("unknown track key or invalid destination");}
+    const to=TrackDestination(key,destination);if(to==key.Time||to>m.Clips[key.Clip].Duration){return Failure("unchanged or out-of-range track destination");}
+    const clip=key.Clip;const at=key.Index;const from=key.Time;
+    if(key.Kind==0){const k=m.EventKeys[at];return SetEventKey(m,k.Id,clip,to,k.Name,k.OverrideMask,k.Integer,k.Number,k.Text);}
+    if(key.Kind==1){const k=m.DrawKeys[at];if(project.DrawKeyIndex(m,clip,to)>=0){return Failure("destination key exists");}const removed=RemoveDrawKey(m,clip,from);if(!removed.Ok){return removed;}return SetDrawKey(removed.Value,clip,to,k.Ids);}
+    if(key.Kind==2){const k=m.AttachmentKeys[at];if(project.AttachmentKeyIndex(m,clip,to,k.GroupId)>=0){return Failure("destination key exists");}const removed=RemoveAttachmentKey(m,clip,from,k.GroupId);if(!removed.Ok){return removed;}return SetAttachmentKey(removed.Value,clip,to,k.GroupId,k.Active);}
+    if(key.Kind==3){const k=m.SkinKeys[at];if(project.SkinKeyIndex(m,clip,to,k.GroupId)>=0){return Failure("destination key exists");}const removed=RemoveSkinKey(m,clip,from,k.GroupId);if(!removed.Ok){return removed;}return SetSkinKey(removed.Value,clip,to,k.GroupId,k.PlaceholderId);}
+    if(key.Kind==4){const k=m.TintKeys[at];if(project.TintKeyIndex(m,clip,k.Kind,k.TargetId,to,k.Mask)>=0){return Failure("destination key exists");}const removed=RemoveTintKey(m,clip,k.Kind,k.TargetId,from,k.Mask);if(!removed.Ok){return removed;}return SetTintKey(removed.Value,clip,k.Kind,k.TargetId,to,k.Mask,k.Source,k.Step,k.Value);}
+    if(key.Kind==5){const k=m.ScaleKeys[at];if(project.ScaleKeyIndex(m,clip,k.BoneIndex,k.Axis,to)>=0){return Failure("destination key exists");}const removed=RemoveScaleKey(m,clip,k.BoneIndex,k.Axis,from);if(!removed.Ok){return removed;}return SetScaleKey(removed.Value,clip,k.BoneIndex,k.Axis,to,k.Value,k.Source,k.Step);}
+    if(key.Kind==6){const k=m.ShearKeys[at];if(project.ShearKeyIndex(m,clip,k.BoneIndex,k.Axis,to)>=0){return Failure("destination key exists");}const removed=RemoveShearKey(m,clip,k.BoneIndex,k.Axis,from);if(!removed.Ok){return removed;}return SetShearKey(removed.Value,clip,k.BoneIndex,k.Axis,to,k.Value,k.Source,k.Step);}
+    if(key.Kind==7){const k=m.DeformKeys[at];if(project.DeformKeyIndex(m,clip,k.MeshId,to)>=0){return Failure("destination key exists");}const removed=RemoveDeformKey(m,clip,k.MeshId,from);if(!removed.Ok){return removed;}return SetDeformKey(removed.Value,clip,k.MeshId,to,k.Mode,k.Step,k.Values);}
+    if(key.Kind==8){const k=m.IkKeys[at];if(project.IkKeyIndex(m,clip,k.Id,k.Channel,to)>=0){return Failure("destination key exists");}const removed=RemoveIkKey(m,clip,k.Id,k.Channel,from);if(!removed.Ok){return removed;}return SetIkKey(removed.Value,clip,k.Id,k.Channel,to,k.Value,k.Step);}
+    return Failure("unsupported track key");
+}

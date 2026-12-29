@@ -82,7 +82,7 @@ class Verifier:
         for script in (
             "VerifyEditorImport.py", "VerifyEditorInventory.py", "VerifyEditorMember.py",
             "VerifyEditorSelection.py", "VerifyEditorSnapshot.py", "VerifyPersistedIk.py",
-            "VerifySourceProfile.py", "VerifyDrawOrder.py", "VerifyAtlasRect.py", "VerifyAtlasImport.py", "VerifyLargeAtlas.py", "VerifyCubicCurve.py", "VerifySampledCurve.py", "VerifyEventTimeline.py", "VerifyAnimatedOrder.py", "VerifySlotGroup.py", "VerifySourceSlotGroup.py", "VerifyMeshAuthor.py", "VerifySourceMesh.py", "VerifyMeshMetadata.py", "VerifyDeform.py", "VerifySampledDeform.py", "VerifyAssetCatalog.py", "VerifyMultiSkin.py", "VerifySkinAuthor.py", "VerifyTint.py", "VerifySampledTint.py", "VerifyAffineScale.py", "VerifySceneTextures.py", "VerifyAffineShear.py", "VerifyClipping.py", "VerifyBatch.py", "VerifyVersionFixtures.py",
+            "VerifySourceProfile.py", "VerifyDrawOrder.py", "VerifyAtlasRect.py", "VerifyAtlasImport.py", "VerifyLargeAtlas.py", "VerifyCubicCurve.py", "VerifySampledCurve.py", "VerifyEventTimeline.py", "VerifyAnimatedOrder.py", "VerifyTrackRetime.py", "VerifySlotGroup.py", "VerifySourceSlotGroup.py", "VerifyMeshAuthor.py", "VerifySourceMesh.py", "VerifyMeshMetadata.py", "VerifyDeform.py", "VerifySampledDeform.py", "VerifyAssetCatalog.py", "VerifyMultiSkin.py", "VerifySkinAuthor.py", "VerifyTint.py", "VerifySampledTint.py", "VerifyAffineScale.py", "VerifySceneTextures.py", "VerifyAffineShear.py", "VerifyClipping.py", "VerifyBatch.py", "VerifyVersionFixtures.py",
         ):
             self.run("CLI:" + script, [sys.executable, f"tools/{script}", str(binary)])
 
@@ -176,6 +176,9 @@ class Verifier:
         if binary is not None and core.is_file():
             self.run("UI:LargeAtlas", [sys.executable, "tools/VerifyLargeAtlas.py", str(core), "--ui", str(binary)], timeout=60, probe="EditorLargeAtlasWindowProbe")
             self.run("UI:EncodedLargeAtlas", [sys.executable, "tools/VerifyLargeAtlas.py", str(core), "--ui", str(binary), "--encoded-large"], timeout=60, probe="EditorLargeAtlasWindowProbe")
+        binary = select("EditorTrackRetimeWindowProbe")
+        if binary is not None and core.is_file():
+            self.run("UI:TrackRetime", [sys.executable, "tools/VerifyTrackRetime.py", str(core), "--ui", str(binary)], timeout=60, probe="EditorTrackRetimeWindowProbe")
         binary = select("EditorCurveHandleWindowProbe")
         if binary is not None and core.is_file():
             self.run("UI:CurveHandle", [sys.executable, "tools/VerifyCurveHandle.py", str(core), "--ui", str(binary)], timeout=60, probe="EditorCurveHandleWindowProbe")

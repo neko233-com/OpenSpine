@@ -743,3 +743,22 @@ Original sampled source curves are not draggable until explicit native
 conversion. Agents use the existing `set-curve` command or reviewed
 `set-curve` batch for exact numeric edits; pointer-only handle IDs are
 reported by Dev but not exposed as fake click actions.
+
+### Exact Dopesheet track retiming
+
+In Animation/Dopesheet, drag a registered non-bone key: event occurrence,
+draw order, logical attachment, skin placeholder, RGB/A tint, scale, shear,
+mesh deform or IK. A ghost marks the proposed time while the model remains
+unchanged. Release applies one checked edit; Escape, focus/capture loss,
+view resize or stale selection/model cancels. Source-marked key times retain
+their float32 identity. Discrete event occurrences may intentionally coexist at
+one timestamp; other same-track destination collisions reject. Sampled source
+curve endpoints or insertions that would split an interval refuse until the
+curve is explicitly converted/removed, never silently flatten.
+
+Agents use `inspect-track-keys INPUT` (exact marker ID, clip name, time,
+source-float32 flag), then `move-track-key INPUT OUTPUT KEY_ID NEW_TIME`
+or a reviewed batch operation `{"op":"move-track-key","id":"<exact marker ID>","to":0.5}`.
+Batch also accepts the existing exact `toHex` form. One retime per operation;
+full batch is atomic. This is not a multi-selection/ripple or arbitrary
+source-curve retiming solver.
