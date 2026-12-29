@@ -90,3 +90,23 @@ interaction and key dragging remain unverified.
 时间轴新增选中骨骼上一个/下一个关键帧及精确删除，删除进入撤销历史，
 播放期间禁止删除与跳帧，导航不改变文件。macOS 实际原生窗口注册控件
 验证删除/撤销、跳转、保存重载；VM/native 各 8/8，尚未验证物理鼠标操作。
+
+## Setup hierarchy authoring
+
+In Setup, selecting a bone reveals Add child and Delete bone controls in the
+hierarchy. Creation gives a unique `BoneN` name, starting at the selected
+parent's tip. Deletion refuses ancestors and any bone carrying animation keys,
+region slots or mesh influences; the last bone cannot be deleted. Parent
+minus/plus selects an earlier bone (or root), preserving local transforms
+explicitly, not the world pose. All three actions use validated transactions
+and bounded snapshot undo/redo. Animation and playback disable the controls.
+VM/native state tests passed 9/9. Actual registered-control macOS M4 OpenGL
+probe (1120×760) added a child, changed its parent, deleted the child and
+verified exact saved project bytes and the clean marker. Frame SHA-256
+`28793bef89ac66535fe407af718d8cc5b915aefb125c052a9f1fdb232cba58da`.
+No physical mouse, viewport drag or arbitrary reordering claim.
+
+Setup 支持选中骨骼创建子骨、删除无依赖骨骼及切换父节点（仅前序节点或根，
+保留局部变换而非世界姿势）。事务撤销/重做，阻止删除带子节点、关键帧、挂件
+或网格权重的骨骼。VM/native 各 9/9，真实 macOS 注册控件验证字节精确恢复；
+物理鼠标、任意重排和视口拖拽尚未验收。

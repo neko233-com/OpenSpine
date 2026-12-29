@@ -24,7 +24,8 @@ or art was copied.
 - [x] Editor bounded snapshot undo/redo, state VM/native 5/5 and actual native registered control probe including branched edits, save, reload.
 - [x] Selected-bone exact previous/next key navigation and transactional one-key deletion with undo/redo; VM/native 8/8, actual native registered-control probe.
 - [ ] Physical input acceptance.
-- [ ] Mouse-driven bone/handle creation, deletion, reparent, direct manipulation.
+- [x] Registered setup hierarchy controls for child creation, dependency-safe removal and parent-first parent selection preserving local transforms; VM/native 9/9 and native probe.
+- [ ] Physical mouse acceptance, viewport handle drawing/dragging, arbitrary hierarchy reorder and world-preserving reparent.
 
 ## Stage 3: complete animation authoring
 - [x] Original versioned SPX/2 rigid region slots and stable per-slot IDs, bounded relative asset references, persisted evaluated corners and CLI editing.

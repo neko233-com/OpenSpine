@@ -238,3 +238,6 @@ build the new command. Windows/Linux OpenSpine acceptance remains open.
 The native timeline supports exact selected-bone previous/next key navigation
 and undoable deletion; see [Editor](docs/Editor.md#selected-key-workflow) for
 focused VM/native and actual registered-control probe evidence.
+
+Setup hierarchy now includes transactional add-child, dependency-safe deletion,
+and local-preserving parent selection. See [setup authoring](docs/Editor.md#setup-hierarchy-authoring).

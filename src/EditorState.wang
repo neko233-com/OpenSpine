@@ -126,6 +126,45 @@ pub fn AdjustSetup(property:int32,amount:float64)->bool {
     self.Model=result.Value;self.UpdateDirty();self.Status="Updated setup transform";return true;
 }
 
+pub fn CanEditSelectedBone()->bool {
+    return !self.Animation && !self.Playing && self.Bone>=0 && self.Bone<self.Model.Bones.Len() && self.SlotId=="" && self.MeshId=="";
+}
+pub fn AddChildBone()->bool {
+    if(!self.CanEditSelectedBone() || self.Model.Bones.Len()>=256){return false;}
+    var suffix:int32=1;
+    var name="Bone"+ToString(suffix);
+    while(edit.FindBone(self.Model,name)>=0 && suffix<=256){suffix+=1;name="Bone"+ToString(suffix);}
+    const parent=self.Bone;
+    const result=edit.AddBone(self.Model,name,parent,self.Model.Bones[parent].Length,0.0,0.0,40.0);
+    if(!result.Ok){self.Status=result.Error;return false;}
+    const error=edit.Record(self.History,result.Value);
+    if(error!=""){self.Status=error;return false;}
+    self.Model=result.Value;self.SelectBone(self.Model.Bones.Len()-1);self.UpdateDirty();self.Status="Added child bone";return true;
+}
+pub fn DeleteSelectedBone()->bool {
+    if(!self.CanEditSelectedBone()){return false;}
+    const parent=self.Model.Bones[self.Bone].Parent;
+    const result=edit.RemoveBone(self.Model,self.Bone);
+    if(!result.Ok){self.Status=result.Error;return false;}
+    const error=edit.Record(self.History,result.Value);
+    if(error!=""){self.Status=error;return false;}
+    self.Model=result.Value;
+    if(parent>=0){self.SelectBone(parent);}else{self.SelectBone(0);}
+    self.RestoreSelection();self.UpdateDirty();self.Status="Removed unreferenced bone";return true;
+}
+// Parent-first native layout only; preserve local (not world) transforms.
+pub fn AdjustParent(direction:int32)->bool {
+    if(!self.CanEditSelectedBone() || (direction!=-1 && direction!=1)){return false;}
+    const bone=self.Model.Bones[self.Bone];
+    const parent=bone.Parent+direction;
+    if(parent < -1 || parent>=self.Bone){return false;}
+    const result=edit.SetBone(self.Model,self.Bone,bone.Name,parent,bone.X,bone.Y,bone.Rotation,bone.Length);
+    if(!result.Ok){self.Status=result.Error;return false;}
+    const error=edit.Record(self.History,result.Value);
+    if(error!=""){self.Status=error;return false;}
+    self.Model=result.Value;self.UpdateDirty();self.Status="Parent updated (local transform kept)";return true;
+}
+
 // Selected-bone key navigation uses exact stored times, not rounded pixels.
 pub fn JumpKey(direction:int32)->bool {
     if(self.Playing || self.Clip<0 || self.Clip>=self.Model.Clips.Len() || self.Bone<0 || self.Bone>=self.Model.Bones.Len() || (direction!=-1 && direction!=1)){return false;}

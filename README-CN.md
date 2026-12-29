@@ -102,3 +102,6 @@ SPX/3 加权网格编辑器预览已落地：真实 CPU 蒙皮坐标投影为 GP
 
 时间轴支持选中骨骼精确上一个/下一个关键帧与可撤销删除；参见
 [编辑器验收](docs/Editor.md#selected-key-workflow)，VM/native 各 8/8。
+
+Setup 骨骼树支持事务式创建子骨、依赖保护删除与局部变换保持的父节点切换，
+见[编辑器验收](docs/Editor.md#setup-hierarchy-authoring)。
