@@ -105,3 +105,7 @@ SPX/3 加权网格编辑器预览已落地：真实 CPU 蒙皮坐标投影为 GP
 
 Setup 骨骼树支持事务式创建子骨、依赖保护删除与局部变换保持的父节点切换，
 见[编辑器验收](docs/Editor.md#setup-hierarchy-authoring)。
+
+选中刚性挂件后可显式 Preview PNG，最多 1 MiB／1024×1024、非交错 8-bit RGB/RGBA，
+沙箱读入并移除私有暂存文件，仅保留一个宿主纹理。macOS OpenGL 实际像素回读验证
+动画纹理随骨骼移动；不声明图集/网格纹理或其他平台。详见[验收](docs/Editor.md#bounded-selected-png-preview)。

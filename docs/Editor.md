@@ -110,3 +110,36 @@ Setup 支持选中骨骼创建子骨、删除无依赖骨骼及切换父节点�
 保留局部变换而非世界姿势）。事务撤销/重做，阻止删除带子节点、关键帧、挂件
 或网格权重的骨骼。VM/native 各 9/9，真实 macOS 注册控件验证字节精确恢复；
 物理鼠标、任意重排和视口拖拽尚未验收。
+
+## Bounded selected PNG preview
+
+Select a rigid region in a saved/open project and click Preview PNG; this is
+explicit, never automatic. Only canonical relative `.png` references, a
+1 MiB bounded sandbox read, dimensions 1–1024, noninterlaced 8-bit RGB/RGBA,
+IHDR/IDAT/IEND and bounded selected small ancillary chunks are accepted. This
+structural gate is not a general PNG decoder or a full CRC/metadata validator.
+Native decode reads an owned temporary snapshot of the checked bytes; the
+snapshot is removed after upload. At most one selected host-owned texture
+is retained; hiding it, selecting a different slot, reload or shutdown
+releases it. A missing/unsupported file leaves the solid region; D3D12 is
+explicitly rejected because projected textures are unavailable there.
+
+Mac M4 OpenGL native registered control probe (1120×760) used an original
+99-byte four-quadrant 16×16 RGBA PNG beside a copy of an original project.
+Four exact expected RGB colors occupied 10,834 setup pixels and 11,131
+animation pixels; 17,113 pixels differed in the color masks. Source project
+and image bytes unchanged; hide and missing-image paths passed. Frame hashes:
+setup `0269b40181bf927872f032641df4c6c10c634076fab67c3b755d230b0367b0c8`,
+motion `81761d37bb348e694968b7bdc25758bfb68b75ace4e0207eaf41bc428a3d40ad`.
+PNG structural tests 2/2 in both VM and native; strict editor ownership and
+probe checks passed. Reproduce locally:
+
+```sh
+wang check src/EditorMain.wang
+wang build-bin tests/EditorTextureWindowProbe.wang --backend native --no-plugins -o build/texture-probe
+python3 tools/VerifyTexturePreview.py build/texture-probe/openspine
+```
+
+Scope: selected rigid region only, no atlas, automatic loading, texture
+cache, weighted mesh texture, sustained throughput, physical input or
+Windows/Linux renderer validation.

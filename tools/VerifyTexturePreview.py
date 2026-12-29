@@ -1,0 +1,71 @@
+#!/usr/bin/env python3
+"""A tiny original PNG and native GPU framebuffer acceptance. Run from repo root.
+Usage: python3 tools/VerifyTexturePreview.py build/texture-probe/openspine
+"""
+import argparse
+import binascii
+import collections
+import hashlib
+import pathlib
+import struct
+import subprocess
+import tempfile
+import zlib
+
+COLORS = [(255, 20, 147), (20, 252, 31), (245, 220, 1), (20, 173, 255)]
+
+
+def png():
+    def chunk(tag, data):
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", binascii.crc32(tag + data) & 0xFFFFFFFF)
+
+    raw = b"".join(b"\0" + bytes(c for x in range(16) for c in (*COLORS[(y // 8) * 2 + x // 8], 255)) for y in range(16))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 16, 16, 8, 6, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+
+
+def readback(path):
+    data = path.read_bytes()
+    offset = struct.unpack_from("<I", data, 10)[0]
+    width, height = struct.unpack_from("<ii", data, 18)
+    bits = struct.unpack_from("<H", data, 28)[0]
+    assert (width, abs(height), bits) == (1120, 760, 32)
+    mask, hits = set(), collections.Counter()
+    for y in range(abs(height)):
+        for x in range(width):
+            at = offset + (y * width + x) * 4
+            rgb = tuple(data[at:at + 3][::-1])
+            if rgb in COLORS:
+                hits[rgb] += 1
+                mask.add((x, y))
+    assert all(hits[color] > 100 for color in COLORS), hits
+    print(path.name, len(mask), hits, hashlib.sha256(data).hexdigest())
+    return mask
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("probe")
+    probe = parser.parse_args().probe
+    pathlib.Path("build").mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="texture-preview-", dir="build") as directory:
+        folder = pathlib.Path(directory)
+        texture = folder / "Art" / "Wing.png"
+        texture.parent.mkdir()
+        texture.write_bytes(png())
+        input_path = folder / "Input.spx"
+        project = pathlib.Path("examples/ClockworkBirdRegions.spx").read_bytes()
+        input_path.write_bytes(project)
+        setup, motion = folder / "Setup.bmp", folder / "Motion.bmp"
+        result = subprocess.run([probe, str(input_path), str(setup), str(motion)], timeout=30, capture_output=True)
+        assert result.returncode == 0, result
+        print(result.stdout.decode(), end="")
+        a, b = readback(setup), readback(motion)
+        assert len(a ^ b) > 100
+        assert input_path.read_bytes() == project
+        assert texture.read_bytes() == png()
+        print("Changed texture mask pixels:", len(a ^ b), "source and asset unchanged")
+
+
+if __name__ == "__main__":
+    main()

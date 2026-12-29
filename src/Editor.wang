@@ -1,5 +1,7 @@
 import gui;
 import os;
+import fs;
+import "./PngPreview.wang" as png;
 import "./Project.wang" as project;
 import "./Skinning.wang" as skin;
 import "./Edit.wang" as edit;
@@ -17,6 +19,38 @@ var Top:int64=64;
 var Side:int64=220;
 var Inspector:int64=256;
 var Bottom:int64=194;
+class PreviewSession { Texture:gui.Texture; SlotId:string; AssetPath:string;
+fn Clear(view:gui.Ui){
+    if(self.Texture.width>0){gui.release_texture_for(view,self.Texture);}
+    self.Texture=gui.blank();self.SlotId="";self.AssetPath="";
+}
+fn Toggle(view:gui.Ui,state:editor.State,path:string){
+    const selected=state.SelectedSlot();if(selected<0){return;}
+    if(gui.backend(view)=="d3d12"){state.ReportStatus("Projected texture not available on this backend");return;}
+    const slot=state.Model.Slots[selected];
+    if(self.SlotId==slot.Id && self.AssetPath==slot.AssetPath){self.Clear(view);state.ReportStatus("Texture preview off");return;}
+    self.Clear(view);
+    const candidate=png.Read(path,slot.AssetPath);
+    if(!candidate.Ok){state.ReportStatus(candidate.Error);return;}
+    // Upload only a private owned snapshot of the sandbox-checked bytes.
+    const scratch=fs.temp_dir("openspine-png-preview");
+    const file=fs.join(scratch,"Preview.png");
+    const write=Sys.FsWriteBytes(file,Crypto.HexEncode(candidate.Data));
+    var loaded=gui.blank();
+    if(Json.AsBool(Json.Get(write,"ok"))){
+        var actual=file;if(!fs.is_absolute(file)){actual=fs.join(fs.root(),file);}
+        loaded=gui.texture_for(view,actual);
+    }
+    fs.grant("delete");fs.remove_all(scratch);fs.revoke("delete");
+    if(loaded.width!=candidate.Width || loaded.height!=candidate.Height){
+        if(loaded.width>0){gui.release_texture_for(view,loaded);}
+        state.ReportStatus("PNG preview decode failed");return;
+    }
+    self.Texture=loaded;self.SlotId=slot.Id;self.AssetPath=slot.AssetPath;state.ReportStatus("Texture preview on");
+}
+}
+fn NewPreview()->PreviewSession{return new PreviewSession{Texture:gui.blank(),SlotId:"",AssetPath:""};}
+
 
 fn Format(value:float64)->string { var n=(value*10.0) as int64; var prefix=""; if(n<0){prefix="-";n=-n;} return prefix+ToString(n/10)+"."+ToString(n%10); }
 fn Header(view:gui.Ui,state:editor.State,path:string) {
@@ -85,9 +119,9 @@ fn Property(view:gui.Ui,state:editor.State,x:int64,y:int64,name:string,value:flo
         gui.button(view,id+"+",x+211,y-2,30,"+",Ink,Selected);
     }
 }
-fn RegionProperties(view:gui.Ui,state:editor.State,x:int64,index:int32) {
+fn RegionProperties(view:gui.Ui,state:editor.State,x:int64,index:int32,preview:PreviewSession) {
     const slot=state.Model.Slots[index];
-    gui.label(view,x+12,Top+50,230,slot.Name,Accent,Panel);
+    gui.label(view,x+12,Top+50,120,slot.Name,Accent,Panel);
     var mode="REGION / local geometry";if(state.Animation){mode="REGION / preview only";}
     gui.label(view,x+12,Top+82,230,mode,Muted,Panel);
     const enabled=!state.Animation && !state.Playing;
@@ -98,8 +132,9 @@ fn RegionProperties(view:gui.Ui,state:editor.State,x:int64,index:int32) {
     Property(view,state,x,Top+272,"Height",slot.Height,"regionHeight",enabled);
     gui.label(view,x+12,Top+314,230,"Bone: "+state.Model.Bones[slot.BoneIndex].Name,Muted,Panel);
     gui.label(view,x+12,Top+339,230,"ID: "+slot.Id,Muted,Panel);
-    gui.label(view,x+12,Top+364,230,"Asset metadata (not loaded)",Muted,Panel);
-    gui.label(view,x+12,Top+389,230,slot.AssetPath,Ink,Panel);
+    gui.label(view,x+12,Top+364,230,slot.AssetPath,Ink,Panel);
+    var text="Preview PNG";if(preview.SlotId==slot.Id && preview.AssetPath==slot.AssetPath){text="Hide PNG";}
+    gui.button(view,"previewTexture",x+136,Top+48,106,text,Ink,Selected);
 }
 fn MeshProperties(view:gui.Ui,state:editor.State,x:int64,index:int32) {
     const mesh=state.Model.Meshes[index];
@@ -120,13 +155,13 @@ fn MeshProperties(view:gui.Ui,state:editor.State,x:int64,index:int32) {
     gui.label(view,x+12,Top+305,230,mesh.AssetPath,Ink,Panel);
     gui.label(view,x+12,Top+350,230,"Geometry inspector read-only",Muted,Panel);
 }
-fn Properties(view:gui.Ui,state:editor.State,height:int64) {
+fn Properties(view:gui.Ui,state:editor.State,height:int64,preview:PreviewSession) {
     var x=view.width-Inspector;
     gui.box(view,x,Top,Inspector,height,Panel);
     gui.label(view,x+12,Top+10,Inspector-24,"PROPERTIES",Muted,Panel);
     gui.box(view,x+12,Top+37,Inspector-24,1,Rule);
     var selectedMesh=state.SelectedMesh();if(selectedMesh>=0){MeshProperties(view,state,x,selectedMesh);return;}
-    var selectedSlot=state.SelectedSlot();if(selectedSlot>=0){RegionProperties(view,state,x,selectedSlot);return;}
+    var selectedSlot=state.SelectedSlot();if(selectedSlot>=0){RegionProperties(view,state,x,selectedSlot,preview);return;}
     if(state.Bone<0 || state.Bone>=state.Model.Bones.Len()){gui.label(view,x+12,Top+52,220,"Select a bone",Ink,Panel);return;}
     var bone=state.Model.Bones.Get(state.Bone);
     gui.label(view,x+12,Top+50,230,bone.Name,Accent,Panel);
@@ -151,7 +186,7 @@ fn Properties(view:gui.Ui,state:editor.State,height:int64) {
 fn Pixel(value:float64,scale:float64,offset:int64)->int64 {
     return offset+(value*scale) as int64;
 }
-fn Viewport(view:gui.Ui,state:editor.State,height:int64) {
+fn Viewport(view:gui.Ui,state:editor.State,height:int64,preview:PreviewSession) {
     var x=Side;var w=view.width-Side-Inspector;
     if(w<1 || height<1){return;}
     gui.box(view,x,Top,w,height,Background);
@@ -196,8 +231,8 @@ fn Viewport(view:gui.Ui,state:editor.State,height:int64) {
     centerY+=((minY+maxY)*0.5*scale) as int64;
     gui.line(view,x,centerY,x+w,centerY,Rule);
     gui.line(view,centerX,Top,centerX,Top+height,Rule);
-    // Native filled quads from checked four-corner world geometry. AssetPath
-    // is display metadata; the editor intentionally never opens it.
+    // Native filled quads; explicit selected PNG preview maps TL/TR/BR/BL
+    // using the checked orthographic world corner positions.
     for i in 0..state.Model.Slots.Len(){
         const slot=state.Model.Slots[i];
         if(slot.BoneIndex<0 || slot.BoneIndex>=poses.Len()){continue;}
@@ -210,7 +245,13 @@ fn Viewport(view:gui.Ui,state:editor.State,height:int64) {
             const dx=Pixel(d.X,scale,centerX);const dy=Pixel(-d.Y,scale,centerY);
             var fill:int64=0x304665;var edge:int64=0x87A6D9;
             if(slot.Id==state.SlotId){fill=0x3B665E;edge=Accent;}
-            gui.tri(view,ax,ay,bx,by,cx,cy,fill);gui.tri(view,ax,ay,cx,cy,dx,dy,fill);
+            var textured=false;
+            if(preview.SlotId==slot.Id && preview.AssetPath==slot.AssetPath && preview.Texture.width>0){
+                gui.regions_begin(view,preview.Texture,true);
+                textured=gui.projective_region(view,preview.Texture,0,0,preview.Texture.width,preview.Texture.height,dx as float64,dy as float64,1.0,cx as float64,cy as float64,1.0,bx as float64,by as float64,1.0,ax as float64,ay as float64,1.0,0xFFFFFF,255);
+                gui.regions_end(view);
+            }
+            if(!textured){gui.tri(view,ax,ay,bx,by,cx,cy,fill);gui.tri(view,ax,ay,cx,cy,dx,dy,fill);}
             gui.line(view,ax,ay,bx,by,edge);gui.line(view,bx,by,cx,cy,edge);gui.line(view,cx,cy,dx,dy,edge);gui.line(view,dx,dy,ax,ay,edge);
             const px=(ax+cx)/2;const py=(ay+cy)/2;
             gui.box(view,px-4,py-4,9,9,0xE2AA73);
@@ -309,14 +350,16 @@ fn Timeline(view:gui.Ui,state:editor.State) {
     }
     gui.label(view,14,y+152,Math.Imax(10,view.width-28),state.Status,Muted,Panel);
 }
-fn Draw(view:gui.Ui,state:editor.State,path:string){
+fn Draw(view:gui.Ui,state:editor.State,path:string,preview:PreviewSession){
+    const slot=state.SelectedSlot();
+    if(preview.Texture.width>0 && (slot<0 || state.Model.Slots[slot].Id!=preview.SlotId || state.Model.Slots[slot].AssetPath!=preview.AssetPath)){preview.Clear(view);}
     gui.begin(view);
     gui.box(view,0,0,view.width,view.height,Background);
     if(view.width<840 || view.height<580){gui.label(view,20,30,view.width-40,"Resize window to at least 840 x 580",Ink,Background);return;}
     var height=view.height-Top-Bottom;
-    Header(view,state,path);Hierarchy(view,state,height);Viewport(view,state,height);Properties(view,state,height);Timeline(view,state);
+    Header(view,state,path);Hierarchy(view,state,height);Viewport(view,state,height,preview);Properties(view,state,height,preview);Timeline(view,state);
 }
-fn Action(view:gui.Ui,state:editor.State,path:string,key:int64,target:string) {
+fn Action(view:gui.Ui,state:editor.State,path:string,key:int64,target:string,preview:PreviewSession) {
     if(key!=513 && key!=32){return;}
     if(key==32 || target=="play"){state.TogglePlay();}
     else if(target=="setup"){state.SetSetup();}
@@ -337,7 +380,8 @@ fn Action(view:gui.Ui,state:editor.State,path:string,key:int64,target:string) {
     else if(target=="undo"){state.Undo();}
     else if(target=="redo"){state.Redo();}
     else if(target=="save"){state.Save(path);}
-    else if(target=="load"){state.Reload(path);}
+    else if(target=="load"){preview.Clear(view);state.Reload(path);}
+    else if(target=="previewTexture"){preview.Toggle(view,state,path);}
     else if(target=="key"){state.SetKey(3,0.0);}
     else{
         for i in 0..state.Model.Meshes.Len(){if(target=="mesh:"+ToString(i)){state.SelectMesh(i);return;}}
@@ -376,7 +420,7 @@ pub fn Run(initialPath:string,newFile:bool,capturePath:string) {
     }
     if(newFile && (initialPath=="" || Fs.Exists(initialPath))){Io.Println("New project requires a non-existing .spx path");os.exit(2);return;}
     var state=editor.Create();state.Model=model;state.Bone=0;state.Clip=-1;if(state.Model.Clips.Len()>0){state.Clip=0;}state.ResetHistory();
-    var view=gui.window("OpenSpine",1120,760);
+    var view=gui.window("OpenSpine",1120,760);var preview=NewPreview();
     var previous=os.monotonic_ms();var lastDraw:int64=0;
     while(!view.close){
         gui.poll(view);
@@ -386,82 +430,82 @@ pub fn Run(initialPath:string,newFile:bool,capturePath:string) {
             state.Scroll=Math.Imax(0,Math.Imin(state.Model.Bones.Len()+state.Model.Slots.Len()+state.Model.Meshes.Len()-visible,state.Scroll-view.wheel)) as int32;
             view.dirty=true;
         }
-        if(view.key==513 || view.key==32){Action(view,state,initialPath,view.key,view.target);view.dirty=true;}
+        if(view.key==513 || view.key==32){Action(view,state,initialPath,view.key,view.target,preview);view.dirty=true;}
         var now=os.monotonic_ms();
         if(state.Playing && now-lastDraw>=33){state.Tick((now-previous) as float64/1000.0);view.dirty=true;previous=now;}
         if(!state.Playing){previous=now;}
         if(view.dirty && view.width>0 && view.height>0){
-            Draw(view,state,initialPath);
+            Draw(view,state,initialPath,preview);
             if(capturePath!=""){view.capture_path=capturePath;}
             gui.present(view);lastDraw=now;
             if(capturePath!=""){break;}
         }
         Time.SleepMs(12);
     }
-    gui.shutdown(view);
+    preview.Clear(view);gui.shutdown(view);
 }
 
 // Integration probe: execute only registered controls in the owned native window.
-fn ProbeClick(view:gui.Ui,state:editor.State,path:string,target:string) {
+fn ProbeClick(view:gui.Ui,state:editor.State,path:string,target:string,preview:PreviewSession) {
     var registered=false;
     for i in 0..view.hits.Len(){if(view.hits.Get(i).id==target){registered=true;}}
-    Assert(registered);Action(view,state,path,513,target);
+    Assert(registered);Action(view,state,path,513,target,preview);
 }
 pub fn RunSmoke(path:string,capturePath:string) {
     Assert(path.EndsWith(".spx") && !Fs.Exists(path));Assert(capturePath!="");
-    var state=editor.Create();var view=gui.window("OpenSpine integration probe",1120,760);
+    var state=editor.Create();var view=gui.window("OpenSpine integration probe",1120,760);var preview=NewPreview();
     gui.poll(view);Assert(view.width>=840 && view.height>=580);
-    Draw(view,state,path);gui.present(view);
-    ProbeClick(view,state,path,"bone:1");AssertEq(state.Bone,1);
-    Draw(view,state,path);gui.present(view);
+    Draw(view,state,path,preview);gui.present(view);
+    ProbeClick(view,state,path,"bone:1",preview);AssertEq(state.Bone,1);
+    Draw(view,state,path,preview);gui.present(view);
     var original=project.Encode(state.Model);var x=state.Model.Bones[1].X;
-    ProbeClick(view,state,path,"x+");AssertEq(state.Model.Bones[1].X,x+5.0);Assert(state.Dirty);
+    ProbeClick(view,state,path,"x+",preview);AssertEq(state.Model.Bones[1].X,x+5.0);Assert(state.Dirty);
     var setup=project.Encode(state.Model);
-    Draw(view,state,path);gui.present(view);
-    ProbeClick(view,state,path,"undo");AssertEq(project.Encode(state.Model),original);Assert(!state.Dirty);
-    Draw(view,state,path);gui.present(view);
-    ProbeClick(view,state,path,"redo");AssertEq(project.Encode(state.Model),setup);Assert(state.Dirty);
-    ProbeClick(view,state,path,"animate");Assert(state.Animation);
-    Draw(view,state,path);gui.present(view);
+    Draw(view,state,path,preview);gui.present(view);
+    ProbeClick(view,state,path,"undo",preview);AssertEq(project.Encode(state.Model),original);Assert(!state.Dirty);
+    Draw(view,state,path,preview);gui.present(view);
+    ProbeClick(view,state,path,"redo",preview);AssertEq(project.Encode(state.Model),setup);Assert(state.Dirty);
+    ProbeClick(view,state,path,"animate",preview);Assert(state.Animation);
+    Draw(view,state,path,preview);gui.present(view);
     view.host.x=Side+(view.width-Side-20-1)/4;
-    ProbeClick(view,state,path,"timeline");Assert(state.Time>0.2 && state.Time<0.3);
-    Draw(view,state,path);gui.present(view);
+    ProbeClick(view,state,path,"timeline",preview);Assert(state.Time>0.2 && state.Time<0.3);
+    Draw(view,state,path,preview);gui.present(view);
     var keys=state.Model.Clips[0].Keys.Len();var time=state.Time;
-    ProbeClick(view,state,path,"rotation+");AssertEq(state.Model.Clips[0].Keys.Len(),keys+1);
+    ProbeClick(view,state,path,"rotation+",preview);AssertEq(state.Model.Clips[0].Keys.Len(),keys+1);
     var keyed=project.Encode(state.Model);
-    Draw(view,state,path);gui.present(view);
-    ProbeClick(view,state,path,"undo");AssertEq(project.Encode(state.Model),setup);AssertEq(state.Time,time);
-    Draw(view,state,path);gui.present(view);
-    ProbeClick(view,state,path,"redo");AssertEq(project.Encode(state.Model),keyed);
-    Draw(view,state,path);gui.present(view);
-    ProbeClick(view,state,path,"undo");AssertEq(project.Encode(state.Model),setup);
-    Draw(view,state,path);gui.present(view);
-    ProbeClick(view,state,path,"rotation-");Assert(!state.CanRedo());
+    Draw(view,state,path,preview);gui.present(view);
+    ProbeClick(view,state,path,"undo",preview);AssertEq(project.Encode(state.Model),setup);AssertEq(state.Time,time);
+    Draw(view,state,path,preview);gui.present(view);
+    ProbeClick(view,state,path,"redo",preview);AssertEq(project.Encode(state.Model),keyed);
+    Draw(view,state,path,preview);gui.present(view);
+    ProbeClick(view,state,path,"undo",preview);AssertEq(project.Encode(state.Model),setup);
+    Draw(view,state,path,preview);gui.present(view);
+    ProbeClick(view,state,path,"rotation-",preview);Assert(!state.CanRedo());
     var branched=project.Encode(state.Model);Assert(branched!=keyed);Assert(branched!=setup);
-    Draw(view,state,path);gui.present(view);
-    ProbeClick(view,state,path,"keyNext");AssertEq(state.Time,0.5);
-    Draw(view,state,path);gui.present(view);
-    ProbeClick(view,state,path,"keyDelete");AssertEq(state.Model.Clips[0].Keys.Len(),keys);
-    Draw(view,state,path);gui.present(view);
-    ProbeClick(view,state,path,"undo");AssertEq(project.Encode(state.Model),branched);
-    Draw(view,state,path);gui.present(view);
-    ProbeClick(view,state,path,"keyPrevious");AssertEq(state.Time,time);
-    ProbeClick(view,state,path,"play");Assert(state.Playing);state.Tick(0.1);
-    ProbeClick(view,state,path,"play");Assert(!state.Playing);
-    ProbeClick(view,state,path,"save");Assert(Fs.Exists(path));Assert(!state.Dirty);Assert(state.CanUndo());
-    Draw(view,state,path);gui.present(view);
-    ProbeClick(view,state,path,"undo");Assert(state.Dirty);
-    Draw(view,state,path);gui.present(view);
-    ProbeClick(view,state,path,"redo");AssertEq(project.Encode(state.Model),branched);Assert(!state.Dirty);
-    ProbeClick(view,state,path,"load");AssertEq(state.Model.Bones[1].X,x+5.0);AssertEq(state.Model.Clips[0].Keys.Len(),keys+1);AssertEq(project.Encode(state.Model),branched);Assert(!state.CanUndo() && !state.CanRedo());
-    Assert(state.SelectBone(1));Draw(view,state,path);gui.present(view);
-    ProbeClick(view,state,path,"boneAddChild");AssertEq(state.Model.Bones.Len(),4);AssertEq(state.Model.Bones[3].Parent,1);
-    Draw(view,state,path);gui.present(view);
-    ProbeClick(view,state,path,"parentPrevious");AssertEq(state.Model.Bones[3].Parent,0);
-    Draw(view,state,path);gui.present(view);
-    ProbeClick(view,state,path,"boneDelete");AssertEq(state.Model.Bones.Len(),3);AssertEq(project.Encode(state.Model),branched);Assert(!state.Dirty);
-    Assert(state.SelectBone(1));Assert(state.Scrub(time));Draw(view,state,path);view.capture_path=capturePath;gui.present(view);
-    gui.shutdown(view);Io.Println("OpenSpine native UI actions passed");
+    Draw(view,state,path,preview);gui.present(view);
+    ProbeClick(view,state,path,"keyNext",preview);AssertEq(state.Time,0.5);
+    Draw(view,state,path,preview);gui.present(view);
+    ProbeClick(view,state,path,"keyDelete",preview);AssertEq(state.Model.Clips[0].Keys.Len(),keys);
+    Draw(view,state,path,preview);gui.present(view);
+    ProbeClick(view,state,path,"undo",preview);AssertEq(project.Encode(state.Model),branched);
+    Draw(view,state,path,preview);gui.present(view);
+    ProbeClick(view,state,path,"keyPrevious",preview);AssertEq(state.Time,time);
+    ProbeClick(view,state,path,"play",preview);Assert(state.Playing);state.Tick(0.1);
+    ProbeClick(view,state,path,"play",preview);Assert(!state.Playing);
+    ProbeClick(view,state,path,"save",preview);Assert(Fs.Exists(path));Assert(!state.Dirty);Assert(state.CanUndo());
+    Draw(view,state,path,preview);gui.present(view);
+    ProbeClick(view,state,path,"undo",preview);Assert(state.Dirty);
+    Draw(view,state,path,preview);gui.present(view);
+    ProbeClick(view,state,path,"redo",preview);AssertEq(project.Encode(state.Model),branched);Assert(!state.Dirty);
+    ProbeClick(view,state,path,"load",preview);AssertEq(state.Model.Bones[1].X,x+5.0);AssertEq(state.Model.Clips[0].Keys.Len(),keys+1);AssertEq(project.Encode(state.Model),branched);Assert(!state.CanUndo() && !state.CanRedo());
+    Assert(state.SelectBone(1));Draw(view,state,path,preview);gui.present(view);
+    ProbeClick(view,state,path,"boneAddChild",preview);AssertEq(state.Model.Bones.Len(),4);AssertEq(state.Model.Bones[3].Parent,1);
+    Draw(view,state,path,preview);gui.present(view);
+    ProbeClick(view,state,path,"parentPrevious",preview);AssertEq(state.Model.Bones[3].Parent,0);
+    Draw(view,state,path,preview);gui.present(view);
+    ProbeClick(view,state,path,"boneDelete",preview);AssertEq(state.Model.Bones.Len(),3);AssertEq(project.Encode(state.Model),branched);Assert(!state.Dirty);
+    Assert(state.SelectBone(1));Assert(state.Scrub(time));Draw(view,state,path,preview);view.capture_path=capturePath;gui.present(view);
+    preview.Clear(view);gui.shutdown(view);Io.Println("OpenSpine native UI actions passed");
 }
 
 // Native integration uses an original persisted SPX/2 fixture and writes to a
@@ -471,32 +515,32 @@ pub fn RunRegionSmoke(input:string,output:string,capturePath:string) {
     var state=editor.Create();state.Reload(input);
     AssertEq(state.Model.Slots.Len(),2);Assert(project.Encode(state.Model).StartsWith("SPX\t2\n"));
     AssertEq(state.Model.Slots[1].Id,"wing-01");
-    var view=gui.window("OpenSpine region integration",1120,760);
+    var view=gui.window("OpenSpine region integration",1120,760);var preview=NewPreview();
     gui.poll(view);Assert(view.width>=840 && view.height>=580);
-    Draw(view,state,input);gui.present(view);
+    Draw(view,state,input,preview);gui.present(view);
     var targetCount:int32=0;
     for i in 0..view.hits.Len(){if(view.hits.Get(i).id=="slot:1"){targetCount+=1;}}
     AssertEq(targetCount,2); // hierarchy row plus actual projected center marker.
-    ProbeClick(view,state,output,"slot:1");AssertEq(state.SlotId,"wing-01");AssertEq(state.Bone,1);
-    Draw(view,state,input);gui.present(view);
+    ProbeClick(view,state,output,"slot:1",preview);AssertEq(state.SlotId,"wing-01");AssertEq(state.Bone,1);
+    Draw(view,state,input,preview);gui.present(view);
     var width=state.Model.Slots[1].Width;var initial=project.Encode(state.Model);
-    ProbeClick(view,state,output,"regionWidth+");AssertEq(state.Model.Slots[1].Width,width+5.0);
+    ProbeClick(view,state,output,"regionWidth+",preview);AssertEq(state.Model.Slots[1].Width,width+5.0);
     var changed=project.Encode(state.Model);Assert(changed!=initial);
-    Draw(view,state,input);gui.present(view);
-    ProbeClick(view,state,output,"undo");AssertEq(project.Encode(state.Model),initial);Assert(!state.Dirty);AssertEq(state.SlotId,"wing-01");
-    Draw(view,state,input);gui.present(view);
-    ProbeClick(view,state,output,"redo");AssertEq(project.Encode(state.Model),changed);Assert(state.Dirty);
-    ProbeClick(view,state,output,"save");Assert(Fs.Exists(output));Assert(!state.Dirty);
-    ProbeClick(view,state,output,"load");AssertEq(project.Encode(state.Model),changed);AssertEq(state.Model.Slots[1].Id,"wing-01");
-    Draw(view,state,output);gui.present(view);
-    ProbeClick(view,state,output,"slot:1");ProbeClick(view,state,output,"animate");
-    Draw(view,state,output);gui.present(view);
+    Draw(view,state,input,preview);gui.present(view);
+    ProbeClick(view,state,output,"undo",preview);AssertEq(project.Encode(state.Model),initial);Assert(!state.Dirty);AssertEq(state.SlotId,"wing-01");
+    Draw(view,state,input,preview);gui.present(view);
+    ProbeClick(view,state,output,"redo",preview);AssertEq(project.Encode(state.Model),changed);Assert(state.Dirty);
+    ProbeClick(view,state,output,"save",preview);Assert(Fs.Exists(output));Assert(!state.Dirty);
+    ProbeClick(view,state,output,"load",preview);AssertEq(project.Encode(state.Model),changed);AssertEq(state.Model.Slots[1].Id,"wing-01");
+    Draw(view,state,output,preview);gui.present(view);
+    ProbeClick(view,state,output,"slot:1",preview);ProbeClick(view,state,output,"animate",preview);
+    Draw(view,state,output,preview);gui.present(view);
     view.host.x=Side+(view.width-Side-20-1)/2;
-    ProbeClick(view,state,output,"timeline");Assert(state.Time>0.49 && state.Time<0.51);
+    ProbeClick(view,state,output,"timeline",preview);Assert(state.Time>0.49 && state.Time<0.51);
     var setup=skin.EvaluateRegion(state.Model,1,-1,0.0);var motion=skin.EvaluateRegion(state.Model,1,state.Clip,state.Time);
     Assert(setup.Ok && motion.Ok);Assert(Math.Abs(setup.Points[2].Y-motion.Points[2].Y)>10.0);
-    Draw(view,state,output);view.capture_path=capturePath;gui.present(view);
-    gui.shutdown(view);Io.Println("OpenSpine native rigid region actions passed");
+    Draw(view,state,output,preview);view.capture_path=capturePath;gui.present(view);
+    preview.Clear(view);gui.shutdown(view);Io.Println("OpenSpine native rigid region actions passed");
 }
 
 // Native weighted mesh probe validates exact persisted topology, registered
@@ -508,26 +552,50 @@ pub fn RunMeshSmoke(input:string,setupCapture:string,motionCapture:string) {
     AssertEq(state.Model.Meshes[0].Id,"mesh-preview");
     AssertEq(state.Model.Meshes[0].Vertices.Len(),4);AssertEq(state.Model.Meshes[0].Indices.Len(),6);
     const encoded=project.Encode(state.Model);Assert(encoded.StartsWith("SPX\t3\n"));
-    var view=gui.window("OpenSpine weighted mesh integration",1120,760);
+    var view=gui.window("OpenSpine weighted mesh integration",1120,760);var preview=NewPreview();
     gui.poll(view);Assert(view.width>=840 && view.height>=580);
-    Draw(view,state,input);gui.present(view);
+    Draw(view,state,input,preview);gui.present(view);
     var targets:int32=0;
     for i in 0..view.hits.Len(){if(view.hits.Get(i).id=="mesh:0"){targets+=1;}}
     AssertEq(targets,2);
-    ProbeClick(view,state,input,"slot:1");AssertEq(state.SelectedSlot(),1);
-    ProbeClick(view,state,input,"mesh:0");AssertEq(state.SelectedMesh(),0);AssertEq(state.SelectedSlot(),-1);
-    ProbeClick(view,state,input,"bone:1");AssertEq(state.SelectedMesh(),-1);
-    ProbeClick(view,state,input,"mesh:0");AssertEq(state.MeshId,"mesh-preview");
-    Draw(view,state,input);view.capture_path=setupCapture;gui.present(view);
+    ProbeClick(view,state,input,"slot:1",preview);AssertEq(state.SelectedSlot(),1);
+    ProbeClick(view,state,input,"mesh:0",preview);AssertEq(state.SelectedMesh(),0);AssertEq(state.SelectedSlot(),-1);
+    ProbeClick(view,state,input,"bone:1",preview);AssertEq(state.SelectedMesh(),-1);
+    ProbeClick(view,state,input,"mesh:0",preview);AssertEq(state.MeshId,"mesh-preview");
+    Draw(view,state,input,preview);view.capture_path=setupCapture;gui.present(view);
     const setup=skin.EvaluateMesh(state.Model,0,-1,0.0);Assert(setup.Ok);
     AssertEq(setup.Points[1].X,80.0);AssertEq(setup.Points[1].Y,-35.0);
-    ProbeClick(view,state,input,"animate");Draw(view,state,input);gui.present(view);
+    ProbeClick(view,state,input,"animate",preview);Draw(view,state,input,preview);gui.present(view);
     view.host.x=Side+(view.width-Side-20-1)/4;
-    ProbeClick(view,state,input,"timeline");Assert(state.Time>0.24 && state.Time<0.26);
+    ProbeClick(view,state,input,"timeline",preview);Assert(state.Time>0.24 && state.Time<0.26);
     const motion=skin.EvaluateMesh(state.Model,0,state.Clip,state.Time);Assert(motion.Ok);
     Assert(Math.Abs(setup.Points[1].Y-motion.Points[1].Y)>2.0);
     Assert(Math.Abs(setup.Points[2].X-motion.Points[2].X)>2.0);
     Assert(!state.Dirty);AssertEq(project.Encode(state.Model),encoded);
-    Draw(view,state,input);view.capture_path=motionCapture;gui.present(view);
-    gui.shutdown(view);Io.Println("OpenSpine native weighted mesh preview passed");
+    Draw(view,state,input,preview);view.capture_path=motionCapture;gui.present(view);
+    preview.Clear(view);gui.shutdown(view);Io.Println("OpenSpine native weighted mesh preview passed");
+}
+
+// Probe with an original synthetic PNG placed beside an owned copy of the
+// sample project. Texture is opt-in, and the project remains unchanged.
+pub fn RunTextureSmoke(input:string,setupCapture:string,motionCapture:string){
+    var state=editor.Create();state.Reload(input);AssertEq(state.Model.Slots.Len(),2);
+    const original=project.Encode(state.Model);
+    var view=gui.window("OpenSpine PNG preview integration",1120,760);var preview=NewPreview();
+    gui.poll(view);Draw(view,state,input,preview);gui.present(view);
+    ProbeClick(view,state,input,"slot:1",preview);Draw(view,state,input,preview);gui.present(view);
+    AssertEq(preview.Texture.width,0);
+    ProbeClick(view,state,input,"previewTexture",preview);
+    AssertEq(preview.Texture.width,16);AssertEq(preview.Texture.height,16);Assert(gui.owns_texture(view,preview.Texture));
+    Draw(view,state,input,preview);view.capture_path=setupCapture;gui.present(view);
+    ProbeClick(view,state,input,"animate",preview);Draw(view,state,input,preview);gui.present(view);
+    view.host.x=Side+(view.width-Side-20-1)/2;
+    ProbeClick(view,state,input,"timeline",preview);Assert(state.Time>0.49 && state.Time<0.51);
+    Draw(view,state,input,preview);view.capture_path=motionCapture;gui.present(view);
+    AssertEq(project.Encode(state.Model),original);Assert(!state.Dirty);
+    ProbeClick(view,state,input,"previewTexture",preview);AssertEq(preview.Texture.width,0);
+    Draw(view,state,input,preview);gui.present(view);
+    ProbeClick(view,state,input,"slot:0",preview);Draw(view,state,input,preview);gui.present(view);
+    ProbeClick(view,state,input,"previewTexture",preview);AssertEq(preview.Texture.width,0);AssertEq(project.Encode(state.Model),original);
+    preview.Clear(view);gui.shutdown(view);Io.Println("OpenSpine native PNG preview passed");
 }

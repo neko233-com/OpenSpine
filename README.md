@@ -169,7 +169,7 @@ selection and read-only metadata inspection. The native macOS setup/animated
 frames differed by 11,951 selected-mesh mask pixels; tested animation changed
 the real CPU-weighted positions while the serialized project remained
 unchanged. State VM/native 7/7; region native registered-control probe also
-passed. The GUI does not load texture files, author mesh vertices/weights,
+passed. The earlier mesh preview gate did not load texture files. The GUI does not author mesh vertices/weights,
 perform GPU skinning or validate physical mouse input.
 
 ### Explicit JSON editor project conversion
@@ -241,3 +241,10 @@ focused VM/native and actual registered-control probe evidence.
 
 Setup hierarchy now includes transactional add-child, dependency-safe deletion,
 and local-preserving parent selection. See [setup authoring](docs/Editor.md#setup-hierarchy-authoring).
+
+Selected rigid regions have an explicit **Preview PNG** control using a bounded
+sandboxed read (1 MiB, noninterlaced 8-bit RGB/RGBA, up to 1024×1024), a
+private temporary copy for native decode, and one released host-owned texture.
+Actual macOS OpenGL readback proves animated texture pixels, not just upload.
+See [PNG preview](docs/Editor.md#bounded-selected-png-preview); unsupported
+backends and formats fall back to solid regions.
