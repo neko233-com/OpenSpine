@@ -10,7 +10,7 @@ pub class Resource { Key:string; Guid:string; Path:string; }
 pub class ClipInfo { Name:string; Duration:float64; }
 pub class SkinInfo { Id:string; Name:string; }
 pub class Vertex { X:float64; Y:float64; U:float64; V:float64; }
-pub class BonePose { Name:string; Parent:int32; X:float64; Y:float64; A:float64; B:float64; C:float64; D:float64; Length:float64; }
+pub class BonePose { Guid:string;Name:string; Parent:int32; X:float64; Y:float64; A:float64; B:float64; C:float64; D:float64; Length:float64; }
 // Triangle-list vertices with UV normalized to the reported atlas crop (or
 // the entire image); texture loading/size validation and blending are host-owned.
 pub class Surface { Id:string; Key:string; Path:string; Crop:bool; CropX:int32; CropY:int32; CropWidth:int32; CropHeight:int32; R:float64; G:float64; B:float64; A:float64; RGB:int64; Opacity:int64; Vertices:[Vertex]; }
@@ -36,6 +36,7 @@ fn ResourcesOf(m:core.Model)->[Resource]{
 fn ManifestOf(m:core.Model,digest:string)->string{
     const root=Json.Object();Json.Set(root,"schema",Json.FromString(Schema()));Json.Set(root,"payloadSha256",Json.FromString(digest));
     const resources=Json.Array();const list=ResourcesOf(m);for i in 0..list.Len(){const r=list[i];const item=Json.Object();Json.Set(item,"key",Json.FromString(r.Key));Json.Set(item,"guid",Json.FromString(r.Guid));Json.Set(item,"path",Json.FromString(r.Path));Json.Push(resources,item);}Json.Set(root,"resources",resources);
+    if(m.BoneGuidSeed!=""){const bones=Json.Array();for i in 0..m.Bones.Len(){const b=m.Bones[i];const item=Json.Object();Json.Set(item,"guid",Json.FromString(core.BoneGuid(m,i)));Json.Set(item,"name",Json.FromString(b.Name));Json.Set(item,"parentGuid",Json.FromString(core.BoneGuid(m,b.Parent)));Json.Push(bones,item);}Json.Set(root,"bones",bones);}
     const attachments=Json.Array();for i in 0..m.Slots.Len()+m.Meshes.Len(){var id="";var path="";var kind="region";if(i<m.Slots.Len()){id=m.Slots[i].Id;path=m.Slots[i].AssetPath;}else{const mesh=m.Meshes[i-m.Slots.Len()];id=mesh.Id;path=mesh.AssetPath;kind="mesh";}
         const item=Json.Object();Json.Set(item,"id",Json.FromString(id));Json.Set(item,"kind",Json.FromString(kind));Json.Set(item,"resource",Json.FromString(ResourceKey(m,id,path)));const index=core.AtlasIndex(m,id);
         if(index>=0){const crop=m.Atlas[index];const rect=Json.Object();Json.Set(rect,"x",Json.FromI64(crop.X));Json.Set(rect,"y",Json.FromI64(crop.Y));Json.Set(rect,"width",Json.FromI64(crop.Width));Json.Set(rect,"height",Json.FromI64(crop.Height));if(core.AtlasFrame(crop)){Json.Set(rect,"originalWidth",Json.FromI64(crop.OriginalWidth));Json.Set(rect,"originalHeight",Json.FromI64(crop.OriginalHeight));Json.Set(rect,"offsetX",Json.FromI64(crop.OffsetX));Json.Set(rect,"offsetY",Json.FromI64(crop.OffsetY));Json.Set(rect,"rotation",Json.FromI64(crop.Rotation));}Json.Set(item,"crop",rect);}
@@ -88,7 +89,7 @@ fn MeshAt(m:core.Model,poses:[core.Pose],mesh:core.MeshSlot,clip:int32,time:floa
 // destination at weight 0.5; continuous pose, deform and tint interpolate.
 fn FrameFrom(m:core.Model,poses:[core.Pose],selected:string,clip:int32,time:float64,otherClip:int32,otherTime:float64,weight:float64)->Frame{
         if(poses.Len()!=m.Bones.Len()){return FrameFailure("invalid evaluated world pose");}
-        var out=new Frame{Ok:true,Error:"",Bones:[],Surfaces:[]};for i in 0..poses.Len(){const p=poses[i];const bone=m.Bones[i];out.Bones.Push(new BonePose{Name:bone.Name.AsBytes().AsString(),Parent:bone.Parent,X:p.X,Y:p.Y,A:core.PoseA(p),B:core.PoseB(p),C:core.PoseC(p),D:core.PoseD(p),Length:p.Length});}
+        var out=new Frame{Ok:true,Error:"",Bones:[],Surfaces:[]};for i in 0..poses.Len(){const p=poses[i];const bone=m.Bones[i];out.Bones.Push(new BonePose{Guid:core.BoneGuid(m,i),Name:bone.Name.AsBytes().AsString(),Parent:bone.Parent,X:p.X,Y:p.Y,A:core.PoseA(p),B:core.PoseB(p),C:core.PoseC(p),D:core.PoseD(p),Length:p.Length});}
         var discreteClip=clip;var discreteTime=time;if(weight>=0.5){discreteClip=otherClip;discreteTime=otherTime;}
         var order=core.VisibleAttachmentOrderAtSkin(m,selected,discreteClip,discreteTime);var active:Map<string,bool> = Map.New();if(m.Clippings.Len()>0){for i in 0..order.Len(){active.Set(order[i].Id,true);}order=core.AttachmentOrderAt(m,discreteClip,discreteTime);}
         var masked=false;var mask=clipping.Empty();var total:int32=0;

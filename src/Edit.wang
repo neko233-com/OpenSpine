@@ -31,6 +31,7 @@ pub fn AddBone(model: project.Model, name: string, parent: int32, x: float64, y:
     var copy = Copy(model);
     if (!copy.Ok) { return copy; }
     var m = copy.Value;
+    if(m.BoneGuidSeed!=""){const guid=project.GenerateBoneGuid(m.BoneGuidSeed,m.BoneGuidNext,name);if(!project.CanonicalGuid(guid)||project.FindBoneGuid(m,guid)>=0){return Failure("bone GUID creation exhausted or collision");}m.BoneGuids.Push(guid);m.BoneGuidNext+=1;}
     m.Bones.Push(new project.Bone { Name: name, Parent: parent, X: x, Y: y, Rotation: rotation, Length: length });
     return Checked(m);
 }
@@ -42,6 +43,54 @@ pub fn SetBone(model: project.Model, index: int32, name: string, parent: int32, 
     var b = m.Bones[index];
     b.Name = name; b.Parent = parent; b.X = x; b.Y = y; b.Rotation = rotation; b.Length = length;
     return Checked(m);
+}
+pub fn EnableBoneGuids(model:project.Model)->EditResult{
+    if(model.BoneGuidSeed!=""){return Failure("bone GUID catalog already enabled");}var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
+    const canonical=project.Encode(m);m.BoneGuidSeed=Crypto.Sha256("openspine-bone-lineage/v1:"+canonical).AsBytes().Slice(0,32).AsString();m.BoneGuidNext=1;
+    for i in 0..m.Bones.Len(){const guid=project.GenerateBoneGuid(m.BoneGuidSeed,m.BoneGuidNext,m.Bones[i].Name);if(!project.CanonicalGuid(guid)||project.FindBoneGuid(m,guid)>=0){return Failure("bone GUID migration collision");}m.BoneGuids.Push(guid);m.BoneGuidNext+=1;}return Checked(m);
+}
+pub fn RenameBoneGuid(model:project.Model,guid:string,expected:string,name:string)->EditResult{
+    const at=project.FindBoneGuid(model,guid);if(at<0||model.Bones[at].Name!=expected||expected==name){return Failure("stale bone GUID/name or unchanged rename");}
+    const b=model.Bones[at];return SetBone(model,at,name,b.Parent,b.X,b.Y,b.Rotation,b.Length);
+}
+pub fn ReorderBones(model:project.Model,guids:[string])->EditResult{
+    if(model.BoneGuidSeed==""||guids.Len()!=model.Bones.Len()||guids.Len()>256){return Failure("expected full bone GUID permutation");}
+    var oldToNew:[int32]=[];var newToOld:[int32]=[];for i in 0..guids.Len(){oldToNew.Push(-1);}
+    var changed=false;for i in 0..guids.Len(){const old=project.FindBoneGuid(model,guids[i]);if(old<0||oldToNew[old]>=0){return Failure("unknown or duplicate bone GUID");}oldToNew[old]=i;newToOld.Push(old);if(old!=i){changed=true;}}
+    if(!changed){return Failure("unchanged bone order");}
+    for i in 0..newToOld.Len(){const bone=model.Bones[newToOld[i]];if(bone.Parent>=0&&oldToNew[bone.Parent]>=i){return Failure("bone permutation violates parent-first order");}}
+    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;var bones:[project.Bone]=[];var ownedGuids:[string]=[];
+    for i in 0..newToOld.Len(){const b=m.Bones[newToOld[i]];var parent:int32=-1;if(b.Parent>=0){parent=oldToNew[b.Parent];}bones.Push(new project.Bone{Name:b.Name,Parent:parent,X:b.X,Y:b.Y,Rotation:b.Rotation,Length:b.Length});ownedGuids.Push(guids[i].AsBytes().AsString());}
+    m.Bones=bones;m.BoneGuids=ownedGuids;
+    for i in 0..m.Clips.Len(){for j in 0..m.Clips[i].Keys.Len(){m.Clips[i].Keys[j].BoneIndex=oldToNew[m.Clips[i].Keys[j].BoneIndex];}}
+    for i in 0..m.Slots.Len(){m.Slots[i].BoneIndex=oldToNew[m.Slots[i].BoneIndex];}
+    for i in 0..m.Clippings.Len(){m.Clippings[i].BoneIndex=oldToNew[m.Clippings[i].BoneIndex];}
+    for i in 0..m.Curves.Len(){m.Curves[i].BoneIndex=oldToNew[m.Curves[i].BoneIndex];}
+    for i in 0..m.BoneScales.Len(){m.BoneScales[i].BoneIndex=oldToNew[m.BoneScales[i].BoneIndex];}for i in 0..m.ScaleKeys.Len(){m.ScaleKeys[i].BoneIndex=oldToNew[m.ScaleKeys[i].BoneIndex];}
+    for i in 0..m.BoneShears.Len(){m.BoneShears[i].BoneIndex=oldToNew[m.BoneShears[i].BoneIndex];}for i in 0..m.ShearKeys.Len(){m.ShearKeys[i].BoneIndex=oldToNew[m.ShearKeys[i].BoneIndex];}
+    for i in 0..m.Ik.Len(){m.Ik[i].Root=oldToNew[m.Ik[i].Root];m.Ik[i].Child=oldToNew[m.Ik[i].Child];}
+    for i in 0..m.IkBindings.Len(){m.IkBindings[i].BoneIndex=oldToNew[m.IkBindings[i].BoneIndex];}
+    for i in 0..m.Meshes.Len(){
+        var mesh=m.Meshes[i];var pairMap:[int32]=[];var pairStart:int32=0;
+        // Re-sort influences by remapped index. Deform offsets are stored in
+        // flattened influence order, so copy each exact pair using this same permutation.
+        for j in 0..mesh.Vertices.Len(){var vertex=mesh.Vertices[j];var weights:[project.MeshInfluence]=[];var previous:int32=-1;
+            for k in 0..vertex.Influences.Len(){var best:int32=-1;for l in 0..vertex.Influences.Len(){const idx=oldToNew[vertex.Influences[l].BoneIndex];if(idx>previous&&(best<0||idx<oldToNew[vertex.Influences[best].BoneIndex])){best=l;}}
+                if(best<0){return Failure("invalid mesh influence permutation");}const v=vertex.Influences[best];const idx=oldToNew[v.BoneIndex];previous=idx;weights.Push(new project.MeshInfluence{BoneIndex:idx,X:v.X,Y:v.Y,WeightUnits:v.WeightUnits});pairMap.Push(pairStart+best);}
+            pairStart+=vertex.Influences.Len();vertex.Influences=weights;
+        }
+        for j in 0..m.DeformKeys.Len(){var key=m.DeformKeys[j];if(key.MeshId!=mesh.Id||key.Mode==1){continue;}if(key.Values.Len()!=pairMap.Len()*2){return Failure("deform influence permutation mismatch");}
+            var values:[float64]=[];for k in 0..pairMap.Len(){const at=pairMap[k]*2;values.Push(key.Values[at]);values.Push(key.Values[at+1]);}key.Values=values;}
+    }
+    return Checked(m);
+}
+// Stable parent-first depth-first sibling move; deterministic bounded stack.
+pub fn MoveBoneSibling(model:project.Model,guid:string,direction:int32)->EditResult{
+    const at=project.FindBoneGuid(model,guid);if(at<0||(direction!=-1&&direction!=1)){return Failure("invalid sibling move");}
+    const parent=model.Bones[at].Parent;var other=at+direction;while(other>=0&&other<model.Bones.Len()&&model.Bones[other].Parent!=parent){other+=direction;}if(other<0||other>=model.Bones.Len()){return Failure("no adjacent sibling");}
+    var stack:[int32]=[];var order:[string]=[];for i in 0..model.Bones.Len(){var n=model.Bones.Len()-1-i;if(n==at){n=other;}else if(n==other){n=at;}if(model.Bones[n].Parent<0){stack.Push(n);}}
+    while(stack.Len()>0){const bone=stack[stack.Len()-1];stack.Pop();order.Push(project.BoneGuid(model,bone));for j in 0..model.Bones.Len(){var n=model.Bones.Len()-1-j;if(n==at){n=other;}else if(n==other){n=at;}if(model.Bones[n].Parent==bone){stack.Push(n);}}}
+    return ReorderBones(model,order);
 }
 pub fn AddClip(model: project.Model, name: string, duration: float64) -> EditResult {
     var copy = Copy(model);
@@ -214,6 +263,7 @@ pub fn RemoveBone(model: project.Model, index: int32) -> EditResult {
             bones.Push(b);
         }
     }
+    if(m.BoneGuidSeed!=""){var guids:[string]=[];for i in 0..m.BoneGuids.Len(){if(i!=index){guids.Push(m.BoneGuids[i].AsBytes().AsString());}}m.BoneGuids=guids;}
     m.Bones = bones;
     for i in 0..m.Clippings.Len(){if(m.Clippings[i].BoneIndex>index){m.Clippings[i].BoneIndex-=1;}}
     for i in 0..m.BoneShears.Len(){if(m.BoneShears[i].BoneIndex>index){m.BoneShears[i].BoneIndex-=1;}}for i in 0..m.ShearKeys.Len(){if(m.ShearKeys[i].BoneIndex>index){m.ShearKeys[i].BoneIndex-=1;}}

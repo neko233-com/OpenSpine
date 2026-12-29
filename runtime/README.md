@@ -105,7 +105,7 @@ The bounded byte envelope is **not an optimized binary skeletal codec**:
 | 0..7 | ASCII `SPXRBIN1` |
 | 8..11 | Unsigned big-endian canonical payload byte length, 1..1,048,576 |
 | 12..75 | 64 lowercase ASCII hex SHA-256 of payload |
-| 76..end | Canonical UTF-8 native SPX/1–26 runtime-only payload |
+| 76..end | Canonical UTF-8 native SPX/1–27 runtime-only payload |
 
 No trailing bytes; invalid magic/length/UTF-8/digest/schema,
 noncanonical re-encoding, author records and unused asset GUID records refuse.
@@ -188,3 +188,16 @@ ordered coupled IK, no stretch/softness. Source import supports the
 documented bounded 4.3 setup subset only. Runtime output uses ordinary
 BonePose/Surface with no API shape change; SPXRBIN1 framing intact,
 SPX/26 requires a supporting 1.5.0+ reader.
+
+### Persistent bone GUIDs (1.6.0)
+
+SPX/27 optional project-scoped GUID catalog preserves native identities
+through rename and parent-first storage permutations. `BonePose.Guid`
+is the canonical 32-hex identity when enabled, otherwise empty. Resource
+manifest adds a `bones` array only when enabled, each with `guid`,
+`name` and `parentGuid` (empty root). Weights, deform offsets, animation
+and supported constraint references are remapped together before export.
+The runtime evaluator uses checked compact indexes internally, but
+game/agent clients should resolve GUIDs rather than persist indexes or
+mutable names. SPXRBIN1 framing unchanged; SPX/27 requires this reader.
+Legacy manifest shape and valid SPX/1–26 bytes stay exact.

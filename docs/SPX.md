@@ -789,3 +789,23 @@ Local crossfade before target FK and independent solver; original 4.3
 target-bone setup adapter preserves supported full/FK0 and inverted
 bend semantics, not general source constraints. Reader runtime1.5.0+,
 older versions unchanged.
+
+### SPX version 27: persistent bone GUID catalog
+`bone-guids SEED NEXT_SERIAL` at end of project records, then one
+`bone-guid GUID` row per bone in exact storage order. Seed/GUID canonical
+32 lowercase nonnil hex, unique GUIDs, bounded positive canonical
+serial up to 2147483646 strictly greater than active count. Explicit
+migration derives seed from the exact canonical pre-GUID snapshot
+with a separate domain; each created bone gets SHA-256 prefix of
+seed, advancing serial and initial name. Persisted seed/IDs are not
+recomputed from mutable names. Identical pre-migration snapshots share
+lineage intentionally; no globally random or cross-project identity
+claim. Deletion retains next serial; restoring historical snapshot
+restores that serial/canonical content. Full exact GUID permutation
+requires parent-first and remaps all checked references, including
+weighted bone ordering and corresponding flattened deform pairs.
+Reader runtime1.6.0+. Earlier schema readers reject unknown 27.
+The parser uses canonical numeric version and exact established
+per-version record caps/feature minima, encoder emits key masks
+from actual wire version. 26 old golden schemas and 52 cap boundaries
+verified against frozen pre-GUID CLI; no old accepted wire flattening.

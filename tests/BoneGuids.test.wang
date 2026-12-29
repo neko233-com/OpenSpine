@@ -1,0 +1,72 @@
+import "../runtime/src/Project.wang" as project;
+import "../runtime/src/Runtime.wang" as runtime;
+import "../runtime/src/Skinning.wang" as skin;
+import "../src/Edit.wang" as edit;
+import "../src/EditorState.wang" as editor;
+import "../src/EditorImport.wang" as source;
+import "../src/Batch.wang" as batch;
+import fs;
+fn Near(a:float64,b:float64){Assert(Math.Abs(a-b)<0.000001);}
+fn Base()->project.Model{
+    const read=source.ReadLegacy("tests/fixtures/OriginalTargetIk.spx");Assert(read.Ok);
+    const mesh=edit.NewMeshTriangle(read.Value,"Mesh","Mesh","Art/M.png",1,[-50.0,-40.0,50.0,-40.0,0.0,80.0]);Assert(mesh.Ok);
+    const weights=edit.SetVertexWeights(mesh.Value,"Mesh",0,[1,4,5],[400000,300000,300000]);Assert(weights.Ok);
+    const deform=edit.SetDeformKey(weights.Value,0,"Mesh",0.5,0,false,[1.0,2.0,3.0,4.0,5.0,6.0,7.0,8.0,9.0,10.0]);Assert(deform.Ok);
+    const next=edit.AddClip(deform.Value,"Other",1.0);Assert(next.Ok);
+    const sourceOffsets=edit.SetDeformKey(next.Value,1,"Mesh",0.5,2,false,[10.0,20.0,30.0,40.0,50.0,60.0,70.0,80.0,90.0,100.0]);Assert(sourceOffsets.Ok);
+    const region=edit.SetRegion(sourceOffsets.Value,"Region","Region",1,"Art/R.png",0.0,0.0,0.0,20.0,20.0);Assert(region.Ok);
+    const clipping=edit.SetClipping(region.Value,"Mask","Mask",1,0,"","","Mesh",[-200.0,-200.0,200.0,-200.0,200.0,200.0,-200.0,200.0]);Assert(clipping.Ok);
+    return clipping.Value;
+}
+fn Order(m:project.Model)->[string]{return [project.BoneGuid(m,0),project.BoneGuid(m,4),project.BoneGuid(m,5),project.BoneGuid(m,1),project.BoneGuid(m,2),project.BoneGuid(m,3)];}
+@Test
+fn GuidPermutationRemapsWeightedDeformAnimationAndIkReferences(){
+    const base=Base();const old=project.Encode(base);const enabled=edit.EnableBoneGuids(base);Assert(enabled.Ok);const m=enabled.Value;const exact=project.Encode(m);
+    Assert(exact.StartsWith("SPX\t27\n"));AssertEq(project.Encode(edit.EnableBoneGuids(base).Value),exact);AssertEq(project.Encode(base),old);AssertEq(m.BoneGuids.Len(),6);AssertEq(m.BoneGuidNext,7);
+    const order=Order(m);const permuted=edit.ReorderBones(m,order);Assert(permuted.Ok);const n=permuted.Value;AssertEq(project.BoneGuid(n,3),project.BoneGuid(m,1));
+    AssertEq(n.Ik[0].Root,3);AssertEq(n.Ik[0].Child,4);AssertEq(n.IkBindings[0].BoneIndex,2);AssertEq(n.Slots[0].BoneIndex,3);AssertEq(n.Clippings[0].BoneIndex,3);
+    AssertEq(n.Meshes[0].Vertices[0].Influences[0].BoneIndex,1);AssertEq(n.Meshes[0].Vertices[0].Influences[0].WeightUnits,300000);AssertEq(n.DeformKeys[0].Values[0],3.0);AssertEq(n.DeformKeys[0].Values[4],1.0);AssertEq(n.DeformKeys[1].Values[0],30.0);AssertEq(n.DeformKeys[1].Values[4],10.0);
+    for clip in 0..2{const p=project.Evaluate(m,clip,0.5);const q=project.Evaluate(n,clip,0.5);
+        for i in 0..m.Bones.Len(){const at=project.FindBoneGuid(n,project.BoneGuid(m,i));Near(p[i].X,q[at].X);Near(p[i].Y,q[at].Y);Near(project.PoseA(p[i]),project.PoseA(q[at]));}
+        const a=skin.EvaluateMesh(m,0,clip,0.5);const b=skin.EvaluateMesh(n,0,clip,0.5);Assert(a.Ok&&b.Ok);for i in 0..a.Points.Len(){Near(a.Points[i].X,b.Points[i].X);Near(a.Points[i].Y,b.Points[i].Y);}
+    }
+    const permutedBytes=project.Encode(n);AssertEq(project.Encode(project.Decode(permutedBytes).Value),permutedBytes);
+    const pack=runtime.PackProject(permutedBytes);Assert(pack.Ok);const rig=runtime.Parse(pack.Data);Assert(rig.Ok);const frame=rig.Sample("Move",0.5,"");Assert(frame.Ok);AssertEq(frame.Bones[3].Guid,project.BoneGuid(m,1));Assert(Json.Has(Json.Parse(pack.Manifest),"bones"));
+    Assert(!edit.ReorderBones(m,[order[1],order[0],order[2],order[3],order[4],order[5]]).Ok);Assert(!edit.ReorderBones(m,[order[0],order[0],order[2],order[3],order[4],order[5]]).Ok);
+}
+@Test
+fn GuidRenameLifecycleAndAgentHistoryKeepsSelection(){
+    var s=editor.Create();s.Model=Base();s.Bone=1;s.ResetHistory();Assert(s.EnableBoneGuids());const enabled=project.Encode(s.Model);const guid=project.BoneGuid(s.Model,1);AssertEq(s.SelectedBoneGuid,guid);
+    Assert(s.MoveBoneSibling(1));AssertEq(s.SelectedBoneGuid,guid);AssertEq(s.Bone,3);const reordered=project.Encode(s.Model);Assert(s.Undo());AssertEq(project.Encode(s.Model),enabled);AssertEq(s.Bone,1);Assert(s.Redo());AssertEq(project.Encode(s.Model),reordered);AssertEq(s.Bone,3);
+    Assert(s.BeginBoneRename());Assert(s.SetBoneRenameDraft("RenamedRoot"));Assert(s.CommitAsset());AssertEq(s.SelectedBoneGuid,guid);AssertEq(s.Model.Bones[s.Bone].Name,"RenamedRoot");Assert(!edit.RenameBoneGuid(s.Model,guid,"Root","Wrong").Ok);
+    const prior=project.Encode(s.Model);
+    const request=r#"{"schema":"openspine-agent-batch/v1","expectedSourceSha256":""#+Crypto.Sha256(prior)+r#"","operations":[{"op":"rename-bone-guid","guid":""#+guid+r#"","oldName":"RenamedRoot","name":"AgentRoot"}]}"#;
+    const planned=s.ReviewAgentBatch(request);Assert(planned.Ok);Assert(s.CommitAgentBatch(request,planned.PlanSha256));AssertEq(s.SelectedBoneGuid,guid);AssertEq(s.Model.Bones[s.Bone].Name,"AgentRoot");Assert(s.Undo());AssertEq(project.Encode(s.Model),prior);
+    const added=edit.AddBone(s.Model,"Temporary",0,0.0,0.0,0.0,1.0);Assert(added.Ok);const first=project.BoneGuid(added.Value,added.Value.Bones.Len()-1);const removed=edit.RemoveBone(added.Value,added.Value.Bones.Len()-1);Assert(removed.Ok);const second=edit.AddBone(removed.Value,"Temporary",0,0.0,0.0,0.0,1.0);Assert(second.Ok);Assert(project.BoneGuid(second.Value,second.Value.Bones.Len()-1)!=first);
+}
+@Test
+fn GuidCatalogRejectsMissingDuplicateAndInvalidSerial(){
+    const base=project.NewSample();const enabled=edit.EnableBoneGuids(base);Assert(enabled.Ok);const m=enabled.Value;const exact=project.Encode(m);
+    Assert(!project.Decode(exact.Replace("SPX\t27","SPX\t26")).Ok);
+    Assert(!project.Decode(exact.Replace("bone-guid\t"+m.BoneGuids[1]+"\n","")).Ok);
+    Assert(!project.Decode(exact.Replace(m.BoneGuids[1],m.BoneGuids[0])).Ok);
+    Assert(!project.Decode(exact.Replace("bone-guids\t"+m.BoneGuidSeed+"\t4","bone-guids\t"+m.BoneGuidSeed+"\t2")).Ok);
+    const large=project.Decode(exact.Replace("bone-guids\t"+m.BoneGuidSeed+"\t4","bone-guids\t"+m.BoneGuidSeed+"\t2147483645"));Assert(large.Ok);const last=edit.AddBone(large.Value,"Last",0,0.0,0.0,0.0,1.0);Assert(last.Ok);AssertEq(last.Value.BoneGuidNext,2147483646);Assert(!edit.AddBone(last.Value,"Exhausted",0,0.0,0.0,0.0,1.0).Ok);
+}
+
+@Test
+fn GuidPermutationKeepsAffineCurveAndGuidBatchKeys(){
+    var m=project.NewSample();const added=edit.AddBone(m,"Spare",0,0.0,20.0,0.0,10.0);Assert(added.Ok);m=added.Value;const child=edit.AddBone(m,"SpareChild",3,10.0,0.0,0.0,10.0);Assert(child.Ok);m=child.Value;
+    const scale=edit.SetBoneScale(m,1,-1.0,2.0);Assert(scale.Ok);m=scale.Value;const shear=edit.SetBoneShear(m,1,15.0,10.0);Assert(shear.Ok);m=shear.Value;
+    const sk=edit.SetScaleKey(m,0,1,0,0.5,-2.0,false,false);Assert(sk.Ok);m=sk.Value;const sh=edit.SetShearKey(m,0,1,1,0.5,25.0,false,false);Assert(sh.Ok);m=sh.Value;
+    const curve=edit.SetCurve(m,0,1,0.0,2,0.2,-20.0,0.8,50.0);Assert(curve.Ok);m=curve.Value;const enabled=edit.EnableBoneGuids(m);Assert(enabled.Ok);m=enabled.Value;
+    const wing=project.BoneGuid(m,1);const identity=project.BoneKeySemanticId(m,0,0,false);const scaleId=project.ScaleKeyIdentity(m,0);
+    const exact=project.Encode(m);const order=[project.BoneGuid(m,0),project.BoneGuid(m,3),project.BoneGuid(m,4),wing,project.BoneGuid(m,2)];
+    var array="[";for i in 0..order.Len(){if(i>0){array+=",";}array+=Json.Stringify(Json.FromString(order[i]));}array+="]";
+    const request=r#"{"schema":"openspine-agent-batch/v1","expectedSourceSha256":""#+Crypto.Sha256(exact)+r#"","operations":[{"op":"reorder-bones","guids":"#+array+"}]}";
+    const plan=batch.Plan(exact,request);Assert(plan.Ok);const next=project.Decode(plan.ModelText);Assert(next.Ok);const n=next.Value;AssertEq(project.FindBoneGuid(n,wing),3);AssertEq(n.BoneScales[0].BoneIndex,3);AssertEq(n.ShearKeys[0].BoneIndex,3);AssertEq(n.ScaleKeys[0].BoneIndex,3);AssertEq(n.Curves[0].BoneIndex,3);
+    AssertEq(project.BoneKeySemanticId(n,0,0,false),identity);AssertEq(project.ScaleKeyIdentity(n,0),scaleId);
+    const a=project.Evaluate(m,0,0.5);const b=project.Evaluate(n,0,0.5);for i in 0..a.Len(){const at=project.FindBoneGuid(n,project.BoneGuid(m,i));Near(a[i].X,b[at].X);Near(a[i].Y,b[at].Y);Near(project.PoseA(a[i]),project.PoseA(b[at]));Near(project.PoseD(a[i]),project.PoseD(b[at]));}
+    const request2=r#"{"schema":"openspine-agent-batch/v1","expectedSourceSha256":""#+plan.ResultSha256+r#"","operations":[{"op":"set-key","clip":"Flap","boneGuid":""#+wing+r#"","time":0.5,"x":35,"y":0,"rotation":70}]}"#;
+    const editPlan=batch.Plan(plan.ModelText,request2);Assert(editPlan.Ok);const changed=project.Decode(editPlan.ModelText);Assert(changed.Ok);Near(project.LocalPose(changed.Value,0,0.5,3).Rotation,70.0);
+}

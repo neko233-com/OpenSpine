@@ -100,7 +100,7 @@ fn NewDock()->DockLayout{
     return new DockLayout{Main:gui.splitter_create(false,1280,969,424,256,4),ModelTree:gui.splitter_create(true,730,379,130,200,4),AnimationTree:gui.splitter_create(true,507,252,130,200,4),Timeline:gui.splitter_create(true,730,507,330,140,4),Width:0,Height:0,MainReady:false,ModelReady:false,AnimationReady:false,TimelineReady:false,Active:0};
 }
 
-fn BoneTreeId(state:editor.State,index:int32)->string{return "B:"+state.Model.Bones[index].Name;}
+fn BoneTreeId(state:editor.State,index:int32)->string{const guid=project.BoneGuid(state.Model,index);if(guid!=""){return "B:"+guid;}return "B:"+state.Model.Bones[index].Name;}
 fn SelectedTreeId(state:editor.State)->string{
     if(state.TreeTab==2 && state.Model.Skins.Len()>0){return "S:"+state.Model.ActiveSkin;}
     if(state.SelectedClipping()>=0){return "C:"+state.MaskId;}
@@ -120,7 +120,7 @@ pub fn GroupTreeParentBone(state:editor.State,group:int32)->int32{
 fn TreeTarget(state:editor.State,id:string)->string{
     for i in 0..state.Model.Skins.Len(){if("S:"+state.Model.Skins[i].Id==id){return "skin:"+state.Model.Skins[i].Id;}}
     for i in 0..state.Model.SlotGroups.Len(){if("G:"+state.Model.SlotGroups[i].Id==id){return "groupSelect:"+state.Model.SlotGroups[i].Id;}}
-    for i in 0..state.Model.Bones.Len(){if(BoneTreeId(state,i)==id){return "bone:"+ToString(i);}}
+    for i in 0..state.Model.Bones.Len(){if(BoneTreeId(state,i)==id){return project.BoneSemanticId(state.Model,i);}}
     for i in 0..state.Model.Slots.Len(){if("R:"+state.Model.Slots[i].Id==id){return "slot:"+ToString(i);}}
     for i in 0..state.Model.Meshes.Len(){if("M:"+state.Model.Meshes[i].Id==id){return "mesh:"+ToString(i);}}
     for i in 0..state.Model.Clippings.Len(){if("C:"+state.Model.Clippings[i].Id==id){return "clipMask:"+state.Model.Clippings[i].Id;}}
@@ -587,7 +587,7 @@ fn InspectorContentHeight(state:editor.State)->int64{
     if(state.SelectedClipping()>=0){return 280;}if(state.IkSelected){return 355;}
     if(state.Bone<0 || state.Bone>=state.Model.Bones.Len()){return 60;}
     if(state.Stage==4){if(state.SelectedCurve()>=0){if(state.Model.Curves[state.SelectedCurve()].Source.Len()>0){return 378;}return 464;}return 354;}
-    if(state.ScalePanel||state.ShearPanel){return 400;}return 270;
+    if(state.ScalePanel||state.ShearPanel){return 400;}if(state.CanEditSelectedBone()){if(state.Model.BoneGuidSeed!=""){return 350;}return 306;}return 270;
 }
 fn Properties(view:gui.Ui,state:editor.State,height:int64,preview:PreviewSession) {
     const x=view.width-Inspector;const saved=Top;InspectorTop=saved;InspectorHeight=height;
@@ -694,6 +694,13 @@ fn PropertyBody(view:gui.Ui,state:editor.State,height:int64,preview:PreviewSessi
             CompactButton(view,"shearStep",x+12,Top+350,112,label,Ink,Selected);CompactButton(view,"shearReset",x+132,Top+350,112,"Remove key",Ink,Surface);
         }else{CompactLabel(view,x+12,Top+350,230,"Edit to key at cursor",Muted,Panel);}}
         else{CompactButton(view,"shearReset",x+12,Top+350,230,"Reset setup shear",Ink,Surface);}
+    }
+    if(state.Stage!=4&&state.CanEditSelectedBone()&&!state.ScalePanel&&!state.ShearPanel){
+        if(state.Model.BoneGuidSeed==""){CompactButton(view,"enableBoneGuids",x+12,Top+272,230,"Enable stable bone GUIDs",Ink,Selected);}
+        else{const guid=project.BoneGuid(state.Model,state.Bone);CompactLabel(view,x+12,Top+272,230,"GUID "+guid.Substr(0,16),Muted,Panel);CompactLabel(view,x+12,Top+294,230,guid.Substr(16,16),Muted,Panel);
+            CompactButton(view,"boneRename",x+12,Top+316,96,"Rename",Ink,Selected);
+            if(state.CanMoveBoneSibling(-1)){CompactButton(view,"boneSiblingEarlier",x+112,Top+316,62,"Earlier",Ink,Surface);}if(state.CanMoveBoneSibling(1)){CompactButton(view,"boneSiblingLater",x+178,Top+316,62,"Later",Ink,Surface);}
+        }
     }
     if(state.Stage==4){CurveProperties(view,state,x,Top+271);}
 }
@@ -888,15 +895,19 @@ fn Viewport(view:gui.Ui,state:editor.State,height:int64,preview:PreviewSession) 
         }
     }
     }
-    for i in 0..poses.Len(){
-        if(state.Stage==5){continue;}
+    // In GUID mode connectors form one underlay and the selected bone is
+    // drawn last, so storage permutation cannot alter overlap colors/hits.
+    const stableBones=state.Model.BoneGuidSeed!="";
+    if(stableBones&&state.Stage!=5){for n in 0..poses.Len(){const parent=state.Model.Bones[n].Parent;if(parent>=0&&parent<poses.Len()){const p=poses[n];const q=poses[parent];gui.line(view,Pixel(q.X,scale,centerX),Pixel(-q.Y,scale,centerY),Pixel(p.X,scale,centerX),Pixel(-p.Y,scale,centerY),Rule);}}}
+    for ordinal in 0..poses.Len(){
+        if(state.Stage==5){continue;}var i=ordinal;if(stableBones&&state.Bone>=0&&state.Bone<poses.Len()){if(ordinal==poses.Len()-1){i=state.Bone;}else if(ordinal>=state.Bone){i=ordinal+1;}}
         var p=poses.Get(i);var bone=state.Model.Bones.Get(i);
         var angle=p.Rotation*0.017453292519943295;
         var startX=Pixel(p.X,scale,centerX);var startY=Pixel(-p.Y,scale,centerY);
         var endX=Pixel(p.X+project.PoseA(p)*bone.Length,scale,centerX);
         var endY=Pixel(-(p.Y+project.PoseC(p)*bone.Length),scale,centerY);
         var color:int64=0xB4BCC8;if(!Style.IsDark){color=0x586474;}if(i==state.Bone){color=0x56E37A;if(!Style.IsDark){color=0x1F8A4A;}}
-        if(bone.Parent>=0 && bone.Parent<poses.Len()){
+        if(!stableBones&&bone.Parent>=0 && bone.Parent<poses.Len()){
             var parent=poses.Get(bone.Parent);
             gui.line(view,Pixel(parent.X,scale,centerX),Pixel(-parent.Y,scale,centerY),startX,startY,Rule);
         }
@@ -909,7 +920,7 @@ fn Viewport(view:gui.Ui,state:editor.State,height:int64,preview:PreviewSession) 
         }
         gui.box(view,startX-4,startY-4,9,9,color);
         gui.box(view,endX-2,endY-2,5,5,color);
-        if(startX>=x+8 && startX<x+w-8 && startY>=Top+8 && startY<Top+height-8){gui.hit(view,"bone:"+ToString(i),startX-8,startY-8,17,17);}
+        if(startX>=x+8 && startX<x+w-8 && startY>=Top+8 && startY<Top+height-8){gui.hit(view,project.BoneSemanticId(state.Model,i),startX-8,startY-8,17,17);}
     }
     var ikSamples:[float64]=[];if(state.Model.IkKeys.Len()>0){ikSamples=project.IkSamples(state.Model,clip,state.Time);}
     for i in 0..state.Model.Ik.Len(){
@@ -1040,7 +1051,7 @@ fn Timeline(view:gui.Ui,state:editor.State) {
             for i in 0..state.Model.Curves.Len(){const c=state.Model.Curves[i];if(c.ClipIndex==state.Clip && c.BoneIndex==state.Bone && c.Channel==state.CurveChannel){lo=Math.Min(lo,Math.Min(c.Y1,c.Y2));hi=Math.Max(hi,Math.Max(c.Y1,c.Y2));}}
             var previousX=left;var previousY=plotTop+plotHeight/2;
             for i in 0..49{const t=SecondsAt(axis.start+axis.span*i/48,duration);const value=GraphPoseValue(project.LocalPose(state.Model,state.Clip,t,state.Bone),state.CurveChannel);const x=left+(width-1)*i/48;const py=plotTop+plotHeight-1-((value-lo)/Math.Max(1.0,hi-lo)*(plotHeight-1) as float64) as int64;if(i>0){gui.line(view,previousX,previousY,x,py,0x83D3FF);}previousX=x;previousY=py;}
-            for i in 0..clip.Keys.Len(){const k=clip.Keys[i];if(k.BoneIndex==state.Bone){const at=gui.timeline_pixel(axis,TimeUnit(k.Time));if(at<0){continue;}const x=left+at;const value=GraphKeyValue(k,state.CurveChannel);const py=plotTop+plotHeight-1-((value-lo)/Math.Max(1.0,hi-lo)*(plotHeight-1) as float64) as int64;var color=Accent;if(k.Time==state.Time){color=0xFFA052;}gui.draw_icon(view,x-5,py-5,10,"diamond",color);const hx=Math.Imax(left,x-6);const hy=Math.Imax(plotTop,py-6);gui.hit(view,"graphKey:"+ToString(i),hx,hy,Math.Imin(13,left+width-hx),Math.Imin(13,plotTop+plotHeight-hy));}}
+            for i in 0..clip.Keys.Len(){const k=clip.Keys[i];if(k.BoneIndex==state.Bone){const at=gui.timeline_pixel(axis,TimeUnit(k.Time));if(at<0){continue;}const x=left+at;const value=GraphKeyValue(k,state.CurveChannel);const py=plotTop+plotHeight-1-((value-lo)/Math.Max(1.0,hi-lo)*(plotHeight-1) as float64) as int64;var color=Accent;if(k.Time==state.Time){color=0xFFA052;}gui.draw_icon(view,x-5,py-5,10,"diamond",color);const hx=Math.Imax(left,x-6);const hy=Math.Imax(plotTop,py-6);gui.hit(view,project.BoneKeySemanticId(state.Model,state.Clip,i,true),hx,hy,Math.Imin(13,left+width-hx),Math.Imin(13,plotTop+plotHeight-hy));}}
         }else{
             const rows=Math.Imax(0,plotHeight/22);var row:int64=0;
             if(rows>0 && state.Model.EventDefinitions.Len()>0){
@@ -1115,10 +1126,10 @@ fn Timeline(view:gui.Ui,state:editor.State) {
             }
             for bone in 0..state.Model.Bones.Len(){if(row>=rows){break;}var keyed=false;for i in 0..clip.Keys.Len(){if(clip.Keys[i].BoneIndex==bone){keyed=true;}}
                 if(!keyed && bone!=state.Bone){continue;}
-                const yy=plotTop+row*22;var bg=Panel;if(bone==state.Bone){bg=Selected;}gui.box(view,0,yy,left-2,22,bg);gui.draw_icon(view,6,yy+5,12,"bone",Muted);CompactLabel(view,23,yy+1,left-26,state.Model.Bones[bone].Name,Ink,bg);gui.hit(view,"timelineBone:"+ToString(bone),0,yy,left-2,22);
+                const yy=plotTop+row*22;var bg=Panel;if(bone==state.Bone){bg=Selected;}gui.box(view,0,yy,left-2,22,bg);gui.draw_icon(view,6,yy+5,12,"bone",Muted);CompactLabel(view,23,yy+1,left-26,state.Model.Bones[bone].Name,Ink,bg);gui.hit(view,project.BoneTimelineId(state.Model,bone),0,yy,left-2,22);
                 gui.line(view,left,yy+21,left+width,yy+21,Rule);
                 if(state.KeyDragging && state.KeyDragMoved && bone==state.Bone){const candidate=gui.timeline_pixel(axis,TimeUnit(state.KeyDragCandidate));if(candidate>=0){const gx=left+candidate;gui.line(view,gx,y+50,gx,view.height-18,0x63D7BA);gui.draw_icon(view,gx-7,yy+4,14,"diamond",0x63D7BA);}}
-                for j in 0..clip.Keys.Len(){const k=clip.Keys[j];if(k.BoneIndex==bone){const at=gui.timeline_pixel(axis,TimeUnit(k.Time));if(at<0){continue;}const x=left+at;var color:int64=0xB2B2B6;if(k.BoneIndex==state.Bone){color=Accent;if(k.Time==state.Time){color=0xFFA052;}}gui.draw_icon(view,x-5,yy+6,10,"diamond",color);gui.hit(view,"timelineKey:"+ToString(j),Math.Imax(left,x-6),yy,Math.Imin(13,left+width-Math.Imax(left,x-6)),22);}}
+                for j in 0..clip.Keys.Len(){const k=clip.Keys[j];if(k.BoneIndex==bone){const at=gui.timeline_pixel(axis,TimeUnit(k.Time));if(at<0){continue;}const x=left+at;var color:int64=0xB2B2B6;if(k.BoneIndex==state.Bone){color=Accent;if(k.Time==state.Time){color=0xFFA052;}}gui.draw_icon(view,x-5,yy+6,10,"diamond",color);gui.hit(view,project.BoneKeySemanticId(state.Model,state.Clip,j,false),Math.Imax(left,x-6),yy,Math.Imin(13,left+width-Math.Imax(left,x-6)),22);}}
                 row+=1;
             }
         }
@@ -1149,9 +1160,10 @@ pub fn Draw(view:gui.Ui,state:editor.State,path:string,preview:PreviewSession){
     if(state.AssetMode!=0){
         const x=(view.width-540)/2;const y=(view.height-190)/2;
         apple.Panel(view,Style,x,y,540,190,"panel");
-        var heading="PROJECT-RELATIVE ASSET PATH";if(state.AssetMode==4){heading="REFACTOR REFERENCES ONLY / FILE MOVE SEPARATE";}gui.label(view,x+16,y+12,508,heading,Accent,Panel);
-        apple.TextField(view,Style,"assetDraft",x+16,y+48,508,32,state.AssetDraft,"Relative PNG path",true,true);
-        gui.label(view,x+16,y+90,508,"Type path | Backspace | Enter to commit | Esc to cancel",Muted,Panel);
+        var heading="PROJECT-RELATIVE ASSET PATH";if(state.AssetMode==4){heading="REFACTOR REFERENCES ONLY / FILE MOVE SEPARATE";}else if(state.AssetMode==5){heading="RENAME BONE / GUID PRESERVED";}gui.label(view,x+16,y+12,508,heading,Accent,Panel);
+        var placeholder="Relative PNG path";var hint="Type path | Backspace | Enter to commit | Esc to cancel";if(state.AssetMode==5){placeholder="Bone name";hint="Type name | Backspace | Enter to commit | Esc to cancel";}
+        apple.TextField(view,Style,"assetDraft",x+16,y+48,508,32,state.AssetDraft,placeholder,true,true);
+        gui.label(view,x+16,y+90,508,hint,Muted,Panel);
         apple.Button(view,Style,"assetClear",x+16,y+124,140,30,"Clear","normal",false);
         apple.Button(view,Style,"assetCancel",x+194,y+124,140,30,"Cancel","normal",false);
         apple.Button(view,Style,"assetCommit",x+384,y+124,140,30,"Apply","primary",false);
@@ -1267,6 +1279,8 @@ pub fn Action(view:gui.Ui,state:editor.State,path:string,key:int64,target:string
     if(target=="keyPrevious"){state.JumpKey(-1);return;}
     if(target=="keyNext"){state.JumpKey(1);return;}
     if(target=="keyDelete"){state.DeleteCurrentKey();return;}
+    if(target=="enableBoneGuids"){state.EnableBoneGuids();return;}if(target=="boneRename"){state.BeginBoneRename();return;}
+    if(target=="boneSiblingEarlier"){state.MoveBoneSibling(-1);return;}if(target=="boneSiblingLater"){state.MoveBoneSibling(1);return;}
     if(target=="boneAddChild"){state.AddChildBone();return;}
     if(target=="boneDelete"){state.DeleteSelectedBone();return;}
     if(target=="parentPrevious"){state.AdjustParent(-1);return;}
@@ -1282,7 +1296,7 @@ pub fn Action(view:gui.Ui,state:editor.State,path:string,key:int64,target:string
     if(target=="timelinePanLeft"){TimelineChange(view,state,3,anchor);return;}
     if(target=="timelinePanRight"){TimelineChange(view,state,4,anchor);return;}
     if(state.Clip>=0 && state.Clip<state.Model.Clips.Len()){
-        for i in 0..state.Model.Clips[state.Clip].Keys.Len(){if(target=="timelineKey:"+ToString(i) || target=="graphKey:"+ToString(i)){state.SelectKey(i);return;}}
+        for i in 0..state.Model.Clips[state.Clip].Keys.Len(){if(target==project.BoneKeySemanticId(state.Model,state.Clip,i,false)||target==project.BoneKeySemanticId(state.Model,state.Clip,i,true)){state.SelectKey(i);return;}}
     }
     if(target=="keyTimeEarlier" || target=="keyTimeLater"){
         var delta=0.01;if(target=="keyTimeEarlier"){delta=-delta;}
@@ -1386,10 +1400,10 @@ pub fn Action(view:gui.Ui,state:editor.State,path:string,key:int64,target:string
     if(target=="key"){state.SetKey(3,0.0);return;}
     for i in 0..5{if(target=="treeTab:"+ToString(i)){state.SetTreeTab(i);return;}}
     for i in 0..state.Model.Clips.Len(){if(target=="clip:"+ToString(i)){state.SelectClip(i);return;}}
-    for i in 0..state.Model.Bones.Len(){if(target=="timelineBone:"+ToString(i)){state.SelectBone(i);return;}}
+    for i in 0..state.Model.Bones.Len(){if(target==project.BoneTimelineId(state.Model,i)){state.SelectBone(i);return;}}
     for i in 0..state.Model.Meshes.Len(){if(target=="mesh:"+ToString(i)){state.SelectMesh(i);return;}}
     for i in 0..state.Model.Slots.Len(){if(target=="slot:"+ToString(i)){state.SelectSlot(i);return;}}
-    for i in 0..state.Model.Bones.Len(){if(target=="bone:"+ToString(i)){state.SelectBone(i);return;}}
+    for i in 0..state.Model.Bones.Len(){if(target==project.BoneSemanticId(state.Model,i)){state.SelectBone(i);return;}}
     if(target.StartsWith("region")){
         var index:int32=-1;var amount=5.0;
         if(target=="regionX+" || target=="regionX-"){index=0;}
@@ -1469,7 +1483,7 @@ pub fn HandleInput(view:gui.Ui,state:editor.State,path:string,preview:PreviewSes
     }
     else if(view.close || (view.key==27 && state.AssetMode==0 && !preview.Hierarchy.Searching)){return -1;}
     if(state.AssetMode==0 && !state.KeyDragging && !state.CameraDragging && view.key==513 && view.target.StartsWith("dock")){preview.Dock.Begin(view,view.target,state.Animation);}
-    if(preview.Dock.Active==0&&state.Paint.Enabled&&state.CanWeightPaint()&&view.key==513&&(view.target=="cameraPan"||view.target.StartsWith("meshVertex:")||view.target.StartsWith("mesh:")||view.target.StartsWith("bone:")||view.target.StartsWith("slot:")||view.target.StartsWith("ikTarget:"))&&view.host.x<view.width-Inspector-AnimWidth-4&&view.host.y>=Top&&view.host.y<view.height-Bottom){
+    if(preview.Dock.Active==0&&state.Paint.Enabled&&state.CanWeightPaint()&&view.key==513&&(view.target=="cameraPan"||view.target.StartsWith("meshVertex:")||view.target.StartsWith("mesh:")||(view.target.StartsWith("bone:")||view.target.StartsWith("boneGuid:"))||view.target.StartsWith("slot:")||view.target.StartsWith("ikTarget:"))&&view.host.x<view.width-Inspector-AnimWidth-4&&view.host.y>=Top&&view.host.y<view.height-Bottom){
         BeginWeightPointer(view,state,preview);return 1;
     }
     if(preview.Dock.Active==0 && state.AssetMode==0 && !state.KeyDragging && view.key==513 && view.target=="cameraPan" && gui.pointer_focused(view) && !gui.has_capture(view) && gui.capture_pointer(view)){if(!state.BeginCameraPan(view.host.x,view.host.y)){gui.release_pointer(view);}}
@@ -2490,4 +2504,25 @@ pub fn RunTargetIkSmoke(input:string,output:string,setupCapture:string,motionCap
     Draw(view,state,input,preview);view.capture_path=motionCapture;gui.present(view);Assert(HasHit(view,"ikTarget:Aim"));
     Assert(state.Scrub(0.0));Draw(view,state,input,preview);view.capture_path=undoCapture;gui.present(view);AssertEq(project.Encode(state.Model),exact);
     preview.Clear(view);gui.shutdown(view);Io.Println("original source independent animated target bone, registered bind/unbind/Undo and exact Save passed");
+}
+
+pub fn RunBoneGuidSmoke(input:string,output:string,beforeCapture:string,afterCapture:string,undoCapture:string){
+    var state=editor.Create();state.Reload(input);const original=project.Encode(state.Model);AssertEq(state.Model.BoneGuidSeed,"");
+    var view=gui.window("OpenSpine stable bone GUID",1280,800);var preview=NewPreview();gui.poll(view);
+    Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"bone:1",preview);Draw(view,state,input,preview);gui.present(view);
+    if(!HasHit(view,"enableBoneGuids")){state.SetInspectorScroll(InspectorLimit,InspectorLimit);Draw(view,state,input,preview);gui.present(view);}ProbeClick(view,state,input,"enableBoneGuids",preview);
+    const enabled=project.Encode(state.Model);const guid=project.BoneGuid(state.Model,state.Bone);const id="boneGuid:"+guid;Assert(project.CanonicalGuid(guid));AssertEq(state.SelectedBoneGuid,guid);
+    Draw(view,state,input,preview);gui.present(view);Assert(HasHit(view,id)&&!HasHit(view,"bone:1"));
+    if(!HasHit(view,"boneRename")){state.SetInspectorScroll(InspectorLimit,InspectorLimit);Draw(view,state,input,preview);gui.present(view);}
+    Draw(view,state,input,preview);view.capture_path=beforeCapture;gui.present(view);ProbeClick(view,state,input,"boneRename",preview);AssertEq(state.AssetMode,5);Assert(state.SetBoneRenameDraft("RenamedRoot"));
+    Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"assetCommit",preview);AssertEq(state.SelectedBoneGuid,guid);AssertEq(state.Model.Bones[state.Bone].Name,"RenamedRoot");
+    Draw(view,state,input,preview);gui.present(view);if(!HasHit(view,"boneSiblingLater")){state.SetInspectorScroll(InspectorLimit,InspectorLimit);Draw(view,state,input,preview);gui.present(view);}ProbeClick(view,state,input,"boneSiblingLater",preview);AssertEq(state.SelectedBoneGuid,guid);AssertEq(state.Bone,3);const changed=project.Encode(state.Model);
+    Draw(view,state,input,preview);view.capture_path=afterCapture;gui.present(view);Assert(HasHit(view,id));ProbeClick(view,state,input,id,preview);AssertEq(state.Bone,3);
+    Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"undo",preview);AssertEq(state.Bone,1);AssertEq(state.SelectedBoneGuid,guid);Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"undo",preview);AssertEq(project.Encode(state.Model),enabled);
+    Draw(view,state,input,preview);view.capture_path=undoCapture;gui.present(view);ProbeClick(view,state,input,"redo",preview);Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"redo",preview);AssertEq(project.Encode(state.Model),changed);
+    Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,output,"save",preview);AssertEq(project.Encode(project.Load(output).Value),changed);
+    // Legacy original is untouched; target root/child and bound bone remain
+    // exact logical references, with same evaluated setup locations.
+    Assert(original.StartsWith("SPX\t26\n"));AssertEq(state.Model.Ik[0].Root,3);AssertEq(state.Model.IkBindings[0].BoneIndex,2);
+    preview.Clear(view);gui.shutdown(view);Io.Println("native stable bone GUID selection, rename, sibling subtree reorder, exact Undo/Redo and Save passed");
 }

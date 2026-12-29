@@ -40,17 +40,28 @@ fn Parent(m:project.Model,name:string)->int32{if(name=="-"){return -1;}const ind
 fn Operation(m:project.Model,scan:jsonwire.Scan,index:int32)->Attempt{
     const f=strictjson.Object(scan,index,"*");if(!f.Ok){return Bad("invalid or duplicate operation fields");}
     const op=Str(scan,f,"op");
+    if(op=="enable-bone-guids"){if(!Exact(f,"op")){return Bad("enable bone GUID fields");}return new Attempt{Edit:edit.EnableBoneGuids(m),Operation:"enable bone GUID catalog"};}
+    if(op=="rename-bone-guid"){
+        if(!Exact(f,"op|guid|oldName|name")){return Bad("rename-bone-guid fields");}const guid=Str(scan,f,"guid");const old=Str(scan,f,"oldName");const name=Str(scan,f,"name");
+        return new Attempt{Edit:edit.RenameBoneGuid(m,guid,old,name),Operation:"boneGuid:"+guid+" "+old+" -> "+name};
+    }
+    if(op=="reorder-bones"){
+        if(!Exact(f,"op|guids")){return Bad("reorder-bones fields");}const start=strictjson.FieldAt(f,"guids");if(strictjson.Kind(scan,start)!="array_start"){return Bad("GUID permutation must be array");}
+        var ids:[string]=[];var at=start+1;while(strictjson.Kind(scan,at)!="array_end"){if(strictjson.Kind(scan,at)!="string"||ids.Len()>=256){return Bad("invalid GUID permutation");}ids.Push(strictjson.Text(scan,at));at+=1;if(strictjson.Kind(scan,at)=="comma"){at+=1;}else if(strictjson.Kind(scan,at)!="array_end"){return Bad("invalid GUID permutation");}}
+        return new Attempt{Edit:edit.ReorderBones(m,ids),Operation:"reorder "+ToString(ids.Len())+" exact bone GUIDs"};
+    }
     if(op=="rename-bone"){
         if(!Exact(f,"op|bone|name")){return Bad("rename-bone fields");}
         const old=Str(scan,f,"bone");const name=Str(scan,f,"name");const i=edit.FindBone(m,old);if(i<0||name==""||old==name){return Bad("unknown or unchanged bone identity");}const b=m.Bones[i];
         const applied=edit.SetBone(m,i,name,b.Parent,b.X,b.Y,b.Rotation,b.Length);return new Attempt{Edit:applied,Operation:"bone:"+old+" -> "+name};
     }
     if(op=="add-bone"||op=="set-bone"){
-        var expected="op|name|parent|x|y|rotation|length";if(op=="set-bone"){expected+="|bone";}if(!Exact(f,expected)){return Bad("bone fields");}
-        const name=Str(scan,f,"name");const parent=Parent(m,Str(scan,f,"parent"));const x=Num(scan,f,"x");const y=Num(scan,f,"y");const rotation=Num(scan,f,"rotation");const length=Num(scan,f,"length");
+        var parentField="parent";if(strictjson.FieldAt(f,"parentGuid")>=0){parentField="parentGuid";}var boneField="bone";if(strictjson.FieldAt(f,"boneGuid")>=0){boneField="boneGuid";}
+        var expected="op|name|"+parentField+"|x|y|rotation|length";if(op=="set-bone"){expected+="|"+boneField;}if(!Exact(f,expected)){return Bad("bone fields");}
+        const name=Str(scan,f,"name");var parent=Parent(m,Str(scan,f,parentField));if(parentField=="parentGuid"){const guid=Str(scan,f,parentField);parent=-1;if(guid!="-"){parent=project.FindBoneGuid(m,guid);if(parent<0){parent=-2;}}}const x=Num(scan,f,"x");const y=Num(scan,f,"y");const rotation=Num(scan,f,"rotation");const length=Num(scan,f,"length");
         if(name==""||parent< -1||!x.Ok||!y.Ok||!rotation.Ok||!length.Ok){return Bad("invalid bone transform or parent");}
         if(op=="add-bone"){const applied=edit.AddBone(m,name,parent,x.Value,y.Value,rotation.Value,length.Value);return new Attempt{Edit:applied,Operation:"add bone:"+name};}
-        const i=edit.FindBone(m,Str(scan,f,"bone"));if(i<0){return Bad("unknown bone");}const applied=edit.SetBone(m,i,name,parent,x.Value,y.Value,rotation.Value,length.Value);return new Attempt{Edit:applied,Operation:"set bone:"+Str(scan,f,"bone")+" -> "+name};
+        var i=edit.FindBone(m,Str(scan,f,boneField));if(boneField=="boneGuid"){i=project.FindBoneGuid(m,Str(scan,f,boneField));}if(i<0){return Bad("unknown bone");}const applied=edit.SetBone(m,i,name,parent,x.Value,y.Value,rotation.Value,length.Value);return new Attempt{Edit:applied,Operation:"set "+boneField+":"+Str(scan,f,boneField)+" -> "+name};
     }
     if(op=="add-clip"||op=="set-clip"){
         var expected="op|name|duration";if(op=="set-clip"){expected+="|clip";}if(!Exact(f,expected)){return Bad("clip fields");}
@@ -59,8 +70,8 @@ fn Operation(m:project.Model,scan:jsonwire.Scan,index:int32)->Attempt{
         const applied=edit.SetClip(m,i,name,duration.Value);return new Attempt{Edit:applied,Operation:"set clip:"+Str(scan,f,"clip")+" -> "+name};
     }
     if(op=="set-key"||op=="remove-key"||op=="move-key"||op=="set-step"||op=="set-curve"||op=="remove-curve"){
-        const clipName=Str(scan,f,"clip");const boneName=Str(scan,f,"bone");const clip=edit.FindClip(m,clipName);const bone=edit.FindBone(m,boneName);if(clip<0||bone<0){return Bad("unknown key clip/bone");}
-        var expected="op|clip|bone|"+TimeName(f,"time");
+        var boneField="bone";if(strictjson.FieldAt(f,"boneGuid")>=0){boneField="boneGuid";}const clipName=Str(scan,f,"clip");const boneName=Str(scan,f,boneField);const clip=edit.FindClip(m,clipName);var bone=edit.FindBone(m,boneName);if(boneField=="boneGuid"){bone=project.FindBoneGuid(m,boneName);}if(clip<0||bone<0){return Bad("unknown key clip/bone");}
+        var expected="op|clip|"+boneField+"|"+TimeName(f,"time");
         if(op=="set-key"){expected+="|x|y|rotation";}else if(op=="move-key"){expected+="|"+TimeName(f,"to");}else if(op=="set-step"){expected+="|mask";}else if(op=="set-curve"){expected+="|channel|x1|y1|x2|y2";}else if(op=="remove-curve"){expected+="|channel";}
         if(!Exact(f,expected)){return Bad("key fields");}const time=TimeValue(scan,f,"time");if(!time.Ok){return Bad("invalid exact key time");}
         const target=op+" "+clipName+"/"+boneName+" @"+ToString(time.Value);

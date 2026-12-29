@@ -218,6 +218,7 @@ def verify(tool: Path, compiler: Path, output: Path | None, installed_release: P
             if sys.platform == "darwin":
                 subprocess.run([sys.executable, str(ROOT / "tools/VerifyEditorAssetBrowserDev.py"), str(dev_exe)], check=True, timeout=75)
                 subprocess.run([sys.executable, str(ROOT / "tools/VerifyTargetIkDev.py"), str(dev_exe)], check=True, timeout=30)
+                subprocess.run([sys.executable, str(ROOT / "tools/VerifyBoneGuidDev.py"), str(dev_exe)], check=True, timeout=45)
             result = {"releaseSha256": release["sha256"], "devSha256": status["sha256"],
                       "sharedSourceSha256": release["sourceSha256"], "compilerSha256": sha(compiler),
                       "releaseInspector": False, "devInspector": True, "appMode": True,

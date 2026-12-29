@@ -991,3 +991,38 @@ exact Undo/Redo and disk unchanged; compiler SHA
 `be29526469f4c97b73ea3e7dbdd71bb639321d04e621fac9aeaaed30ddd0a042`.
 Dev binary SHA `d62bde93ac4c4ba091834f938ecf551987cfccbcb6fda29d18be4b92ac64e1b7`
 for the exact scoped target-binding semantic gate. No physical or full original solver parity.
+
+### Stable bone GUID and sibling subtree reorder
+
+In Modeling choose a bone and Enable stable bone GUIDs. This explicit
+single history transaction avoids silently rewriting old projects.
+The Inspector shows exact persistent ID, name rename and valid sibling
+move buttons; rename opens guarded old-name review, typed name ≤128
+UTF-8 bytes, Apply one Undo. Earlier/Later moves the sibling subtree
+in deterministic parent-first depth-first order; every bone reference
+is remapped in one checked transaction. Geometry, weights, exact
+flattened deform pairs, affine/curve/clip and IK references are retained;
+the renderer draws GUID-mode connectors as a common underlay and
+selected bone topmost, so reorder cannot change selected overlap pixels.
+Hierarchy, viewport and timeline semantic IDs use GUID rather than
+index/name, stale index targets are not aliases. Undo/Redo restores
+selected GUID to its current index. CLI and reviewed Agent batch
+support exact complete parent-first permutations, guarded GUID rename
+and GUID-addressed transforms/keys. Runtime manifest and BonePose
+retain GUID/parent identity.
+
+Actual native M4 CGL synthetic source scene rename/reorder/Undo changed
+**zero** viewport pixels, exact Save/roundtrip; VM/native4/4 with
+weighted native/source deform pairs, IK and separate affine/curve
+references, history and serial collision/refusal. Actual separately
+installed offscreen app-mode Dev typed name and sibling move,
+reviewed GUID batch, stable semantic query, verified capture and
+Undo/Redo/disk unchanged; Dev SHA
+`bd3a842e20f8018e3d417ec1b1f15f30889510db3d3cd463ab6d6faf1d03792c`,
+actual BMP SHA
+`e54e4a797622702a004c2c2c551510d630cf4a25cc7a130dc5a7822ce4e87ab2`.
+Compiler SHA `be29526469f4c97b73ea3e7dbdd71bb639321d04e621fac9aeaaed30ddd0a042`.
+26 canonical pre-GUID schema fixtures (23,678 bytes total), 52 exact
+record-cap boundaries and downgrade/invalid headers verified against
+the old CLI. No physical mouse, global random identity, cross-project
+registry or arbitrary source identity import claims.

@@ -179,7 +179,7 @@ perform GPU skinning or validate physical mouse input.
 ### Explicit JSON editor project conversion
 
 Two different project families currently use the `.spx` extension. Native
-OpenSpine SPX/1–26 is tab-separated; JSON editor-project version 1 is a different
+OpenSpine SPX/1–27 is tab-separated; JSON editor-project version 1 is a different
 format. Ordinary open/validate rejects JSON rather than confusing the formats.
 A separately invoked converter accepts a deliberately narrow bind-pose, rigid region, and linear translation/rotation subset:
 
@@ -691,3 +691,28 @@ source partial mix, unsupported scaleY/custom fields, other constraint
 types or coupled ordering refuse; ordinary target-bone animation in
 supported bone tracks works. Original file/sidecar/assets are never
 modified, no full original solver or visual parity claim.
+
+### Persistent bone GUIDs (SPX/27)
+
+```sh
+openspine enable-bone-guids Model.spx Guided.spx
+openspine inspect-bone-guids Guided.spx
+openspine resolve-bone-guid Guided.spx GUID
+openspine rename-bone-guid Guided.spx Renamed.spx GUID OldName NewName
+openspine reorder-bones Guided.spx Reordered.spx GUID1 GUID2 ...
+```
+
+Explicit migration creates canonical project-scoped lowercase 128-bit
+GUIDs from a persisted deterministic lineage seed (the pre-migration
+canonical snapshot) and creation serial; identical snapshots intentionally
+share lineage. No random/global collision-free namespace is claimed.
+Name changes do not change IDs. Creation serial advances past deletions;
+Undo/Redo preserve exact historical snapshots. Legacy files stay
+unchanged until enabling. Complete permutation must list every GUID
+once, parent before child, with all dependent numeric references remapped
+(including sorted weighted influences and their exact deform offset pairs).
+Native UI GUID-mode hierarchy, viewport and timeline preserve selection
+through rename/reorder; typed Dev and reviewed Agent operations use exact
+stable IDs. Existing name-based APIs are still explicit; no index/name
+alias in GUID-mode semantic controls. Runtime export retains GUIDs and
+parent GUIDs; no silent private source or sidecar identity migration.

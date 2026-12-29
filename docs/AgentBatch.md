@@ -33,6 +33,9 @@ Supported exact op fields (besides `op`):
 
 | Operation | Required fields |
 | --- | --- |
+| enable-bone-guids | none |
+| rename-bone-guid | guid, oldName, name |
+| reorder-bones | guids (complete parent-first GUID permutation) |
 | rename-bone | bone, name |
 | add-bone | name, parent, x, y, rotation, length |
 | set-bone | bone, name, parent, x, y, rotation, length |
@@ -48,8 +51,14 @@ Supported exact op fields (besides `op`):
 
 Names refer to the state **after preceding operations**. A bone's numeric
 parent/index references stay consistent through rename or valid parent-first
-edit; no persistent bone GUID is invented. Parent `"-"` means root; otherwise
-resolve an exact existing bone name. Key time fields accept either a plain JSON
+edit. Persistent GUIDs require explicit `enable-bone-guids`; no legacy
+identity is silently invented. After enabling, use `rename-bone-guid` with
+exact old name and `reorder-bones` with every GUID once in parent-first
+order. For `set-bone` and all key/curve operations `boneGuid` is an exact
+mutually exclusive alternative to `bone`; for `add-bone` / `set-bone`,
+`parentGuid` is an exact alternative to `parent`. Root is `"-"` in either
+parent field. Reorder remaps all supported references and flattened
+weighted deform pairs atomically; no arbitrary file/content edits. Key time fields accept either a plain JSON
 decimal (≤6 fractional digits) or a mutually exclusive `timeHex` / `toHex`
 string with 16 lowercase hex IEEE-754 bits, for exact source float32-narrowed
 key time identities. Numbers must meet native checked bounds. Catalog GUID
