@@ -9,6 +9,7 @@ import hashlib
 import pathlib
 import struct
 import subprocess
+from NativeProbeCommand import probe_command
 import tempfile
 import zlib
 
@@ -59,7 +60,7 @@ def main():
         project = pathlib.Path("examples/ClockworkBirdMeshPreview.spx" if args.mesh else "examples/ClockworkBirdRegions.spx").read_bytes()
         input_path.write_bytes(project)
         setup, motion = folder / "Setup.bmp", folder / "Motion.bmp"
-        result = subprocess.run([probe, str(input_path), str(setup), str(motion)], timeout=30, capture_output=True)
+        result = subprocess.run(probe_command(probe, input_path, setup, motion), timeout=30, capture_output=True)
         assert result.returncode == 0, result
         print(result.stdout.decode(), end="")
         a, b = readback(setup), readback(motion)

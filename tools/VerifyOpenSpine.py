@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from NativeProbeCommand import dispatch_source
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -26,14 +27,20 @@ class Verifier:
         self.work = work
         self.results: list[dict] = []
 
-    def run(self, name: str, args: list[str], timeout: int | None = None) -> tuple[bool, str]:
+    def run(self, name: str, args: list[str], timeout: int | None = None, probe: str | None = None) -> tuple[bool, str]:
         start = time.monotonic()
         command = [str(a) for a in args]
         # Only this invocation's process group is killed on timeout.
         kwargs = {"start_new_session": True} if os.name != "nt" else {}
+        env = os.environ.copy()
+        env.pop("OPENSPINE_NATIVE_DISPATCH_PATH", None)
+        env.pop("OPENSPINE_NATIVE_DISPATCH_PROBE", None)
+        if probe is not None:
+            env["OPENSPINE_NATIVE_DISPATCH_PATH"] = str(self.dispatch_binary)
+            env["OPENSPINE_NATIVE_DISPATCH_PROBE"] = probe
         proc = subprocess.Popen(
             command, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-            text=True, **kwargs
+            text=True, env=env, **kwargs
         )
         timed_out = False
         try:
@@ -96,6 +103,22 @@ class Verifier:
                   str(self.gui_tool), "--wang", self.wang], timeout=max(300, self.timeout))
 
     def verify_ui(self):
+        # One compiled entry, one fresh bounded process per original probe.
+        # Canonical wrappers remain independently runnable and their exact forwarding
+        # assertions determine the generated entry. New wrappers require a scheduled gate.
+        source, available = dispatch_source((ROOT / "tests").glob("Editor*Probe.wang"))
+        generated = ROOT / self.work / "EditorProbeDispatch.wang"
+        generated.write_text(source, encoding="utf-8")
+        self.dispatch_binary = self.build(str(generated), "EditorProbeDispatch")
+        if self.dispatch_binary is None:
+            return
+        selected = set()
+        def select(stem):
+            if stem not in available:
+                raise RuntimeError(f"unknown registered native probe: {stem}")
+            selected.add(stem)
+            (ROOT/self.work/stem).mkdir(exist_ok=True)
+            return self.dispatch_binary
         # Actual registered-target/native frame probes, not physical OS input.
         for stem, param in (
             ("EditorWindowProbe", ["New.spx", "Editor.bmp"]),
@@ -112,89 +135,94 @@ class Verifier:
             ("EditorStyleWorkspaceProbe", [SAMPLE, "Dark.bmp", "Light.bmp", "Animation.bmp"]),
             ("EditorGlassWorkspaceProbe", [SAMPLE, "Glass.bmp", "Solid.bmp", "Animation.bmp", "Light.bmp"]),
         ):
-            binary = self.build(f"tests/{stem}.wang", stem)
+            binary = select(stem)
             if binary is None:
                 continue
             folder = self.work / stem
             args = [p if p.startswith("examples/") else str(folder / p) for p in param]
-            ok, output = self.run("UI:" + stem, [str(binary), *args], timeout=30)
+            ok, output = self.run("UI:" + stem, [str(binary), stem, *args], timeout=30)
             if ok and stem == "EditorGlassWorkspaceProbe" and ("glass cgl sampled=" in output or "glass metal sampled=" in output):
                 self.run("UI:glass-pixels", [sys.executable, "tools/VerifyGlassFrames.py",
                                             str(folder / "Glass.bmp"), str(folder / "Solid.bmp")])
-        binary = self.build("tests/EditorDrawOrderWindowProbe.wang", "EditorDrawOrderWindowProbe")
+        binary = select("EditorDrawOrderWindowProbe")
         core = ROOT / self.work / "Core" / ("openspine.exe" if os.name == "nt" else "openspine")
         if binary is not None and core.is_file():
-            self.run("UI:DrawOrder", [sys.executable, "tools/VerifyDrawOrder.py", str(core), "--ui", str(binary)], timeout=60)
-        binary = self.build("tests/EditorAtlasRectWindowProbe.wang", "EditorAtlasRectWindowProbe")
+            self.run("UI:DrawOrder", [sys.executable, "tools/VerifyDrawOrder.py", str(core), "--ui", str(binary)], timeout=60, probe="EditorDrawOrderWindowProbe")
+        binary = select("EditorAtlasRectWindowProbe")
         if binary is not None and core.is_file():
-            self.run("UI:AtlasRect", [sys.executable, "tools/VerifyAtlasRect.py", str(core), "--ui", str(binary)], timeout=60)
-            self.run("UI:ImportedAtlasRect", [sys.executable, "tools/VerifyAtlasImport.py", str(core), "--ui", str(binary)], timeout=60)
-        binary = self.build("tests/EditorLargeAtlasWindowProbe.wang", "EditorLargeAtlasWindowProbe")
+            self.run("UI:AtlasRect", [sys.executable, "tools/VerifyAtlasRect.py", str(core), "--ui", str(binary)], timeout=60, probe="EditorAtlasRectWindowProbe")
+            self.run("UI:ImportedAtlasRect", [sys.executable, "tools/VerifyAtlasImport.py", str(core), "--ui", str(binary)], timeout=60, probe="EditorAtlasRectWindowProbe")
+        binary = select("EditorLargeAtlasWindowProbe")
         if binary is not None and core.is_file():
-            self.run("UI:LargeAtlas", [sys.executable, "tools/VerifyLargeAtlas.py", str(core), "--ui", str(binary)], timeout=60)
-            self.run("UI:EncodedLargeAtlas", [sys.executable, "tools/VerifyLargeAtlas.py", str(core), "--ui", str(binary), "--encoded-large"], timeout=60)
-        binary = self.build("tests/EditorCubicGraphWindowProbe.wang", "EditorCubicGraphWindowProbe")
+            self.run("UI:LargeAtlas", [sys.executable, "tools/VerifyLargeAtlas.py", str(core), "--ui", str(binary)], timeout=60, probe="EditorLargeAtlasWindowProbe")
+            self.run("UI:EncodedLargeAtlas", [sys.executable, "tools/VerifyLargeAtlas.py", str(core), "--ui", str(binary), "--encoded-large"], timeout=60, probe="EditorLargeAtlasWindowProbe")
+        binary = select("EditorCubicGraphWindowProbe")
         if binary is not None and core.is_file():
-            self.run("UI:CubicGraph", [sys.executable, "tools/VerifyCubicCurve.py", str(core), "--ui", str(binary)], timeout=60)
-        binary = self.build("tests/EditorSampledGraphWindowProbe.wang", "EditorSampledGraphWindowProbe")
+            self.run("UI:CubicGraph", [sys.executable, "tools/VerifyCubicCurve.py", str(core), "--ui", str(binary)], timeout=60, probe="EditorCubicGraphWindowProbe")
+        binary = select("EditorSampledGraphWindowProbe")
         if binary is not None and core.is_file():
-            self.run("UI:SampledGraph", [sys.executable, "tools/VerifySampledCurve.py", str(core), "--ui", str(binary)], timeout=60)
-        binary = self.build("tests/EditorEventWorkspaceProbe.wang", "EditorEventWorkspaceProbe")
+            self.run("UI:SampledGraph", [sys.executable, "tools/VerifySampledCurve.py", str(core), "--ui", str(binary)], timeout=60, probe="EditorSampledGraphWindowProbe")
+        binary = select("EditorEventWorkspaceProbe")
         if binary is not None and core.is_file():
-            self.run("UI:EventTimeline", [sys.executable, "tools/VerifyEventTimeline.py", str(core), "--ui", str(binary)], timeout=60)
-        binary = self.build("tests/EditorAnimatedOrderWindowProbe.wang", "EditorAnimatedOrderWindowProbe")
+            self.run("UI:EventTimeline", [sys.executable, "tools/VerifyEventTimeline.py", str(core), "--ui", str(binary)], timeout=60, probe="EditorEventWorkspaceProbe")
+        binary = select("EditorAnimatedOrderWindowProbe")
         if binary is not None and core.is_file():
-            self.run("UI:AnimatedDrawOrder", [sys.executable, "tools/VerifyAnimatedOrder.py", str(core), "--ui", str(binary)], timeout=60)
-        binary = self.build("tests/EditorSlotGroupWindowProbe.wang", "EditorSlotGroupWindowProbe")
+            self.run("UI:AnimatedDrawOrder", [sys.executable, "tools/VerifyAnimatedOrder.py", str(core), "--ui", str(binary)], timeout=60, probe="EditorAnimatedOrderWindowProbe")
+        binary = select("EditorSlotGroupWindowProbe")
         if binary is not None and core.is_file():
-            self.run("UI:SlotGroup", [sys.executable, "tools/VerifySlotGroup.py", str(core), "--ui", str(binary)], timeout=60)
-        binary = self.build("tests/EditorSourceSlotWindowProbe.wang", "EditorSourceSlotWindowProbe")
+            self.run("UI:SlotGroup", [sys.executable, "tools/VerifySlotGroup.py", str(core), "--ui", str(binary)], timeout=60, probe="EditorSlotGroupWindowProbe")
+        binary = select("EditorSourceSlotWindowProbe")
         if binary is not None and core.is_file():
-            self.run("UI:SourceSlotGroup", [sys.executable, "tools/VerifySourceSlotGroup.py", str(core), "--ui", str(binary)], timeout=60)
-        binary = self.build("tests/EditorMeshAuthorWindowProbe.wang", "EditorMeshAuthorWindowProbe")
+            self.run("UI:SourceSlotGroup", [sys.executable, "tools/VerifySourceSlotGroup.py", str(core), "--ui", str(binary)], timeout=60, probe="EditorSourceSlotWindowProbe")
+        binary = select("EditorMeshAuthorWindowProbe")
         if binary is not None and core.is_file():
-            self.run("UI:MeshAuthor", [sys.executable, "tools/VerifyMeshAuthor.py", str(core), "--ui", str(binary)], timeout=60)
-        binary = self.build("tests/EditorSourceMeshWindowProbe.wang", "EditorSourceMeshWindowProbe")
+            self.run("UI:MeshAuthor", [sys.executable, "tools/VerifyMeshAuthor.py", str(core), "--ui", str(binary)], timeout=60, probe="EditorMeshAuthorWindowProbe")
+        binary = select("EditorSourceMeshWindowProbe")
         if binary is not None and core.is_file():
-            self.run("UI:SourceMesh", [sys.executable, "tools/VerifySourceMesh.py", str(core), "--ui", str(binary)], timeout=60)
-        binary = self.build("tests/EditorMeshMetadataWindowProbe.wang", "EditorMeshMetadataWindowProbe")
+            self.run("UI:SourceMesh", [sys.executable, "tools/VerifySourceMesh.py", str(core), "--ui", str(binary)], timeout=60, probe="EditorSourceMeshWindowProbe")
+        binary = select("EditorMeshMetadataWindowProbe")
         if binary is not None and core.is_file():
-            self.run("UI:MeshMetadata", [sys.executable, "tools/VerifyMeshMetadata.py", str(core), "--ui", str(binary)], timeout=60)
-        binary = self.build("tests/EditorDeformWindowProbe.wang", "EditorDeformWindowProbe")
+            self.run("UI:MeshMetadata", [sys.executable, "tools/VerifyMeshMetadata.py", str(core), "--ui", str(binary)], timeout=60, probe="EditorMeshMetadataWindowProbe")
+        binary = select("EditorDeformWindowProbe")
         if binary is not None and core.is_file():
-            self.run("UI:Deform", [sys.executable, "tools/VerifyDeform.py", str(core), "--ui", str(binary)], timeout=60)
-        binary = self.build("tests/EditorSampledDeformWindowProbe.wang", "EditorSampledDeformWindowProbe")
+            self.run("UI:Deform", [sys.executable, "tools/VerifyDeform.py", str(core), "--ui", str(binary)], timeout=60, probe="EditorDeformWindowProbe")
+        binary = select("EditorSampledDeformWindowProbe")
         if binary is not None and core.is_file():
-            self.run("UI:SampledDeform", [sys.executable, "tools/VerifySampledDeform.py", str(core), "--ui", str(binary)], timeout=60)
-        binary = self.build("tests/EditorAssetCatalogWindowProbe.wang", "EditorAssetCatalogWindowProbe")
+            self.run("UI:SampledDeform", [sys.executable, "tools/VerifySampledDeform.py", str(core), "--ui", str(binary)], timeout=60, probe="EditorSampledDeformWindowProbe")
+        binary = select("EditorAssetCatalogWindowProbe")
         if binary is not None and core.is_file():
-            self.run("UI:AssetCatalog", [sys.executable, "tools/VerifyAssetCatalog.py", str(core), "--ui", str(binary)], timeout=60)
-        binary = self.build("tests/EditorMultiSkinWindowProbe.wang", "EditorMultiSkinWindowProbe")
+            self.run("UI:AssetCatalog", [sys.executable, "tools/VerifyAssetCatalog.py", str(core), "--ui", str(binary)], timeout=60, probe="EditorAssetCatalogWindowProbe")
+        binary = select("EditorMultiSkinWindowProbe")
         if binary is not None and core.is_file():
-            self.run("UI:MultiSkin", [sys.executable, "tools/VerifyMultiSkin.py", str(core), "--ui", str(binary)], timeout=60)
-        binary = self.build("tests/EditorSkinAuthorWindowProbe.wang", "EditorSkinAuthorWindowProbe")
+            self.run("UI:MultiSkin", [sys.executable, "tools/VerifyMultiSkin.py", str(core), "--ui", str(binary)], timeout=60, probe="EditorMultiSkinWindowProbe")
+        binary = select("EditorSkinAuthorWindowProbe")
         if binary is not None and core.is_file():
-            self.run("UI:SkinAuthor", [sys.executable, "tools/VerifySkinAuthor.py", str(core), "--ui", str(binary)], timeout=60)
-        binary = self.build("tests/EditorTintWindowProbe.wang", "EditorTintWindowProbe")
+            self.run("UI:SkinAuthor", [sys.executable, "tools/VerifySkinAuthor.py", str(core), "--ui", str(binary)], timeout=60, probe="EditorSkinAuthorWindowProbe")
+        binary = select("EditorTintWindowProbe")
         if binary is not None and core.is_file():
-            self.run("UI:Tint", [sys.executable, "tools/VerifyTint.py", str(core), "--ui", str(binary)], timeout=60)
-        binary = self.build("tests/EditorAffineScaleWindowProbe.wang", "EditorAffineScaleWindowProbe")
+            self.run("UI:Tint", [sys.executable, "tools/VerifyTint.py", str(core), "--ui", str(binary)], timeout=60, probe="EditorTintWindowProbe")
+        binary = select("EditorAffineScaleWindowProbe")
         if binary is not None and core.is_file():
-            self.run("UI:AffineScale", [sys.executable, "tools/VerifyAffineScale.py", str(core), "--ui", str(binary)], timeout=60)
-        binary = self.build("tests/EditorSceneTextureWindowProbe.wang", "EditorSceneTextureWindowProbe")
+            self.run("UI:AffineScale", [sys.executable, "tools/VerifyAffineScale.py", str(core), "--ui", str(binary)], timeout=60, probe="EditorAffineScaleWindowProbe")
+        binary = select("EditorSceneTextureWindowProbe")
         if binary is not None and core.is_file():
-            self.run("UI:SceneTextures", [sys.executable, "tools/VerifySceneTextures.py", str(core), "--ui", str(binary)], timeout=60)
-        binary = self.build("tests/EditorAffineShearWindowProbe.wang", "EditorAffineShearWindowProbe")
+            self.run("UI:SceneTextures", [sys.executable, "tools/VerifySceneTextures.py", str(core), "--ui", str(binary)], timeout=60, probe="EditorSceneTextureWindowProbe")
+        binary = select("EditorAffineShearWindowProbe")
         if binary is not None and core.is_file():
-            self.run("UI:AffineShear", [sys.executable, "tools/VerifyAffineShear.py", str(core), "--ui", str(binary)], timeout=60)
-        binary = self.build("tests/EditorClippingWindowProbe.wang", "EditorClippingWindowProbe")
+            self.run("UI:AffineShear", [sys.executable, "tools/VerifyAffineShear.py", str(core), "--ui", str(binary)], timeout=60, probe="EditorAffineShearWindowProbe")
+        binary = select("EditorClippingWindowProbe")
         if binary is not None and core.is_file():
-            self.run("UI:Clipping", [sys.executable, "tools/VerifyClipping.py", str(core), "--ui", str(binary)], timeout=60)
+            self.run("UI:Clipping", [sys.executable, "tools/VerifyClipping.py", str(core), "--ui", str(binary)], timeout=60, probe="EditorClippingWindowProbe")
         for stem, extra in (("EditorTextureWindowProbe", []), ("EditorMeshTextureWindowProbe", ["--mesh"])):
-            binary = self.build(f"tests/{stem}.wang", stem)
+            binary = select(stem)
             if binary is not None:
-                self.run("UI:PNG:" + stem, [sys.executable, "tools/VerifyTexturePreview.py", str(binary), *extra])
-
+                self.run("UI:PNG:" + stem, [sys.executable, "tools/VerifyTexturePreview.py", str(binary), *extra], probe=stem)
+        if selected != available:
+            self.results.append({"name": "UI:dispatch-coverage", "passed": False,
+                                 "missing": sorted(available-selected), "unexpected": sorted(selected-available)})
+        else:
+            self.results.append({"name": "UI:dispatch-coverage", "passed": True,
+                                 "scheduledProbeEntries": len(selected)})
 
 
 def main():

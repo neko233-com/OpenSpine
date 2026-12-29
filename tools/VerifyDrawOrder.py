@@ -5,6 +5,7 @@ import argparse
 from pathlib import Path
 import struct
 import subprocess
+from NativeProbeCommand import probe_command
 import tempfile
 from VerifyGlassFrames import pixels
 
@@ -30,7 +31,7 @@ def source_text():
 
 
 def run(binary, *args, success=True):
-    result = subprocess.run([str(binary), *map(str, args)], cwd=ROOT,
+    result = subprocess.run(probe_command(binary, *args), cwd=ROOT,
                             text=True, capture_output=True, timeout=30)
     if (result.returncode == 0) != success:
         raise AssertionError(result.stdout + result.stderr)

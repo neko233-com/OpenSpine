@@ -35,6 +35,24 @@ parity, physical input sign-off, latest Windows/Linux application acceptance,
 large-project SLA or production completion. Remaining unchecked feature rows
 are still open. Do not repeat this full suite during incremental development.
 
+### Future frozen runner compile consolidation
+
+`VerifyOpenSpine.py` now validates and generates one native dispatch entry from
+the 37 canonical Wang probe wrappers, preserving the exact argument-count
+assertion, forwarded argument indexes and numeric constants. Every scheduled
+probe still has a fresh bounded process and its original unique output/scratch
+paths; unknown/missing selectors, wrong arity and unsupported wrapper shapes
+fail closed. All existing verifier assertions remain unchanged. On the same
+1.0.10 frozen compiler, the one dispatch build was 8.31s versus 421.08s
+aggregate for the 37 individual builds in the preceding full run: 37→1
+native compile invocations (observed compile-only reduction about 98%).
+The full runner was **not** repeated. Focused actual M4 CGL tree
+selection/filter, clipping (same precise 232 changed-pixel/Undo result),
+solo PNG (29,319 changed mask positions), and larger atlas with literal
+2048 bound (actual region 12,684/12,516 and mesh 12,539/12,482 pixels)
+passed via the dispatch; invalid selectors and four malformed wrapper
+forms rejected. No claim about a full-suite wall-time improvement.
+
 ## Frozen macOS comprehensive receipt (baseline 68efc0b)
 
 One bounded, frozen-source `tools/VerifyOpenSpine.py` run exited 0 (45/45
