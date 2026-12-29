@@ -143,3 +143,29 @@ python3 tools/VerifyTexturePreview.py build/texture-probe/openspine
 Scope: selected rigid region only, no atlas, automatic loading, texture
 cache, weighted mesh texture, sustained throughput, physical input or
 Windows/Linux renderer validation.
+
+## Selected weighted PNG preview
+
+The same explicit bounded PNG gate and single owned texture now support a
+selected mesh. Persisted normalized UV coordinates (top-left image origin)
+and checked CPU-skinned vertex positions feed a single projected GPU texture
+batch per textured mesh, before outlines and solid fallback triangles. This
+is CPU skinning with textured GPU rasterization, not GPU skinning. Selecting
+a bone/another attachment releases the texture; no project data changes.
+
+Actual macOS M4 OpenGL registered-control probe with the original two-triangle
+weighted mesh and tiny four-color PNG: 25,078 setup exact texture pixels,
+27,040 motion pixels and 12,114 changed mask pixels. Hashes setup
+`48964c3f30b5710fcbdbe394fc818ee3d88811448422828c49341c44afc27ed5`, motion
+`04dd4c5ec567f02a7c9d5992df67dcabf7bdeecd3fe9b3e89e4b0bc81f6ed84c`.
+Source project and PNG bytes unchanged. The affected rigid PNG probe reproduced
+its prior exact frame hashes and 17,113 mask delta. Strict ownership/entry
+checks passed. Reproduce:
+
+```sh
+wang build-bin tests/EditorMeshTextureWindowProbe.wang --backend native --no-plugins -o build/mesh-texture-probe
+python3 tools/VerifyTexturePreview.py build/mesh-texture-probe/openspine --mesh
+```
+
+No general atlas/cache, UV editing, mesh authoring, GPU skinning, sustained
+large-mesh profiling or other-platform validation.

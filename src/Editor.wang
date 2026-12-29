@@ -24,13 +24,22 @@ fn Clear(view:gui.Ui){
     if(self.Texture.width>0){gui.release_texture_for(view,self.Texture);}
     self.Texture=gui.blank();self.SlotId="";self.AssetPath="";
 }
+fn Matches(state:editor.State)->bool {
+    const region=state.SelectedSlot();
+    if(region>=0){return self.SlotId==state.Model.Slots[region].Id && self.AssetPath==state.Model.Slots[region].AssetPath;}
+    const mesh=state.SelectedMesh();
+    if(mesh>=0){return self.SlotId==state.Model.Meshes[mesh].Id && self.AssetPath==state.Model.Meshes[mesh].AssetPath;}
+    return false;
+}
 fn Toggle(view:gui.Ui,state:editor.State,path:string){
-    const selected=state.SelectedSlot();if(selected<0){return;}
+    const selected=state.SelectedSlot();const meshIndex=state.SelectedMesh();if(selected<0 && meshIndex<0){return;}
     if(gui.backend(view)=="d3d12"){state.ReportStatus("Projected texture not available on this backend");return;}
-    const slot=state.Model.Slots[selected];
-    if(self.SlotId==slot.Id && self.AssetPath==slot.AssetPath){self.Clear(view);state.ReportStatus("Texture preview off");return;}
+    if(self.Matches(state)){self.Clear(view);state.ReportStatus("Texture preview off");return;}
+    var id="";var assetPath="";
+    if(selected>=0){id=state.Model.Slots[selected].Id;assetPath=state.Model.Slots[selected].AssetPath;}
+    else{id=state.Model.Meshes[meshIndex].Id;assetPath=state.Model.Meshes[meshIndex].AssetPath;}
     self.Clear(view);
-    const candidate=png.Read(path,slot.AssetPath);
+    const candidate=png.Read(path,assetPath);
     if(!candidate.Ok){state.ReportStatus(candidate.Error);return;}
     // Upload only a private owned snapshot of the sandbox-checked bytes.
     const scratch=fs.temp_dir("openspine-png-preview");
@@ -46,7 +55,7 @@ fn Toggle(view:gui.Ui,state:editor.State,path:string){
         if(loaded.width>0){gui.release_texture_for(view,loaded);}
         state.ReportStatus("PNG preview decode failed");return;
     }
-    self.Texture=loaded;self.SlotId=slot.Id;self.AssetPath=slot.AssetPath;state.ReportStatus("Texture preview on");
+    self.Texture=loaded;self.SlotId=id;self.AssetPath=assetPath;state.ReportStatus("Texture preview on");
 }
 }
 fn NewPreview()->PreviewSession{return new PreviewSession{Texture:gui.blank(),SlotId:"",AssetPath:""};}
@@ -136,9 +145,11 @@ fn RegionProperties(view:gui.Ui,state:editor.State,x:int64,index:int32,preview:P
     var text="Preview PNG";if(preview.SlotId==slot.Id && preview.AssetPath==slot.AssetPath){text="Hide PNG";}
     gui.button(view,"previewTexture",x+136,Top+48,106,text,Ink,Selected);
 }
-fn MeshProperties(view:gui.Ui,state:editor.State,x:int64,index:int32) {
+fn MeshProperties(view:gui.Ui,state:editor.State,x:int64,index:int32,preview:PreviewSession) {
     const mesh=state.Model.Meshes[index];
-    gui.label(view,x+12,Top+50,230,mesh.Name,Accent,Panel);
+    gui.label(view,x+12,Top+50,120,mesh.Name,Accent,Panel);
+    var text="Preview PNG";if(preview.Matches(state)){text="Hide PNG";}
+    gui.button(view,"previewTexture",x+136,Top+48,106,text,Ink,Selected);
     gui.label(view,x+12,Top+82,230,"WEIGHTED MESH / preview",Muted,Panel);
     gui.label(view,x+12,Top+116,230,"Vertices: "+ToString(mesh.Vertices.Len()),Ink,Panel);
     gui.label(view,x+12,Top+143,230,"Triangles: "+ToString(mesh.Indices.Len()/3),Ink,Panel);
@@ -149,9 +160,9 @@ fn MeshProperties(view:gui.Ui,state:editor.State,x:int64,index:int32) {
     }
     gui.label(view,x+12,Top+170,230,"Blended vertices: "+ToString(weighted),Ink,Panel);
     gui.label(view,x+12,Top+197,230,"Influences: "+ToString(influences),Ink,Panel);
-    gui.label(view,x+12,Top+224,230,"CPU skin / GPU solid fill",Muted,Panel);
+    gui.label(view,x+12,Top+224,230,"CPU skin / GPU raster",Muted,Panel);
     gui.label(view,x+12,Top+251,230,"ID: "+mesh.Id,Muted,Panel);
-    gui.label(view,x+12,Top+278,230,"Asset metadata (not loaded)",Muted,Panel);
+    gui.label(view,x+12,Top+278,230,"Normalized UV / PNG",Muted,Panel);
     gui.label(view,x+12,Top+305,230,mesh.AssetPath,Ink,Panel);
     gui.label(view,x+12,Top+350,230,"Geometry inspector read-only",Muted,Panel);
 }
@@ -160,7 +171,7 @@ fn Properties(view:gui.Ui,state:editor.State,height:int64,preview:PreviewSession
     gui.box(view,x,Top,Inspector,height,Panel);
     gui.label(view,x+12,Top+10,Inspector-24,"PROPERTIES",Muted,Panel);
     gui.box(view,x+12,Top+37,Inspector-24,1,Rule);
-    var selectedMesh=state.SelectedMesh();if(selectedMesh>=0){MeshProperties(view,state,x,selectedMesh);return;}
+    var selectedMesh=state.SelectedMesh();if(selectedMesh>=0){MeshProperties(view,state,x,selectedMesh,preview);return;}
     var selectedSlot=state.SelectedSlot();if(selectedSlot>=0){RegionProperties(view,state,x,selectedSlot,preview);return;}
     if(state.Bone<0 || state.Bone>=state.Model.Bones.Len()){gui.label(view,x+12,Top+52,220,"Select a bone",Ink,Panel);return;}
     var bone=state.Model.Bones.Get(state.Bone);
@@ -258,14 +269,33 @@ fn Viewport(view:gui.Ui,state:editor.State,height:int64,preview:PreviewSession) 
             if(px>=x+8 && px<x+w-8 && py>=Top+8 && py<Top+height-8){gui.hit(view,"slot:"+ToString(i),px-8,py-8,17,17);}
         }
     }
-    // Exact checked CPU-skinned vertex positions; topology is never inferred
-    // from a file name, and UV/asset metadata is deliberately not sampled.
+    // Exact checked CPU-skinned positions and stored UVs; a single selected
+    // texture batch precedes overlays and solid fallback triangles.
     for i in 0..state.Model.Meshes.Len(){
         const mesh=state.Model.Meshes[i];
         const result=skin.TransformMesh(poses,mesh);
         if(!result.Ok || result.Points.Len()!=mesh.Vertices.Len() || mesh.Indices.Len()%3!=0){continue;}
         var fill:int64=0x594670;var edge:int64=0xBD9DFF;
         if(mesh.Id==state.MeshId){fill=0x765E9B;edge=0xF1C9FF;}
+        var rendered:[bool]=[];
+        if(preview.Texture.width>0 && preview.SlotId==mesh.Id && preview.AssetPath==mesh.AssetPath){
+            gui.regions_begin(view,preview.Texture,true);
+            var j:int32=0;
+            while(j+2<mesh.Indices.Len()){
+                const ia=mesh.Indices[j];const ib=mesh.Indices[j+1];const ic=mesh.Indices[j+2];
+                var ok=false;
+                if(ia>=0 && ib>=0 && ic>=0 && ia<result.Points.Len() && ib<result.Points.Len() && ic<result.Points.Len()){
+                    const a=result.Points[ia];const b=result.Points[ib];const c=result.Points[ic];
+                    const ua=mesh.Vertices[ia];const ub=mesh.Vertices[ib];const uc=mesh.Vertices[ic];
+                    ok=gui.projective_triangle(view,preview.Texture,0,0,preview.Texture.width,preview.Texture.height,
+                        a.X*scale+(centerX as float64),-a.Y*scale+(centerY as float64),1.0,ua.U,ua.V,
+                        b.X*scale+(centerX as float64),-b.Y*scale+(centerY as float64),1.0,ub.U,ub.V,
+                        c.X*scale+(centerX as float64),-c.Y*scale+(centerY as float64),1.0,uc.U,uc.V,0xFFFFFF,255);
+                }
+                rendered.Push(ok);j+=3;
+            }
+            gui.regions_end(view);
+        }
         var offset:int32=0;
         while(offset+2<mesh.Indices.Len()){
             const ia=mesh.Indices[offset];const ib=mesh.Indices[offset+1];const ic=mesh.Indices[offset+2];
@@ -274,7 +304,7 @@ fn Viewport(view:gui.Ui,state:editor.State,height:int64,preview:PreviewSession) 
                 const ax=Pixel(a.X,scale,centerX);const ay=Pixel(-a.Y,scale,centerY);
                 const bx=Pixel(b.X,scale,centerX);const by=Pixel(-b.Y,scale,centerY);
                 const cx=Pixel(c.X,scale,centerX);const cy=Pixel(-c.Y,scale,centerY);
-                gui.tri(view,ax,ay,bx,by,cx,cy,fill);
+                if(offset/3>=rendered.Len() || !rendered[offset/3]){gui.tri(view,ax,ay,bx,by,cx,cy,fill);}
                 gui.line(view,ax,ay,bx,by,edge);gui.line(view,bx,by,cx,cy,edge);gui.line(view,cx,cy,ax,ay,edge);
                 if(offset==0){
                     const px=(ax+bx+cx)/3;const py=(ay+by+cy)/3;
@@ -351,8 +381,7 @@ fn Timeline(view:gui.Ui,state:editor.State) {
     gui.label(view,14,y+152,Math.Imax(10,view.width-28),state.Status,Muted,Panel);
 }
 fn Draw(view:gui.Ui,state:editor.State,path:string,preview:PreviewSession){
-    const slot=state.SelectedSlot();
-    if(preview.Texture.width>0 && (slot<0 || state.Model.Slots[slot].Id!=preview.SlotId || state.Model.Slots[slot].AssetPath!=preview.AssetPath)){preview.Clear(view);}
+    if(preview.Texture.width>0 && !preview.Matches(state)){preview.Clear(view);}
     gui.begin(view);
     gui.box(view,0,0,view.width,view.height,Background);
     if(view.width<840 || view.height<580){gui.label(view,20,30,view.width-40,"Resize window to at least 840 x 580",Ink,Background);return;}
@@ -598,4 +627,21 @@ pub fn RunTextureSmoke(input:string,setupCapture:string,motionCapture:string){
     ProbeClick(view,state,input,"slot:0",preview);Draw(view,state,input,preview);gui.present(view);
     ProbeClick(view,state,input,"previewTexture",preview);AssertEq(preview.Texture.width,0);AssertEq(project.Encode(state.Model),original);
     preview.Clear(view);gui.shutdown(view);Io.Println("OpenSpine native PNG preview passed");
+}
+
+pub fn RunMeshTextureSmoke(input:string,setupCapture:string,motionCapture:string){
+    var state=editor.Create();state.Reload(input);AssertEq(state.Model.Meshes.Len(),1);
+    const original=project.Encode(state.Model);
+    var view=gui.window("OpenSpine mesh PNG preview integration",1120,760);var preview=NewPreview();
+    gui.poll(view);Draw(view,state,input,preview);gui.present(view);
+    ProbeClick(view,state,input,"mesh:0",preview);Draw(view,state,input,preview);gui.present(view);
+    ProbeClick(view,state,input,"previewTexture",preview);AssertEq(preview.Texture.width,16);Assert(gui.owns_texture(view,preview.Texture));
+    Draw(view,state,input,preview);view.capture_path=setupCapture;gui.present(view);
+    ProbeClick(view,state,input,"animate",preview);Draw(view,state,input,preview);gui.present(view);
+    view.host.x=Side+(view.width-Side-20-1)/4;
+    ProbeClick(view,state,input,"timeline",preview);Assert(state.Time>0.24 && state.Time<0.26);
+    Draw(view,state,input,preview);view.capture_path=motionCapture;gui.present(view);
+    AssertEq(project.Encode(state.Model),original);Assert(!state.Dirty);
+    ProbeClick(view,state,input,"bone:1",preview);Draw(view,state,input,preview);gui.present(view);AssertEq(preview.Texture.width,0);
+    preview.Clear(view);gui.shutdown(view);Io.Println("OpenSpine native weighted PNG preview passed");
 }

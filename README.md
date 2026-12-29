@@ -248,3 +248,6 @@ private temporary copy for native decode, and one released host-owned texture.
 Actual macOS OpenGL readback proves animated texture pixels, not just upload.
 See [PNG preview](docs/Editor.md#bounded-selected-png-preview); unsupported
 backends and formats fall back to solid regions.
+
+The selected weighted mesh can also preview a bounded PNG using persisted UVs,
+CPU-skinned positions and one GPU texture batch. See [mesh texture evidence](docs/Editor.md#selected-weighted-png-preview).

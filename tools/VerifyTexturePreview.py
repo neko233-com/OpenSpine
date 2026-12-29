@@ -46,15 +46,17 @@ def readback(path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("probe")
-    probe = parser.parse_args().probe
+    parser.add_argument("--mesh", action="store_true", help="Verify weighted mesh probe")
+    args = parser.parse_args()
+    probe = args.probe
     pathlib.Path("build").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="texture-preview-", dir="build") as directory:
         folder = pathlib.Path(directory)
-        texture = folder / "Art" / "Wing.png"
+        texture = folder / "Art" / ("WeightedWing.png" if args.mesh else "Wing.png")
         texture.parent.mkdir()
         texture.write_bytes(png())
         input_path = folder / "Input.spx"
-        project = pathlib.Path("examples/ClockworkBirdRegions.spx").read_bytes()
+        project = pathlib.Path("examples/ClockworkBirdMeshPreview.spx" if args.mesh else "examples/ClockworkBirdRegions.spx").read_bytes()
         input_path.write_bytes(project)
         setup, motion = folder / "Setup.bmp", folder / "Motion.bmp"
         result = subprocess.run([probe, str(input_path), str(setup), str(motion)], timeout=30, capture_output=True)

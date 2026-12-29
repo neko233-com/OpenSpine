@@ -81,7 +81,7 @@ Each mesh contains these records, in this order:
 
 - `mesh<TAB>ID<TAB>NAME<TAB>ASSET_PATH`
 - One `vertex<TAB>U<TAB>V<TAB>BONE_INDEX<TAB>X<TAB>Y<TAB>WEIGHT_UNITS[...]` per vertex.
-  Repeat the four influence fields 1–4 times. UV is normalized [0,1]; X and Y
+  Repeat the four influence fields 1–4 times. UV is normalized [0,1] from image top-left; X and Y
   are bone-local, with inverse bind transformation already applied.
 - One `triangle<TAB>A<TAB>B<TAB>C` per triangle. Indices are local zero-based
   vertex indices, distinct within each triangle.
