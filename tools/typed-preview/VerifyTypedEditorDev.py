@@ -45,7 +45,7 @@ def build(base, compiler, profile, env, install):
     source = ROOT / "profiles" / profile
     for name in ("wang.toml", "wang.lock"):
         shutil.copyfile(source / name, work / name)
-    names = ["Preview.wang", "EditorSession.wang", "EditorRender.wang", "EditorProof.wang", "EditorAssets.wang", "EditorProject.wang",
+    names = ["Preview.wang", "EditorSession.wang", "KeyTimeline.wang", "EditorRender.wang", "EditorProof.wang", "EditorAssets.wang", "EditorProject.wang",
              "EditorAgentMain.wang" if mode == "Dev" else "EditorMain.wang"]
     for name in names:
         shutil.copyfile(ROOT / "src" / name, work / "src" / name)

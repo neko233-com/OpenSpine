@@ -26,3 +26,6 @@ coherent feature wave. No private source or assets in public commits.
 - Use the exact verified compiler, bounded build/caches, local incremental
   validation and scoped cleanup. Never kill unrelated Wang or BlackEngine
   processes or use GitHub Actions merely to replace available local checks.
+- Declare every Wang class, struct, enum and other named type at module scope;
+  never declare an inner/nested type inside a class or method. Compose types
+  through explicit fields and ordinary imported top-level declarations.

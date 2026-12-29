@@ -497,3 +497,81 @@ goldens and no-manifest synthetic Dev startup still work in the same pair.
 Only owned temporary files generated and automatically cleaned. No private
 original project data, actual user project reads, physical visible UI, Windows
 typed Dev or platform parity assertion.
+
+### Explicit typed editor rigid key retime authoring
+
+An admitted explicit snapshot enables a bounded rigid transform-key inventory
+(64 key records per clip; source-only unsupported animated channel, including
+native/sample cubic curves, is refused for this operation). Historical
+synthetic profiles keep their exact default non-authoring layout. Each
+occurrence is identified by `key:<clip-name SHA-256>:<bone GUID>:<raw float64
+time hex>`; clip ID is deterministic name identity, not a GUID. On retime the
+new occurrence ID is returned, and the exact selected ID is rebound through
+apply/Undo/Redo. Key marker geometry is one lane per bone in Animation,
+selected blue, draft ghost distinct. Dense marker hit regions are not
+misleadingly registered when they overlap; Previous/Next key navigation
+keeps occurrences reachable in stable source-record order.
+
+Select an exact visible marker or use Previous/Next, then set the selected
+key's actual registered `key-time:<key-id>` slider (integer microseconds).
+A compatible draft is drawn as a ghost and the actual runtime evaluates the
+candidate pose at the current playhead, while the accepted source and history
+remain unchanged. The draft rejects same-bone time collision, unchanged,
+nonfinite/out-of-range/noncanonical time and unknown key; different bones may
+share times. Play is refused during draft. Select a different clip/bone or
+Cancel to clear the draft; Undo/Redo use exact source-history snapshots.
+`agent:review-key` returns exact source/result/plan SHA-256, and
+`agent:apply-key` requires a still-current reviewed state. Agent uses a fresh
+frame/fingerprint after each request (transport stamps may advance after
+rejection), never assumes a visual gesture or private input. Exact operation
+domain `openspine-typed-retime/1\n<SOURCE SHA>\n<project revision>\n<old key ID>\n<new µs>\n<RESULT SHA>`.
+Candidate changes only the selected 16-hex time token in the original key row,
+all other fields/rows/asset identities and setup geometry preserved. Same
+runtime evaluator; no guessed source curve conversion or history mutation from
+the preview. Commit is one Undo entry; fixed private save-copy new-only.
+
+Actual isolated Mac stock0 scoped probe:
+
+```sh
+python3 tools/typed-preview/VerifyTypedKeyRetime.py --compiler /absolute/wang \
+  --font /absolute/NotoSansSC-Regular.ttf --gui-tool /absolute/wang-gui/scripts/gui_dev.py
+```
+
+Exact compiler `09803fa81da7b752a2cfe614bfb803eafa09d39b3b8a08ba068ea1d35592686e`,
+unchanged typed profile locks. Dev strict 32 modules / 1053 functions / 218
+structs, ownership clean, native
+`0150f1f390fae93c7f8b0f7081bb616fe3f3795a70331aaaf27dce3d8a9e834c`,
+actual emitted object
+`7a8fb16680345ece7de03baaa3d74f26fe478bacb67d21c3cb03d82400b6c3bb`
+(text 868,596 B / 71,493 relocations). Adjacent normal Release strict
+30/971/205 ownership clean, native
+`509177b1410250c5a055cfdb150d40e473d5419edae30a4fbd6cdd770c126379`
+inspector absent; previous ordinary zero-arg rename pixel golden unchanged.
+A first probe assumed the transport fingerprint could not change after a
+rejected action; corrected the harness to compare exact unchanged model/view
+context and reacquire fresh protocol stamps. Only the affected Dev proof was
+rerun (no duplicate Release build).
+
+Actual verified native fixture root key time 1.0→0.75 seconds, separate bone
+already keyed 0.75 and retained, root time 0 collision and out-of-range
+refused. Actual selected marker blue at (610,425), ghost at (521,425), changed
+runtime viewport with draft, Cancel restores entire original frame. Exact
+source `123792c7c139411fde57b94f956826df12b66e1c596708536a9f18a604179b18`,
+input manifest `0e5fc417184e6162a8b3952c4424d062a3cafa9c1b20e67e3704244eef951e56`,
+review `4b888a6a9d5bd620e8b8c8aa79b7684a5d6e056931eb8361de30954b1e5f1be0`,
+result `d519ab8449936d9bdb37065c1ef3764b2e818419c763459b1a51275350c12004`.
+Baseline BMP
+`a6622295290c48f27ac0914713c235ebba472816da161107254ae2bcb4c5d26e`,
+RGBA `a253e4e71785ad94e4a30fd7fb63434a9d76331d78e29ac1825b52b009b9d9a9`;
+draft BMP `a85e1b5b87c11bafaa0e7dd0b33d12071fe3b0f1380f3191bd3becdfcb2cb5e8`,
+RGBA `837e6edb98a481c544105a4c48cc878a60c57d2aa664636239e0df329d3a8e52`;
+applied BMP `7dbf0b5d275d38ef6f066f8ebdc201060f332cf532f85c1b87c756d0d9bc718d`,
+RGBA `741400da1e85b2b9bab592abd7e5792f4df5e3f3ab6880a17dd8bad2d0946457`.
+Draft and applied viewport exact SHA
+`8839f9f0b7c4a309ddf3c5527b9e89755305332f92f6230489300de7c600909f`.
+Stale Apply refused, saved raw bytes exact, no overwrite, Undo selects
+original ID and restores viewport; Redo restores exact full frame and new ID.
+Input SPX/manifest/PNGs untouched and authenticated session closed/reaped.
+Only synthetic own fixture; not visible physical pointer/IME, full graph
+editing/curve insertion, multikey ripple, dynamic track authoring, general GUI
+or original editor parity.

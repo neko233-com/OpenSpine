@@ -4,12 +4,13 @@ import rig;
 import input;
 import utf8;
 import binary;
+import "KeyTimeline.wang" as timeline;
 @Version("1")
-pub class Snapshot { Raw:string;Sha:string;BoneGuid:string;AssetGuid:string; }
-pub class View { Ok:bool;SourceSha:string;ProjectRevision:int64;ViewRevision:int64;SelectedBone:string;SelectedAsset:string;EditingGuid:string;ExpectedName:string;Draft:string;Preedit:string;UndoCount:int32;RedoCount:int32; Stage:string;ClipName:string;ClipId:string;Time:float64;Duration:float64;Playing:bool;LoopCount:int64; }
+pub class Snapshot { Raw:string;Sha:string;BoneGuid:string;AssetGuid:string;KeyId:string; }
+pub class View { Ok:bool;SourceSha:string;ProjectRevision:int64;ViewRevision:int64;SelectedBone:string;SelectedAsset:string;EditingGuid:string;ExpectedName:string;Draft:string;Preedit:string;UndoCount:int32;RedoCount:int32; Stage:string;ClipName:string;ClipId:string;Time:float64;Duration:float64;Playing:bool;LoopCount:int64;KeyAuthoring:bool;SelectedKey:string;KeyDraft:bool;KeyDraftMicros:int64; }
 pub class RenamePlan { Ok:bool;Code:string;SourceSha:string;ResultSha:string;PlanSha:string;ProjectRevision:int64;Guid:string;ExpectedName:string;NewName:string;Candidate:string; }
 fn BadPlan(code:string)->RenamePlan{return new RenamePlan{Ok:false,Code:code,SourceSha:"",ResultSha:"",PlanSha:"",ProjectRevision:0,Guid:"",ExpectedName:"",NewName:"",Candidate:""};}
-pub fn ClipId(name:string)->string{if(name==""){return "";}return "clip:"+Crypto.Sha256("openspine-clip-name/1:"+name);}
+pub fn ClipId(name:string)->string{return timeline.ClipId(name);}
 fn Finite(v:float64)->bool{return (Math.Float64ToBits(v)/4503599627370496)%2048!=2047;}
 fn ValidGuid(g:string)->bool{const b=g.AsBytes();if(b.Len()!=32){return false;}var nonzero=false;for i in 0..32{const c=b[i];if(!((c>=48&&c<=57)||(c>=97&&c<=102))){return false;}if(c!=48){nonzero=true;}}return nonzero;}
 fn ValidName(name:string)->bool{const b=name.AsBytes();if(b.Len()<1||b.Len()>128||utf8.first_error(b)>=0){return false;}for i in 0..b.Len(){if(b[i]<32||b[i]==127){return false;}}return true;}
@@ -49,21 +50,52 @@ pub fn PreviewRename(raw:string,expectedSha:string,revision:int64,guid:string,ol
 }
 pub class Session {
     private ReadyValue:bool;private RawValue:string;private Sha:string;private ProjectRevision:int64;private ViewRevision:int64;private BoneGuid:string;private AssetGuid:string;
-    private EditingGuid:string;private ExpectedName:string;private Draft:string;private Preedit:string;private UndoRows:[Snapshot];private RedoRows:[Snapshot];private UndoBytes:int64;private RedoBytes:int64;private Cursor:input.EventCursor;private Stage:string;private ClipName:string;private Time:float64;private Playing:bool;private LoopCount:int64;
-    pub fn State()->View{return new View{Ok:self.ReadyValue,SourceSha:self.Sha,ProjectRevision:self.ProjectRevision,ViewRevision:self.ViewRevision,SelectedBone:self.BoneGuid,SelectedAsset:self.AssetGuid,EditingGuid:self.EditingGuid,ExpectedName:self.ExpectedName,Draft:self.Draft,Preedit:self.Preedit,UndoCount:self.UndoRows.Len(),RedoCount:self.RedoRows.Len(),Stage:self.Stage,ClipName:self.ClipName,ClipId:ClipId(self.ClipName),Time:self.Time,Duration:self.Duration(),Playing:self.Playing,LoopCount:self.LoopCount};}
+    private EditingGuid:string;private ExpectedName:string;private Draft:string;private Preedit:string;private UndoRows:[Snapshot];private RedoRows:[Snapshot];private UndoBytes:int64;private RedoBytes:int64;private Cursor:input.EventCursor;private Stage:string;private ClipName:string;private Time:float64;private Playing:bool;private LoopCount:int64;private KeyAuthoring:bool;private SelectedKey:string;private KeyDraft:bool;private KeyDraftMicros:int64;
+    pub fn State()->View{return new View{Ok:self.ReadyValue,SourceSha:self.Sha,ProjectRevision:self.ProjectRevision,ViewRevision:self.ViewRevision,SelectedBone:self.BoneGuid,SelectedAsset:self.AssetGuid,EditingGuid:self.EditingGuid,ExpectedName:self.ExpectedName,Draft:self.Draft,Preedit:self.Preedit,UndoCount:self.UndoRows.Len(),RedoCount:self.RedoRows.Len(),Stage:self.Stage,ClipName:self.ClipName,ClipId:ClipId(self.ClipName),Time:self.Time,Duration:self.Duration(),Playing:self.Playing,LoopCount:self.LoopCount,KeyAuthoring:self.KeyAuthoring,SelectedKey:self.SelectedKey,KeyDraft:self.KeyDraft,KeyDraftMicros:self.KeyDraftMicros};}
     pub fn Raw()->string{return self.RawValue.AsBytes().AsString();}
     pub fn Rig()->rig.Rig{return ReviewedRig(self.RawValue);}
     fn Duration()->float64{if(self.ClipName==""){return 0.0;}const clips=self.Rig().Clips();for i in 0..clips.Len(){if(clips[i].Name==self.ClipName){return clips[i].Duration;}}return 0.0;}
     pub fn Frame()->rig.Frame{const model=self.Rig();if(self.Stage=="Animation"){return model.Sample(self.ClipName,self.Time,"");}return model.Sample("",0.0,"");}
+    // Enable only after explicit admitted snapshot; historical probes retain
+    // their exact original layout. All authoring edits remain source-reviewed.
+    pub fn EnableKeyAuthoring()->bool{if(!self.ReadyValue||self.KeyAuthoring){return false;}const model=self.Rig();const clips=model.Clips();const setup=model.Sample("",0.0,"");for i in 0..clips.Len(){if(!timeline.Read(self.RawValue,setup,clips[i].Name,clips[i].Duration).Ok){return false;}}self.KeyAuthoring=true;return true;}
+    pub fn Keys()->timeline.Inventory{const model=self.Rig();return timeline.Read(self.RawValue,model.Sample("",0.0,""),self.ClipName,self.Duration());}
+    fn ClearKeyDraft(){self.KeyDraft=false;self.KeyDraftMicros=0;}
+    fn ClearKey(){self.SelectedKey="";self.ClearKeyDraft();}
+    pub fn SelectKey(expectedSha:string,expectedView:int64,id:string)->bool{
+        if(!self.Current(expectedSha,expectedView)||!self.KeyAuthoring||self.Stage!="Animation"||self.Playing){return false;}const keys=self.Keys();if(!keys.Ok){return false;}
+        for i in 0..keys.Keys.Len(){const k=keys.Keys[i];if(k.Id==id){self.SelectedKey=id.AsBytes().AsString();self.BoneGuid=k.BoneGuid.AsBytes().AsString();self.ClearDraft();self.ClearKeyDraft();self.ViewRevision+=1;return true;}}return false;
+    }
+    pub fn CycleKey(expectedSha:string,expectedView:int64,delta:int32)->bool{
+        if(delta!=-1&&delta!=1){return false;}const keys=self.Keys();if(!keys.Ok||keys.Keys.Len()==0){return false;}var at:int32=-1;for i in 0..keys.Keys.Len(){if(keys.Keys[i].Id==self.SelectedKey){at=i;break;}}
+        if(at<0){if(delta<0){at=keys.Keys.Len()-1;}else{at=0;}}else{at=(at+delta+keys.Keys.Len())%keys.Keys.Len();}return self.SelectKey(expectedSha,expectedView,keys.Keys[at].Id);
+    }
+    fn Retiming(newMicros:int64)->timeline.Plan{
+        if(!self.KeyAuthoring||self.Stage!="Animation"||self.Playing||self.SelectedKey==""){return timeline.Bad("no_selected_key");}
+        const inventory=self.Keys();const plan=timeline.Retime(self.RawValue,self.Sha,self.ProjectRevision,inventory,self.SelectedKey,newMicros,self.Duration());if(!plan.Ok){return plan;}
+        const before=self.Rig();const next=ReviewedRig(plan.Candidate);if(!next.Ok||!SameGeometry(before.Sample("",0.0,""),next.Sample("",0.0,""),"","")){return timeline.Bad("invalid_retime_setup");}
+        const resources=before.Resources();const after=next.Resources();if(resources.Len()!=after.Len()){return timeline.Bad("resource_identity_changed");}for i in 0..resources.Len(){if(resources[i].Key!=after[i].Key||resources[i].Path!=after[i].Path||resources[i].Guid!=after[i].Guid){return timeline.Bad("resource_identity_changed");}}
+        const newKeys=timeline.Read(plan.Candidate,next.Sample("",0.0,""),self.ClipName,self.Duration());if(!newKeys.Ok||newKeys.Keys.Len()!=inventory.Keys.Len()){return timeline.Bad("invalid_retime_inventory");}var found=false;for i in 0..newKeys.Keys.Len(){if(newKeys.Keys[i].Id==plan.NewId){found=true;break;}}if(!found){return timeline.Bad("missing_retimed_key");}return plan;
+    }
+    pub fn SetKeyDraft(expectedSha:string,expectedView:int64,newMicros:int64)->bool{
+        if(!self.Current(expectedSha,expectedView)){return false;}const plan=self.Retiming(newMicros);if(!plan.Ok){return false;}self.KeyDraft=true;self.KeyDraftMicros=newMicros;self.ViewRevision+=1;return true;
+    }
+    pub fn CancelKeyDraft(expectedSha:string,expectedView:int64)->bool{if(!self.Current(expectedSha,expectedView)||!self.KeyDraft){return false;}self.ClearKeyDraft();self.ViewRevision+=1;return true;}
+    pub fn ReviewKey(expectedSha:string,expectedView:int64)->timeline.Plan{if(!self.Current(expectedSha,expectedView)||!self.KeyDraft){return timeline.Bad("no_reviewable_key");}return self.Retiming(self.KeyDraftMicros);}
+    pub fn ApplyKey(expectedSha:string,expectedView:int64,planSha:string)->bool{
+        const plan=self.ReviewKey(expectedSha,expectedView);if(!plan.Ok||plan.PlanSha!=planSha||self.ProjectRevision==9223372036854775807||self.UndoRows.Len()>=32||self.UndoBytes+self.RawValue.AsBytes().Len()>8388608){return false;}
+        self.UndoRows.Push(self.Capture());self.UndoBytes+=self.RawValue.AsBytes().Len();self.RedoRows=[];self.RedoBytes=0;self.RawValue=plan.Candidate;self.Sha=plan.ResultSha;self.SelectedKey=plan.NewId;self.ProjectRevision+=1;self.ViewRevision+=1;self.ClearKeyDraft();return true;
+    }
+    pub fn RenderFrame()->rig.Frame{if(self.KeyDraft){const plan=self.ReviewKey(self.Sha,self.ViewRevision);if(plan.Ok){return ReviewedRig(plan.Candidate).Sample(self.ClipName,self.Time,"");}}return self.Frame();}
     pub fn SetStage(expectedSha:string,expectedView:int64,stage:string)->bool{
         if(!self.Current(expectedSha,expectedView)||(stage!="Modeling"&&stage!="Animation")||stage==self.Stage){return false;}
         if(stage=="Animation"){const clips=self.Rig().Clips();if(clips.Len()==0){return false;}if(self.ClipName==""||self.Duration()<=0.0){self.ClipName=clips[0].Name;self.Time=0.0;self.LoopCount=0;}}
-        self.ClearDraft();self.Stage=stage;self.Playing=false;self.ViewRevision+=1;return true;
+        self.ClearDraft();self.ClearKey();self.Stage=stage;self.Playing=false;self.ViewRevision+=1;return true;
     }
     pub fn SelectClip(expectedSha:string,expectedView:int64,id:string)->bool{
         if(!self.Current(expectedSha,expectedView)||self.Stage!="Animation"||id==""){return false;}
         const clips=self.Rig().Clips();var selected="";for i in 0..clips.Len(){if(ClipId(clips[i].Name)==id){if(selected!=""){return false;}selected=clips[i].Name;}}
-        if(selected==""){return false;}self.ClipName=selected;self.Time=0.0;self.Playing=false;self.LoopCount=0;self.ViewRevision+=1;return true;
+        if(selected==""){return false;}self.ClearKey();self.ClipName=selected;self.Time=0.0;self.Playing=false;self.LoopCount=0;self.ViewRevision+=1;return true;
     }
     pub fn Scrub(expectedSha:string,expectedView:int64,id:string,time:float64)->bool{
         if(!self.Current(expectedSha,expectedView)||self.Stage!="Animation"||id!=ClipId(self.ClipName)||!Finite(time)){return false;}const duration=self.Duration();if(duration<=0.0||time<0.0||time>duration){return false;}
@@ -83,12 +115,12 @@ pub class Session {
     }
     fn Current(expectedSha:string,expectedView:int64)->bool{return self.ReadyValue&&self.Sha==expectedSha&&self.ViewRevision==expectedView&&self.ViewRevision<9223372036854775807;}
     fn ClearDraft(){self.EditingGuid="";self.ExpectedName="";self.Draft="";self.Preedit="";}
-    fn Capture()->Snapshot{return new Snapshot{Raw:self.Raw(),Sha:self.Sha,BoneGuid:self.BoneGuid,AssetGuid:self.AssetGuid};}
+    fn Capture()->Snapshot{return new Snapshot{Raw:self.Raw(),Sha:self.Sha,BoneGuid:self.BoneGuid,AssetGuid:self.AssetGuid,KeyId:self.SelectedKey};}
     pub fn SelectBone(expectedSha:string,expectedView:int64,guid:string)->bool{
-        if(!self.Current(expectedSha,expectedView)||BoneIndex(self.Rig().Sample("",0.0,""),guid)<0){return false;}self.ClearDraft();self.BoneGuid=guid;self.ViewRevision+=1;return true;
+        if(!self.Current(expectedSha,expectedView)||BoneIndex(self.Rig().Sample("",0.0,""),guid)<0){return false;}self.ClearDraft();self.ClearKey();self.BoneGuid=guid;self.ViewRevision+=1;return true;
     }
     pub fn SelectAsset(expectedSha:string,expectedView:int64,guid:string)->bool{
-        if(!self.Current(expectedSha,expectedView)||!ValidGuid(guid)){return false;}const resources=self.Rig().Resources();var found=false;for i in 0..resources.Len(){if(resources[i].Guid==guid){found=true;break;}}if(!found){return false;}self.ClearDraft();self.AssetGuid=guid;self.ViewRevision+=1;return true;
+        if(!self.Current(expectedSha,expectedView)||!ValidGuid(guid)){return false;}const resources=self.Rig().Resources();var found=false;for i in 0..resources.Len(){if(resources[i].Guid==guid){found=true;break;}}if(!found){return false;}self.ClearDraft();self.ClearKey();self.AssetGuid=guid;self.ViewRevision+=1;return true;
     }
     pub fn BeginRename(expectedSha:string,expectedView:int64)->bool{
         if(!self.Current(expectedSha,expectedView)||self.Stage!="Modeling"){return false;}const frame=self.Rig().Sample("",0.0,"");const at=BoneIndex(frame,self.BoneGuid);if(at<0){return false;}
@@ -122,17 +154,17 @@ pub class Session {
         const plan=self.ReviewRename(expectedSha,expectedView);if(!plan.Ok||plan.PlanSha!=planSha||self.ProjectRevision==9223372036854775807||self.UndoRows.Len()>=32||self.UndoBytes+self.RawValue.AsBytes().Len()>8388608){return false;}
         self.UndoRows.Push(self.Capture());self.UndoBytes+=self.RawValue.AsBytes().Len();self.RedoRows=[];self.RedoBytes=0;self.RawValue=plan.Candidate;self.Sha=plan.ResultSha;self.ProjectRevision+=1;self.ViewRevision+=1;self.ClearDraft();return true;
     }
-    fn Restore(row:Snapshot){self.RawValue=row.Raw;self.Sha=row.Sha;self.BoneGuid=row.BoneGuid;self.AssetGuid=row.AssetGuid;self.ClearDraft();self.ProjectRevision+=1;self.ViewRevision+=1;}
+    fn Restore(row:Snapshot){self.RawValue=row.Raw;self.Sha=row.Sha;self.BoneGuid=row.BoneGuid;self.AssetGuid=row.AssetGuid;self.ClearDraft();self.ClearKey();if(self.KeyAuthoring&&self.Stage=="Animation"){const keys=self.Keys();if(keys.Ok){for i in 0..keys.Keys.Len(){if(keys.Keys[i].Id==row.KeyId){self.SelectedKey=row.KeyId;break;}}}}self.ProjectRevision+=1;self.ViewRevision+=1;}
     pub fn Undo(expectedSha:string,expectedView:int64)->bool{
         if(!self.Current(expectedSha,expectedView)||self.ProjectRevision==9223372036854775807||self.Playing||self.UndoRows.Len()==0||self.RedoRows.Len()>=32){return false;}const row=self.UndoRows[self.UndoRows.Len()-1];
-        const size=row.Raw.AsBytes().Len();const current=self.RawValue.AsBytes().Len();if(self.UndoBytes+self.RedoBytes-size+current>8388608){return false;}const saved=self.Capture();const target=new Snapshot{Raw:row.Raw.AsBytes().AsString(),Sha:row.Sha,BoneGuid:row.BoneGuid,AssetGuid:row.AssetGuid};self.UndoRows.Pop();self.UndoBytes-=size;self.RedoRows.Push(saved);self.RedoBytes+=current;self.Restore(target);return true;
+        const size=row.Raw.AsBytes().Len();const current=self.RawValue.AsBytes().Len();if(self.UndoBytes+self.RedoBytes-size+current>8388608){return false;}const saved=self.Capture();const target=new Snapshot{Raw:row.Raw.AsBytes().AsString(),Sha:row.Sha,BoneGuid:row.BoneGuid,AssetGuid:row.AssetGuid,KeyId:row.KeyId};self.UndoRows.Pop();self.UndoBytes-=size;self.RedoRows.Push(saved);self.RedoBytes+=current;self.Restore(target);return true;
     }
     pub fn Redo(expectedSha:string,expectedView:int64)->bool{
         if(!self.Current(expectedSha,expectedView)||self.ProjectRevision==9223372036854775807||self.Playing||self.RedoRows.Len()==0||self.UndoRows.Len()>=32){return false;}const row=self.RedoRows[self.RedoRows.Len()-1];
-        const size=row.Raw.AsBytes().Len();const current=self.RawValue.AsBytes().Len();if(self.UndoBytes+self.RedoBytes-size+current>8388608){return false;}const saved=self.Capture();const target=new Snapshot{Raw:row.Raw.AsBytes().AsString(),Sha:row.Sha,BoneGuid:row.BoneGuid,AssetGuid:row.AssetGuid};self.RedoRows.Pop();self.RedoBytes-=size;self.UndoRows.Push(saved);self.UndoBytes+=current;self.Restore(target);return true;
+        const size=row.Raw.AsBytes().Len();const current=self.RawValue.AsBytes().Len();if(self.UndoBytes+self.RedoBytes-size+current>8388608){return false;}const saved=self.Capture();const target=new Snapshot{Raw:row.Raw.AsBytes().AsString(),Sha:row.Sha,BoneGuid:row.BoneGuid,AssetGuid:row.AssetGuid,KeyId:row.KeyId};self.RedoRows.Pop();self.RedoBytes-=size;self.UndoRows.Push(saved);self.UndoBytes+=current;self.Restore(target);return true;
     }
 }
 pub fn Open(raw:string,surface:int64)->Session{
     const ok=surface>0&&ValidModel(raw);var text="";var sha="";if(ok){text=raw.AsBytes().AsString();sha=Crypto.Sha256(text);}
-    return new Session{ReadyValue:ok,RawValue:text,Sha:sha,ProjectRevision:1,ViewRevision:1,BoneGuid:"",AssetGuid:"",EditingGuid:"",ExpectedName:"",Draft:"",Preedit:"",UndoRows:[],RedoRows:[],UndoBytes:0,RedoBytes:0,Cursor:input.CreateCursor(surface),Stage:"Modeling",ClipName:"",Time:0.0,Playing:false,LoopCount:0};
+    return new Session{ReadyValue:ok,RawValue:text,Sha:sha,ProjectRevision:1,ViewRevision:1,BoneGuid:"",AssetGuid:"",EditingGuid:"",ExpectedName:"",Draft:"",Preedit:"",UndoRows:[],RedoRows:[],UndoBytes:0,RedoBytes:0,Cursor:input.CreateCursor(surface),Stage:"Modeling",ClipName:"",Time:0.0,Playing:false,LoopCount:0,KeyAuthoring:false,SelectedKey:"",KeyDraft:false,KeyDraftMicros:0};
 }

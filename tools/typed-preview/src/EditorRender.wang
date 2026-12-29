@@ -41,7 +41,7 @@ fn BuildLabels(labels:[Label],cache:font.CachedFont)->LabelAtlas{
     return new LabelAtlas{Selection:selection,PlanSha:packed.Fingerprint,Page:page,Glyphs:output,Rows:rows};
 }
 fn BuildCore(session:editor.Session,cache:font.CachedFont,agent:bool,reviewedPlan:string)->RenderPlan{
-    const view=session.State();Assert(view.Ok);const model=session.Rig();const clips=model.Clips();const frame=session.Frame();Assert(frame.Ok&&frame.Bones.Len()<=8&&model.Resources().Len()<=4&&clips.Len()<=4&&(view.Stage!="Animation"||frame.Bones.Len()<=4));
+    const view=session.State();Assert(view.Ok);const model=session.Rig();const clips=model.Clips();const frame=session.RenderFrame();Assert(frame.Ok&&frame.Bones.Len()<=8&&model.Resources().Len()<=4&&clips.Len()<=4&&(view.Stage!="Animation"||frame.Bones.Len()<=4));
     var base=paint.Create(800,480,0x202126,4096,256);var overlay=paint.Create(800,480,0x202126,4096,256);var labels:[Label]=[];
     Box(base,0,0,800,48,0x303238);Box(base,0,48,180,432,0x292b31);Box(base,622,48,178,432,0x292b31);Box(base,180,364,442,116,0x292b31);
     Box(base,179,48,1,432,0x111217);Box(base,621,48,1,432,0x111217);Box(base,180,363,442,1,0x111217);
@@ -71,12 +71,29 @@ fn BuildCore(session:editor.Session,cache:font.CachedFont,agent:bool,reviewedPla
                 if(reviewedPlan!=""){Round(base,713,197,75,26,5,0x3d587d);Assert(base.Hit("agent:apply-rename",713,197,75,26));labels.Push(LabelAt("Apply",725,200,62,20,0xf4f6fa));labels.Push(LabelAt("Plan "+reviewedPlan.Substr(0,8),636,228,150,20,0x9fbde3));}
                 Round(base,634,250,75,26,5,0x414650);Assert(base.Hit("agent:cancel-rename",634,250,75,26));labels.Push(LabelAt("Cancel",644,253,64,20,0xe9edf3));}}}}
     else{labels.Push(LabelAt("Select a bone",636,89,152,20,0xaeb4bd));}
-    if(agent&&view.ProjectRevision>1&&view.EditingGuid==""){Round(base,634,290,100,26,5,0x414650);Assert(base.Hit("agent:save-copy",634,290,100,26));labels.Push(LabelAt("Save copy",646,293,85,20,0xe9edf3));}
+    if(agent&&view.ProjectRevision>1&&view.EditingGuid==""&&!view.KeyDraft){Round(base,634,290,100,26,5,0x414650);Assert(base.Hit("agent:save-copy",634,290,100,26));labels.Push(LabelAt("Save copy",646,293,85,20,0xe9edf3));}
     labels.Push(LabelAt("Timeline",190,372,180,20,0xe6e8eb));Box(base,188,396,426,1,0x434650);
     if(view.Stage=="Animation"){Assert(view.Duration>0.0&&view.ClipId!="");const caption=view.ClipName+"  "+ToString(Math.Floor(view.Time*1000.0) as int64)+" ms";labels.Push(LabelAt(caption,278,372,245,20,0xaeb7c7));
         Round(base,191,403,53,28,5,0x414650);Assert(base.Hit("play",191,403,53,28));var playText="Play";if(view.Playing){playText="Pause";}labels.Push(LabelAt(playText,200,408,44,20,0xf3f5f8));
         for i in 0..6{const px=252+(i*358)/5;Box(base,px,397,1,65,0x41444e);const ms=Math.Floor(view.Duration*1000.0*(i as float64)/5.0) as int64;var labelX=px+3;if(i==5){labelX=px-28;}labels.Push(LabelAt(ToString(ms),labelX,398,42,20,0x9da3ae));}
-        Box(base,252,437,359,2,0x505763);const pointer=252+(Math.Floor(view.Time*358.0/view.Duration+0.5) as int64);Box(base,pointer,397,2,66,0x7ab7ff);Assert(base.Hit("timeline:"+view.ClipId,252,396,359,68));}
+        Box(base,252,437,359,2,0x505763);const pointer=252+(Math.Floor(view.Time*358.0/view.Duration+0.5) as int64);Box(base,pointer,397,2,66,0x7ab7ff);Assert(base.Hit("timeline:"+view.ClipId,252,396,359,68));
+        if(view.KeyAuthoring){const keys=session.Keys();if(keys.Ok&&keys.Keys.Len()>0){
+            for lane in 0..frame.Bones.Len(){Box(base,252,425+lane*11,359,1,0x41444e);}
+            for i in 0..keys.Keys.Len(){const k=keys.Keys[i];const px=252+(Math.Floor(k.Time*358.0/view.Duration+0.5) as int64);const yy=425+(k.BoneIndex as int64)*11;var color:int64=0xc6a873;if(k.Id==view.SelectedKey){color=0x8bc6ff;}
+                Assert(base.Triangle(px,yy-4,px+4,yy,px,yy+4,color,255));Assert(base.Triangle(px,yy-4,px,yy+4,px-4,yy,color,255));
+                var isolated=true;for j in 0..keys.Keys.Len(){if(j==i||keys.Keys[j].BoneIndex!=k.BoneIndex){continue;}const other=252+(Math.Floor(keys.Keys[j].Time*358.0/view.Duration+0.5) as int64);if(Math.Iabs(other-px)<=8){isolated=false;break;}}
+                if(isolated&&!view.Playing){Assert(base.Hit(k.Id,px-4,yy-4,9,9));}
+                if(view.KeyDraft&&k.Id==view.SelectedKey){const dest=252+(Math.Floor((view.KeyDraftMicros as float64)*358.0/(view.Duration*1000000.0)+0.5) as int64);Box(base,dest-4,yy-4,9,9,0x385a77);Box(base,dest-2,yy-2,5,5,0x9adaff);}
+            }
+            Round(base,634,138,72,25,5,0x414650);Round(base,714,138,74,25,5,0x414650);labels.Push(LabelAt("Prev key",643,140,62,20,0xe9edf3));labels.Push(LabelAt("Next key",721,140,65,20,0xe9edf3));
+            if(!view.Playing){Assert(base.Hit("keyPrev",634,138,72,25));Assert(base.Hit("keyNext",714,138,74,25));}
+            for i in 0..keys.Keys.Len(){const k=keys.Keys[i];if(k.Id!=view.SelectedKey){continue;}var micros=Math.Floor(k.Time*1000000.0+0.5) as int64;if(view.KeyDraft){micros=view.KeyDraftMicros;}
+                labels.Push(LabelAt("Key time "+ToString(micros)+" us",636,169,151,20,0xbcd5ed));Round(base,634,192,154,25,5,0x323e4e);const knob=635+(Math.Floor((micros as float64)*151.0/(view.Duration*1000000.0)+0.5) as int64);Box(base,knob-2,196,5,17,0x8bc6ff);if(!view.Playing){Assert(base.Hit("key-time:"+k.Id,634,192,154,25));}
+                if(view.KeyDraft){var draftLabel="Draft preview";if(reviewedPlan!=""){draftLabel="Plan "+reviewedPlan.Substr(0,8);}labels.Push(LabelAt(draftLabel,636,223,151,20,0x8bc6ff));if(agent){Round(base,634,250,72,25,5,0x414650);Assert(base.Hit("agent:review-key",634,250,72,25));labels.Push(LabelAt("Review",644,252,60,20,0xe9edf3));if(reviewedPlan!=""){Round(base,714,250,74,25,5,0x3d587d);Assert(base.Hit("agent:apply-key",714,250,74,25));labels.Push(LabelAt("Apply",727,252,60,20,0xf4f6fa));}
+                    Round(base,634,280,72,25,5,0x414650);Assert(base.Hit("agent:cancel-key",634,280,72,25));labels.Push(LabelAt("Cancel",645,282,60,20,0xe9edf3));}}
+                break;}
+        }}}
+
     else{for i in 0..10{Box(base,194+i*42,397,1,65,0x41444e);labels.Push(LabelAt(ToString(i),197+i*42,398,35,20,0x9da3ae));}}
     const text=BuildLabels(labels,cache);return new RenderPlan{View:view,Scene:frame,Underlay:base,Overlay:overlay,Labels:labels,Text:text};
 }
@@ -98,6 +115,9 @@ pub fn Activate(session:editor.Session,frame:Rendered,id:string,ordinal:int32,x:
     if(id=="stage:Animation"){return session.SetStage(view.SourceSha,view.ViewRevision,"Animation");}
     if(id.StartsWith("clip:")){return session.SelectClip(view.SourceSha,view.ViewRevision,id);}
     if(id=="timeline:"+view.ClipId&&view.Stage=="Animation"&&view.Duration>0.0){const time=view.Duration*((x-252) as float64)/358.0;return session.Scrub(view.SourceSha,view.ViewRevision,view.ClipId,time);}
+    if(id.StartsWith("key:")){return session.SelectKey(view.SourceSha,view.ViewRevision,id);}
+    if(id=="keyPrev"||id=="keyNext"){var delta:int32=1;if(id=="keyPrev"){delta=-1;}return session.CycleKey(view.SourceSha,view.ViewRevision,delta);}
+    if(id=="key-time:"+view.SelectedKey&&view.SelectedKey!=""&&view.Duration>0.0){const target=Math.Floor(((x-634) as float64)*view.Duration*1000000.0/153.0+0.5) as int64;return session.SetKeyDraft(view.SourceSha,view.ViewRevision,target);}
     if(id=="play"){return session.SetPlaying(view.SourceSha,view.ViewRevision,!view.Playing);}
     if(id.StartsWith("boneGuid:")){return session.SelectBone(view.SourceSha,view.ViewRevision,id.Substr(9,id.Len()-9));}
     if(id.StartsWith("asset:")){return session.SelectAsset(view.SourceSha,view.ViewRevision,id.Substr(6,id.Len()-6));}

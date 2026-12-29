@@ -46,7 +46,7 @@ def main():
         shutil.copyfile(profile / "wang.lock", root / "wang.lock")
         manifest = (profile / "wang.toml").read_text()
         (root / "wang.toml").write_text(manifest.replace("src/EditorMain.wang", "src/EditorAssetsMain.wang"))
-        for name in ("Preview", "EditorSession", "EditorRender", "EditorProof", "EditorAssets", "EditorAssetsMain"):
+        for name in ("Preview", "EditorSession", "KeyTimeline", "EditorRender", "EditorProof", "EditorAssets", "EditorAssetsMain"):
             shutil.copyfile(HERE / "src" / (name + ".wang"), root / "src" / (name + ".wang"))
         shutil.copyfile(fixture, root / "Fixtures/TypedAnimation.spx")
         shutil.copyfile(font, root / "Fonts/NotoSansSC-Regular.ttf")

@@ -1,0 +1,169 @@
+#!/usr/bin/env python3
+"""Actual stock0 typed editor rigid key marker/preview/review/retime acceptance."""
+import argparse
+import hashlib
+import os
+from pathlib import Path
+import shutil
+import struct
+import subprocess
+import tempfile
+import VerifyTypedEditorDev as proof
+import TypedEditorDevClient as client
+import VerifyTypedProject as project
+import StageTypedProject as stager
+from VerifyEditorAssets import PNG
+
+HERE = Path(__file__).resolve().parent
+# Add a separate bone's exact co-timed .75s key with unchanged local setup
+# values; retiming root to that time must succeed while root time0 collision
+# is refused. All bytes synthetic and preserved except exact edited time.
+SOURCE = project.RAW.replace(b"clip\tReturn\t", b"key\t1\t3fe8000000000000\t4032000000000000\t4024000000000000\t0000000000000000\t0\nclip\tReturn\t")
+RESULT = SOURCE.replace(b"key\t0\t3ff0000000000000\t403e000000000000", b"key\t0\t3fe8000000000000\t403e000000000000")
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+def stage(root):
+    project.stage(root)
+    data = root / "data"
+    (data / "Document.spx").write_bytes(SOURCE)
+    manifest = (data / "ProjectManifest.tsv").read_bytes().replace(sha(project.RAW).encode(), sha(SOURCE).encode())
+    (data / "ProjectManifest.tsv").write_bytes(manifest)
+    return sha(manifest)
+
+def capture(tool, active, snap):
+    result = client.call(tool, active, "capture", {**proof.stamp(snap), "verified": True})
+    assert result["ok"] and result["captureVerified"]
+    receipt = result["captureReceipt"]
+    path = active["run"] / receipt["name"]
+    raw = client.private_read(path, 54 + 800*480*4)
+    assert len(raw) == 54 + 800*480*4
+    pixels = bytearray(800*480*4)
+    for y in range(480):
+        p = 54 + (479-y)*800*4
+        row = raw[p:p+800*4]
+        q = y*800*4
+        pixels[q:q+800*4:4] = row[2::4]
+        pixels[q+1:q+800*4:4] = row[1::4]
+        pixels[q+2:q+800*4:4] = row[0::4]
+        pixels[q+3:q+800*4:4] = row[3::4]
+    assert sha(pixels) == proof.context(snap)["rgbaSha256"]
+    return receipt["sha256"], bytes(pixels)
+
+def pixel(raw, x, y):
+    off = (y*800+x)*4
+    return raw[off:off+4]
+
+def roi(raw):
+    return b"".join(raw[(y*800+188)*4:(y*800+614)*4] for y in range(54,356))
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--compiler", type=Path, required=True)
+    p.add_argument("--compiler-sha256", default=proof.COMPILER)
+    p.add_argument("--font", type=Path, required=True)
+    p.add_argument("--gui-tool", required=True)
+    p.add_argument("--dev-only", action="store_true", help="Incremental rerun after paired Release gate already passed")
+    ap = p.parse_args()
+    compiler, font = ap.compiler.resolve(strict=True), ap.font.resolve(strict=True)
+    assert proof.digest(compiler)==ap.compiler_sha256 and proof.digest(font)==proof.FONT
+    env = proof.environment(os.environ)
+    tool = client.load_tool(ap.gui_tool)
+    with tempfile.TemporaryDirectory(prefix="openspine-typed-retime-") as temp:
+        base = Path(temp).resolve()
+        dev = proof.build(base, compiler, "EditorDev", env, False)
+        project.report_relocations(base, "Dev", dev)
+        if not ap.dev_only:
+            release = proof.build(base, compiler, "Editor", env, False)
+            project.report_relocations(base, "Release", release)
+            # Previous unchanged ordinary Release golden; same executable, no
+            # second compile. New project mode setup frame also unchanged.
+            previous = base / "prior-release"
+            tool.private_dir(previous, create=True)
+            for d in ("Fixtures","Fonts","tmp"):
+                (previous/d).mkdir(mode=0o700)
+            shutil.copyfile(HERE/"profiles/Editor/fixtures/TypedEditor.spx", previous/"Fixtures/TypedEditor.spx")
+            shutil.copyfile(font, previous/"Fonts/NotoSansSC-Regular.ttf")
+            old = subprocess.run([str(release)], cwd=previous, env={**env,"WANG_SANDBOX":str(previous),"TMPDIR":str(previous/"tmp")}, capture_output=True, timeout=20)
+            assert old.returncode==0 and proof.digest(previous/"After.rgba")=="96b33dd6d8cd04f7ac3889f4fc7ac22e817631be667a3617530ca9a5bc199948"
+        selected = project.root_with_data(tool, base, "selected")
+        pin = stage(selected)
+        active = proof.start(tool, base, dev, font, "retime", env, lambda root: stager.materialize(selected/"data", pin, root))
+        try:
+            snap=proof.inspect(tool, active)
+            assert proof.context(snap)["sourceSha256"]==sha(SOURCE) and proof.context(snap)["assetManifestSha256"]==pin
+            assert proof.act(tool, active, snap, "stage:Animation")["ok"]
+            snap=proof.inspect(tool, active)
+            ctx=proof.context(snap)
+            clip=ctx["clipId"]
+            assert ctx["clip"]=="Move"
+            clip_hash=clip.removeprefix("clip:")
+            old_id="key:"+clip_hash+":"+proof.ROOT_BONE+":3ff0000000000000"
+            new_id="key:"+clip_hash+":"+proof.ROOT_BONE+":3fe8000000000000"
+            assert proof.act(tool,active,snap,"timeline:"+clip,action="set-value",value=500000)["ok"]
+            snap=proof.inspect(tool,active)
+            assert proof.act(tool,active,snap,old_id)["ok"]
+            snap=proof.inspect(tool,active)
+            ctx=proof.context(snap)
+            assert ctx["selectedKey"]==old_id and ctx["selectedBoneGuid"]==proof.ROOT_BONE
+            baseline_bmp, baseline=capture(tool,active,snap)
+            assert pixel(baseline,610,425)[:3]==bytes.fromhex("8bc6ff")
+            # Input and collision refusal leave exact frame/stamp unchanged.
+            field="key-time:"+old_id
+            snap=proof.inspect(tool,active);unchanged=proof.context(snap)
+            assert not proof.act(tool,active,snap,field,action="set-value",value=0)["ok"]
+            snap=proof.inspect(tool,active);assert proof.context(snap)==unchanged
+            assert not proof.act(tool,active,snap,field,action="set-value",value=1000001)["ok"]
+            snap=proof.inspect(tool,active);assert proof.context(snap)==unchanged
+            assert proof.act(tool,active,snap,field,action="set-value",value=750000)["ok"]
+            snap=proof.inspect(tool,active);ctx=proof.context(snap)
+            assert ctx["keyDraft"] and ctx["keyDraftMicros"]==750000 and ctx["sourceSha256"]==sha(SOURCE) and ctx["undo"]==0
+            draft_bmp,draft=capture(tool,active,snap)
+            assert pixel(draft,521,425)[:3]==bytes.fromhex("9adaff") and roi(draft)!=roi(baseline)
+            assert not proof.act(tool,active,snap,"agent:apply-key")["ok"]
+            snap=proof.inspect(tool,active)
+            assert proof.act(tool,active,snap,"agent:cancel-key")["ok"]
+            snap=proof.inspect(tool,active)
+            _,cancelled=capture(tool,active,snap)
+            assert cancelled==baseline and not proof.context(snap)["keyDraft"]
+            assert proof.act(tool,active,snap,field,action="set-value",value=750000)["ok"]
+            snap=proof.inspect(tool,active);before_review=snap
+            assert proof.act(tool,active,snap,"agent:review-key")["ok"]
+            snap=proof.inspect(tool,active);review=proof.context(snap)
+            exact=sha(("openspine-typed-retime/1\n"+sha(SOURCE)+"\n1\n"+old_id+"\n750000\n"+sha(RESULT)).encode())
+            assert review["reviewed"] and review["reviewKind"]=="key" and review["planSha256"]==exact and review["resultSha256"]==sha(RESULT)
+            assert not proof.act(tool,active,before_review,"agent:apply-key")["ok"]
+            snap=proof.inspect(tool,active)
+            assert proof.act(tool,active,snap,"agent:apply-key")["ok"]
+            snap=proof.inspect(tool,active);ctx=proof.context(snap)
+            assert ctx["sourceSha256"]==sha(RESULT) and ctx["selectedKey"]==new_id and ctx["undo"]==1 and not ctx["keyDraft"]
+            applied_bmp,applied=capture(tool,active,snap)
+            assert pixel(applied,521,425)[:3]==bytes.fromhex("8bc6ff") and roi(applied)==roi(draft)
+            assert proof.act(tool,active,snap,"agent:save-copy")["ok"]
+            snap=proof.inspect(tool,active)
+            assert (active["run"]/"data/Reviewed.spx").read_bytes()==RESULT
+            assert not proof.act(tool,active,snap,"agent:save-copy")["ok"]
+            snap=proof.inspect(tool,active)
+            assert proof.act(tool,active,snap,"undo")["ok"]
+            snap=proof.inspect(tool,active)
+            assert proof.context(snap)["sourceSha256"]==sha(SOURCE) and proof.context(snap)["selectedKey"]==old_id
+            _,undone=capture(tool,active,snap)
+            assert roi(undone)==roi(baseline)
+            assert proof.act(tool,active,snap,"redo")["ok"]
+            snap=proof.inspect(tool,active)
+            assert proof.context(snap)["sourceSha256"]==sha(RESULT) and proof.context(snap)["selectedKey"]==new_id
+            _,redone=capture(tool,active,snap)
+            assert redone==applied
+            assert proof.digest(active["run"]/"data/Document.spx")==sha(SOURCE)
+            assert proof.digest(active["run"]/"data/ProjectManifest.tsv")==pin
+            for name,data in PNG.items():
+                assert (active["run"]/"data/Assets/Art"/name).read_bytes()==data
+            assert client.call(tool,active,"close",proof.stamp(snap))["ok"] and active["child"].wait(timeout=3)==0
+            print("Actual rigid key retime, staged preview ghost+pose, collision/co-timed distinct bone, exact source apply and Undo/Redo PASS")
+            print("source",sha(SOURCE),"manifest",pin,"plan",exact,"result",sha(RESULT))
+            print("baseline",baseline_bmp,sha(baseline),"draft",draft_bmp,sha(draft),"applied",applied_bmp,sha(applied),"viewport",sha(roi(applied)))
+        finally:
+            proof.stop_owned(active)
+
+if __name__=="__main__":
+    main()
