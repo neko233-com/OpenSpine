@@ -179,7 +179,7 @@ perform GPU skinning or validate physical mouse input.
 ### Explicit JSON editor project conversion
 
 Two different project families currently use the `.spx` extension. Native
-OpenSpine SPX/1–22 is tab-separated; JSON editor-project version 1 is a different
+OpenSpine SPX/1–23 is tab-separated; JSON editor-project version 1 is a different
 format. Ordinary open/validate rejects JSON rather than confusing the formats.
 A separately invoked converter accepts a deliberately narrow bind-pose, rigid region, and linear translation/rotation subset:
 
@@ -412,7 +412,7 @@ one-pixel edits with Undo. Native M4 CGL verified 25,200 rigid and 25,021
 weighted exact-color pixels, zero wrong-half colors. Packing, trimmed/rotated
 regions, and multi-texture caches remain open.
 
-### Conventional text atlas (4.3 rectangle subset)
+### Conventional text atlas (4.3 rectangle/frame subset)
 
 ```sh
 openspine inspect-atlas Art/Pack.atlas
@@ -422,9 +422,13 @@ openspine bind-atlas-region Model.spx Bound.spx Art/Pack.atlas Wing WingImage
 The explicit bind resolves the atlas relative to the output project, selects an
 unambiguous region name, checks the associated relative PNG candidate dimensions
 against the declared page, and atomically updates only that exact attachment's
-PNG reference and SPX/8 crop. Both modern bounds and older xy/size syntax are
-recognized. Unrotated, untrimmed, nonindexed, straight-alpha, nonrepeating
-regions within the preview budget are eligible. Unsupported metadata is
+PNG reference and SPX/8 crop or SPX/23 frame. Both modern bounds/offsets and
+older xy/size/orig/offset syntax are recognized. Nonindexed, straight-alpha,
+nonrepeating regions within the preview budget are eligible, including
+0/90/180/270-degree rotation and bounded trim. Frame rows store physical crop,
+original dimensions, bottom-origin offsets and rotation. The shared CPU
+geometry maps original-image UVs to crop-local packed UVs, clipping transparent
+trim margins before world clipping. For plain rectangles the old wire is exact. Unsupported metadata is
 reported; no implicit conversion or atlas/source write. Linear/Nearest page
 filters are recognized for rectangle binding but are not persisted as a
 sampler setting. No claim of complete source-editor rendering fidelity.

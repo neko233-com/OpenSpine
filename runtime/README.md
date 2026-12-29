@@ -105,7 +105,7 @@ The bounded byte envelope is **not an optimized binary skeletal codec**:
 | 0..7 | ASCII `SPXRBIN1` |
 | 8..11 | Unsigned big-endian canonical payload byte length, 1..1,048,576 |
 | 12..75 | 64 lowercase ASCII hex SHA-256 of payload |
-| 76..end | Canonical UTF-8 native SPX/1–22 runtime-only payload |
+| 76..end | Canonical UTF-8 native SPX/1–23 runtime-only payload |
 
 No trailing bytes; invalid magic/length/UTF-8/digest/schema,
 noncanonical re-encoding, author records and unused asset GUID records refuse.
@@ -134,3 +134,19 @@ unsupported source constraints, clipping variants, multi-track/additive mixing, 
 texture formats, compact zero-copy packed data, GPU skinning, multithreaded
 renderer integration, web/mobile/native performance and external engine
 integration remain separate gates.
+
+### Runtime atlas frames (1.2.0)
+
+Runtime package 1.2.0 decodes SPX/23 rotation/trim while preserving the
+SPXRBIN1 envelope and old payloads. Manifest crop objects add
+`originalWidth`, `originalHeight`, `offsetX`, `offsetY`, `rotation`
+only for atlas frames; the existing crop width/height are **physical packed**
+dimensions. UVs in returned Surface vertices are already crop-local packed
+coordinates, 0..1, top-origin. Apply only the physical crop transform to
+sample the atlas page; do not rotate or trim a second time. The same CPU
+geometry is used in editor preview and clips original UVs to transparent
+trim margins prior to model-space masks. This is a bounded native policy,
+not a claim of identical original-editor sampling outside the trim. PMA,
+repeat, custom sampler transfer, packing and GPU runtime remain unsupported.
+Use a reader supporting SPX/23 for these new payloads; older readers reject
+the unfamiliar native SPX version, not silently reinterpret it.

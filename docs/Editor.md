@@ -893,3 +893,24 @@ coordinates with an unchanged texture: 207 heatmap pixels, 126 changed,
 preview and committed heatmap exact, Undo exact and saved/reopened model.
 VM/native 2/2 each and adjacent drag VM 2/2. Wang 1.0.10 compiler SHA256
 `be29526469f4c97b73ea3e7dbdd71bb639321d04e621fac9aeaaed30ddd0a042`.
+
+### Rotated and trimmed atlas frames
+
+Bind an unambiguous conventional text atlas region to a selected attachment
+through the existing CLI. SPX/23 stores physical packed crop dimensions,
+original untrimmed dimensions, bottom-origin trim offsets and 0/90/180/270
+rotation. Regions and meshes share runtime UV-domain clipping (transparent
+trim margins, never neighboring atlas pixels), packed UV rotation, then
+world-mask clipping. No change to mesh weights or original atlas/source/PNG.
+The Inspector displays transformed frame metadata read-only; explicit Clear
+crop and Undo remove/restore the complete binding. Rebind through the
+atlas CLI for different frame metadata; do not nudge or flatten a frame
+silently. Plain SPX/8 crop controls and old bytes remain exact.
+
+Actual synthetic M4 CGL native gate used a tiny asymmetric 8×8 PNG and a
+4×2 physical crop of a 2×4 trimmed region at 90°. Actual interior color
+samples prove orientation, transparent margins, weighted and rigid geometry,
+clipped half and exact Undo/Save; runtime package manifest/export and CPU
+0/90/180/270 UV/area tests pass. PMA/repeat/index/custom sampler remain
+refused. Original editor sampling outside trim, full atlas packing and
+physical input/other-platform rendering are not claimed.

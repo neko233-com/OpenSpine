@@ -7,7 +7,7 @@ import "../runtime/src/Project.wang" as project;
 import "./Edit.wang" as edit;
 import "../runtime/src/TextureLimits.wang" as limits;
 pub class Page { Name:string; Width:int32; Height:int32; Reason:string; }
-pub class Region { Name:string; PageIndex:int32; X:int32; Y:int32; Width:int32; Height:int32; Reason:string; }
+pub class Region { Name:string; PageIndex:int32; X:int32; Y:int32; Width:int32; Height:int32; OriginalWidth:int32; OriginalHeight:int32; OffsetX:int32; OffsetY:int32; Rotation:int32; Reason:string; }
 pub class Catalog { Ok:bool; Error:string; Pages:[Page]; Regions:[Region]; }
 fn Failure(message:string)->Catalog{return new Catalog{Ok:false,Error:message,Pages:[],Regions:[]};}
 fn Trim(s:string)->string{
@@ -81,7 +81,7 @@ pub fn Parse(text:string)->Catalog{
             const nameRegion=Trim(lines.Get(i));if(nameRegion==""){i+=1;break;}
             if(nameRegion!=lines.Get(i) || !NameValid(nameRegion) || regions.Len()>=1024){return Failure("invalid region name or count");}
             i+=1;
-            var region=new Region{Name:nameRegion,PageIndex:pageIndex,X:-1,Y:-1,Width:0,Height:0,Reason:""};
+            var region=new Region{Name:nameRegion,PageIndex:pageIndex,X:-1,Y:-1,Width:0,Height:0,OriginalWidth:0,OriginalHeight:0,OffsetX:0,OffsetY:0,Rotation:0,Reason:""};
             var keys:Map<string,bool> = Map.New();var ox:int32=0;var oy:int32=0;var ow:int32=0;var oh:int32=0;var rotate:int32=0;
             while(i<lines.Len()){
                 const line=Trim(lines.Get(i));const row=line.Split(":");if(row.Len()==1){break;}
@@ -107,7 +107,6 @@ pub fn Parse(text:string)->Catalog{
                 }else if(key=="rotate"){
                     if(value=="true"){rotate=90;}else if(value=="false"){rotate=0;}else{rotate=Number(value);}
                     if(rotate!=0 && rotate!=90 && rotate!=180 && rotate!=270){return Failure("invalid atlas rotation");}
-                    if(rotate!=0){region.Reason=Reason(region.Reason,"rotated region");}
                 }else if(key=="index"){
                     const n=Number(value);if(n< -1){return Failure("invalid region index");}
                     if(n>=0){region.Reason=Reason(region.Reason,"indexed region");}
@@ -118,7 +117,7 @@ pub fn Parse(text:string)->Catalog{
             if(region.X<0 || region.Y<0 || region.Width<1 || region.Height<1 || region.X+physicalWidth>page.Width || region.Y+physicalHeight>page.Height){return Failure("region outside declared page");}
             if(ow==0 && oh==0 && !keys.Has("orig") && !keys.Has("offsets")){ow=region.Width;oh=region.Height;}
             if(ox<0 || oy<0 || ow<1 || oh<1 || ox+region.Width>ow || oy+region.Height>oh){return Failure("invalid region trim bounds");}
-            if(ox!=0 || oy!=0 || ow!=region.Width || oh!=region.Height){region.Reason=Reason(region.Reason,"trimmed region");}
+            region.OriginalWidth=ow;region.OriginalHeight=oh;region.OffsetX=ox;region.OffsetY=oy;region.Rotation=rotate;
             regions.Push(region);
         }
     }
@@ -152,5 +151,7 @@ pub fn Bind(model:project.Model,output:string,relative:string,id:string,name:str
     const candidate=png.Read(output,asset);
     if(!candidate.Ok){return Reject(candidate.Error);}
     if(candidate.Width!=(page.Width as int64) || candidate.Height!=(page.Height as int64)){return Reject("atlas page/PNG dimension mismatch");}
-    return edit.BindAtlasRect(model,id,asset,region.X,region.Y,region.Width,region.Height);
+    if(region.Rotation==0&&region.OffsetX==0&&region.OffsetY==0&&region.OriginalWidth==region.Width&&region.OriginalHeight==region.Height){return edit.BindAtlasRect(model,id,asset,region.X,region.Y,region.Width,region.Height);}
+    var w=region.Width;var h=region.Height;if(region.Rotation==90||region.Rotation==270){w=region.Height;h=region.Width;}
+    return edit.BindAtlasFrame(model,id,asset,region.X,region.Y,w,h,region.OriginalWidth,region.OriginalHeight,region.OffsetX,region.OffsetY,region.Rotation);
 }

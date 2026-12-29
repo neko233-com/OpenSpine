@@ -55,7 +55,7 @@ def main():
         inventory = run(core, "inspect-atlas", atlas)
         assert "region\tAtlas.png\tLeft\t0\t0\t16\t16\t" in inventory
         assert "region\tAtlas.png\tRight\t16\t0\t16\t16\t" in inventory
-        assert "premultiplied alpha" in inventory and "rotated region;trimmed region" in inventory
+        assert "premultiplied alpha" in inventory and "\t12\t14\t1\t2\t90" in inventory
         run(core, "bind-atlas-region", source, output, "Art/Sheet.atlas", "Region", "Left")
         run(core, "bind-atlas-region", output, output, "Art/Sheet.atlas", "Mesh", "Right")
         run(core, "set-atlas-rect", original, expected, "Region", 0, 0, 16, 16)
@@ -67,13 +67,13 @@ def main():
             assert output.read_bytes() == expected_bytes
         run(core, "bind-atlas-region", source, output, "../Sheet.atlas", "Region", "Left", success=False)
         for text in [TEXT.replace("Other\n", "Left\n"), TEXT.replace("size: 32,16", "size: 64,16"),
-                     TEXT.replace("rotate: false", "rotate: true"), TEXT.replace("offsets: 0,0,16,16", "offsets: 1,0,17,16")]:
+                     TEXT.replace("rotate: false", "rotate: 45"), TEXT.replace("offsets: 0,0,16,16", "offsets: 2,0,17,16")]:
             alternate = f / "Art/Alternate.atlas"
             alternate.write_text(text)
             run(core, "bind-atlas-region", source, output, "Art/Alternate.atlas", "Region", "Left", success=False)
             assert output.read_bytes() == expected_bytes
         assert source.read_bytes() == original_bytes and atlas.read_bytes() == original_atlas and image.read_bytes() == png()
-        print("native exact atlas→SPX/8 bind; CRLF source, PNG, existing output unchanged; missing/ambiguous/rotated/trimmed/PMA/traversal/dimension mismatch rejected")
+        print("native exact atlas→SPX/8 bind; CRLF source, PNG, existing output unchanged; missing/ambiguous/invalid rotation/trim/PMA/traversal/dimension mismatch rejected")
         if args.ui:
             invalid = f / "Invalid.spx"
             invalid.write_bytes(expected_bytes.replace(b"atlas-rect\tRegion\t0\t0", b"atlas-rect\tRegion\t40\t0"))

@@ -243,7 +243,7 @@ pub fn Clear(view:gui.Ui){self.ClearSelected(view);self.Scene.Disable(view);}
 pub fn NeedsTextureRedraw(now:int64)->bool{return self.Scene.NeedsDraw(now);}
 fn CropKey(model:project.Model,id:string)->string{
     const i=project.AtlasIndex(model,id);if(i<0){return "full";}
-    const r=model.Atlas[i];return ToString(r.X)+":"+ToString(r.Y)+":"+ToString(r.Width)+":"+ToString(r.Height);
+    const r=model.Atlas[i];return ToString(r.X)+":"+ToString(r.Y)+":"+ToString(r.Width)+":"+ToString(r.Height)+":"+ToString(r.OriginalWidth)+":"+ToString(r.OriginalHeight)+":"+ToString(r.OffsetX)+":"+ToString(r.OffsetY)+":"+ToString(r.Rotation);
 }
 fn AssetMatches(state:editor.State)->bool {
     const region=state.SelectedSlot();
@@ -383,6 +383,7 @@ fn AtlasProperties(view:gui.Ui,state:editor.State,x:int64,y:int64,preview:Previe
     const rect=state.Model.Atlas[i];
     CompactLabel(view,x+12,y,140,"Atlas rectangle",Muted,Panel);
     if(enabled){CompactButton(view,"atlasClear",x+137,y,105,"Clear crop",Ink,Selected);}
+    if(project.AtlasFrame(rect)){CompactLabel(view,x+12,y+26,230,"Packed "+ToString(rect.Width)+"×"+ToString(rect.Height)+" @ "+ToString(rect.Rotation)+"°",Ink,Panel);CompactLabel(view,x+12,y+52,230,"Original "+ToString(rect.OriginalWidth)+"×"+ToString(rect.OriginalHeight),Ink,Panel);CompactLabel(view,x+12,y+78,230,"Trim offset "+ToString(rect.OffsetX)+","+ToString(rect.OffsetY),Ink,Panel);return;}
     Property(view,state,x,y+26,"Atlas X",rect.X as float64,"atlasX",enabled && loaded);
     Property(view,state,x,y+52,"Atlas Y",rect.Y as float64,"atlasY",enabled && loaded);
     Property(view,state,x,y+78,"Atlas width",rect.Width as float64,"atlasWidth",enabled && loaded);
@@ -704,19 +705,20 @@ fn TextureMesh(view:gui.Ui,texture:gui.Texture,crop:scene.Crop,mesh:project.Mesh
         }rendered.Push(ok);j+=3;
     }gui.regions_end(view);return rendered;
 }
-fn MaskedDraw(view:gui.Ui,mask:clipgeom.Polygon,faces:[clipgeom.Vertex],texture:gui.Texture,crop:scene.Crop,fill:int64,rgb:int64,opacity:int64,scale:float64,centerX:int64,centerY:int64){
-    if(mask.Empty||!mask.Ok||opacity<=0){return;}const textured=texture.width>0&&crop.Ok;var fallback:[int64]=[];if(textured){gui.regions_begin(view,texture,true);}
-    for i in 0..faces.Len()/3{const polygon=clipgeom.Triangle(mask,faces[i*3],faces[i*3+1],faces[i*3+2]);if(!polygon.Ok||polygon.Vertices.Len()<3){continue;}
+fn MaskedDraw(view:gui.Ui,mask:clipgeom.Polygon,masked:bool,faces:[clipgeom.Vertex],texture:gui.Texture,crop:scene.Crop,fill:int64,rgb:int64,opacity:int64,scale:float64,centerX:int64,centerY:int64){
+    if((masked&&(mask.Empty||!mask.Ok))||opacity<=0){return;}const textured=texture.width>0&&crop.Ok;var fallback:[int64]=[];if(textured){gui.regions_begin(view,texture,true);}
+    for i in 0..faces.Len()/3{var polygon=new clipgeom.Result{Ok:true,Vertices:[new clipgeom.Vertex{X:faces[i*3].X,Y:faces[i*3].Y,U:faces[i*3].U,V:faces[i*3].V},new clipgeom.Vertex{X:faces[i*3+1].X,Y:faces[i*3+1].Y,U:faces[i*3+1].U,V:faces[i*3+1].V},new clipgeom.Vertex{X:faces[i*3+2].X,Y:faces[i*3+2].Y,U:faces[i*3+2].U,V:faces[i*3+2].V}]};if(masked){polygon=clipgeom.Triangle(mask,faces[i*3],faces[i*3+1],faces[i*3+2]);}if(!polygon.Ok||polygon.Vertices.Len()<3){continue;}
         const a=polygon.Vertices[0];for j in 1..polygon.Vertices.Len()-1{const b=polygon.Vertices[j];const c=polygon.Vertices[j+1];if(!clipgeom.Nondegenerate(a,b,c)){continue;}var ok=false;
             if(textured){ok=gui.projective_triangle(view,texture,crop.X,crop.Y,crop.Width,crop.Height,a.X*scale+(centerX as float64),-a.Y*scale+(centerY as float64),1.0,a.U,a.V,b.X*scale+(centerX as float64),-b.Y*scale+(centerY as float64),1.0,b.U,b.V,c.X*scale+(centerX as float64),-c.Y*scale+(centerY as float64),1.0,c.U,c.V,rgb,opacity);}
             if(!ok){fallback.Push(Pixel(a.X,scale,centerX));fallback.Push(Pixel(-a.Y,scale,centerY));fallback.Push(Pixel(b.X,scale,centerX));fallback.Push(Pixel(-b.Y,scale,centerY));fallback.Push(Pixel(c.X,scale,centerX));fallback.Push(Pixel(-c.Y,scale,centerY));}
         }
     }if(textured){gui.regions_end(view);}for i in 0..fallback.Len()/6{const j=i*6;if(opacity==255){gui.tri(view,fallback[j],fallback[j+1],fallback[j+2],fallback[j+3],fallback[j+4],fallback[j+5],fill);}else{gui.alpha_tri(view,fallback[j],fallback[j+1],fallback[j+2],fallback[j+3],fallback[j+4],fallback[j+5],fill,opacity);}}
 }
-fn MaskedGeometry(view:gui.Ui,state:editor.State,preview:PreviewSession,mask:clipgeom.Polygon,faces:[clipgeom.Vertex],id:string,path:string,fill:int64,rgb:int64,opacity:int64,scale:float64,centerX:int64,centerY:int64){
-    const resident=preview.Scene.Lookup(state.Model,id,path);if(resident>=0){const item=preview.Scene.Items[resident];const crop=scene.TextureCrop(state.Model,id,item.Texture.width,item.Texture.height);MaskedDraw(view,mask,faces,item.Texture,crop,fill,rgb,opacity,scale,centerX,centerY);}
-    else if(preview.Texture.width>0&&preview.SlotId==id&&preview.AssetPath==path){const crop=scene.TextureCrop(state.Model,id,preview.Texture.width,preview.Texture.height);MaskedDraw(view,mask,faces,preview.Texture,crop,fill,rgb,opacity,scale,centerX,centerY);}
-    else{MaskedDraw(view,mask,faces,gui.blank(),scene.TextureCrop(state.Model,id,0,0),fill,rgb,opacity,scale,centerX,centerY);}
+fn MaskedGeometry(view:gui.Ui,state:editor.State,preview:PreviewSession,mask:clipgeom.Polygon,masked:bool,faces:[clipgeom.Vertex],id:string,path:string,fill:int64,rgb:int64,opacity:int64,scale:float64,centerX:int64,centerY:int64){
+    const mapped=geometry.AtlasFaces(state.Model,id,faces);
+    const resident=preview.Scene.Lookup(state.Model,id,path);if(resident>=0){const item=preview.Scene.Items[resident];const crop=scene.TextureCrop(state.Model,id,item.Texture.width,item.Texture.height);MaskedDraw(view,mask,masked,mapped,item.Texture,crop,fill,rgb,opacity,scale,centerX,centerY);}
+    else if(preview.Texture.width>0&&preview.SlotId==id&&preview.AssetPath==path){const crop=scene.TextureCrop(state.Model,id,preview.Texture.width,preview.Texture.height);MaskedDraw(view,mask,masked,mapped,preview.Texture,crop,fill,rgb,opacity,scale,centerX,centerY);}
+    else{MaskedDraw(view,mask,masked,mapped,gui.blank(),scene.TextureCrop(state.Model,id,0,0),fill,rgb,opacity,scale,centerX,centerY);}
 }
 fn Viewport(view:gui.Ui,state:editor.State,height:int64,preview:PreviewSession) {
     var x=Side;var w=view.width-Side-Inspector;
@@ -797,7 +799,8 @@ fn Viewport(view:gui.Ui,state:editor.State,height:int64,preview:PreviewSession) 
             if(slot.Id==state.SlotId){fill=0x3B665E;edge=Accent;}fill=project.TintedRGB(fill,tint);
             var textured=false;
             const resident=preview.Scene.Lookup(state.Model,slot.Id,slot.AssetPath);
-            if(clipped){MaskedGeometry(view,state,preview,mask,geometry.RegionFaces(region),slot.Id,slot.AssetPath,fill,project.TintRGB(tint),opacity,scale,centerX,centerY);textured=true;}
+            const atlasIndex=project.AtlasIndex(state.Model,slot.Id);const framed=atlasIndex>=0&&project.AtlasFrame(state.Model.Atlas[atlasIndex]);
+            if(clipped||framed){MaskedGeometry(view,state,preview,mask,clipped,geometry.RegionFaces(region),slot.Id,slot.AssetPath,fill,project.TintRGB(tint),opacity,scale,centerX,centerY);textured=true;}
             else if(resident>=0){const item=preview.Scene.Items[resident];const crop=scene.TextureCrop(state.Model,slot.Id,item.Texture.width,item.Texture.height);
                 textured=TextureRegion(view,item.Texture,crop,ax,ay,bx,by,cx,cy,dx,dy,project.TintRGB(tint),opacity);
             }else if(preview.SlotId==slot.Id && preview.AssetPath==slot.AssetPath && preview.Texture.width>0){
@@ -831,7 +834,8 @@ fn Viewport(view:gui.Ui,state:editor.State,height:int64,preview:PreviewSession) 
         if(mesh.Id==state.MeshId){fill=0x765E9B;edge=0xF1C9FF;}fill=project.TintedRGB(fill,tint);
         var rendered:[bool]=[];
         const resident=preview.Scene.Lookup(state.Model,mesh.Id,mesh.AssetPath);
-        if(clipped){MaskedGeometry(view,state,preview,mask,geometry.MeshFaces(mesh,result),mesh.Id,mesh.AssetPath,fill,project.TintRGB(tint),opacity,scale,centerX,centerY);}
+        const atlasIndex=project.AtlasIndex(state.Model,mesh.Id);const framed=atlasIndex>=0&&project.AtlasFrame(state.Model.Atlas[atlasIndex]);
+        if(clipped||framed){MaskedGeometry(view,state,preview,mask,clipped,geometry.MeshFaces(mesh,result),mesh.Id,mesh.AssetPath,fill,project.TintRGB(tint),opacity,scale,centerX,centerY);}
         else if(resident>=0){const item=preview.Scene.Items[resident];const crop=scene.TextureCrop(state.Model,mesh.Id,item.Texture.width,item.Texture.height);rendered=TextureMesh(view,item.Texture,crop,mesh,result,scale,centerX,centerY,project.TintRGB(tint),opacity);}
         else if(preview.Texture.width>0 && preview.SlotId==mesh.Id && preview.AssetPath==mesh.AssetPath){const crop=scene.TextureCrop(state.Model,mesh.Id,preview.Texture.width,preview.Texture.height);rendered=TextureMesh(view,preview.Texture,crop,mesh,result,scale,centerX,centerY,project.TintRGB(tint),opacity);}
         var offset:int32=0;
@@ -842,7 +846,7 @@ fn Viewport(view:gui.Ui,state:editor.State,height:int64,preview:PreviewSession) 
                 const ax=Pixel(a.X,scale,centerX);const ay=Pixel(-a.Y,scale,centerY);
                 const bx=Pixel(b.X,scale,centerX);const by=Pixel(-b.Y,scale,centerY);
                 const cx=Pixel(c.X,scale,centerX);const cy=Pixel(-c.Y,scale,centerY);
-                if(!clipped&&(offset/3>=rendered.Len() || !rendered[offset/3])&&opacity>0){if(opacity==255){gui.tri(view,ax,ay,bx,by,cx,cy,fill);}else{gui.alpha_tri(view,ax,ay,bx,by,cx,cy,fill,opacity);}}
+                if(!clipped&&!framed&&(offset/3>=rendered.Len() || !rendered[offset/3])&&opacity>0){if(opacity==255){gui.tri(view,ax,ay,bx,by,cx,cy,fill);}else{gui.alpha_tri(view,ax,ay,bx,by,cx,cy,fill,opacity);}}
                 if(state.Stage!=5||!preview.Scene.Enabled){gui.line(view,ax,ay,bx,by,edge);gui.line(view,bx,by,cx,cy,edge);gui.line(view,cx,cy,ax,ay,edge);
                 if(offset==0){
                     const px=(ax+bx+cx)/3;const py=(ay+by+cy)/3;
@@ -1294,7 +1298,7 @@ pub fn Action(view:gui.Ui,state:editor.State,path:string,key:int64,target:string
     }
     if(target.StartsWith("atlas") && preview.Texture.width>0 && preview.Matches(state)){
         const index=state.SelectedAtlasIndex();if(index<0){return;}
-        const r=state.Model.Atlas[index];var x=r.X;var y=r.Y;var w=r.Width;var h=r.Height;
+        const r=state.Model.Atlas[index];if(project.AtlasFrame(r)){return;}var x=r.X;var y=r.Y;var w=r.Width;var h=r.Height;
         var delta:int32=1;if(target.EndsWith("-")){delta=-1;}
         if(target=="atlasX+" || target=="atlasX-"){x+=delta;}
         else if(target=="atlasY+" || target=="atlasY-"){y+=delta;}
@@ -2375,4 +2379,20 @@ pub fn RunMeshWeightPaintSmoke(input:string,beforeCapture:string,previewCapture:
     ProbeClick(view,state,input,"undo",preview);AssertEq(project.Encode(state.Model),original);Assert(!state.CanUndo());Draw(view,state,input,preview);view.capture_path=undoCapture;gui.present(view);
     ProbeClick(view,state,input,"redo",preview);AssertEq(project.Encode(state.Model),changed);Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,output,"save",preview);AssertEq(project.Encode(project.Load(output).Value),changed);
     preview.Clear(view);gui.shutdown(view);Io.Println("registered brush controls, two-vertex swept preview, exact one Undo/Redo and Save passed");
+}
+
+pub fn RunAtlasFrameSmoke(input:string,clippedInput:string,fullCapture:string,clippedCapture:string,undoCapture:string,output:string){
+    var state=editor.Create();state.Reload(input);const exact=project.Encode(state.Model);AssertEq(state.Model.Atlas.Len(),2);Assert(project.HasAtlasFrame(state.Model));
+    var view=gui.window("OpenSpine packed atlas frame",1280,800);var preview=NewPreview();gui.poll(view);
+    Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"sceneTextures",preview);SettleScene(view,state,input,preview);AssertEq(preview.Scene.ReadyCount(),1);
+    ProbeClick(view,state,input,"previewStage",preview);Draw(view,state,input,preview);view.capture_path=fullCapture;gui.present(view);
+    Io.Println("projection "+ToString(preview.MeshView.CenterX)+","+ToString(preview.MeshView.CenterY)+","+ToString(preview.MeshView.Scale));
+    ProbeClick(view,state,input,"setup",preview);Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"slot:0",preview);
+    Draw(view,state,input,preview);gui.present(view);if(!HasHit(view,"atlasClear")){state.SetInspectorScroll(InspectorLimit,InspectorLimit);Draw(view,state,input,preview);gui.present(view);}
+    ProbeClick(view,state,input,"atlasClear",preview);AssertEq(state.Model.Atlas.Len(),1);Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"undo",preview);AssertEq(project.Encode(state.Model),exact);
+    Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,output,"save",preview);AssertEq(project.Encode(project.Load(output).Value),exact);
+    ProbeClick(view,state,input,"previewStage",preview);Draw(view,state,input,preview);view.capture_path=undoCapture;gui.present(view);
+    preview.Clear(view);state.Reload(clippedInput);AssertEq(state.Model.Clippings.Len(),1);Assert(state.SetWorkspace(5));Draw(view,state,clippedInput,preview);gui.present(view);ProbeClick(view,state,clippedInput,"sceneTextures",preview);SettleScene(view,state,clippedInput,preview);Draw(view,state,clippedInput,preview);view.capture_path=clippedCapture;gui.present(view);
+    Io.Println("clipped projection "+ToString(preview.MeshView.CenterX)+","+ToString(preview.MeshView.CenterY)+","+ToString(preview.MeshView.Scale));
+    preview.Clear(view);gui.shutdown(view);Io.Println("shared rotated trimmed rigid/weighted mesh atlas and clipping, registered Clear/Undo/Save passed");
 }
