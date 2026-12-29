@@ -5,6 +5,36 @@ editor's workflow and JSON envelope. This is an independently implemented
 native SPX schema, with original synthetic tests; no proprietary implementation
 or art was copied.
 
+## Frozen macOS comprehensive receipt (SPX/22, baseline a7e0dc84)
+
+One bounded frozen-source `tools/VerifyOpenSpine.py` run exited 0:
+**114/114 gates** (1,084.75 aggregate gate seconds; no timeout or failure).
+Exact source `a7e0dc84d3b48cb84a5ca406504e63f23bc1de00`,
+merged Wang 1.0.10 compiler SHA-256
+`35f2e625b11b2976bb646ea1b2ea1d656bec898b7ce970b9dbd0c335d49573df`,
+GUI `bfa53d5a4f32a102d3aa1e491e6d6aba77d59864`, style
+`f7a6d75fa872e8f268e1c39e72179a38bba38964`, supervisor SHA-256
+`28ca4981bc116bdea9226c20b351bf820aeb9fe68599f5b1b6fc1fa202002430`.
+Root and Dev lock SHA-256 respectively
+`b019d8e978c74aefd4b884ab638e5beffce718ea2a7de993f2465fcf9866a07b`,
+`db2ea32a4bd33ae8cd1e8807d60edd11cda2bba4138bdbcc9167c7bce1f96cf5`.
+Strict CLI, editor and ordinary typed Dev passed; VM 136/136 (177.22s)
+and native 136/136 across 40 files (388.10s, zero unsupported);
+all 30 native CLI verifiers, 37 native UI probe build invocations
+(421.08s aggregate compile), registered target/frame and pixel assertions
+including clipped UV geometry, weighted alpha, atlas, scene textures,
+key/curve/deform/skin edits and Undo. Actual app-mode paired Release/Dev
+and external supervisor/dual sessions passed (30.65s): Release inspector
+false, Dev true, six negative args, stale-generation rejection, second
+session unchanged and owned processes closed. Verified native 1280×800
+capture SHA-256 `40e9bf18b66564ecd3cc39c1a8ece5e4476afb03ece51a3a521df4207740e67a`;
+exact Release `8a2bd744d083b4d8f2ca359c498add08645c1973367105b23022003766b58203`,
+Dev `85fb5756f6e5d67d6ab27c96a531f891d526a5a46aa3a3ae9eb86dd24156f72c`.
+This is the current macOS frozen capability wave, not original visual/format
+parity, physical input sign-off, latest Windows/Linux application acceptance,
+large-project SLA or production completion. Remaining unchecked feature rows
+are still open. Do not repeat this full suite during incremental development.
+
 ## Frozen macOS comprehensive receipt (baseline 68efc0b)
 
 One bounded, frozen-source `tools/VerifyOpenSpine.py` run exited 0 (45/45
