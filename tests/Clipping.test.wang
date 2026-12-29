@@ -1,0 +1,44 @@
+import "../src/Project.wang" as project;
+import "../src/ClipGeometry.wang" as clipgeom;
+import "../src/EditorImport.wang" as legacy;
+import "../src/Edit.wang" as edit;
+fn Fixture()->string{
+    return r#"{"format":"spine-editor-x-project","version":1,"skeletons":[{"name":"Clipping","document":{"skeleton":{"spine":"4.3"},"bones":[{"name":"Root"},{"name":"Child","parent":"Root"}],"slots":[{"name":"Mask","bone":"Root","attachment":"Convex"},{"name":"Front","bone":"Root","attachment":"Front"},{"name":"Mesh","bone":"Root","attachment":"Mesh","color":"ffffff80"},{"name":"End","bone":"Root","attachment":null},{"name":"Outside","bone":"Root","attachment":"Outside"}],"skins":[{"name":"default","attachments":{"Mask":{"Convex":{"type":"clipping","vertexCount":4,"vertices":[-100,-140,0,-140,0,50,-100,50],"end":"End","color":"FF8800FF","convex":true,"inverse":false}},"Front":{"Front":{"type":"region","path":"Art/Atlas.png","width":200,"height":80}},"Mesh":{"Mesh":{"type":"mesh","path":"Art/Blue.png","uvs":[0,0,1,0,0.5,1],"triangles":[0,1,2],"vertices":[2,0,-100,-120,0.5,1,-100,-120,0.5,1,0,100,-120,1,1,1,0,-60,1]}},"End":{"End":{"type":"region","path":"Art/Missing.png","x":30,"y":120,"width":10,"height":10}},"Outside":{"Outside":{"type":"region","path":"Art/Outside.png","x":60,"y":70,"width":70,"height":40}}}}],"animations":{"Move":{"slots":{"End":{"attachment":[{"time":0.5,"name":"End"},{"time":1,"name":null}]}}}}}}]}"#;
+}
+fn V(x:float64,y:float64,u:float64,v:float64)->clipgeom.Vertex{return new clipgeom.Vertex{X:x,Y:y,U:u,V:v};}
+fn Near(a:float64,b:float64){Assert(Math.Abs(a-b)<0.0000001);}
+@Test
+fn ConvexClipInterpolatesUvAndRejectsConcaveCrossing(){
+    const points:[float64]=[-1.0,-1.0,1.0,-1.0,1.0,1.0,-1.0,1.0];Assert(clipgeom.ConvexLocal(points));
+    const p=clipgeom.WorldPolygon(points);const a=V(-2.0,0.0,0.0,0.5);const b=V(2.0,0.0,1.0,0.5);const c=V(0.0,2.0,0.5,1.0);
+    const clipped=clipgeom.Triangle(p,a,b,c);Assert(clipped.Ok);AssertEq(clipped.Vertices.Len(),4);
+    for i in 0..clipped.Vertices.Len(){const v=clipped.Vertices[i];Assert(Math.Abs(v.X)<=1.0&&v.Y>=0.0&&v.Y<=1.0);Near(v.U,(v.X+2.0)/4.0);Near(v.V,0.5+v.Y/4.0);}
+    const reversed=clipgeom.WorldPolygon([-1.0,-1.0,-1.0,1.0,1.0,1.0,1.0,-1.0]);const other=clipgeom.Triangle(reversed,a,b,c);Assert(other.Ok);AssertEq(other.Vertices.Len(),4);
+    const empty=clipgeom.WorldPolygon([0.0,0.0,0.0,1.0,0.0,2.0]);Assert(empty.Ok&&empty.Empty);AssertEq(clipgeom.Triangle(empty,a,b,c).Vertices.Len(),0);
+    Assert(!clipgeom.ConvexLocal([0.0,0.0,2.0,0.0,1.0,1.0,2.0,2.0,0.0,2.0]));
+    Assert(!clipgeom.ConvexLocal([0.0,2.0,1.0,-1.0,-2.0,1.0,2.0,1.0,-1.0,-1.0]));
+}
+@Test
+fn OriginalClippingStableDistinctMaskHiddenEndAndGuards(){
+    const source=Fixture();const parsed=legacy.ConvertLegacy(source);Assert(parsed.Ok);const m=parsed.Value;AssertEq(m.Clippings.Len(),1);const mask=m.Clippings[0];AssertEq(mask.Id,"Mask");AssertEq(mask.Name,"Convex");AssertEq(mask.EndKind,2);AssertEq(mask.EndId,"End");AssertEq(mask.Color,"FF8800FF");
+    AssertEq(m.Slots.Len(),3);AssertEq(m.Meshes.Len(),1);const full=project.AttachmentOrder(m);AssertEq(full.Len(),5);Assert(full[0].Mask);Assert(!full[0].Mesh);Assert(project.ClippingEndsAt(m,mask,full,3));Assert(!project.ClippingEndsAt(m,mask,full,4));
+    AssertEq(project.VisibleAttachmentOrderAt(m,0,0.0).Len(),4);AssertEq(project.VisibleAttachmentOrderAt(m,0,0.5).Len(),5);AssertEq(project.VisibleAttachmentOrderAt(m,0,1.0).Len(),4);
+    const exact=project.Encode(m);Assert(exact.StartsWith("SPX\t22\n"));const loaded=project.Decode(exact);Assert(loaded.Ok);AssertEq(project.Encode(loaded.Value),exact);
+    const assets=edit.EnableAssetCatalog(m);Assert(assets.Ok);AssertEq(assets.Value.AssetBindings.Len(),4);AssertEq(project.AttachmentAssetGuid(assets.Value,"Mask"),"");
+    const badOrder=edit.SetDrawOrder(m,["End","Mask","Front","Mesh","Outside"]);Assert(!badOrder.Ok);Assert(!edit.RemoveSlotGroup(m,"End").Ok);
+    Assert(!legacy.ConvertLegacy(source.Replace(r#""inverse":false"#,r#""inverse":true"#)).Ok);Assert(!legacy.ConvertLegacy(source.Replace(r#""vertexCount":4"#,r#""vertexCount":3"#)).Ok);
+    Assert(!legacy.ConvertLegacy(source.Replace("-100,-140,0,-140,0,50,-100,50","-100,-140,0,50,0,-140,-100,50")).Ok);
+    Assert(!legacy.ConvertLegacy(source.Replace(r#""end":"End"#,r#""end":"Unknown"#)).Ok);
+    Assert(!project.Decode(exact.Replace("SPX\t22","SPX\t21")).Ok);
+    const noEnd=legacy.ConvertLegacy(source.Replace(r#""end":"End","#,"" ));Assert(noEnd.Ok);AssertEq(noEnd.Value.Clippings[0].EndKind,0);
+}
+@Test
+fn NativeClippingCreateEditClearUndoAndBoneGuard(){
+    const base=project.NewSample();const region=edit.SetRegion(base,"R","R",0,"Art/R.png",0.0,0.0,0.0,20.0,20.0);Assert(region.Ok);const original=project.Encode(region.Value);
+    const mask=edit.SetClipping(region.Value,"Mask","Mask",0,1,"R","","R",[-10.0,-10.0,10.0,-10.0,10.0,10.0,-10.0,10.0]);Assert(mask.Ok);AssertEq(project.AttachmentOrder(mask.Value)[0].Id,"Mask");
+    const skin=edit.EnableNativeSkins(mask.Value);Assert(skin.Ok);AssertEq(skin.Value.Clippings[0].EndKind,2);AssertEq(project.AttachmentGroupIndex(skin.Value,"Mask"),-1);
+    Assert(!edit.RemoveRegion(mask.Value,"R").Ok);Assert(!edit.SetClipping(mask.Value,"Other","Other",0,0,"","","",[-1.0,-1.0,1.0,-1.0,0.0,1.0]).Ok);
+    const changed=edit.SetClipping(mask.Value,"Mask","Mask",0,1,"R","","",[-5.0,-10.0,10.0,-10.0,10.0,10.0,-10.0,10.0]);Assert(changed.Ok);
+    var history=edit.BeginHistory(region.Value);AssertEq(edit.Record(history,mask.Value),"");AssertEq(edit.Record(history,changed.Value),"");const previous=edit.Undo(history);Assert(previous.Ok);AssertEq(project.Encode(previous.Value),project.Encode(mask.Value));const undo=edit.Undo(history);Assert(undo.Ok);AssertEq(project.Encode(undo.Value),original);
+    const cleared=edit.RemoveClipping(changed.Value,"Mask");Assert(cleared.Ok);AssertEq(cleared.Value.Clippings.Len(),0);AssertEq(project.AttachmentOrder(cleared.Value).Len(),1);
+}

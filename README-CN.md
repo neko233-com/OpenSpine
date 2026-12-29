@@ -80,7 +80,7 @@ SPX/3 加权网格编辑器预览已落地：真实 CPU 蒙皮坐标投影为 GP
 
 ### JSON 编辑器工程转换
 
-两种不同格式共用 .spx 后缀：本工程 SPX/1–21 与 JSON 编辑器工程 v1
+两种不同格式共用 .spx 后缀：本工程 SPX/1–22 与 JSON 编辑器工程 v1
 不可混用，普通打开/验证会拒绝 JSON。显式 inspect-editor-project 检查
 可转换性，import-editor-project 将受限绑定姿势、刚性挂件与线性平移/旋转轨道转换为新的目标文件，不写源文件。
 `wang run src/Main.wang -- import-editor-project Original.spx NewNative.spx`
@@ -299,3 +299,7 @@ SPX/20 支持有符号非均匀骨骼缩放、Normal 仿射继承矩阵、X/Y �
 SPX/21 支持 Normal 继承下 X/Y 独立局部剪切角度、原生绝对值或原版 4.3
 相对 Setup 的线性/阶梯动画，和有符号缩放共同组成真实仿射矩阵，
 加权形变和逆绑定沿用同一矩阵。其他继承模式及仿射 IK 仍显式拒绝。
+
+SPX/22 支持真正独立的凸多边形裁剪附件，即使结束 Slot 的附件被隐藏，
+仍会准确结束裁剪。CPU 裁剪保留区域/加权网格 UV 与直通 Alpha 染色，
+支持树选择、顶点修改、创建/删除和 Undo；暂不支持加权/凹多边形/反向/嵌套裁剪及动态切换裁剪。

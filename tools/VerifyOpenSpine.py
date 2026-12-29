@@ -75,7 +75,7 @@ class Verifier:
         for script in (
             "VerifyEditorImport.py", "VerifyEditorInventory.py", "VerifyEditorMember.py",
             "VerifyEditorSelection.py", "VerifyEditorSnapshot.py", "VerifyPersistedIk.py",
-            "VerifySourceProfile.py", "VerifyDrawOrder.py", "VerifyAtlasRect.py", "VerifyAtlasImport.py", "VerifyLargeAtlas.py", "VerifyCubicCurve.py", "VerifySampledCurve.py", "VerifyEventTimeline.py", "VerifyAnimatedOrder.py", "VerifySlotGroup.py", "VerifySourceSlotGroup.py", "VerifyMeshAuthor.py", "VerifySourceMesh.py", "VerifyMeshMetadata.py", "VerifyDeform.py", "VerifySampledDeform.py", "VerifyAssetCatalog.py", "VerifyMultiSkin.py", "VerifySkinAuthor.py", "VerifyTint.py", "VerifyAffineScale.py", "VerifySceneTextures.py", "VerifyAffineShear.py",
+            "VerifySourceProfile.py", "VerifyDrawOrder.py", "VerifyAtlasRect.py", "VerifyAtlasImport.py", "VerifyLargeAtlas.py", "VerifyCubicCurve.py", "VerifySampledCurve.py", "VerifyEventTimeline.py", "VerifyAnimatedOrder.py", "VerifySlotGroup.py", "VerifySourceSlotGroup.py", "VerifyMeshAuthor.py", "VerifySourceMesh.py", "VerifyMeshMetadata.py", "VerifyDeform.py", "VerifySampledDeform.py", "VerifyAssetCatalog.py", "VerifyMultiSkin.py", "VerifySkinAuthor.py", "VerifyTint.py", "VerifyAffineScale.py", "VerifySceneTextures.py", "VerifyAffineShear.py", "VerifyClipping.py",
         ):
             self.run("CLI:" + script, [sys.executable, f"tools/{script}", str(binary)])
 
@@ -187,6 +187,9 @@ class Verifier:
         binary = self.build("tests/EditorAffineShearWindowProbe.wang", "EditorAffineShearWindowProbe")
         if binary is not None and core.is_file():
             self.run("UI:AffineShear", [sys.executable, "tools/VerifyAffineShear.py", str(core), "--ui", str(binary)], timeout=60)
+        binary = self.build("tests/EditorClippingWindowProbe.wang", "EditorClippingWindowProbe")
+        if binary is not None and core.is_file():
+            self.run("UI:Clipping", [sys.executable, "tools/VerifyClipping.py", str(core), "--ui", str(binary)], timeout=60)
         for stem, extra in (("EditorTextureWindowProbe", []), ("EditorMeshTextureWindowProbe", ["--mesh"])):
             binary = self.build(f"tests/{stem}.wang", stem)
             if binary is not None:
@@ -210,6 +213,10 @@ def main():
         parser.error("GUI tool differs from project pin")
     if args.report is not None and args.report.exists():
         parser.error("--report already exists")
+    source_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    if subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT, text=True).strip():
+        parser.error("final verification requires a clean committed source checkout")
+    lock_hashes = {name: hashlib.sha256((ROOT/name).read_bytes()).hexdigest() for name in ("wang.lock", "profiles/Dev/wang.lock")}
     (ROOT / "build").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="openspine-final-", dir=ROOT / "build") as scratch:
         compiler_sha = hashlib.sha256(wang.read_bytes()).hexdigest()
@@ -226,7 +233,9 @@ def main():
         verifier.verify_cli()
         verifier.verify_profiles()
         verifier.verify_ui()
-        report = {"compilerSha256": compiler_sha, "guiToolSha256": tool_pin["sha256"], "passed": sum(r["passed"] for r in verifier.results),
+        if subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip() != source_sha or subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT, text=True).strip():
+            verifier.results.append({"name":"frozen-source", "passed":False, "reason":"source changed during verification"})
+        report = {"sourceCommit": source_sha, "lockSha256": lock_hashes, "compilerSha256": compiler_sha, "guiToolCommit": tool_pin["commit"], "guiToolSha256": tool_pin["sha256"], "passed": sum(r["passed"] for r in verifier.results),
                   "total": len(verifier.results), "results": verifier.results}
         serialized = json.dumps(report, ensure_ascii=False, indent=2)
         if args.report is not None:

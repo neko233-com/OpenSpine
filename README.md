@@ -179,7 +179,7 @@ perform GPU skinning or validate physical mouse input.
 ### Explicit JSON editor project conversion
 
 Two different project families currently use the `.spx` extension. Native
-OpenSpine SPX/1–21 is tab-separated; JSON editor-project version 1 is a different
+OpenSpine SPX/1–22 is tab-separated; JSON editor-project version 1 is a different
 format. Ordinary open/validate rejects JSON rather than confusing the formats.
 A separately invoked converter accepts a deliberately narrow bind-pose, rigid region, and linear translation/rotation subset:
 
@@ -604,3 +604,10 @@ SPX/21 adds normal-inheritance local shear X/Y in degrees, independent native
 absolute or original 4.3 setup-relative linear/stepped animation and matrix
 composition with signed nonuniform scale, weighted geometry and exact Undo.
 [Local shear contract](docs/SPX.md#spx-version-21-normal-local-shear).
+
+SPX/22 supports a true independent convex clipping attachment, including a
+logical end slot whose attachment may be hidden. CPU clipping preserves UV
+and straight-alpha tint for regions and weighted meshes; Tree, validated
+vertex edits, create/remove and Undo. One unweighted convex mask is supported;
+weighted/concave/inverse/nested and animated mask switching remain explicit
+unsupported cases. [Clipping contract](docs/SPX.md#spx-version-22-convex-clipping-attachment).

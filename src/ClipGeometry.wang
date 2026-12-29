@@ -1,0 +1,54 @@
+// Independent bounded convex polygon clipping in model space. Preserve
+// affine-interpolated UV at crossings; no renderer, filesystem or source code.
+pub class Vertex{X:float64;Y:float64;U:float64;V:float64;}
+pub class Polygon{Ok:bool;Empty:bool;Orientation:float64;Points:[float64];}
+pub class Result{Ok:bool;Vertices:[Vertex];}
+fn Finite(v:float64)->bool{return (Math.Float64ToBits(v)/4503599627370496)%2048!=2047;}
+fn Local(v:float64)->bool{return Finite(v)&&Math.Abs(v)<=1000000.0;}
+fn World(v:float64)->bool{return Finite(v)&&Math.Abs(v)<=10000000000000.0;}
+fn Cross(ax:float64,ay:float64,bx:float64,by:float64,px:float64,py:float64)->float64{return (bx-ax)*(py-ay)-(by-ay)*(px-ax);}
+// Strict convexity rather than only adjacent-turn testing: a self-crossing
+// regular star can have locally consistent turns, but fails the half-planes.
+pub fn ConvexLocal(points:[float64])->bool{
+    if(points.Len()<6||points.Len()>128||points.Len()%2!=0){return false;}
+    for i in 0..points.Len(){if(!Local(points[i])){return false;}}
+    const n=points.Len()/2;const first=Cross(points[0],points[1],points[2],points[3],points[4],points[5]);if(Math.Abs(first)<=0.000000000001){return false;}var orientation:float64=1.0;if(first<0.0){orientation=-1.0;}
+    for i in 0..n{const j=(i+1)%n;const ax=points[i*2];const ay=points[i*2+1];const bx=points[j*2];const by=points[j*2+1];
+        for k in 0..n{if(k==i||k==j){continue;}if(orientation*Cross(ax,ay,bx,by,points[k*2],points[k*2+1])<=0.000000000001){return false;}}
+    }return true;
+}
+pub fn Empty()->Polygon{return new Polygon{Ok:true,Empty:true,Orientation:1.0,Points:[]};}
+fn Invalid()->Polygon{return new Polygon{Ok:false,Empty:true,Orientation:1.0,Points:[]};}
+// Checked local mask was transformed by a single affine bone. Reflection
+// flips winding, singular/near-zero area masks intentionally clip all.
+pub fn WorldPolygon(points:[float64])->Polygon{
+    if(points.Len()<6||points.Len()>128||points.Len()%2!=0){return Invalid();}var owned:[float64]=[];for i in 0..points.Len(){if(!World(points[i])){return Invalid();}owned.Push(points[i]);}
+    const n=points.Len()/2;var area:float64=0.0;for i in 1..n-1{area+=Cross(owned[0],owned[1],owned[i*2],owned[i*2+1],owned[(i+1)*2],owned[(i+1)*2+1]);}
+    if(!Finite(area)){return Invalid();}if(Math.Abs(area)<=0.000000000001){return Empty();}var orientation:float64=1.0;if(area<0.0){orientation=-1.0;}
+    return new Polygon{Ok:true,Empty:false,Orientation:orientation,Points:owned};
+}
+fn Owned(v:Vertex)->Vertex{return new Vertex{X:v.X,Y:v.Y,U:v.U,V:v.V};}
+fn ValidVertex(v:Vertex)->bool{return World(v.X)&&World(v.Y)&&Finite(v.U)&&Finite(v.V)&&v.U>=0.0&&v.U<=1.0&&v.V>=0.0&&v.V<=1.0;}
+fn Equal(a:Vertex,b:Vertex)->bool{return a.X==b.X&&a.Y==b.Y&&a.U==b.U&&a.V==b.V;}
+fn Intersect(a:Vertex,b:Vertex,da:float64,db:float64)->Vertex{
+    const t=Math.Max(0.0,Math.Min(1.0,da/(da-db)));
+    return new Vertex{X:a.X+(b.X-a.X)*t,Y:a.Y+(b.Y-a.Y)*t,U:Math.Max(0.0,Math.Min(1.0,a.U+(b.U-a.U)*t)),V:Math.Max(0.0,Math.Min(1.0,a.V+(b.V-a.V)*t))};
+}
+pub fn Triangle(polygon:Polygon,a:Vertex,b:Vertex,c:Vertex)->Result{
+    if(!polygon.Ok||!ValidVertex(a)||!ValidVertex(b)||!ValidVertex(c)){return new Result{Ok:false,Vertices:[]};}
+    if(polygon.Empty){return new Result{Ok:true,Vertices:[]};}var current:[Vertex]=[Owned(a),Owned(b),Owned(c)];
+    const n=polygon.Points.Len()/2;for k in 0..n{if(current.Len()<3){return new Result{Ok:true,Vertices:[]};}const next=(k+1)%n;const ax=polygon.Points[k*2];const ay=polygon.Points[k*2+1];const bx=polygon.Points[next*2];const by=polygon.Points[next*2+1];
+        var clipped:[Vertex]=[];var last=current.Len()-1;var da=polygon.Orientation*Cross(ax,ay,bx,by,current[last].X,current[last].Y);
+        for i in 0..current.Len(){const db=polygon.Orientation*Cross(ax,ay,bx,by,current[i].X,current[i].Y);if(!Finite(da)||!Finite(db)){return new Result{Ok:false,Vertices:[]};}
+            if((da<0.0)!=(db<0.0)){const crossing=Intersect(current[last],current[i],da,db);if(clipped.Len()==0||!Equal(clipped[clipped.Len()-1],crossing)){clipped.Push(crossing);}}
+            if(db>=0.0){if(clipped.Len()==0||!Equal(clipped[clipped.Len()-1],current[i])){clipped.Push(Owned(current[i]));}}
+            last=i;da=db;
+        }
+        if(clipped.Len()>1&&Equal(clipped[0],clipped[clipped.Len()-1])){
+            var trimmed:[Vertex]=[];for i in 0..clipped.Len()-1{trimmed.Push(Owned(clipped[i]));}clipped=trimmed;
+        }
+        if(clipped.Len()>67){return new Result{Ok:false,Vertices:[]};}current=clipped;
+    }
+    if(current.Len()<3){return new Result{Ok:true,Vertices:[]};}return new Result{Ok:true,Vertices:current};
+}
+pub fn Nondegenerate(a:Vertex,b:Vertex,c:Vertex)->bool{return Math.Abs(Cross(a.X,a.Y,b.X,b.Y,c.X,c.Y))>0.000000000001;}

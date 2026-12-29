@@ -5,6 +5,7 @@ import fs;
 import utf8;
 import "./PngPreview.wang" as png;
 import "./SceneTextures.wang" as scene;
+import "./ClipGeometry.wang" as clipgeom;
 import "./Project.wang" as project;
 import "./Skinning.wang" as skin;
 import "./Edit.wang" as edit;
@@ -101,6 +102,7 @@ fn NewDock()->DockLayout{
 fn BoneTreeId(state:editor.State,index:int32)->string{return "B:"+state.Model.Bones[index].Name;}
 fn SelectedTreeId(state:editor.State)->string{
     if(state.TreeTab==2 && state.Model.Skins.Len()>0){return "S:"+state.Model.ActiveSkin;}
+    if(state.SelectedClipping()>=0){return "C:"+state.MaskId;}
     if(state.IkSelected && state.Model.Ik.Len()==1){return "I:"+state.Model.Ik[0].Id;}
     const slot=state.SelectedSlot();if(slot>=0){return "R:"+state.Model.Slots[slot].Id;}
     const mesh=state.SelectedMesh();if(mesh>=0){return "M:"+state.Model.Meshes[mesh].Id;}
@@ -120,6 +122,7 @@ fn TreeTarget(state:editor.State,id:string)->string{
     for i in 0..state.Model.Bones.Len(){if(BoneTreeId(state,i)==id){return "bone:"+ToString(i);}}
     for i in 0..state.Model.Slots.Len(){if("R:"+state.Model.Slots[i].Id==id){return "slot:"+ToString(i);}}
     for i in 0..state.Model.Meshes.Len(){if("M:"+state.Model.Meshes[i].Id==id){return "mesh:"+ToString(i);}}
+    for i in 0..state.Model.Clippings.Len(){if("C:"+state.Model.Clippings[i].Id==id){return "clipMask:"+state.Model.Clippings[i].Id;}}
     if(state.Model.Ik.Len()==1 && "I:"+state.Model.Ik[0].Id==id){return "ikSelect";}
     return "";
 }
@@ -191,6 +194,7 @@ class HierarchySession{
                 for i in 0..state.Model.Meshes.Len(){const mesh=state.Model.Meshes[i];var label=mesh.Name;const variant=project.SkinVariantNameForGeometry(state.Model,mesh.Id);if(variant!=""){label+=" ["+variant+"]";}var icon="slot";var parent="";const group=project.AttachmentGroupIndex(state.Model,mesh.Id);if(tab!=3 && group>=0){parent="G:"+state.Model.SlotGroups[group].Id;}if(tab==3){label=mesh.AssetPath;icon="image";if(label==""){label=mesh.Name;}}
                     if(!gui.tree_add(tree,"M:"+mesh.Id,parent,label,icon,true)){self.Visible=0;return false;}}
             }
+            if(tab==0||tab==1){for i in 0..state.Model.Clippings.Len(){const c=state.Model.Clippings[i];var parent="";if(tab==0){parent=BoneTreeId(state,c.BoneIndex);}if(!gui.tree_add(tree,"C:"+c.Id,parent,c.Name,"constraint",true)){self.Visible=0;return false;}}}
             if(tab==2){
                 if(state.Model.Skins.Len()==0){if(!gui.tree_add(tree,"S:default","","Default (native attachments)","skin",true)){self.Visible=0;return false;}}
                 else{for i in 0..state.Model.Skins.Len(){const skin=state.Model.Skins[i];if(!gui.tree_add(tree,"S:"+skin.Id,"",skin.Name,"skin",true)){self.Visible=0;return false;}}}
@@ -558,7 +562,7 @@ fn InspectorContentHeight(state:editor.State)->int64{
     if(state.SelectedEvent()>=0){return 283;}
     if(state.SelectedSlot()>=0){var h:int64=334;if(state.SelectedAtlasIndex()>=0){h=437;}h+=GroupPropertiesHeight(state);if(state.TintPanel){h+=158;}return h;}
     if(state.SelectedMesh()>=0){var h:int64=302;if(state.SelectedAtlasIndex()>=0){h=405;}h+=GroupPropertiesHeight(state);if(project.MeshMetadataIndex(state.Model,state.MeshId)>=0){h+=98;}if(state.CanEditVertex()){h+=264;}if(state.CanEditDeform()){h+=156;}if(state.TintPanel){h+=158;}return h;}
-    if(state.IkSelected){return 250;}
+    if(state.SelectedClipping()>=0){return 280;}if(state.IkSelected){return 250;}
     if(state.Bone<0 || state.Bone>=state.Model.Bones.Len()){return 60;}
     if(state.Stage==4){if(state.SelectedCurve()>=0){if(state.Model.Curves[state.SelectedCurve()].Source.Len()>0){return 378;}return 464;}return 354;}
     if(state.ScalePanel||state.ShearPanel){return 400;}return 270;
@@ -607,6 +611,14 @@ fn AssetProperties(view:gui.Ui,state:editor.State,x:int64,index:int32){
     }
     if(row==0){CompactLabel(view,x+12,Top+154,230,"No attachment references",Muted,Panel);}
 }
+fn ClippingProperties(view:gui.Ui,state:editor.State,x:int64,index:int32){
+    const c=state.Model.Clippings[index];const enabled=state.CanEditClipping();CompactLabel(view,x+12,Top+34,230,c.Name,Accent,Panel);CompactLabel(view,x+12,Top+55,230,"CONVEX CLIPPING / "+c.Id,Muted,Panel);
+    var ending="Skeleton end";if(c.EndKind!=0){ending=c.EndId;}CompactLabel(view,x+12,Top+79,230,"End: "+ending,Ink,Panel);CompactLabel(view,x+12,Top+100,230,"Bone: "+state.Model.Bones[c.BoneIndex].Name,Muted,Panel);
+    const at=state.MaskVertex;CompactLabel(view,x+12,Top+125,132,"Vertex "+ToString(at+1)+"/"+ToString(c.Points.Len()/2),Ink,Panel);
+    CompactButton(view,"maskPrev",x+177,Top+123,30,"<",Ink,Surface);CompactButton(view,"maskNext",x+211,Top+123,30,">",Ink,Surface);
+    Property(view,state,x,Top+149,"X",c.Points[at*2],"maskX",enabled);Property(view,state,x,Top+175,"Y",c.Points[at*2+1],"maskY",enabled);
+    DrawOrderProperties(view,state,x,Top+201);if(enabled){CompactButton(view,"maskDelete",x+12,Top+228,230,"Remove clipping",Ink,Selected);}
+}
 fn PropertyBody(view:gui.Ui,state:editor.State,height:int64,preview:PreviewSession) {
     const x=view.width-Inspector;
     if(state.TreeTab==2 && state.Model.Skins.Len()>0){
@@ -620,6 +632,7 @@ fn PropertyBody(view:gui.Ui,state:editor.State,height:int64,preview:PreviewSessi
     }
     if(state.TreeTab==3 && state.SelectedAsset()>=0){AssetProperties(view,state,x,state.SelectedAsset());return;}
     const event=state.SelectedEvent();if(event>=0){EventProperties(view,state,x,event);return;}
+    const mask=state.SelectedClipping();if(mask>=0){ClippingProperties(view,state,x,mask);return;}
     if(state.IkSelected && state.Model.Ik.Len()==1){IkProperties(view,state,x);return;}
     var selectedMesh=state.SelectedMesh();if(selectedMesh>=0){MeshProperties(view,state,x,selectedMesh,preview);return;}
     var selectedSlot=state.SelectedSlot();if(selectedSlot>=0){RegionProperties(view,state,x,selectedSlot,preview);return;}
@@ -641,7 +654,7 @@ fn PropertyBody(view:gui.Ui,state:editor.State,height:int64,preview:PreviewSessi
         if(bone.Parent>=0){CompactButton(view,"parentPrevious",x+177,Top+189,30,"-",Ink,Selected);}
         if(bone.Parent+1<state.Bone){CompactButton(view,"parentNext",x+211,Top+189,30,"+",Ink,Selected);}
         CompactButton(view,"regionAdd",x+12,Top+218,112,"Add region",Ink,Selected);
-        if(state.CanAddIk()){CompactButton(view,"ikAdd",x+132,Top+218,112,"Add IK",Ink,Selected);}
+        if(state.CanAddIk()){CompactButton(view,"ikAdd",x+132,Top+218,112,"Add IK",Ink,Selected);}else if(state.Model.Clippings.Len()==0){CompactButton(view,"maskAdd",x+132,Top+218,112,"Add clipping",Ink,Selected);}
     }else if(height>=240){CompactLabel(view,x+12,Top+218,230,"Parent: "+ToString(bone.Parent),Muted,Panel);}
     if(height>=270){CompactLabel(view,x+12,Top+246,70,"Affine",Muted,Panel);if(state.CanEditScale()&&state.Stage!=4){CompactButton(view,"scaleOpen",x+84,Top+244,76,"Scale",Ink,Surface);CompactButton(view,"shearOpen",x+166,Top+244,76,"Shear",Ink,Surface);}}
     if(state.ScalePanel&&state.CanEditScale()&&state.Stage!=4){
@@ -682,6 +695,31 @@ fn TextureMesh(view:gui.Ui,texture:gui.Texture,crop:scene.Crop,mesh:project.Mesh
         }rendered.Push(ok);j+=3;
     }gui.regions_end(view);return rendered;
 }
+fn MaskWorld(poses:[project.Pose],mask:project.Clipping)->clipgeom.Polygon{
+    if(mask.BoneIndex<0||mask.BoneIndex>=poses.Len()){return clipgeom.Empty();}const p=poses[mask.BoneIndex];const a=project.PoseA(p);const b=project.PoseB(p);const c=project.PoseC(p);const d=project.PoseD(p);var points:[float64]=[];
+    for i in 0..mask.Points.Len()/2{const x=mask.Points[i*2];const y=mask.Points[i*2+1];points.Push(p.X+a*x+b*y);points.Push(p.Y+c*x+d*y);}return clipgeom.WorldPolygon(points);
+}
+fn MaskVertex(point:skin.Point2,u:float64,v:float64)->clipgeom.Vertex{return new clipgeom.Vertex{X:point.X,Y:point.Y,U:u,V:v};}
+fn RegionFaces(r:skin.PositionsResult)->[clipgeom.Vertex]{
+    return [MaskVertex(r.Points[0],0.0,1.0),MaskVertex(r.Points[1],1.0,1.0),MaskVertex(r.Points[2],1.0,0.0),MaskVertex(r.Points[0],0.0,1.0),MaskVertex(r.Points[2],1.0,0.0),MaskVertex(r.Points[3],0.0,0.0)];
+}
+fn MeshFaces(mesh:project.MeshSlot,r:skin.PositionsResult)->[clipgeom.Vertex]{
+    var result:[clipgeom.Vertex]=[];for i in 0..mesh.Indices.Len(){const at=mesh.Indices[i];if(at<0||at>=r.Points.Len()){return [];}const v=mesh.Vertices[at];result.Push(MaskVertex(r.Points[at],v.U,v.V));}return result;
+}
+fn MaskedDraw(view:gui.Ui,mask:clipgeom.Polygon,faces:[clipgeom.Vertex],texture:gui.Texture,crop:scene.Crop,fill:int64,rgb:int64,opacity:int64,scale:float64,centerX:int64,centerY:int64){
+    if(mask.Empty||!mask.Ok||opacity<=0){return;}const textured=texture.width>0&&crop.Ok;var fallback:[int64]=[];if(textured){gui.regions_begin(view,texture,true);}
+    for i in 0..faces.Len()/3{const polygon=clipgeom.Triangle(mask,faces[i*3],faces[i*3+1],faces[i*3+2]);if(!polygon.Ok||polygon.Vertices.Len()<3){continue;}
+        const a=polygon.Vertices[0];for j in 1..polygon.Vertices.Len()-1{const b=polygon.Vertices[j];const c=polygon.Vertices[j+1];if(!clipgeom.Nondegenerate(a,b,c)){continue;}var ok=false;
+            if(textured){ok=gui.projective_triangle(view,texture,crop.X,crop.Y,crop.Width,crop.Height,a.X*scale+(centerX as float64),-a.Y*scale+(centerY as float64),1.0,a.U,a.V,b.X*scale+(centerX as float64),-b.Y*scale+(centerY as float64),1.0,b.U,b.V,c.X*scale+(centerX as float64),-c.Y*scale+(centerY as float64),1.0,c.U,c.V,rgb,opacity);}
+            if(!ok){fallback.Push(Pixel(a.X,scale,centerX));fallback.Push(Pixel(-a.Y,scale,centerY));fallback.Push(Pixel(b.X,scale,centerX));fallback.Push(Pixel(-b.Y,scale,centerY));fallback.Push(Pixel(c.X,scale,centerX));fallback.Push(Pixel(-c.Y,scale,centerY));}
+        }
+    }if(textured){gui.regions_end(view);}for i in 0..fallback.Len()/6{const j=i*6;if(opacity==255){gui.tri(view,fallback[j],fallback[j+1],fallback[j+2],fallback[j+3],fallback[j+4],fallback[j+5],fill);}else{gui.alpha_tri(view,fallback[j],fallback[j+1],fallback[j+2],fallback[j+3],fallback[j+4],fallback[j+5],fill,opacity);}}
+}
+fn MaskedGeometry(view:gui.Ui,state:editor.State,preview:PreviewSession,mask:clipgeom.Polygon,faces:[clipgeom.Vertex],id:string,path:string,fill:int64,rgb:int64,opacity:int64,scale:float64,centerX:int64,centerY:int64){
+    const resident=preview.Scene.Lookup(state.Model,id,path);if(resident>=0){const item=preview.Scene.Items[resident];const crop=scene.TextureCrop(state.Model,id,item.Texture.width,item.Texture.height);MaskedDraw(view,mask,faces,item.Texture,crop,fill,rgb,opacity,scale,centerX,centerY);}
+    else if(preview.Texture.width>0&&preview.SlotId==id&&preview.AssetPath==path){const crop=scene.TextureCrop(state.Model,id,preview.Texture.width,preview.Texture.height);MaskedDraw(view,mask,faces,preview.Texture,crop,fill,rgb,opacity,scale,centerX,centerY);}
+    else{MaskedDraw(view,mask,faces,gui.blank(),scene.TextureCrop(state.Model,id,0,0),fill,rgb,opacity,scale,centerX,centerY);}
+}
 fn Viewport(view:gui.Ui,state:editor.State,height:int64,preview:PreviewSession) {
     var x=Side;var w=view.width-Side-Inspector;
     if(w<1 || height<1){return;}
@@ -721,6 +759,7 @@ fn Viewport(view:gui.Ui,state:editor.State,height:int64,preview:PreviewSession) 
             }
         }
     }
+    for i in 0..state.Model.Clippings.Len(){const mask=MaskWorld(setup,state.Model.Clippings[i]);for j in 0..mask.Points.Len()/2{const px=mask.Points[j*2];const py=mask.Points[j*2+1];minX=Math.Min(minX,px);maxX=Math.Max(maxX,px);minY=Math.Min(minY,py);maxY=Math.Max(maxY,py);}}
     var scale=Math.Min((w as float64)*0.72/Math.Max(1.0,maxX-minX),(height as float64)*0.72/Math.Max(1.0,maxY-minY));
     scale=Math.Min(scale,4.0)*state.CameraZoom;
     centerX+=state.CameraX;centerY+=state.CameraY;
@@ -730,9 +769,17 @@ fn Viewport(view:gui.Ui,state:editor.State,height:int64,preview:PreviewSession) 
     gui.line(view,centerX,Top,centerX,Top+height,Rule);
     // Native filled quads; explicit selected PNG preview maps TL/TR/BR/BL
     // using the checked orthographic world corner positions.
-    const order=project.VisibleAttachmentOrderAt(state.Model,clip,state.Time);
-    for entry in 0..order.Len(){
-        const i=order[entry].Index;
+    var order=project.VisibleAttachmentOrderAt(state.Model,clip,state.Time);
+    var activeIds:Map<string,bool> = Map.New();if(state.Model.Clippings.Len()>0){for i in 0..order.Len(){activeIds.Set(order[i].Id,true);}order=project.AttachmentOrderAt(state.Model,clip,state.Time);}
+    var maskActive=false;var mask=clipgeom.Empty();for entry in 0..order.Len(){
+        const item=order[entry];const i=item.Index;
+        if(item.Mask){maskActive=true;mask=MaskWorld(poses,state.Model.Clippings[i]);
+            if(state.Stage!=5){const attachment=state.Model.Clippings[i];var color:int64=0xF4BD68;if(attachment.Color!=""){const tint=project.ParseTintHex(attachment.Color);if(tint.Ok){color=project.TintRGB(tint.Value);}}
+                for j in 0..mask.Points.Len()/2{const next=(j+1)%(mask.Points.Len()/2);const px=Pixel(mask.Points[j*2],scale,centerX);const py=Pixel(-mask.Points[j*2+1],scale,centerY);gui.line(view,px,py,Pixel(mask.Points[next*2],scale,centerX),Pixel(-mask.Points[next*2+1],scale,centerY),color);var vertexColor=color;if(state.MaskId==attachment.Id&&state.MaskVertex==j){vertexColor=0xFFB86C;}gui.box(view,px-3,py-3,7,7,vertexColor);gui.hit(view,"clipMask:"+attachment.Id,px-7,py-7,15,15);}
+            }continue;}
+        const clipped=maskActive;if(maskActive&&project.ClippingEndsAt(state.Model,state.Model.Clippings[0],order,entry)){maskActive=false;}
+        if(state.Model.Clippings.Len()>0&&!activeIds.Has(item.Id)){continue;}
+
         if(!order[entry].Mesh){
         const slot=state.Model.Slots[i];
         if(slot.BoneIndex<0 || slot.BoneIndex>=poses.Len()){continue;}
@@ -748,7 +795,8 @@ fn Viewport(view:gui.Ui,state:editor.State,height:int64,preview:PreviewSession) 
             if(slot.Id==state.SlotId){fill=0x3B665E;edge=Accent;}fill=project.TintedRGB(fill,tint);
             var textured=false;
             const resident=preview.Scene.Lookup(state.Model,slot.Id,slot.AssetPath);
-            if(resident>=0){const item=preview.Scene.Items[resident];const crop=scene.TextureCrop(state.Model,slot.Id,item.Texture.width,item.Texture.height);
+            if(clipped){MaskedGeometry(view,state,preview,mask,RegionFaces(region),slot.Id,slot.AssetPath,fill,project.TintRGB(tint),opacity,scale,centerX,centerY);textured=true;}
+            else if(resident>=0){const item=preview.Scene.Items[resident];const crop=scene.TextureCrop(state.Model,slot.Id,item.Texture.width,item.Texture.height);
                 textured=TextureRegion(view,item.Texture,crop,ax,ay,bx,by,cx,cy,dx,dy,project.TintRGB(tint),opacity);
             }else if(preview.SlotId==slot.Id && preview.AssetPath==slot.AssetPath && preview.Texture.width>0){
                 const crop=scene.TextureCrop(state.Model,slot.Id,preview.Texture.width,preview.Texture.height);
@@ -774,7 +822,8 @@ fn Viewport(view:gui.Ui,state:editor.State,height:int64,preview:PreviewSession) 
         if(mesh.Id==state.MeshId){fill=0x765E9B;edge=0xF1C9FF;}fill=project.TintedRGB(fill,tint);
         var rendered:[bool]=[];
         const resident=preview.Scene.Lookup(state.Model,mesh.Id,mesh.AssetPath);
-        if(resident>=0){const item=preview.Scene.Items[resident];const crop=scene.TextureCrop(state.Model,mesh.Id,item.Texture.width,item.Texture.height);rendered=TextureMesh(view,item.Texture,crop,mesh,result,scale,centerX,centerY,project.TintRGB(tint),opacity);}
+        if(clipped){MaskedGeometry(view,state,preview,mask,MeshFaces(mesh,result),mesh.Id,mesh.AssetPath,fill,project.TintRGB(tint),opacity,scale,centerX,centerY);}
+        else if(resident>=0){const item=preview.Scene.Items[resident];const crop=scene.TextureCrop(state.Model,mesh.Id,item.Texture.width,item.Texture.height);rendered=TextureMesh(view,item.Texture,crop,mesh,result,scale,centerX,centerY,project.TintRGB(tint),opacity);}
         else if(preview.Texture.width>0 && preview.SlotId==mesh.Id && preview.AssetPath==mesh.AssetPath){const crop=scene.TextureCrop(state.Model,mesh.Id,preview.Texture.width,preview.Texture.height);rendered=TextureMesh(view,preview.Texture,crop,mesh,result,scale,centerX,centerY,project.TintRGB(tint),opacity);}
         var offset:int32=0;
         while(offset+2<mesh.Indices.Len()){
@@ -784,7 +833,7 @@ fn Viewport(view:gui.Ui,state:editor.State,height:int64,preview:PreviewSession) 
                 const ax=Pixel(a.X,scale,centerX);const ay=Pixel(-a.Y,scale,centerY);
                 const bx=Pixel(b.X,scale,centerX);const by=Pixel(-b.Y,scale,centerY);
                 const cx=Pixel(c.X,scale,centerX);const cy=Pixel(-c.Y,scale,centerY);
-                if((offset/3>=rendered.Len() || !rendered[offset/3])&&opacity>0){if(opacity==255){gui.tri(view,ax,ay,bx,by,cx,cy,fill);}else{gui.alpha_tri(view,ax,ay,bx,by,cx,cy,fill,opacity);}}
+                if(!clipped&&(offset/3>=rendered.Len() || !rendered[offset/3])&&opacity>0){if(opacity==255){gui.tri(view,ax,ay,bx,by,cx,cy,fill);}else{gui.alpha_tri(view,ax,ay,bx,by,cx,cy,fill,opacity);}}
                 if(state.Stage!=5||!preview.Scene.Enabled){gui.line(view,ax,ay,bx,by,edge);gui.line(view,bx,by,cx,cy,edge);gui.line(view,cx,cy,ax,ay,edge);
                 if(offset==0){
                     const px=(ax+bx+cx)/3;const py=(ay+by+cy)/3;
@@ -1187,6 +1236,11 @@ pub fn Action(view:gui.Ui,state:editor.State,path:string,key:int64,target:string
     if(target=="redo"){state.Redo();return;}
     if(target=="save"){state.Save(path);return;}
     if(target=="load"){preview.Clear(view);state.Reload(path);return;}
+    if(target.StartsWith("clipMask:")){for i in 0..state.Model.Clippings.Len(){if(target=="clipMask:"+state.Model.Clippings[i].Id){state.SelectClipping(state.Model.Clippings[i].Id);return;}}}
+    if(target=="maskAdd"){state.AddClipping();return;}if(target=="maskDelete"){state.DeleteClipping();return;}
+    if(target=="maskPrev"){state.SelectMaskVertex(-1);return;}if(target=="maskNext"){state.SelectMaskVertex(1);return;}
+    if(target=="maskX-"){state.AdjustMaskVertex(0,-5.0);return;}if(target=="maskX+"){state.AdjustMaskVertex(0,5.0);return;}
+    if(target=="maskY-"){state.AdjustMaskVertex(1,-5.0);return;}if(target=="maskY+"){state.AdjustMaskVertex(1,5.0);return;}
     if(target=="sceneTextures"){
         if(preview.Scene.Enabled){preview.Scene.Disable(view);if(preview.Scene.Fault){state.ReportStatus("Texture release failed; cache stopped");}else{state.ReportStatus("Scene PNG cache off");}}else{if(!preview.ClearSelected(view)){state.ReportStatus("Solo texture release failed");return;}if(preview.Scene.Enable(view,path)){state.ReportStatus("Scene PNG previews on (bounded)");}else{state.ReportStatus("Save/open project and use a supported PNG backend");}}return;
     }
@@ -2192,4 +2246,23 @@ pub fn RunShearSmoke(input:string,output:string,beforeCapture:string,editedCaptu
     ProbeClick(view,state,output,"save",preview);Assert(!state.Dirty);const read=project.Load(output);Assert(read.Ok);AssertEq(project.Encode(read.Value),project.Encode(state.Model));
     Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"undo",preview);AssertEq(project.Encode(state.Model),exact);
     Draw(view,state,input,preview);view.capture_path=undoCapture;gui.present(view);preview.Clear(view);gui.shutdown(view);Io.Println("native shear source relative key, textured/weighted scene, exact Save/Undo passed");
+}
+
+pub fn RunClippingSmoke(input:string,output:string,hiddenCapture:string,activeCapture:string,editedCapture:string,undoCapture:string,clearCapture:string){
+    var state=editor.Create();state.Reload(input);const exact=project.Encode(state.Model);AssertEq(state.Model.Clippings.Len(),1);AssertEq(state.Model.Clippings[0].EndKind,2);
+    var view=gui.window("OpenSpine convex clipping",1280,800);var preview=NewPreview();gui.poll(view);
+    Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"sceneTextures",preview);SettleScene(view,state,input,preview);AssertEq(preview.Scene.ReadyCount(),3);AssertEq(preview.Scene.TotalVisible,3);
+    ProbeClick(view,state,input,"previewStage",preview);Assert(state.Scrub(0.0));Draw(view,state,input,preview);view.capture_path=hiddenCapture;gui.present(view);
+    Assert(state.Scrub(0.5));SettleScene(view,state,input,preview);Draw(view,state,input,preview);view.capture_path=activeCapture;gui.present(view);
+    ProbeClick(view,state,input,"setup",preview);Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"clipMask:Mask",preview);AssertEq(state.SelectedClipping(),0);
+    Draw(view,state,input,preview);gui.present(view);if(!HasHit(view,"maskX+")){state.SetInspectorScroll(InspectorLimit/2,InspectorLimit);Draw(view,state,input,preview);gui.present(view);}ProbeClick(view,state,input,"maskX+",preview);AssertEq(state.Model.Clippings[0].Points[0],-95.0);
+    Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,output,"save",preview);Assert(!state.Dirty);const read=project.Load(output);Assert(read.Ok);AssertEq(project.Encode(read.Value),project.Encode(state.Model));
+    ProbeClick(view,state,input,"previewStage",preview);Assert(state.Scrub(0.0));Draw(view,state,input,preview);view.capture_path=editedCapture;gui.present(view);
+    ProbeClick(view,state,input,"undo",preview);AssertEq(project.Encode(state.Model),exact);Draw(view,state,input,preview);view.capture_path=undoCapture;gui.present(view);
+    ProbeClick(view,state,input,"setup",preview);Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"clipMask:Mask",preview);Draw(view,state,input,preview);gui.present(view);
+    if(!HasHit(view,"maskDelete")){state.SetInspectorScroll(InspectorLimit,InspectorLimit);Draw(view,state,input,preview);gui.present(view);}ProbeClick(view,state,input,"maskDelete",preview);AssertEq(state.Model.Clippings.Len(),0);const removed=project.Encode(state.Model);
+    Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"previewStage",preview);Assert(state.Scrub(0.0));Draw(view,state,input,preview);view.capture_path=clearCapture;gui.present(view);
+    ProbeClick(view,state,input,"setup",preview);Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"bone:0",preview);Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"maskAdd",preview);AssertEq(state.Model.Clippings.Len(),1);
+    Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"undo",preview);AssertEq(project.Encode(state.Model),removed);Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"undo",preview);AssertEq(project.Encode(state.Model),exact);
+    preview.Clear(view);gui.shutdown(view);Io.Println("native UV-preserving clipping, hidden end, vertex edit/Save, remove/add and exact Undo passed");
 }

@@ -829,3 +829,22 @@ The exact merged Wang 1.0.10 compiler SHA-256
 `35f2e625b11b2976bb646ea1b2ea1d656bec898b7ce970b9dbd0c335d49573df`
 repeated the focused source/native CGL gate with identical counts, Save/Undo;
 VM/native 2/2 each, strict ordinary and typed Dev ownership clean.
+
+### Convex clipping attachment
+
+Clipping has a distinct Tree row and mask outline/vertex handles in editing
+workspaces, no image resource. Select Clipping to inspect end slot, choose a
+vertex, adjust local X/Y with checked convexity, alter draw order, or remove;
+setup bone Inspector can create an independent square mask. CLI provides exact
+polygon/end/insertion authoring. Preview stage with Scene Textures shows
+clipped region/mesh images without editing outlines. Save and Undo preserve
+native project bytes exactly.
+
+Actual merged Wang1.0.10 CGL synthetic gate: left red15,180 / right green0
+(clipping does not remap UV), half-alpha weighted mesh5,562 expected blended
+pixels, and yellow5,280 unaffected after the end slot whether hidden or active.
+Mask clear exposes green17,464 and alpha mesh13,321 with independent camera
+fit. Registered vertex edit changed232 masked pixel positions; exact Undo
+restores the prior mask/texture pixels, registered Save equals CLI output,
+remove/create/Undo returns exact prior model. No original full renderer
+parity or physical pointer claim.

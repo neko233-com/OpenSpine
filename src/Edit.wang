@@ -180,6 +180,7 @@ pub fn RemoveBone(model: project.Model, index: int32) -> EditResult {
     if (!copy.Ok) { return copy; }
     var m = copy.Value;
     if (index < 0 || index >= m.Bones.Len() || m.Bones.Len() <= 1) { return Failure("unknown or last bone"); }
+    for i in 0..m.Clippings.Len(){if(m.Clippings[i].BoneIndex==index){return Failure("remove clipping attachment first");}}
     if(project.ShearIndex(m,index)>=0){return Failure("clear setup bone shear first");}
     for i in 0..m.ShearKeys.Len(){if(m.ShearKeys[i].BoneIndex==index){return Failure("remove shear keys first");}}
     if(project.ScaleIndex(m,index)>=0){return Failure("clear setup bone scale first");}
@@ -213,6 +214,7 @@ pub fn RemoveBone(model: project.Model, index: int32) -> EditResult {
         }
     }
     m.Bones = bones;
+    for i in 0..m.Clippings.Len(){if(m.Clippings[i].BoneIndex>index){m.Clippings[i].BoneIndex-=1;}}
     for i in 0..m.BoneShears.Len(){if(m.BoneShears[i].BoneIndex>index){m.BoneShears[i].BoneIndex-=1;}}for i in 0..m.ShearKeys.Len(){if(m.ShearKeys[i].BoneIndex>index){m.ShearKeys[i].BoneIndex-=1;}}
     for i in 0..m.BoneScales.Len(){if(m.BoneScales[i].BoneIndex>index){m.BoneScales[i].BoneIndex-=1;}}for i in 0..m.ScaleKeys.Len(){if(m.ScaleKeys[i].BoneIndex>index){m.ScaleKeys[i].BoneIndex-=1;}}
     for i in 0..m.Curves.Len(){if(m.Curves[i].BoneIndex>index){m.Curves[i].BoneIndex-=1;}}
@@ -271,10 +273,11 @@ pub fn EnableNativeSkins(model:project.Model)->EditResult{
     var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
     if(m.Skins.Len()>0 || m.Slots.Len()+m.Meshes.Len()==0){return Failure("native skins already enabled or no attachments");}
     m.Skins=[new project.SkinRecord{Id:"default",Name:"default"}];m.ActiveSkin="default";
-    const order=project.AttachmentOrder(m);for i in 0..order.Len(){const id=order[i].Id;
+    const order=project.AttachmentOrder(m);for i in 0..order.Len(){if(order[i].Mask){continue;}const id=order[i].Id;
         if(project.AttachmentGroupIndex(m,id)<0){var group=id.AsBytes().AsString();if(project.FindSlotGroup(m,group)>=0){group="G"+Crypto.Sha256(id).AsBytes().Slice(0,63).AsString();}
             if(project.FindSlotGroup(m,group)>=0){return Failure("native skin group ID collision");}
             m.SlotGroups.Push(new project.SlotGroup{Id:group,Setup:id.AsBytes().AsString(),Members:[id.AsBytes().AsString()]});
+            for j in 0..m.Clippings.Len(){if(m.Clippings[j].EndKind==1&&m.Clippings[j].EndId==id){m.Clippings[j].EndKind=2;m.Clippings[j].EndId=group.AsBytes().AsString();}}
             for j in 0..m.Tints.Len(){if(m.Tints[j].Kind==0&&m.Tints[j].TargetId==id){m.Tints[j].Kind=1;m.Tints[j].TargetId=group.AsBytes().AsString();}}
             for j in 0..m.TintKeys.Len(){if(m.TintKeys[j].Kind==0&&m.TintKeys[j].TargetId==id){m.TintKeys[j].Kind=1;m.TintKeys[j].TargetId=group.AsBytes().AsString();}}
         }
@@ -741,7 +744,7 @@ fn WithoutDrawAttachment(model:project.Model,id:string)->[project.DrawKey]{
 }
 pub fn SetDrawKey(model:project.Model,clip:int32,time:float64,ids:[string])->EditResult{
     var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
-    if(ids.Len()>288){return Failure("draw key ID limit");}
+    if(ids.Len()>289){return Failure("draw key ID limit");}
     var owned:[string]=[];for i in 0..ids.Len(){owned.Push(ids[i]);}
     const candidate=new project.DrawKey{ClipIndex:clip,Time:time,Ids:owned};
     const index=project.DrawKeyIndex(m,clip,time);if(index>=0){m.DrawKeys[index]=candidate;return Checked(m);}
@@ -763,8 +766,24 @@ pub fn MoveDrawKeyOrder(model:project.Model,clip:int32,time:float64,id:string,di
 fn WithoutAttachment(m:project.Model,id:string)->[string]{
     var ids:[string]=[];for i in 0..m.DrawOrder.Len(){if(m.DrawOrder[i]!=id){ids.Push(m.DrawOrder[i]);}}return ids;
 }
+fn InsertMask(ids:[string],id:string,before:string)->[string]{
+    var out:[string]=[];var inserted=false;for i in 0..ids.Len(){const current=ids[i];if(current==before){out.Push(id.AsBytes().AsString());inserted=true;}out.Push(current.AsBytes().AsString());}
+    if(before==""){out.Push(id.AsBytes().AsString());inserted=true;}if(!inserted){return [];}return out;
+}
+pub fn SetClipping(model:project.Model,id:string,name:string,bone:int32,endKind:int32,endId:string,color:string,before:string,points:[float64])->EditResult{
+    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
+    if(m.Clippings.Len()>0&&m.Clippings[0].Id!=id){return Failure("only one clipping attachment; remove it first");}
+    var owned:[float64]=[];for i in 0..points.Len(){owned.Push(points[i]);}const mask=new project.Clipping{Id:id.AsBytes().AsString(),Name:name.AsBytes().AsString(),BoneIndex:bone,EndKind:endKind,EndId:endId.AsBytes().AsString(),Color:color.AsBytes().AsString(),Points:owned};
+    if(m.Clippings.Len()==1){if(before!=""){return Failure("use draw-order edit to move existing clipping");}m.Clippings[0]=mask;return Checked(m);}
+    const order=project.AttachmentOrder(m);var ids:[string]=[];for i in 0..order.Len(){ids.Push(order[i].Id.AsBytes().AsString());}const setup=InsertMask(ids,id,before);if(setup.Len()==0){return Failure("unknown clipping insert position");}
+    m.Clippings.Push(mask);m.DrawOrder=setup;for i in 0..m.DrawKeys.Len(){const next=InsertMask(m.DrawKeys[i].Ids,id,before);if(next.Len()==0){return Failure("clipping insertion conflicts with held order");}m.DrawKeys[i].Ids=next;}return Checked(m);
+}
+pub fn RemoveClipping(model:project.Model,id:string)->EditResult{
+    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;if(project.ClippingIndex(m,id)<0){return Failure("unknown clipping attachment");}m.Clippings=[];
+    m.DrawOrder=WithoutAttachment(m,id);for i in 0..m.DrawKeys.Len(){var ids:[string]=[];for j in 0..m.DrawKeys[i].Ids.Len(){const item=m.DrawKeys[i].Ids[j];if(item!=id){ids.Push(item.AsBytes().AsString());}}m.DrawKeys[i].Ids=ids;}return Checked(m);
+}
 pub fn SetDrawOrder(model:project.Model,ids:[string])->EditResult{
-    if(ids.Len()>288){return Failure("draw order count limit");}
+    if(ids.Len()>289){return Failure("draw order count limit");}
     var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
     var owned:[string]=[];for i in 0..ids.Len(){owned.Push(ids[i]);}
     m.DrawOrder=owned;return Checked(m);

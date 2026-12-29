@@ -712,3 +712,35 @@ are transactional.
   and rotation-only paths retain exact original wire and evaluation.
 - Non-normal inheritance, source sampled cubic shear, original region-local
   scale fields and affine + rigid IK remain unsupported, not silently dropped.
+
+### SPX version 22: convex clipping attachment
+
+- `set-clipping INPUT OUTPUT ID NAME BONE END_KIND END_ID_OR_- COLOR_OR_-
+  BEFORE_ID_OR_- X Y X Y X Y ...`, `inspect-clipping INPUT`,
+  `remove-clipping INPUT OUTPUT ID`. Clipping has its own stable ID and
+  nontextured local polygon, never a fake region/mesh/asset GUID. Exactly one
+  strict convex polygon of 3–64 vertices, finite checked local coordinates;
+  duplicate/collinear/concave/self-crossing polygons fail closed.
+- End kind0 skeleton end (`-`), 1 independent drawable attachment ID, 2 logical
+  group ID. Start is the clipping's independent full draw order entry. The end
+  marker is checked after the full logical slot (including hidden/inactive
+  attachments), not merely rendered geometry. End must follow the mask in setup
+  and held animated permutations. A new native clipping inserts before exact ID
+  or at end; existing edits use `-` and explicit draw-order commands to move.
+  Removing mask removes only its own order entry; Undo restores prior exact
+  bytes. Bone/end deletion/group conflicts refuse; if enabling native skins
+  migrates a former standalone end into a logical group its end identity follows.
+- Original single default-skin 4.3 clipping attachment, always active with
+  matching setup name, unweighted vertex pairs narrowed to source float32,
+  exact `end` name and optional attachment author color preserved. Convex true/
+  false and inverse false accepted only for a genuinely strict convex polygon.
+  Weighted, concave, inverse, nested, skin variants/alternatives, animated start
+  or clipping deformation, clipping-slot tint/blend explicitly refuse. Original
+  project bytes/companion untouched; no lossless original schema claim.
+- Actual clipping transforms its polygon by the same checked affine bone and
+  clips each rendered triangle in model space using half-plane intersection;
+  crossings linearly interpolate UV. Reflection flips winding; degenerate
+  transformed polygon clips all. Textured and solid pieces retain effective
+  color/straight alpha; no unclipped fallback after a clipping failure.
+  Whole-project conservative generated fan limit 65,536 triangles. No GPU
+  stencil, inverse/concave or general clipping performance claim.
