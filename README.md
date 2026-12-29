@@ -175,7 +175,7 @@ perform GPU skinning or validate physical mouse input.
 ### Explicit JSON editor project conversion
 
 Two different project families currently use the `.spx` extension. Native
-OpenSpine SPX/1–3 is tab-separated; JSON editor-project version 1 is a different
+OpenSpine SPX/1–4 is tab-separated; JSON editor-project version 1 is a different
 format. Ordinary open/validate rejects JSON rather than confusing the formats.
 A separately invoked converter accepts a deliberately narrow bind-pose, rigid region, and linear translation/rotation subset:
 
@@ -261,3 +261,11 @@ with persisted UVs; [acceptance](docs/Editor.md#create-a-rigid-mesh-from-a-regio
 
 The mesh inspector supports selected-vertex two-bone blend edits with preserved
 setup position and reversible exact weight units. [Acceptance](docs/Editor.md#selected-vertex-two-bone-blend-authoring).
+
+Native SPX/4 persists one explicit static two-bone IK constraint. Use
+`set-ik INPUT OUTPUT ID ROOT CHILD TARGET_X TARGET_Y BEND` where BEND is 1 or -1,
+and `remove-ik INPUT OUTPUT ID`. Actual native CLI setup/animation target
+(10,10) held at times 0, 0.5 and 1; invalid cycle and translation keys leave
+exact existing output bytes, and removal returns original SPX/1. Persisted IK
+3/3, solver 8/8, affected import 7/7 in VM/native.
+[Format scope](docs/SPX.md#spx-version-4-one-static-two-bone-ik-constraint).

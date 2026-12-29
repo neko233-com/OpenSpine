@@ -80,7 +80,7 @@ SPX/3 加权网格编辑器预览已落地：真实 CPU 蒙皮坐标投影为 GP
 
 ### JSON 编辑器工程转换
 
-两种不同格式共用 .spx 后缀：本工程 SPX/1–3 与 JSON 编辑器工程 v1
+两种不同格式共用 .spx 后缀：本工程 SPX/1–4 与 JSON 编辑器工程 v1
 不可混用，普通打开/验证会拒绝 JSON。显式 inspect-editor-project 检查
 可转换性，import-editor-project 将受限绑定姿势、刚性挂件与线性平移/旋转轨道转换为新的目标文件，不写源文件。
 `wang run src/Main.wang -- import-editor-project Original.spx NewNative.spx`
@@ -122,3 +122,7 @@ Setup 选中挂件可事务式转换为同 ID、素材、骨骼与四角几何�
 
 Setup 网格支持精确顶点选择和双骨骼整数权重 ±10% 调整，逆绑定保持 setup 世界点、实际动画变形，
 禁止静默丢弃 3/4 骨影响；支持撤销。VM/native 12/12＋各 1 项拒绝用例，真实原生注册控件验证。
+
+SPX/4 支持单一静态世界目标双骨 IK，CLI `set-ik`/`remove-ik`，实际原生验证动画 0、0.5、1 秒
+末端保持目标 (10,10)，不兼容父子/平移关键帧拒绝且原输出字节不变；移除恢复原 SPX/1。
+持久化 3/3、纯求解 8/8、受影响转换 7/7（VM/native）；未声明多约束、混合、原编辑器 IK 导入。

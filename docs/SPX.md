@@ -106,3 +106,25 @@ and weighted world-position evaluation, not manifold validation, UV packing,
 GPU rendering, or mesh deformation authoring. `examples/ClockworkBirdMesh.spx`
 is the original 877-byte three-vertex sample with deliberately metadata-only
 asset path.
+
+## SPX version 4: one static two-bone IK constraint
+
+Version 4 requires exactly one `ik` record after all bones, clips, regions
+and meshes. Removing it emits the otherwise canonical version 1, 2 or 3.
+Record: `ik<TAB>ID<TAB>ROOT_INDEX<TAB>CHILD_INDEX<TAB>TARGET_X_BITS<TAB>TARGET_Y_BITS<TAB>BEND`.
+ID follows stable native IDs; root/child are parent-first indices with a
+contiguous direct parent-child chain (child local X equals root length, local
+Y zero); both lengths must be at least 1e-6. Child translation keys must
+keep those offsets. World-space target is bounded binary64 with the existing
+finite/1e6 checks; bend is exactly +1 or -1. Additional constraints, cycles,
+invalid geometry, incompatible edits or alternative record order reject.
+
+Evaluate applies the analytic two-bone solver when the root's world pose is
+resolved, overriding root/child rotations and child joint position; descendants
+inherit the solved poses. Root position keys still apply; root/child rotation
+keys are retained but overridden by the active constraint. Removing the
+constraint restores FK without dropping keys. `LocalPose` remains unconstrained
+local animation data. Out-of-reach target is clamped by the analytic solver.
+No animation of targets, mix, arbitrary hierarchy geometry, extra constraints,
+original editor IK import or scale/shear. Existing SPX/1–3 examples roundtrip
+byte-exactly.

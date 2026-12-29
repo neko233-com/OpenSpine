@@ -1,5 +1,6 @@
 import fs;
 import utf8;
+import "./IkSolver.wang" as ik;
 
 pub class Model {
     Name: string;
@@ -7,7 +8,9 @@ pub class Model {
     Clips: [Clip];
     Slots: [RegionSlot];
     Meshes: [MeshSlot];
+    Ik: [IkConstraint];
 }
+pub class IkConstraint { Id:string; Root:int32; Child:int32; TargetX:float64; TargetY:float64; Bend:int32; }
 pub class MeshSlot {
     Id: string;
     Name: string;
@@ -69,7 +72,7 @@ pub class DecodeResult {
     Error: string;
 }
 pub fn NewEmpty(name: string) -> Model {
-    return new Model { Name: name, Bones: [], Clips: [], Slots: [], Meshes: [] };
+    return new Model { Name: name, Bones: [], Clips: [], Slots: [], Meshes: [], Ik: [] };
 }
 pub fn NewSample() -> Model {
     var m = NewEmpty("Clockwork Bird");
@@ -171,6 +174,14 @@ pub fn Validate(m: Model) -> string {
             if (a < 0 || b < 0 || c < 0 || a >= mesh.Vertices.Len() || b >= mesh.Vertices.Len() || c >= mesh.Vertices.Len() || a == b || a == c || b == c) { return "invalid triangle indices"; }
         }
     }
+    if(m.Ik.Len()>1){return "only one native IK constraint supported";}
+    if(m.Ik.Len()==1){
+        const chain=m.Ik[0];
+        if(!ValidId(chain.Id) || chain.Root<0 || chain.Child<=chain.Root || chain.Child>=m.Bones.Len() || !ValidNumber(chain.TargetX) || !ValidNumber(chain.TargetY) || (chain.Bend!=1 && chain.Bend!=-1)){return "invalid IK constraint identity, target or bones";}
+        const root=m.Bones[chain.Root];const child=m.Bones[chain.Child];
+        if(child.Parent!=chain.Root || root.Length<0.000001 || child.Length<0.000001 || child.X!=root.Length || child.Y!=0.0){return "IK requires a contiguous nondegenerate parent-child chain";}
+        for i in 0..m.Clips.Len(){for j in 0..m.Clips[i].Keys.Len(){const k=m.Clips[i].Keys[j];if(k.BoneIndex==chain.Child && (k.X!=root.Length || k.Y!=0.0)){return "IK child translation keys must preserve chain segment";}}}
+    }
     return "";
 }
 fn EmptyPose() -> Pose { return new Pose { X: 0.0, Y: 0.0, Rotation: 0.0, Length: 0.0 }; }
@@ -204,6 +215,9 @@ pub fn LocalPose(m: Model, clipIndex: int32, time: float64, boneIndex: int32) ->
 }
 pub fn Evaluate(m: Model, clipIndex: int32, time: float64) -> [Pose] {
     var result: [Pose] = [];
+    var constrainedRoot:int32=-1;var constrainedChild:int32=-1;var jointX:float64=0.0;var jointY:float64=0.0;var childRotation:float64=0.0;
+    if(m.Ik.Len()>1){return [];}
+    if(m.Ik.Len()==1){const chain=m.Ik[0];constrainedRoot=chain.Root;constrainedChild=chain.Child;if(constrainedRoot<0 || constrainedChild<=constrainedRoot || constrainedChild>=m.Bones.Len()){return [];}}
     // Parent-first ordering guarantees a single bounded forward pass.
     if (m.Bones.Len() > 256) { return result; }
     for i in 0..m.Bones.Len() {
@@ -217,6 +231,14 @@ pub fn Evaluate(m: Model, clipIndex: int32, time: float64) -> [Pose] {
             var ny = q.Y + p.X*Math.Sin(radians) + p.Y*Math.Cos(radians);
             p.X = nx; p.Y = ny; p.Rotation += q.Rotation;
         }
+        if(i==constrainedRoot){
+            const chain=m.Ik[0];const child=m.Bones[constrainedChild];
+            if(child.Parent!=i || child.X!=b.Length || child.Y!=0.0){return [];}
+            const solved=ik.Solve(p.X,p.Y,p.Rotation,p.Length,child.Length,chain.TargetX,chain.TargetY,chain.Bend);
+            if(!solved.Ok){return [];}
+            p.Rotation=solved.RootRotation;jointX=solved.JointX;jointY=solved.JointY;childRotation=solved.ChildWorldRotation;
+        }
+        if(i==constrainedChild){p.X=jointX;p.Y=jointY;p.Rotation=childRotation;}
         result.Push(p);
     }
     return result;
@@ -276,7 +298,7 @@ fn ParseWeight(value: string) -> int32 {
 pub fn Encode(m: Model) -> string {
     if (Validate(m) != "") { return ""; }
     var lines: List<string> = List.New();
-    if (m.Meshes.Len() > 0) { lines.Push("SPX\t3"); } else if (m.Slots.Len() > 0) { lines.Push("SPX\t2"); } else { lines.Push("SPX\t1"); }
+    if (m.Ik.Len()>0){lines.Push("SPX\t4");} else if (m.Meshes.Len() > 0) { lines.Push("SPX\t3"); } else if (m.Slots.Len() > 0) { lines.Push("SPX\t2"); } else { lines.Push("SPX\t1"); }
     lines.Push("project\t"+m.Name);
     for i in 0..m.Bones.Len() {
         var b = m.Bones[i];
@@ -310,6 +332,7 @@ pub fn Encode(m: Model) -> string {
             lines.Push("triangle\t"+ToString(mesh.Indices[j*3])+"\t"+ToString(mesh.Indices[j*3+1])+"\t"+ToString(mesh.Indices[j*3+2]));
         }
     }
+    for i in 0..m.Ik.Len(){const chain=m.Ik[i];lines.Push("ik\t"+chain.Id+"\t"+ToString(chain.Root)+"\t"+ToString(chain.Child)+"\t"+FloatHex(chain.TargetX)+"\t"+FloatHex(chain.TargetY)+"\t"+ToString(chain.Bend));}
     lines.Push("end");
     var result = lines.Join("\n")+"\n";
     if (result.AsBytes().Len() > 1048576) { return ""; }
@@ -325,12 +348,14 @@ pub fn Decode(text: string) -> DecodeResult {
     while (at < raw.Len() && (raw[at] == 32 || raw[at] == 9 || raw[at] == 10 || raw[at] == 13)) { at += 1; }
     if (at < raw.Len() && raw[at] == 123) { return Failure("JSON editor project is not native SPX; use inspect-editor-project or explicit import-editor-project"); }
     var lines = text.Split("\n");
-    if (lines.Len() < 5 || lines.Len() > 8000 || (lines.Get(0) != "SPX\t1" && lines.Get(0) != "SPX\t2" && lines.Get(0) != "SPX\t3") || lines.Get(lines.Len()-1) != "" || lines.Get(lines.Len()-2) != "end") { return Failure("invalid SPX version or termination"); }
+    if (lines.Len() < 5 || lines.Len() > 8000 || (lines.Get(0) != "SPX\t1" && lines.Get(0) != "SPX\t2" && lines.Get(0) != "SPX\t3" && lines.Get(0) != "SPX\t4") || lines.Get(lines.Len()-1) != "" || lines.Get(lines.Len()-2) != "end") { return Failure("invalid SPX version or termination"); }
     var head = lines.Get(1).Split("\t");
     if (head.Len() != 2 || head.Get(0) != "project") { return Failure("missing project"); }
     var m = NewEmpty(head.Get(1));
     var versionTwo = lines.Get(0) == "SPX\t2";
     var versionThree = lines.Get(0) == "SPX\t3";
+    var versionFour = lines.Get(0) == "SPX\t4";
+    var constraintsStarted=false;
     var meshIndex: int32 = -1;
     var meshVertices: int32 = 0;
     var meshIndices: int32 = 0;
@@ -348,27 +373,32 @@ pub fn Decode(text: string) -> DecodeResult {
         } else if (fields.Get(0) == "key" && fields.Len() == 6 && clipIndex >= 0 && !slotsStarted && total < 4096) {
             m.Clips[clipIndex].Keys.Push(new Key { BoneIndex: ParseIndex(fields.Get(1)), Time: ParseFloatHex(fields.Get(2)), X: ParseFloatHex(fields.Get(3)), Y: ParseFloatHex(fields.Get(4)), Rotation: ParseFloatHex(fields.Get(5)) });
             total += 1;
-        } else if (fields.Get(0) == "region" && fields.Len() == 10 && (versionTwo || versionThree) && meshIndex < 0 && m.Slots.Len() < 256) {
+        } else if (fields.Get(0) == "region" && fields.Len() == 10 && (versionTwo || versionThree || versionFour) && !constraintsStarted && meshIndex < 0 && m.Slots.Len() < 256) {
             slotsStarted = true;
             m.Slots.Push(new RegionSlot { Id: fields.Get(1), Name: fields.Get(2), BoneIndex: ParseIndex(fields.Get(3)), AssetPath: fields.Get(4), X: ParseFloatHex(fields.Get(5)), Y: ParseFloatHex(fields.Get(6)), Rotation: ParseFloatHex(fields.Get(7)), Width: ParseFloatHex(fields.Get(8)), Height: ParseFloatHex(fields.Get(9)) });
-        } else if (fields.Get(0) == "mesh" && fields.Len() == 4 && versionThree && m.Meshes.Len() < 32) {
+        } else if (fields.Get(0) == "mesh" && fields.Len() == 4 && (versionThree || versionFour) && !constraintsStarted && m.Meshes.Len() < 32) {
             slotsStarted = true; meshIndex += 1; trianglesStarted = false;
             m.Meshes.Push(new MeshSlot { Id: fields.Get(1), Name: fields.Get(2), AssetPath: fields.Get(3), Vertices: [], Indices: [] });
-        } else if (fields.Get(0) == "vertex" && fields.Len() >= 7 && fields.Len() <= 19 && (fields.Len()-3)%4 == 0 && meshIndex >= 0 && !trianglesStarted && meshVertices < 1024) {
+        } else if (fields.Get(0) == "vertex" && fields.Len() >= 7 && fields.Len() <= 19 && (fields.Len()-3)%4 == 0 && meshIndex >= 0 && !constraintsStarted && !trianglesStarted && meshVertices < 1024) {
             var vertex = new MeshVertex { U: ParseFloatHex(fields.Get(1)), V: ParseFloatHex(fields.Get(2)), Influences: [] };
             for k in 0..(fields.Len()-3)/4 {
                 var at = 3+k*4;
                 vertex.Influences.Push(new MeshInfluence { BoneIndex: ParseIndex(fields.Get(at)), X: ParseFloatHex(fields.Get(at+1)), Y: ParseFloatHex(fields.Get(at+2)), WeightUnits: ParseWeight(fields.Get(at+3)) });
             }
             m.Meshes[meshIndex].Vertices.Push(vertex); meshVertices += 1;
-        } else if (fields.Get(0) == "triangle" && fields.Len() == 4 && meshIndex >= 0 && meshIndices+3 <= 6144) {
+        } else if (fields.Get(0) == "triangle" && fields.Len() == 4 && meshIndex >= 0 && !constraintsStarted && meshIndices+3 <= 6144) {
             trianglesStarted = true;
             for k in 1..4 { m.Meshes[meshIndex].Indices.Push(ParseIndex(fields.Get(k))); }
             meshIndices += 3;
+        } else if(fields.Get(0)=="ik" && fields.Len()==7 && versionFour && !constraintsStarted){
+            constraintsStarted=true;slotsStarted=true;
+            if(fields.Get(6)!="1" && fields.Get(6)!="-1"){return Failure("invalid IK bend");}
+            m.Ik.Push(new IkConstraint{Id:fields.Get(1),Root:ParseIndex(fields.Get(2)),Child:ParseIndex(fields.Get(3)),TargetX:ParseFloatHex(fields.Get(4)),TargetY:ParseFloatHex(fields.Get(5)),Bend:ParseIndex(fields.Get(6))});
         } else { return Failure("invalid record at line "+ToString(i+1)); }
     }
     if (versionTwo && m.Slots.Len() == 0) { return Failure("SPX/2 requires a region"); }
     if (versionThree && m.Meshes.Len() == 0) { return Failure("SPX/3 requires a mesh"); }
+    if(versionFour && m.Ik.Len()!=1){return Failure("SPX/4 requires one IK constraint");}
     var error = Validate(m);
     if (error != "") { return Failure(error); }
     return new DecodeResult { Ok: true, Value: m, Error: "" };

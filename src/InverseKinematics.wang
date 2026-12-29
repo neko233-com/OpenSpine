@@ -1,4 +1,5 @@
 import "./Project.wang" as project;
+import "./IkSolver.wang" as solver;
 
 // Analytic two-bone rigid 2D inverse kinematics. No hidden solver state,
 // scale/shear, constraints, persistence, or external format dependency.
@@ -15,106 +16,7 @@ pub class TwoBoneResult {
     ChildLocalRotation: float64;
     Error: string;
 }
-fn Failure(message: string) -> TwoBoneResult {
-    return new TwoBoneResult {
-        Ok: false, Clamped: false, JointX: 0.0, JointY: 0.0, EndX: 0.0, EndY: 0.0,
-        RootRotation: 0.0, ChildWorldRotation: 0.0, ChildLocalRotation: 0.0, Error: message
-    };
-}
-fn Finite(value: float64) -> bool {
-    // NaN comparison traps in Wang; inspect IEEE exponent before ordering.
-    return (Math.Float64ToBits(value)/4503599627370496)%2048 != 2047;
-}
-fn WorldValue(value: float64) -> bool {
-    return Finite(value) && value >= -1000000000.0 && value <= 1000000000.0;
-}
-fn LengthValue(value: float64) -> bool {
-    // Reject degenerate and near-zero segments explicitly.
-    return Finite(value) && value >= 0.000001 && value <= 1000000.0;
-}
-fn CanonicalAngle(value: float64) -> float64 {
-    // Input is a difference of two atan2 angles, hence in [-360,360].
-    if (value >= 180.0) { return value-360.0; }
-    if (value < -180.0) { return value+360.0; }
-    return value;
-}
-// Root is a world pose; its Length defines the first segment, childLength
-// defines the second. bendDirection must be +1 (joint on CCW/left side of the
-// root-to-target ray) or -1 (right side). Returns world root/child angles,
-// plus canonical child-local relative angle [-180,180). The target distance
-// is clamped to [|L1-L2|,L1+L2]; Clamped marks out-of-reach input. For a target
-// coincident with the root, the ray follows root.Rotation; equal lengths
-// can fold exactly back to the root with either perpendicular bend.
 pub fn SolveTwoBone(root: project.Pose, childLength: float64, targetX: float64, targetY: float64, bendDirection: int32) -> TwoBoneResult {
-    if (!WorldValue(root.X) || !WorldValue(root.Y) || !WorldValue(root.Rotation)
-        || !WorldValue(targetX) || !WorldValue(targetY)) {
-        return Failure("invalid root or target");
-    }
-    if (!LengthValue(root.Length) || !LengthValue(childLength)) {
-        return Failure("invalid segment length");
-    }
-    if (bendDirection != 1 && bendDirection != -1) { return Failure("invalid bend direction"); }
-
-    const first = root.Length;
-    const second = childLength;
-    const dx = targetX-root.X;
-    const dy = targetY-root.Y;
-    const scale = Math.Max(Math.Abs(dx), Math.Abs(dy));
-    var directionX: float64 = 0.0;
-    var directionY: float64 = 0.0;
-    var distance: float64 = 0.0;
-    if (scale > 0.0) {
-        // Scaled norm avoids underflow for tiny nonzero targets.
-        const scaledX = dx/scale;
-        const scaledY = dy/scale;
-        const norm = Math.Sqrt(scaledX*scaledX+scaledY*scaledY);
-        directionX = scaledX/norm;
-        directionY = scaledY/norm;
-        distance = scale*norm;
-    } else {
-        const angle = root.Rotation*0.017453292519943295;
-        directionX = Math.Cos(angle);
-        directionY = Math.Sin(angle);
-    }
-    const minimum = Math.Abs(first-second);
-    const maximum = first+second;
-    const clamped = distance < minimum || distance > maximum;
-    const radius = Math.Min(maximum, Math.Max(minimum, distance));
-    var along: float64 = 0.0;
-    var height: float64 = 0.0;
-    if (radius == 0.0) {
-        // Equal-length fold: ray and bend choose a deterministic joint.
-        height = first;
-    } else if (radius == maximum) {
-        along = first;
-    } else if (radius == minimum) {
-        if (first >= second) { along = first; } else { along = -first; }
-    } else {
-        // Use the factored circle-intersection height rather than subtracting
-        // nearly equal squares. Divide the two radius factors first: this
-        // retains a bend for disparate lengths and tiny nonzero targets.
-        const difference = first-second;
-        along = (radius + difference*maximum/radius)*0.5;
-        along = Math.Min(first, Math.Max(-first, along));
-        const left = (radius+difference)/radius;
-        const right = (radius-difference)/radius;
-        height = Math.Sqrt(Math.Max(0.0, (maximum+radius)*(maximum-radius)*left*right))*0.5;
-    }
-    const side = height*(bendDirection as float64);
-    const jointX = along*directionX-side*directionY;
-    const jointY = along*directionY+side*directionX;
-    const endX = radius*directionX;
-    const endY = radius*directionY;
-    // Resolve angles in ray-local space before adding the ray heading. This
-    // avoids subtracting large nearly identical world-space coordinates for
-    // the short child segment when the segment lengths are disparate.
-    const rayAngle = Math.Atan2(directionY,directionX)*57.29577951308232;
-    const rootAngle = CanonicalAngle(rayAngle+Math.Atan2(side,along)*57.29577951308232);
-    const childAngle = CanonicalAngle(rayAngle+Math.Atan2(-side,radius-along)*57.29577951308232);
-    return new TwoBoneResult {
-        Ok: true, Clamped: clamped,
-        JointX: root.X+jointX, JointY: root.Y+jointY, EndX: root.X+endX, EndY: root.Y+endY,
-        RootRotation: rootAngle, ChildWorldRotation: childAngle,
-        ChildLocalRotation: CanonicalAngle(childAngle-rootAngle), Error: ""
-    };
+    const result=solver.Solve(root.X,root.Y,root.Rotation,root.Length,childLength,targetX,targetY,bendDirection);
+    return new TwoBoneResult {Ok:result.Ok,Clamped:result.Clamped,JointX:result.JointX,JointY:result.JointY,EndX:result.EndX,EndY:result.EndY,RootRotation:result.RootRotation,ChildWorldRotation:result.ChildWorldRotation,ChildLocalRotation:result.ChildLocalRotation,Error:result.Error};
 }

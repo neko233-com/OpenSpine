@@ -1,0 +1,40 @@
+import "../src/Project.wang" as project;
+import "../src/Edit.wang" as edit;
+import fs;
+fn Chain()->project.Model {
+    var m=project.NewEmpty("Chain");
+    m.Bones.Push(new project.Bone{Name:"Root",Parent:-1,X:0.0,Y:0.0,Rotation:0.0,Length:10.0});
+    m.Bones.Push(new project.Bone{Name:"Child",Parent:0,X:10.0,Y:0.0,Rotation:0.0,Length:10.0});
+    m.Bones.Push(new project.Bone{Name:"Tip",Parent:1,X:10.0,Y:0.0,Rotation:0.0,Length:1.0});
+    var clip=new project.Clip{Name:"Move",Duration:1.0,Keys:[]};
+    clip.Keys.Push(new project.Key{BoneIndex:0,Time:0.0,X:0.0,Y:0.0,Rotation:0.0});
+    clip.Keys.Push(new project.Key{BoneIndex:0,Time:1.0,X:4.0,Y:0.0,Rotation:90.0});m.Clips.Push(clip);
+    return m;
+}
+@Test
+fn PersistedConstraintRoundtripAndAnimatedWorldPose(){
+    const original=Chain();const encoded=project.Encode(original);
+    const edited=edit.SetIk(original,"Aim",0,1,10.0,10.0,1);Assert(edited.Ok);AssertEq(project.Encode(original),encoded);
+    const text=project.Encode(edited.Value);Assert(text.StartsWith("SPX\t4\n"));
+    const read=project.Decode(text);Assert(read.Ok);AssertEq(project.Encode(read.Value),text);AssertEq(read.Value.Ik[0].Id,"Aim");
+    const setup=project.Evaluate(read.Value,-1,0.0);const animation=project.Evaluate(read.Value,0,0.5);
+    AssertEq(setup.Len(),3);AssertEq(animation.Len(),3);Assert(Math.Abs(setup[2].X-10.0)<0.000001);Assert(Math.Abs(setup[2].Y-10.0)<0.000001);
+    Assert(Math.Abs(animation[2].X-10.0)<0.000001);Assert(Math.Abs(animation[2].Y-10.0)<0.000001);Assert(Math.Abs(animation[0].Rotation-setup[0].Rotation)>0.1);
+    const history=edit.BeginHistory(original);AssertEq(edit.Record(history,read.Value),"");AssertEq(project.Encode(edit.Undo(history).Value),encoded);AssertEq(project.Encode(edit.Redo(history).Value),text);
+    const removed=edit.RemoveIk(read.Value,"Aim");Assert(removed.Ok);AssertEq(project.Encode(removed.Value),encoded);
+    Assert(!project.Decode(text.Replace("SPX\t4","SPX\t3")).Ok);
+    Assert(!project.Decode(encoded.Replace("SPX\t1","SPX\t4")).Ok);
+}
+@Test
+fn RejectConstraintCyclesMismatchAndTranslationKeys(){
+    const m=Chain();Assert(!edit.SetIk(m,"Bad",1,0,10.0,10.0,1).Ok);Assert(!edit.SetIk(m,"Bad",0,2,10.0,10.0,1).Ok);Assert(!edit.SetIk(m,"Bad",0,1,10.0,10.0,0).Ok);
+    const keyed=edit.SetKey(m,0,1,0.5,9.0,0.0,0.0);Assert(keyed.Ok);Assert(!edit.SetIk(keyed.Value,"Bad",0,1,10.0,10.0,1).Ok);
+    const ok=edit.SetIk(m,"Aim",0,1,10.0,10.0,-1);Assert(ok.Ok);const text=project.Encode(ok.Value);
+    Assert(!edit.SetIk(ok.Value,"Other",0,1,10.0,10.0,1).Ok);Assert(!edit.SetKey(ok.Value,0,1,0.5,10.0,1.0,0.0).Ok);
+    Assert(!edit.SetBone(ok.Value,0,"Root",-1,0.0,0.0,0.0,5.0).Ok);AssertEq(project.Encode(ok.Value),text);
+}
+@Test
+fn OldNativeFormatsByteExact(){
+    const paths:[string]=["examples/ClockworkBird.spx","examples/ClockworkBirdRegions.spx","examples/ClockworkBirdMeshPreview.spx"];
+    for i in 0..paths.Len(){const text=fs.read_text(paths[i]);const read=project.Decode(text);Assert(read.Ok);AssertEq(read.Value.Ik.Len(),0);AssertEq(project.Encode(read.Value),text);}
+}
