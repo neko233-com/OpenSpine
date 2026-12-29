@@ -179,7 +179,7 @@ perform GPU skinning or validate physical mouse input.
 ### Explicit JSON editor project conversion
 
 Two different project families currently use the `.spx` extension. Native
-OpenSpine SPX/1–25 is tab-separated; JSON editor-project version 1 is a different
+OpenSpine SPX/1–26 is tab-separated; JSON editor-project version 1 is a different
 format. Ordinary open/validate rejects JSON rather than confusing the formats.
 A separately invoked converter accepts a deliberately narrow bind-pose, rigid region, and linear translation/rotation subset:
 
@@ -665,3 +665,29 @@ supports setup mix and animation channel keys; the selected constraint
 has three stable exact timeline rows. This is native world-target
 animation, not original target-bone constraint import or stretch,
 softness, arbitrary ordering or other constraint modes.
+
+### Independent target-bone IK and supported original 4.3 setup (SPX/26)
+
+```sh
+openspine bind-ik-target Model.spx Model.spx Aim Target
+openspine inspect-ik-targets Model.spx
+openspine unbind-ik-target Model.spx Model.spx Aim
+```
+
+An IK can bind to a bone in an unconstrained branch (including a shared
+unconstrained ancestor). World target tracks X/Y and bound targets are
+mutually exclusive; mix remains keyable. Target FK is sampled after
+local pose/crossfade and before the independent IK solver. Bound target
+markers follow animation; edit the target bone, not the static crosshair.
+Unbind retains evaluated setup-world target. Bone deletion/protected
+reparent and overlapping/coupled target chains reject transactionally.
+
+The original 4.3 JSON `constraints[]` adapter accepts independent
+contiguous rigid two-bone IK, explicit target bone, default mix1 or
+exact zero FK, default zero softness and false compress/stretch/skin.
+Source positive child bend maps to native negative joint-side bend.
+Canonical stable constraint IDs required. Constraint-specific animation,
+source partial mix, unsupported scaleY/custom fields, other constraint
+types or coupled ordering refuse; ordinary target-bone animation in
+supported bone tracks works. Original file/sidecar/assets are never
+modified, no full original solver or visual parity claim.

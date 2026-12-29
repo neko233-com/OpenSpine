@@ -788,6 +788,43 @@ fn ReadSourceProfile(scan:jsonwire.Scan,rootAt:int32,metadataAt:int32)->SourcePr
     if(root=="." && metadata==r#"{}"#){return new SourceProfile{Ok:true,Root:"",RootLexeme:"",Metadata:"",Prefix:rootPrefix+imagePrefix};}
     return new SourceProfile{Ok:true,Root:root,RootLexeme:rootLexeme,Metadata:metadata,Prefix:rootPrefix+imagePrefix};
 }
+class SourceIkImport{Ok:bool;Constraints:[project.IkConstraint];Bindings:[project.IkBinding];Mixes:[project.IkMix];}
+fn SourceIkFailure()->SourceIkImport{return new SourceIkImport{Ok:false,Constraints:[],Bindings:[],Mixes:[]};}
+fn SourceBone(m:project.Model,name:string)->int32{for i in 0..m.Bones.Len(){if(m.Bones[i].Name==name){return i;}}return -1;}
+fn SourceIkConstraints(scan:jsonwire.Scan,index:int32,m:project.Model,version:string)->SourceIkImport{
+    var result=new SourceIkImport{Ok:true,Constraints:[],Bindings:[],Mixes:[]};if(index<0){return result;}
+    if(strictjson.Kind(scan,index)!="array_start"){return SourceIkFailure();}
+    if(strictjson.Kind(scan,index+1)=="array_end"){return result;}
+    if((version!="4.3"&&!version.StartsWith("4.3."))||project.HasAffine(m)){return SourceIkFailure();}
+    const poses=project.Evaluate(m,-1,0.0);if(poses.Len()!=m.Bones.Len()){return SourceIkFailure();}
+    var i=index+1;
+    while(strictjson.Kind(scan,i)!="array_end"){
+        if(result.Constraints.Len()>=32){return SourceIkFailure();}
+        const fields=strictjson.Object(scan,i,"type|name|bones|target|skin|mix|softness|bendPositive|compress|stretch|scaleY|localSource|localTarget|additive|clamp|properties|inertiaGlobal|strengthGlobal|dampingGlobal|massGlobal|windGlobal|gravityGlobal|mixGlobal");
+        if(!fields.Ok||strictjson.Text(scan,strictjson.FieldAt(fields,"type"))!="ik"){return SourceIkFailure();}
+        const id=strictjson.Text(scan,strictjson.FieldAt(fields,"name"));if(id==""){return SourceIkFailure();}
+        const target=SourceBone(m,strictjson.Text(scan,strictjson.FieldAt(fields,"target")));
+        const bones=strictjson.FieldAt(fields,"bones");
+        if(strictjson.Kind(scan,bones)!="array_start"||strictjson.Kind(scan,bones+1)!="string"||strictjson.Kind(scan,bones+2)!="comma"||strictjson.Kind(scan,bones+3)!="string"||strictjson.Kind(scan,bones+4)!="array_end"){return SourceIkFailure();}
+        const root=SourceBone(m,strictjson.Text(scan,bones+1));const child=SourceBone(m,strictjson.Text(scan,bones+3));
+        if(target<0||root<0||child<=root||!project.CanAddIkChain(m,root,child)){return SourceIkFailure();}
+        // Only source fields that the original IK runtime consumes, or known
+        // generic serialized defaults. No nondefault transform/physics flags.
+        const flags:[string]=["skin","compress","stretch","localSource","localTarget","additive","clamp","inertiaGlobal","strengthGlobal","dampingGlobal","massGlobal","windGlobal","gravityGlobal","mixGlobal"];
+        for j in 0..flags.Len(){const at=strictjson.FieldAt(fields,flags[j]);if(at>=0&&strictjson.Raw(scan,at)!="false"){return SourceIkFailure();}}
+        const properties=strictjson.FieldAt(fields,"properties");if(properties>=0&&!strictjson.EmptyOrAbsent(scan,properties,"object")){return SourceIkFailure();}
+        const scaleY=strictjson.FieldAt(fields,"scaleY");if(scaleY>=0&&strictjson.Raw(scan,scaleY)!="null"){return SourceIkFailure();}
+        const softness=strictjson.Numeric(scan,strictjson.FieldAt(fields,"softness"),0.0);const mix=strictjson.Numeric(scan,strictjson.FieldAt(fields,"mix"),1.0);
+        if(!softness.Ok||softness.Value!=0.0||!mix.Ok||(mix.Value!=0.0&&mix.Value!=1.0)){return SourceIkFailure();}
+        const bendAt=strictjson.FieldAt(fields,"bendPositive");var bend:int32=-1;
+        if(bendAt>=0){const raw=strictjson.Raw(scan,bendAt);if(raw!="true"&&raw!="false"){return SourceIkFailure();}if(raw=="false"){bend=1;}}
+        // Source positive child local angle places the joint on the right
+        // of the root-target direction, opposite native joint-side +1.
+        result.Constraints.Push(new project.IkConstraint{Id:id,Root:root,Child:child,TargetX:poses[target].X,TargetY:poses[target].Y,Bend:bend});
+        result.Bindings.Push(new project.IkBinding{Id:id,BoneIndex:target});if(mix.Value==0.0){result.Mixes.Push(new project.IkMix{Id:id,Value:0.0});}
+        i=strictjson.Next(scan,i);if(strictjson.Kind(scan,i)=="comma"){i+=1;}else if(strictjson.Kind(scan,i)!="array_end"){return SourceIkFailure();}
+    }return result;
+}
 pub fn ConvertLegacy(text: string) -> ImportResult {
     const raw = text.AsBytes();
     if (raw.Len() == 0 || raw.Len() > 1048576 || utf8.first_error(raw) >= 0) { return Error("invalid input size or UTF-8"); }
@@ -804,7 +841,7 @@ pub fn ConvertLegacy(text: string) -> ImportResult {
     const active = strictjson.FieldAt(root,"activeSkeleton");
     if (active >= 0 && strictjson.Text(scan,active) != name) { return Error("invalid active skeleton"); }
     const asset = strictjson.FieldAt(member,"assetRoot");
-    const doc = strictjson.Object(scan,strictjson.FieldAt(member,"document"),"bones|slots|skins|animations|skeleton|events");
+    const doc = strictjson.Object(scan,strictjson.FieldAt(member,"document"),"bones|slots|skins|animations|skeleton|events|constraints");
     if (!doc.Ok) { return Error("unsupported document data"); }
     const profile=ReadSourceProfile(scan,asset,strictjson.FieldAt(doc,"skeleton"));if(!profile.Ok){return Error("unsupported source metadata or relative resource root");}
     const bones = strictjson.FieldAt(doc,"bones");
@@ -862,6 +899,8 @@ pub fn ConvertLegacy(text: string) -> ImportResult {
     const animations = ImportAnimations(scan,strictjson.FieldAt(doc,"animations"),model,version=="4.3" || version.StartsWith("4.3."),deforms.Durations,skinTracks.Durations,tints.Durations,scales.Durations,shears.Durations);
     if (animations.Error != "") { return Error(animations.Error); }
     model.Clips=animations.Clips;model.Curves=animations.Curves;model.EventKeys=animations.EventKeys;model.DrawKeys=animations.DrawKeys;model.AttachmentKeys=animations.AttachmentKeys;model.DeformKeys=deforms.Keys;model.DeformCurves=deforms.Curves;model.SkinKeys=skinTracks.Keys;model.Tints=tints.Tints;model.TintKeys=tints.Keys;model.ScaleKeys=scales.Keys;model.ShearKeys=shears.Keys;
+    const constraints=SourceIkConstraints(scan,strictjson.FieldAt(doc,"constraints"),model,version);if(!constraints.Ok){return Error("unsupported source 4.3 IK constraint setup, flags, target or mix");}
+    model.Ik=constraints.Constraints;model.IkBindings=constraints.Bindings;model.IkMixes=constraints.Mixes;
     const validation = project.Validate(model);
     if (validation != "") { return Error(validation); }
     return new ImportResult { Ok: true, Value: model, Error: "" };
@@ -975,11 +1014,12 @@ pub fn Inventory(path:string)->InventoryResult {
         Json.Set(item,"assetRoot",Json.FromString(assetRoot));
         Json.Set(item,"memberFields",Names(member,""));Json.Set(item,"documentFields",Names(doc,""));
         Json.Set(item,"unsupportedMemberFields",Names(member,"name|assetRoot|document"));
-        Json.Set(item,"unsupportedDocumentFields",Names(doc,"bones|slots|skins|animations|skeleton"));
+        Json.Set(item,"unsupportedDocumentFields",Names(doc,"bones|slots|skins|animations|skeleton|events|constraints"));
         Json.Set(item,"bones",Json.FromI64(CollectionSize(scan,strictjson.FieldAt(doc,"bones")) as int64));
         Json.Set(item,"slots",Json.FromI64(CollectionSize(scan,strictjson.FieldAt(doc,"slots")) as int64));
         Json.Set(item,"skins",Json.FromI64(CollectionSize(scan,strictjson.FieldAt(doc,"skins")) as int64));
         Json.Set(item,"animations",Json.FromI64(CollectionSize(scan,strictjson.FieldAt(doc,"animations")) as int64));
+        Json.Set(item,"constraints",Json.FromI64(CollectionSize(scan,strictjson.FieldAt(doc,"constraints")) as int64));
         Json.Set(item,"standaloneSubsetConvertible",Json.FromBool(candidate.Ok));Json.Set(item,"standaloneConversionError",Json.FromString(candidate.Error));
         Json.Push(list,item);i=end;
         if(strictjson.Kind(scan,i)=="comma"){i+=1;}else if(strictjson.Kind(scan,i)!="array_end"){return InventoryError("malformed member array");}

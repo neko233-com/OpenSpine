@@ -105,7 +105,7 @@ The bounded byte envelope is **not an optimized binary skeletal codec**:
 | 0..7 | ASCII `SPXRBIN1` |
 | 8..11 | Unsigned big-endian canonical payload byte length, 1..1,048,576 |
 | 12..75 | 64 lowercase ASCII hex SHA-256 of payload |
-| 76..end | Canonical UTF-8 native SPX/1–25 runtime-only payload |
+| 76..end | Canonical UTF-8 native SPX/1–26 runtime-only payload |
 
 No trailing bytes; invalid magic/length/UTF-8/digest/schema,
 noncanonical re-encoding, author records and unused asset GUID records refuse.
@@ -175,3 +175,16 @@ segment lengths. Explicit target-bone input, ordered coupled constraints,
 softness, stretch and cubic tracks remain outside this contract. Earlier
 valid native payloads remain readable by 1.4.0, SPX/25 requires this reader
 or later; SPXRBIN1 framing unchanged.
+
+### Independent target bone (1.5.0)
+
+SPX/26 adds exact constraint ID to bone-index bindings. Target position
+is parent-first rigid FK from an unconstrained branch, evaluated after
+local pose interpolation and before IK. All target ancestors are outside
+constrained roots, so target pose cannot depend on solve order; shared
+unconstrained ancestors are permitted. World X/Y keys and bone binding
+cannot coexist; mix still uses the shared SPX/25 contract. No affine or
+ordered coupled IK, no stretch/softness. Source import supports the
+documented bounded 4.3 setup subset only. Runtime output uses ordinary
+BonePose/Surface with no API shape change; SPXRBIN1 framing intact,
+SPX/26 requires a supporting 1.5.0+ reader.

@@ -962,3 +962,32 @@ at t=0.5 changed 3,435 scene pixels, exact marker selection and stepped
 toggle/Undo, saved/reopened bytes; VM/native3/3 each, adjacent SPX24
 ordinary key codec and disjoint IK checks passed. Compiler SHA256
 `be29526469f4c97b73ea3e7dbdd71bb639321d04e621fac9aeaaed30ddd0a042`.
+
+### Independent target-bone binding
+
+In Setup select a constraint. Its Inspector displays the target bone
+or static world target. Candidate arrows choose only eligible bones;
+Bind target or Unbind makes one Undo/Redo. Binding excludes every
+constrained root/descendant and existing world X/Y IK tracks; unbind
+retains evaluated setup-world location. Bound target's X/Y and
+viewport drag are read-only; animate/edit its bone instead. Mix is
+still keyable. The actual original 4.3 supported `constraints[]`
+two-bone declaration maps target reference and source child-local
+bend (true → native joint side -1, false → +1); explicit setup default
+full or FK0, no unsupported softness/stretch/skin/source partial mix
+or constraint-specific timeline approximation. Native target animation
+uses target ancestry FK and local crossfade before solving. Unknown
+source fields/dependent chains refuse, no private original project data
+or assets copied.
+
+Synthetic 4.3 source actual Mac CGL native CLI import/export, registered
+Inspector target candidate bind/unbind/Undo and saved identical SPX/26;
+target-bone motion changed 3,804 viewport pixels with exact return.
+VM/native3/3 each with source positive/negative/default bend, analytic
+joint-side/parent-rotation crossfade and failure/lifecycle cases;
+adjacent legacy import9/9 VM. Actual separately installed offscreen
+app-mode Dev semantic bind/unbind and authenticated verified capture,
+exact Undo/Redo and disk unchanged; compiler SHA
+`be29526469f4c97b73ea3e7dbdd71bb639321d04e621fac9aeaaed30ddd0a042`.
+Dev binary SHA `d62bde93ac4c4ba091834f938ecf551987cfccbcb6fda29d18be4b92ac64e1b7`
+for the exact scoped target-binding semantic gate. No physical or full original solver parity.

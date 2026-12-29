@@ -777,3 +777,15 @@ before solve. Remove clip remaps indexes, remove constraint removes
 its own keys/mix. Reader 1.4.0+, unchanged SPXRBIN1 envelope. No
 source target-bone, softness/stretch/ordered constraints or cubic
 IK interpolation in this schema.
+
+### SPX version 26: independent IK target bone
+`ik-target-bone ID BONE_INDEX` row follows optional IK setup mix/keys.
+Canonical known stable constraint ID, parent-first bone index, cap32.
+The target is not under any constrained root (including the same chain).
+No world target X/Y keys for the bound ID; mix remains valid. Unbinding
+sets the static target to the current setup FK world location; reparent,
+delete, and conflicting chain authoring refuse or update checked indexes.
+Local crossfade before target FK and independent solver; original 4.3
+target-bone setup adapter preserves supported full/FK0 and inverted
+bend semantics, not general source constraints. Reader runtime1.5.0+,
+older versions unchanged.

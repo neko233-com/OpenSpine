@@ -157,6 +157,9 @@ class Verifier:
         if binary is not None and core.is_file():
             self.run("UI:AtlasRect", [sys.executable, "tools/VerifyAtlasRect.py", str(core), "--ui", str(binary)], timeout=60, probe="EditorAtlasRectWindowProbe")
             self.run("UI:ImportedAtlasRect", [sys.executable, "tools/VerifyAtlasImport.py", str(core), "--ui", str(binary)], timeout=60, probe="EditorAtlasRectWindowProbe")
+        binary = select("EditorTargetIkWindowProbe")
+        if binary is not None and core.is_file():
+            self.run("UI:TargetIk", [sys.executable, "tools/VerifyTargetIk.py", str(core), "--ui", str(binary)], timeout=60, probe="EditorTargetIkWindowProbe")
         binary = select("EditorAnimatedIkWindowProbe")
         if binary is not None and core.is_file():
             self.run("UI:AnimatedIk", [sys.executable, "tools/VerifyAnimatedIk.py", str(core), "--ui", str(binary)], timeout=60, probe="EditorAnimatedIkWindowProbe")
