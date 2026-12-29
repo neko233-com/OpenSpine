@@ -27,7 +27,7 @@ def exact_root(path: Path) -> Path:
 
 
 class Dev:
-    def __init__(self, binary: Path, root: Path, identity: str):
+    def __init__(self, binary: Path, root: Path, identity: str, offscreen=False):
         self.root = exact_root(root)
         self.identity = identity
         for name in ("data", "cache", "tmp"):
@@ -43,7 +43,7 @@ class Dev:
         env["WANG_SANDBOX"] = str(self.root)
         with self.log.open("xb") as log:
             self.process = subprocess.Popen(
-                [str(binary), "--session-root", str(self.root), "--instance", identity, "--address", "127.0.0.1:0"],
+                [str(binary), "--session-root", str(self.root), "--instance", identity, "--address", "127.0.0.1:0"] + (["--offscreen"] if offscreen else []),
                 cwd=self.root, env=env, stdout=log, stderr=subprocess.STDOUT, **kwargs,
             )
         try:
@@ -57,6 +57,8 @@ class Dev:
                 time.sleep(0.025)
             receipt = json.loads(ready.read_text())
             assert receipt["schema"] == "openspine-dev/v1" and receipt["instance"] == identity
+            if offscreen:
+                assert receipt["surface"] == "offscreen"
             assert self.token not in ready.read_text()
             host, port = receipt["address"].rsplit(":", 1)
             assert host == "127.0.0.1" and 0 < int(port) < 65536
@@ -148,14 +150,14 @@ def install_copy(binary: Path, folder: Path, name: str) -> Path:
     return target
 
 
-def run(dev_binary: Path, capture_out: Path | None = None):
+def run(dev_binary: Path, capture_out: Path | None = None, offscreen=False):
     with tempfile.TemporaryDirectory(prefix="openspine-installed-dev-") as scratch:
         base = Path(scratch)
         installed = install_copy(dev_binary, base / "InstalledDev", "OpenSpineDev")
         a = b = None
         try:
-            a = Dev(installed, base / "SessionA", "openspine-a")
-            b = Dev(installed, base / "SessionB", "openspine-b")
+            a = Dev(installed, base / "SessionA", "openspine-a", offscreen)
+            b = Dev(installed, base / "SessionB", "openspine-b", offscreen)
             assert a.port != b.port and a.root != b.root and a.token != b.token
             frame_a = a.inspect()
             frame_b = b.inspect()
@@ -241,7 +243,7 @@ def run(dev_binary: Path, capture_out: Path | None = None):
                       "captureHeight": abs(height), "independentAddresses": True,
                       "auth": "passed", "ambiguity": "passed", "stale": "passed",
                       "selection": "Wing", "keyEditUndo": "passed", "secondInstance": "unchanged",
-                      "semanticHierarchy": "passed", "typedSearchSliderToggle": "passed", "verifiedCapture": True, "bothClosed": True}
+                      "semanticHierarchy": "passed", "typedSearchSliderToggle": "passed", "verifiedCapture": True, "offscreen": offscreen, "bothClosed": True}
             print(json.dumps(report, indent=2))
         finally:
             if a is not None:
@@ -259,7 +261,7 @@ def main():
     capture = opts.capture_out.resolve() if opts.capture_out else None
     if capture and capture.exists():
         parser.error("--capture-out already exists")
-    run(dev, capture)
+    run(dev, capture, opts.offscreen)
 
 
 if __name__ == "__main__":

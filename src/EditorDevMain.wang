@@ -93,21 +93,26 @@ fn Publish(session:gui_dev.Session,view:gui.Ui,state:editor.State,preview:app.Pr
 fn Render(session:gui_dev.Session,view:gui.Ui,state:editor.State,preview:app.PreviewSession,path:string)->bool{
     if(view.width<1 || view.height<1){return false;}app.Draw(view,state,path,preview);gui.present(view);return Publish(session,view,state,preview);
 }
-fn Ready(session:gui_dev.Session,instance:string)->bool{
-    const data=Json.Object();Json.Set(data,"schema",Json.FromString("openspine-dev/v1"));Json.Set(data,"instance",Json.FromString(instance));Json.Set(data,"address",Json.FromString(session.Address()));Json.Set(data,"frame",Json.FromI64(session.Frame()));Json.Set(data,"fingerprint",Json.FromString(session.Fingerprint()));
+fn Ready(session:gui_dev.Session,instance:string,offscreen:bool)->bool{
+    const data=Json.Object();Json.Set(data,"schema",Json.FromString("openspine-dev/v1"));Json.Set(data,"instance",Json.FromString(instance));var surface="window";if(offscreen){surface="offscreen";}Json.Set(data,"surface",Json.FromString(surface));Json.Set(data,"address",Json.FromString(session.Address()));Json.Set(data,"frame",Json.FromI64(session.Frame()));Json.Set(data,"fingerprint",Json.FromString(session.Fingerprint()));
     return EnvelopeOk(Sys.FsWriteTextNewAtomic("ready.json",Json.Stringify(data)));
 }
 fn ReplyCapture(session:gui_dev.Session,state:editor.State,preview:app.PreviewSession,name:string)->bool{
     const data=Json.Object();Json.Set(data,"capture",Json.FromString(name));Json.Set(data,"context",Json.Parse(Context(state,preview)));
     return session.ReplyCapture(name,Json.Stringify(data));
 }
-fn Usage(){Io.Println("Usage: OpenSpine Dev --session-root ABSOLUTE --instance ID --address 127.0.0.1:PORT");}
+fn OpenView(instance:string,offscreen:bool,backend:string)->gui.Ui{
+    if(offscreen){return gui.offscreen(1280,800,backend);}
+    return gui.window("OpenSpine Dev ["+instance+"]",1280,800);
+}
+fn Usage(){Io.Println("Usage: OpenSpine Dev --session-root ABSOLUTE --instance ID --address 127.0.0.1:PORT [--offscreen]");}
 fn main(){
-    const args=os.args();var root="";var instance="";var address="";var index:int32=0;
+    const args=os.args();var root="";var instance="";var address="";var index:int32=0;var offscreen=false;
     if(args.Len()==1 && args.Get(0)=="--help"){Usage();return;}
-    if(os.platform()=="windows"){Io.Println("Dev private-session ACL gate is not verified on this platform");os.exit(2);return;}
     while(index<args.Len()){
-        const flag=args.Get(index);index+=1;if(index>=args.Len()){Usage();os.exit(2);return;}
+        const flag=args.Get(index);index+=1;
+        if(flag=="--offscreen"&&!offscreen){offscreen=true;continue;}
+        if(index>=args.Len()){Usage();os.exit(2);return;}
         const value=args.Get(index);index+=1;
         if(flag=="--session-root" && root==""){root=value;}
         else if(flag=="--instance" && instance==""){instance=value;}
@@ -115,20 +120,36 @@ fn main(){
         else{Usage();os.exit(2);return;}
     }
     if(root=="" || instance=="" || address=="" || !fs.is_absolute(root)){Usage();os.exit(2);return;}
+    var backend="";
+    if(os.platform()=="windows"){
+        if(!offscreen){Io.Println("Windows Dev requires explicit --offscreen until visible app acceptance");os.exit(2);return;}
+        backend="d3d12";
+    }else if(os.platform()=="macos"){backend="metal";}
+    if(offscreen&&!gui.offscreen_supported(1280,800,backend)){Io.Println("Requested Dev offscreen GPU backend unsupported");os.exit(2);return;}
     const normal=Sys.FsNormalize(root);const fixed=Sys.FsRoot();
-    if(!EnvelopeOk(normal) || !EnvelopeOk(fixed) || Json.AsString(Json.Get(normal,"value"))!=Json.AsString(Json.Get(fixed,"value")) || !PrivatePath(".",true) || !PrivatePath("data",true) || !PrivatePath("cache",true) || !PrivatePath("tmp",true) || !PrivatePath("token",false) || !Absent("data/Document.spx") || !Absent("ready.json")){
+    if(!EnvelopeOk(normal) || !EnvelopeOk(fixed) || Json.AsString(Json.Get(normal,"value"))!=Json.AsString(Json.Get(fixed,"value")) || !Absent("data/Document.spx") || !Absent("ready.json")){
         Io.Println("Invalid isolated Dev session root");os.exit(2);return;
     }
-    const tokenRead=fs.read_byte_buf_limited("token",64);
-    if(!tokenRead.ok || tokenRead.data.Len()!=64){Io.Println("Invalid Dev session token");os.exit(2);return;}
-    var session=gui_dev.Open(instance,tokenRead.data.AsString(),address);
+    var token="";
+    if(os.platform()=="windows"){
+        // Independently checks the private owner/DACL/reparse/single-link root
+        // and reads the exact held lowercase-hex token. No env/argv trust.
+        token=gui_dev.ReadWindowsPrivateToken(root);
+    }else{
+        if(!PrivatePath(".",true) || !PrivatePath("data",true) || !PrivatePath("cache",true) || !PrivatePath("tmp",true) || !PrivatePath("token",false)){
+            Io.Println("Invalid isolated Dev session root");os.exit(2);return;
+        }
+        const tokenRead=fs.read_byte_buf_limited("token",64);if(tokenRead.ok&&tokenRead.data.Len()==64){token=tokenRead.data.AsString();}
+    }
+    if(token.Len()!=64){Io.Println("Invalid Dev session token or private ACL");os.exit(2);return;}
+    var session=gui_dev.Open(instance,token,address);
     if(!session.IsOpen()||!session.EnableVerifiedCapture()){Io.Println("Dev loopback session could not open");os.exit(2);return;}
     // Always use an owned synthetic document for the first agent contract.
     // The Debug protocol never accepts a project path or filesystem command.
     const path="data/Document.spx";var state=editor.Create();const initial=project.Encode(state.Model);
     if(!EnvelopeOk(Sys.FsWriteTextNewAtomic(path,initial))){session.Close();Io.Println("Dev document creation failed");os.exit(2);return;}
-    var view=gui.window("OpenSpine Dev ["+instance+"]",1280,800);var preview=app.NewPreview();gui.poll(view);
-    if(!Render(session,view,state,preview,path) || !Ready(session,instance)){preview.Clear(view);gui.shutdown(view);session.Close();Io.Println("Dev frame publication failed");os.exit(2);return;}
+    var view=OpenView(instance,offscreen,backend);var preview=app.NewPreview();gui.poll(view);
+    if(!Render(session,view,state,preview,path) || !Ready(session,instance,offscreen)){preview.Clear(view);gui.shutdown(view);session.Close();Io.Println("Dev frame publication failed");os.exit(2);return;}
     var captures:int32=0;var previous=os.monotonic_ms();var lastDraw=previous;var failed=false;
     while(!view.close && session.IsOpen()){
         gui.poll(view);const input=app.HandleInput(view,state,path,preview);if(input<0){break;}if(input==1){view.dirty=true;}
@@ -168,7 +189,7 @@ fn main(){
                     captures+=1;const name="Capture"+ToString(captures)+".bmp";
                     if(!session.CaptureNameAvailable(name)||!Absent(name)){session.Reply(false,"capture-unavailable",Context(state,preview));}
                     else{
-                        view.capture_path=name;
+                        gui.capture_next(view,name);
                         if(!Render(session,view,state,preview,path)){failed=true;break;}
                         if(!session.CaptureCurrent()){
                             fs.grant("delete");fs.remove(name);fs.revoke("delete");

@@ -23,7 +23,7 @@ pin), not an ad hoc
 debug listener or global process-name kill. Its separate Release/Dev receipt
 records source/manifest/lock/compiler and executable SHA-256, native app mode,
 and Dev inspector module retention. The process supervisor is verified on
-POSIX macOS. The shared supervisor's Windows owner-DACL/Job Object adapter has a scoped native proof; this OpenSpine Dev entry still refuses Windows until its own current-compiler app-session proof, and Release remains independent. Package output retains only the published
+POSIX macOS (normal and explicit offscreen). The shared supervisor's Windows owner-DACL/Job Object adapter and actual OpenSpine cross-linked Windows private offscreen app sessions have scoped native proof. Current-compiler Windows host build/rebuild through the supervisor and visible/physical input remain separate. Release remains independent. Package output retains only the published
 candidate executable and receipts; temporary source/caches remain scoped
 and disappear after successful publication. An explicit batch rebuild keeps
 the previous runnable Dev generation if compilation/readiness fails.
@@ -38,6 +38,7 @@ GUI_TOOL=../wang-gui/scripts/gui_dev.py
 COMPILER_SHA=$(shasum -a 256 "$WANG" | cut -d ' ' -f 1)
 python3 "$GUI_TOOL" build --project . --compiler "$WANG" --compiler-sha256 "$COMPILER_SHA" --profile release --manifest profiles/Release/wang.toml --lock wang.lock --entry src/EditorMain.wang --source src --output-root build/InstalledRelease
 python3 "$GUI_TOOL" dev --project . --compiler "$WANG" --compiler-sha256 "$COMPILER_SHA" --profile dev --manifest profiles/Dev/wang.toml --lock profiles/Dev/wang.lock --entry src/EditorDevMain.wang --source src --output-root build/InstalledDev --instance editor-a
+# Explicit native no-window Dev (required on Windows, optional on Mac): append --offscreen to the above dev command, with a separate owned output root.
 ```
 
 The `dev` supervisor stays in the foreground (use a separate shell for
@@ -46,8 +47,7 @@ separate data/cache/temp roots and a local capability token read from the
 fixed file (never argv). Dev initially owns only a synthetic Clockwork Bird
 document under the private data directory; cache/temp roots are distinct,
 and it does not automatically discover or load a real user project. The
-Windows Dev entry also fails closed until the private-session ACL gate is
-verified; Release is independent.
+Windows Dev requires explicit `--offscreen`; otherwise it refuses before rendering. The application must independently verify its fixed session root, private NTFS/DACL owner and held token via Dev-only native admission. On Mac the same explicit flag uses Metal; without it the existing CGL desktop default remains. Unsupported platforms/backends fail closed without a window. Release does not accept this flag.
 
 ```sh
 python3 "$GUI_TOOL" inspect --output-root build/InstalledDev
@@ -77,7 +77,17 @@ For a bounded actual package acceptance from an exact source snapshot:
 
 ```sh
 python3 tools/VerifyEditorSupervisor.py --gui-tool "$GUI_TOOL" --wang "$WANG"
+# Same actual packaged proof without an OS window:
+python3 tools/VerifyEditorSupervisor.py --gui-tool "$GUI_TOOL" --wang "$WANG" --offscreen
 ```
+
+For exact reviewed Windows x64 native app-mode PEs (host or Mac cross-built with the same frozen source/compiler/locks), invoke the bounded actual two-instance external proof on Windows without an OS window.
+
+```powershell
+pwsh -File tools/VerifyWindowsOffscreenDev.ps1 -DevExe <exact-dev.exe> -DevSha256 <sha256> -ReleaseExe <exact-release.exe> -ReleaseSha256 <sha256>
+```
+
+The probe creates only synthetic private roots and fixed token files, direct hidden child processes, local authenticated semantic queries/typed actions, actual distinct DX12 BMP frame receipt/hashes and exact close/cleanup. The current Windows app gate is actual cross-linked PE execution, not current-compiler host build/rebuild. Native visible input remains separate.
 
 After planned functionality is frozen, the comprehensive runner executes
 strict model/GUI and ordinary Dev checks, full VM/native test groups, core

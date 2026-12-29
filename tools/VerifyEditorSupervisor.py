@@ -66,7 +66,7 @@ def action(tool: Path, root: Path, frame, identity: str):
     raise AssertionError(f"No interactable occurrence: {identity}")
 
 
-def verify(tool: Path, compiler: Path, output: Path | None, installed_release: Path | None):
+def verify(tool: Path, compiler: Path, output: Path | None, installed_release: Path | None, offscreen=False):
     # The generic tool owns all candidate generations and per-instance process
     # handles. This verifier chooses only fresh roots and calls stop in finally.
     tool_pin = json.loads((ROOT / "profiles/GuiDevTool.json").read_text())
@@ -93,7 +93,7 @@ def verify(tool: Path, compiler: Path, output: Path | None, installed_release: P
         kwargs = {"start_new_session": True} if os.name != "nt" else {}
         with log_path.open("xb") as log:
             proc = subprocess.Popen(
-                [sys.executable, str(tool), "dev", *flags(compiler, dev_root, "dev"), "--instance", "openspine-supervisor"],
+                [sys.executable, str(tool), "dev", *flags(compiler, dev_root, "dev"), "--instance", "openspine-supervisor"] + (["--offscreen"] if offscreen else []),
                 cwd=ROOT, stdout=log, stderr=subprocess.STDOUT, **kwargs,
             )
         try:
@@ -107,6 +107,8 @@ def verify(tool: Path, compiler: Path, output: Path | None, installed_release: P
                     break
                 time.sleep(0.15)
             assert status and status.get("running"), "Supervisor not ready"
+            if offscreen:
+                assert status.get("surface") == "offscreen"
             dev_exe = Path(status["artifact"]).resolve(strict=True)
             dev_receipt = json.loads((dev_exe.parent / "receipt.json").read_text())
             assert dev_receipt["inspector"] is True and dev_receipt["mode"] == "app"
@@ -170,12 +172,12 @@ def verify(tool: Path, compiler: Path, output: Path | None, installed_release: P
             assert spec.loader is not None
             sys.dont_write_bytecode = True
             spec.loader.exec_module(module)
-            module.run(dev_exe)
+            module.run(dev_exe, offscreen=offscreen)
             result = {"releaseSha256": release["sha256"], "devSha256": status["sha256"],
                       "sharedSourceSha256": release["sourceSha256"], "compilerSha256": sha(compiler),
                       "releaseInspector": False, "devInspector": True, "appMode": True,
                       "supervisorGenerationRejected": True, "supervisorCaptureSha256": image_sha,
-                      "supervisorStopped": True, "independentDevInstances": "passed"}
+                      "supervisorStopped": True, "independentDevInstances": "passed", "offscreen": offscreen}
             print(json.dumps(result, indent=2))
         finally:
             if proc.poll() is None:
@@ -196,6 +198,7 @@ def main():
     parser.add_argument("--gui-tool", type=Path, required=True)
     parser.add_argument("--wang", type=Path, required=True)
     parser.add_argument("--capture-out", type=Path)
+    parser.add_argument("--offscreen", action="store_true")
     parser.add_argument("--release-out", type=Path, help="optional new executable copy for ordinary UI acceptance")
     args = parser.parse_args()
     capture = args.capture_out.resolve() if args.capture_out else None
@@ -203,7 +206,7 @@ def main():
     for path in (capture, release):
         if path and path.exists():
             parser.error("explicit output already exists")
-    verify(args.gui_tool.resolve(strict=True), args.wang.resolve(strict=True), capture, release)
+    verify(args.gui_tool.resolve(strict=True), args.wang.resolve(strict=True), capture, release, args.offscreen)
 
 
 if __name__ == "__main__":
