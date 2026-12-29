@@ -1,0 +1,56 @@
+import "../src/Project.wang" as project;
+import "../src/Edit.wang" as edit;
+fn Fixture()->project.Model{
+    const a=edit.SetRegion(project.NewSample(),"Region","Region",0,"Art/Atlas.png",-40.0,0.0,0.0,80.0,80.0);Assert(a.Ok);
+    const b=edit.NewMeshTriangle(a.Value,"Mesh","Mesh","Art/Atlas.png",0,[0.0,0.0,80.0,0.0,40.0,80.0]);Assert(b.Ok);
+    const c=edit.SetSlotGroup(b.Value,"Body","Region",["Region","Mesh"]);Assert(c.Ok);
+    const d=edit.SetAttachmentKey(c.Value,0,0.5,"Body","Mesh");Assert(d.Ok);
+    const atlas=edit.SetAtlasRect(d.Value,"Mesh",1,0,1,1);Assert(atlas.Ok);
+    const metadata=edit.SetMeshMetadata(atlas.Value,"Mesh",3,3,1,0.0,0.0,[0,1,1,2,2,0]);Assert(metadata.Ok);
+    const def=edit.SetDeformKey(metadata.Value,0,"Mesh",0.25,0,false,[10.0,0.0,0.0,0.0,0.0,0.0]);Assert(def.Ok);
+    const layer=edit.SetRegion(def.Value,"Layer","Layer",0,"Art/Atlas.png",100.0,0.0,0.0,20.0,20.0);Assert(layer.Ok);
+    const order=edit.SetDrawKey(layer.Value,0,0.5,["Layer","Region","Mesh"]);Assert(order.Ok);
+    const catalog=edit.EnableAssetCatalog(order.Value);Assert(catalog.Ok);
+    return catalog.Value;
+}
+fn PlaceholderByGeometry(m:project.Model,id:string)->string{return project.SkinPlaceholderForGeometry(m,id);}
+@Test
+fn NativeSkinMigrationCloneOverrideAndDeleteGuards(){
+    const base=Fixture();const before=project.Encode(base);
+    const model=edit.EnableNativeSkins(base);Assert(model.Ok);const m=model.Value;
+    AssertEq(project.Encode(base),before);AssertEq(m.Skins.Len(),1);AssertEq(m.SkinKeys.Len(),1);AssertEq(m.AttachmentKeys.Len(),0);
+    AssertEq(project.VisibleAttachmentOrderAt(m,0,0.0)[0].Id,"Region");AssertEq(project.VisibleAttachmentOrderAt(m,0,0.5)[1].Id,"Mesh");
+    const p=PlaceholderByGeometry(m,"Mesh");const rp=PlaceholderByGeometry(m,"Region");Assert(p!="" && rp!="" && p!=rp);
+    const clone=edit.CloneSkin(m,"default","Alt","Alternate");Assert(clone.Ok);const n=clone.Value;AssertEq(n.Skins.Len(),2);AssertEq(n.SkinVariants.Len(),6);
+    const altMesh=project.ResolveSkinPlaceholder(n,"Alt",p);const altRegion=project.ResolveSkinPlaceholder(n,"Alt",rp);
+    Assert(altMesh!="Mesh" && altRegion!="Region");AssertEq(project.AttachmentAssetGuid(n,altMesh),project.AttachmentAssetGuid(n,"Mesh"));
+    Assert(project.AtlasIndex(n,altMesh)>=0);Assert(project.MeshMetadataIndex(n,altMesh)>=0);Assert(project.HasDeform(n,altMesh));
+    Assert(!edit.RemoveSkinVariant(n,"Alt",p).Ok);Assert(!edit.RemoveSkin(n,"Alt").Ok);
+    const active=edit.SetActiveSkin(n,"Alt");Assert(active.Ok);AssertEq(project.VisibleAttachmentOrderAt(active.Value,0,0.5)[1].Id,altMesh);
+    const deleted=edit.RemoveSkinVariant(active.Value,"Alt",rp);Assert(deleted.Ok);AssertEq(project.ResolveSkinPlaceholder(deleted.Value,"Alt",rp),"Region");
+    const recreated=edit.CloneSkinVariant(deleted.Value,"Alt",rp,"default");Assert(recreated.Ok);AssertEq(project.ResolveSkinPlaceholder(recreated.Value,"Alt",rp),altRegion);
+    const renamed=edit.RenameSkin(recreated.Value,"Alt","Renamed");Assert(renamed.Ok);AssertEq(project.ResolveSkinPlaceholder(renamed.Value,"Alt",rp),altRegion);
+    const pName=edit.RenameSkinPlaceholder(renamed.Value,rp,"Idle");Assert(pName.Ok);AssertEq(project.ResolveSkinPlaceholder(pName.Value,"Alt",rp),altRegion);
+    const encoded=project.Encode(pName.Value);AssertEq(project.Encode(project.Decode(encoded).Value),encoded);
+    var history=edit.BeginHistory(active.Value);AssertEq(edit.Record(history,deleted.Value),"");AssertEq(project.Encode(edit.Undo(history).Value),project.Encode(active.Value));
+}
+@Test
+fn NativeSkinCustomGeometryAndPlaceholderGuards(){
+    const first=edit.SetRegion(project.NewSample(),"Base","Base",0,"Art/Base.png",0.0,0.0,0.0,40.0,40.0);Assert(first.Ok);
+    const enabled=edit.EnableNativeSkins(first.Value);Assert(enabled.Ok);
+    const skin=edit.AddSkin(enabled.Value,"Red","Red");Assert(skin.Ok);const p=PlaceholderByGeometry(skin.Value,"Base");
+    const custom=edit.SetRegion(skin.Value,"Custom","Custom",0,"Art/Custom.png",20.0,0.0,0.0,40.0,40.0);Assert(custom.Ok);
+    const bound=edit.BindSkinVariant(custom.Value,"Red",p,"Custom");Assert(bound.Ok);AssertEq(project.ResolveSkinPlaceholder(bound.Value,"Red",p),"Custom");
+    const extra=edit.SetRegion(bound.Value,"Extra","Extra",0,"Art/Extra.png",0.0,0.0,0.0,20.0,20.0);Assert(extra.Ok);
+    const placeholder=edit.AddSkinPlaceholder(extra.Value,"Red","Base","ExtraName","Extra","Extra");Assert(placeholder.Ok);
+    const keyed=edit.SetSkinKey(placeholder.Value,0,0.5,"Base","ExtraName");Assert(keyed.Ok);
+    Assert(!edit.RemoveSkinPlaceholder(keyed.Value,"ExtraName").Ok);
+    const cleared=edit.RemoveSkinKey(keyed.Value,0,0.5,"Base");Assert(cleared.Ok);
+    const removed=edit.RemoveSkinPlaceholder(cleared.Value,"ExtraName");Assert(removed.Ok);AssertEq(edit.FindSlot(removed.Value,"Extra"),-1);
+    const noRed=edit.RemoveSkin(removed.Value,"Red");Assert(noRed.Ok);AssertEq(noRed.Value.Skins.Len(),1);AssertEq(edit.FindSlot(noRed.Value,"Custom"),-1);
+    AssertEq(project.VisibleAttachmentOrderAt(noRed.Value,0,0.5)[0].Id,"Base");
+    const standalone=edit.SetRegion(noRed.Value,"SecondGeometry","Second",0,"Art/Second.png",0.0,0.0,0.0,10.0,10.0);Assert(standalone.Ok);
+    const second=edit.AddSkinSlot(standalone.Value,"default","SecondSlot","SecondPlaceholder","Second","SecondGeometry");Assert(second.Ok);
+    AssertEq(project.ResolveSkinPlaceholder(second.Value,"default","SecondPlaceholder"),"SecondGeometry");
+    AssertEq(project.VisibleAttachmentOrderAt(second.Value,0,0.0).Len(),2);
+}

@@ -603,7 +603,39 @@ CLI `inspect-skins INPUT`, `inspect-skin-keys INPUT`,
 `set-skin-key INPUT OUTPUT CLIP TIME GROUP PLACEHOLDER_OR_EMPTY`,
 `remove-skin-key INPUT OUTPUT CLIP TIME GROUP`,
 `inspect-visible-skin INPUT SKIN_ID [CLIP SECONDS]` (read-only explicit
-runtime skin choice). Native model does not implicitly remap or split managed
-groups. Creation/rebinding of entirely new skin variant tables is not yet
-offered as a native author command; source conversion builds the complete
-validated model.
+runtime skin choice). Native model does not implicitly remap or split managed groups; explicit native construction commands below build and edit the complete validated model.
+
+### Native skin and variant authoring
+
+`enable-native-skins INPUT OUTPUT` converts existing geometry/group
+selection and held attachment keys to default skin placeholders without
+changing render selection. Ungrouped geometry becomes a singleton managed
+slot. Placeholder IDs are stable hashes of native group + geometry identity;
+new skin IDs and placeholder IDs are explicit. Native skin construction
+retains exact existing draw blocks when adding geometry (an explicit
+permutation is materialized when required).
+
+* `add-skin INPUT OUTPUT ID NAME`, `rename-skin INPUT OUTPUT ID NAME`,
+  `clone-skin INPUT OUTPUT SOURCE_ID NEW_ID NAME`, `remove-skin INPUT OUTPUT ID`.
+* `add-skin-slot INPUT OUTPUT SKIN GROUP PLACEHOLDER NAME UNGROUPED_GEOMETRY`
+  creates a managed singleton slot; `add-skin-placeholder INPUT OUTPUT SKIN GROUP PLACEHOLDER NAME UNGROUPED_GEOMETRY`
+  extends an existing managed group. `rename-skin-placeholder` changes
+  display name, not stable ID; `remove-skin-placeholder INPUT OUTPUT ID`
+  requires no setup/key references and cannot remove the last slot geometry.
+* `bind-skin-variant INPUT OUTPUT SKIN PLACEHOLDER UNGROUPED_GEOMETRY`,
+  `clone-skin-variant INPUT OUTPUT TARGET_SKIN PLACEHOLDER SOURCE_SKIN`,
+  `remove-skin-variant INPUT OUTPUT SKIN PLACEHOLDER`.
+
+Full skin clone duplicates explicit source variants only (missing names
+remain default fallback); override clone copies resolved source geometry,
+including fallback. The deterministic new geometry ID depends on target
+skin + stable placeholder and remains stable across remove/reclone,
+independent of display name. Geometry/influences/UV, atlas rectangle,
+mesh author metadata, deform keys/curves and existing asset GUID binding
+are independently preserved. New member joins the same contiguous block
+in every setup/animated draw permutation. Clone fails atomically on
+collision or existing geometry/resource budget. Active/default skin delete,
+last or referenced default variant, referenced placeholder and geometry
+with deform keys all refuse; deleting a valid alternate override exposes
+default fallback if present. No silent source or asset file mutation,
+no implicit topology/deform remap; Undo restores exact prior model.

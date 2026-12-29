@@ -256,6 +256,116 @@ pub fn RemoveClip(model: project.Model, index: int32) -> EditResult {
     return Checked(m);
 }
 
+fn NativePlaceholderId(group:string,id:string)->string{return "P"+Crypto.Sha256(ToString(group.AsBytes().Len())+":"+group+":"+id).AsBytes().Slice(0,63).AsString();}
+fn NativeVariantId(skin:string,placeholder:string)->string{return "V"+Crypto.Sha256(ToString(skin.AsBytes().Len())+":"+skin+":"+placeholder).AsBytes().Slice(0,63).AsString();}
+pub fn EnableNativeSkins(model:project.Model)->EditResult{
+    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
+    if(m.Skins.Len()>0 || m.Slots.Len()+m.Meshes.Len()==0){return Failure("native skins already enabled or no attachments");}
+    m.Skins=[new project.SkinRecord{Id:"default",Name:"default"}];m.ActiveSkin="default";
+    const order=project.AttachmentOrder(m);for i in 0..order.Len(){const id=order[i].Id;
+        if(project.AttachmentGroupIndex(m,id)<0){var group=id.AsBytes().AsString();if(project.FindSlotGroup(m,group)>=0){group="G"+Crypto.Sha256(id).AsBytes().Slice(0,63).AsString();}
+            if(project.FindSlotGroup(m,group)>=0){return Failure("native skin group ID collision");}
+            m.SlotGroups.Push(new project.SlotGroup{Id:group,Setup:id.AsBytes().AsString(),Members:[id.AsBytes().AsString()]});}
+    }
+    for i in 0..m.SlotGroups.Len(){const g=m.SlotGroups[i];var setup="";
+        for j in 0..g.Members.Len(){const id=g.Members[j];const region=FindSlot(m,id);const mesh=FindMesh(m,id);var name="";
+            if(region>=0){name=m.Slots[region].Name.AsBytes().AsString();}else if(mesh>=0){name=m.Meshes[mesh].Name.AsBytes().AsString();}else{return Failure("missing geometry");}
+            const placeholder=NativePlaceholderId(g.Id,id);
+            m.SkinPlaceholders.Push(new project.SkinPlaceholder{Id:placeholder,GroupId:g.Id.AsBytes().AsString(),Name:name});
+            m.SkinVariants.Push(new project.SkinVariant{SkinId:"default",PlaceholderId:placeholder.AsBytes().AsString(),GeometryId:id.AsBytes().AsString()});
+            if(g.Setup==id){setup=placeholder.AsBytes().AsString();}
+        }
+        m.SkinSlots.Push(new project.SkinSlot{GroupId:g.Id.AsBytes().AsString(),SetupPlaceholder:setup});m.SlotGroups[i].Setup="";
+    }
+    for i in 0..m.AttachmentKeys.Len(){const k=m.AttachmentKeys[i];var placeholder="";if(k.Active!=""){placeholder=project.SkinPlaceholderForGeometry(m,k.Active);if(placeholder==""){return Failure("missing legacy active geometry");}}
+        m.SkinKeys.Push(new project.SkinKey{ClipIndex:k.ClipIndex,Time:k.Time,GroupId:k.GroupId.AsBytes().AsString(),PlaceholderId:placeholder});}
+    m.AttachmentKeys=[];return Checked(m);
+}
+pub fn AddSkin(model:project.Model,id:string,name:string)->EditResult{
+    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
+    if(m.Skins.Len()==0 || m.Skins.Len()>=32 || project.FindSkin(m,id)>=0){return Failure("enable skin model or choose new skin ID");}
+    m.Skins.Push(new project.SkinRecord{Id:id.AsBytes().AsString(),Name:name.AsBytes().AsString()});return Checked(m);
+}
+pub fn RenameSkin(model:project.Model,id:string,name:string)->EditResult{
+    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;const i=project.FindSkin(m,id);if(i<0 || id=="default"){return Failure("unknown or permanent default skin");}
+    m.Skins[i].Name=name.AsBytes().AsString();return Checked(m);
+}
+pub fn RenameSkinPlaceholder(model:project.Model,id:string,name:string)->EditResult{
+    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;const i=project.PlaceholderIndex(m,id);if(i<0){return Failure("unknown skin placeholder");}
+    m.SkinPlaceholders[i].Name=name.AsBytes().AsString();return Checked(m);
+}
+pub fn AddSkinSlot(model:project.Model,skin:string,group:string,placeholder:string,name:string,geometry:string)->EditResult{
+    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
+    if(project.FindSkin(m,skin)<0 || project.FindSlotGroup(m,group)>=0 || project.PlaceholderIndex(m,placeholder)>=0 || project.AttachmentGroupIndex(m,geometry)>=0 || (FindSlot(m,geometry)<0 && FindMesh(m,geometry)<0)){return Failure("invalid new skin slot/geometry");}
+    m.SlotGroups.Push(new project.SlotGroup{Id:group.AsBytes().AsString(),Setup:"",Members:[geometry.AsBytes().AsString()]});
+    m.SkinSlots.Push(new project.SkinSlot{GroupId:group.AsBytes().AsString(),SetupPlaceholder:placeholder.AsBytes().AsString()});
+    m.SkinPlaceholders.Push(new project.SkinPlaceholder{Id:placeholder.AsBytes().AsString(),GroupId:group.AsBytes().AsString(),Name:name.AsBytes().AsString()});
+    m.SkinVariants.Push(new project.SkinVariant{SkinId:skin.AsBytes().AsString(),PlaceholderId:placeholder.AsBytes().AsString(),GeometryId:geometry.AsBytes().AsString()});return Checked(m);
+}
+pub fn AddSkinPlaceholder(model:project.Model,skin:string,group:string,placeholder:string,name:string,geometry:string)->EditResult{
+    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
+    if(project.FindSkin(m,skin)<0 || project.PlaceholderIndex(m,placeholder)>=0 || !m.InsertSkinMember(group,geometry)){return Failure("invalid new skin placeholder/geometry");}
+    m.SkinPlaceholders.Push(new project.SkinPlaceholder{Id:placeholder.AsBytes().AsString(),GroupId:group.AsBytes().AsString(),Name:name.AsBytes().AsString()});
+    m.SkinVariants.Push(new project.SkinVariant{SkinId:skin.AsBytes().AsString(),PlaceholderId:placeholder.AsBytes().AsString(),GeometryId:geometry.AsBytes().AsString()});return Checked(m);
+}
+fn SkinVariantIndex(m:project.Model,skin:string,placeholder:string)->int32{
+    for i in 0..m.SkinVariants.Len(){const v=m.SkinVariants[i];if(v.SkinId==skin && v.PlaceholderId==placeholder){return i;}}return -1;
+}
+pub fn BindSkinVariant(model:project.Model,skin:string,placeholder:string,geometry:string)->EditResult{
+    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
+    const p=project.PlaceholderIndex(m,placeholder);if(project.FindSkin(m,skin)<0 || p<0 || SkinVariantIndex(m,skin,placeholder)>=0 || !m.InsertSkinMember(m.SkinPlaceholders[p].GroupId,geometry)){return Failure("invalid or existing skin variant");}
+    m.SkinVariants.Push(new project.SkinVariant{SkinId:skin.AsBytes().AsString(),PlaceholderId:placeholder.AsBytes().AsString(),GeometryId:geometry.AsBytes().AsString()});return Checked(m);
+}
+pub fn CloneSkinVariant(model:project.Model,target:string,placeholder:string,source:string)->EditResult{
+    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;const p=project.PlaceholderIndex(m,placeholder);
+    if(p<0 || project.FindSkin(m,target)<0 || SkinVariantIndex(m,target,placeholder)>=0){return Failure("unknown or existing target override");}
+    const original=project.ResolveSkinPlaceholder(m,source,placeholder);const id=NativeVariantId(target,placeholder);
+    if(original=="" || !m.CloneSkinGeometry(original,id,m.SkinPlaceholders[p].GroupId.AsBytes().AsString())){return Failure("skin override source or geometry bounds");}
+    m.SkinVariants.Push(new project.SkinVariant{SkinId:target.AsBytes().AsString(),PlaceholderId:placeholder.AsBytes().AsString(),GeometryId:id});return Checked(m);
+}
+pub fn CloneSkin(model:project.Model,source:string,target:string,name:string)->EditResult{
+    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
+    if(project.FindSkin(m,source)<0 || project.FindSkin(m,target)>=0 || m.Skins.Len()>=32){return Failure("invalid skin clone identity");}
+    m.Skins.Push(new project.SkinRecord{Id:target.AsBytes().AsString(),Name:name.AsBytes().AsString()});const count=m.SkinVariants.Len();
+    for i in 0..count{const v=m.SkinVariants[i];if(v.SkinId!=source){continue;}
+        const placeholder=v.PlaceholderId.AsBytes().AsString();const geometry=v.GeometryId.AsBytes().AsString();const p=project.PlaceholderIndex(m,placeholder);if(p<0){return Failure("missing clone placeholder");}
+        const id=NativeVariantId(target,placeholder);
+        if(!m.CloneSkinGeometry(geometry,id,m.SkinPlaceholders[p].GroupId.AsBytes().AsString())){return Failure("skin clone geometry or resource bounds");}
+        m.SkinVariants.Push(new project.SkinVariant{SkinId:target.AsBytes().AsString(),PlaceholderId:placeholder,GeometryId:id});
+    }return Checked(m);
+}
+fn PlaceholderReferenced(m:project.Model,id:string)->bool{
+    for i in 0..m.SkinSlots.Len(){if(m.SkinSlots[i].SetupPlaceholder==id){return true;}}
+    for i in 0..m.SkinKeys.Len(){if(m.SkinKeys[i].PlaceholderId==id){return true;}}return false;
+}
+fn RemoveVariants(model:project.Model,skin:string,placeholder:string,removeSkin:bool,removePlaceholder:bool)->EditResult{
+    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
+    if(removeSkin && (skin=="default" || m.ActiveSkin==skin || project.FindSkin(m,skin)<0)){return Failure("default/active/unknown skin cannot be removed");}
+    if(removePlaceholder && (project.PlaceholderIndex(m,placeholder)<0 || PlaceholderReferenced(m,placeholder))){return Failure("unknown or referenced placeholder");}
+    var removed:Map<string,bool> = Map.New();var removedCount:int32=0;
+    for i in 0..m.SkinVariants.Len(){const v=m.SkinVariants[i];if((removeSkin || v.PlaceholderId==placeholder) && (removePlaceholder || v.SkinId==skin)){
+        if(project.HasDeform(m,v.GeometryId)){return Failure("remove referenced deform track before deleting variant");}
+        if(!removePlaceholder){var others:int32=0;for j in 0..m.SkinVariants.Len(){const r=m.SkinVariants[j];if(r.PlaceholderId==v.PlaceholderId && r.GeometryId!=v.GeometryId){others+=1;}}
+            if(others==0 || (v.SkinId=="default" && PlaceholderReferenced(m,v.PlaceholderId))){return Failure("last or referenced default variant cannot be deleted");}}
+        removed.Set(v.GeometryId,true);removedCount+=1;
+    }}
+    if(removedCount==0 && !removeSkin){return Failure("unknown variant");}
+    var variants:[project.SkinVariant]=[];
+    for i in 0..m.SkinVariants.Len(){const v=m.SkinVariants[i];if(removed.Has(v.GeometryId)){
+        if(!m.DetachSkinGeometry(v.GeometryId.AsBytes().AsString())){return Failure("cannot remove last skin slot member");}
+    }else{variants.Push(v);}}
+    m.SkinVariants=variants;
+    var regions:[project.RegionSlot]=[];for i in 0..m.Slots.Len(){if(!removed.Has(m.Slots[i].Id)){regions.Push(m.Slots[i]);}}m.Slots=regions;
+    var meshes:[project.MeshSlot]=[];for i in 0..m.Meshes.Len(){if(!removed.Has(m.Meshes[i].Id)){meshes.Push(m.Meshes[i]);}}m.Meshes=meshes;
+    var atlas:[project.AtlasRect]=[];for i in 0..m.Atlas.Len(){if(!removed.Has(m.Atlas[i].Id)){atlas.Push(m.Atlas[i]);}}m.Atlas=atlas;
+    var metadata:[project.MeshMetadata]=[];for i in 0..m.MeshMetadata.Len(){if(!removed.Has(m.MeshMetadata[i].Id)){metadata.Push(m.MeshMetadata[i]);}}m.MeshMetadata=metadata;
+    if(removeSkin){var skins:[project.SkinRecord]=[];for i in 0..m.Skins.Len(){if(m.Skins[i].Id!=skin){skins.Push(m.Skins[i]);}}m.Skins=skins;}
+    if(removePlaceholder){var placeholders:[project.SkinPlaceholder]=[];for i in 0..m.SkinPlaceholders.Len(){if(m.SkinPlaceholders[i].Id!=placeholder){placeholders.Push(m.SkinPlaceholders[i]);}}m.SkinPlaceholders=placeholders;}
+    return Checked(m);
+}
+pub fn RemoveSkinVariant(model:project.Model,skin:string,placeholder:string)->EditResult{return RemoveVariants(model,skin,placeholder,false,false);}
+pub fn RemoveSkin(model:project.Model,id:string)->EditResult{return RemoveVariants(model,id,"",true,false);}
+pub fn RemoveSkinPlaceholder(model:project.Model,id:string)->EditResult{return RemoveVariants(model,"",id,false,true);}
 pub fn SetActiveSkin(model:project.Model,id:string)->EditResult{
     var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;if(project.FindSkin(m,id)<0){return Failure("unknown skin ID");}
     m.ActiveSkin=id.AsBytes().AsString();return Checked(m);
@@ -363,7 +473,9 @@ pub fn SetRegion(model: project.Model, id: string, name: string, bone: int32, as
     var m = copy.Value;
     var index = FindSlot(m,id);
     var region = new project.RegionSlot { Id: id, Name: name, BoneIndex: bone, AssetPath: asset, X: x, Y: y, Rotation: rotation, Width: width, Height: height };
-    if (index < 0) { m.Slots.Push(region); if(m.DrawOrder.Len()>0){m.DrawOrder.Push(id);}for i in 0..m.DrawKeys.Len(){m.DrawKeys[i].Ids.Push(id);} }
+    if (index < 0) {
+        if(m.DrawOrder.Len()==0 && m.SlotGroups.Len()>0){const order=project.AttachmentOrder(m);for j in 0..order.Len(){m.DrawOrder.Push(order[j].Id.AsBytes().AsString());}}
+        m.Slots.Push(region); if(m.DrawOrder.Len()>0){m.DrawOrder.Push(id);}for i in 0..m.DrawKeys.Len(){m.DrawKeys[i].Ids.Push(id);} }
     else { if(project.AtlasIndex(m,id)>=0 && m.Slots[index].AssetPath!=asset){return Failure("remove atlas rectangle before changing PNG path");} m.Slots[index] = region; }
     if(!m.BindAssetPath(id,asset)){return Failure("asset catalog binding refused");}
     return Checked(m);
@@ -419,7 +531,9 @@ pub fn SetMesh(model: project.Model, mesh: project.MeshSlot) -> EditResult {
             for k in 0..a.Influences.Len(){const x=a.Influences[k];const y=b.Influences[k];if(x.BoneIndex!=y.BoneIndex || x.X!=y.X || x.Y!=y.Y || x.WeightUnits!=y.WeightUnits){return Failure("remove deform keys before replacing geometry");}}
         }
     }
-    if (index < 0) { m.Meshes.Push(owned); if(m.DrawOrder.Len()>0){m.DrawOrder.Push(mesh.Id);}for i in 0..m.DrawKeys.Len(){m.DrawKeys[i].Ids.Push(mesh.Id);} } else {
+    if (index < 0) {
+        if(m.DrawOrder.Len()==0 && m.SlotGroups.Len()>0){const order=project.AttachmentOrder(m);for j in 0..order.Len(){m.DrawOrder.Push(order[j].Id.AsBytes().AsString());}}
+        m.Meshes.Push(owned); if(m.DrawOrder.Len()>0){m.DrawOrder.Push(mesh.Id);}for i in 0..m.DrawKeys.Len(){m.DrawKeys[i].Ids.Push(mesh.Id);} } else {
         if(project.MeshMetadataIndex(m,mesh.Id)>=0){
             const prior=m.Meshes[index];if(prior.Vertices.Len()!=owned.Vertices.Len() || prior.Indices.Len()!=owned.Indices.Len()){return Failure("clear mesh topology metadata before changing topology");}
             for j in 0..prior.Indices.Len(){if(prior.Indices[j]!=owned.Indices[j]){return Failure("clear mesh topology metadata before changing topology");}}

@@ -713,8 +713,7 @@ name to disambiguate identical attachment display names. Managed slot
 Inspector's Use name/Key name selects a placeholder (not a skin-specific
 geometry ID), Hide clears it, and stable skin placeholder timeline keys
 support exact time selection. Source-specific deformation remains bound to
-its explicit skin's geometry. No new native arbitrary skin table authoring,
-linked mesh, skin-required constraints or physical input claim.
+its explicit skin's geometry. Native skin construction is described below. No linked mesh, skin-required constraints or physical input claim.
 
 Actual M4 CGL original-shaped synthetic project: registered skin selection
 changed 57,265 region→mesh pixels, 52,685 default fallback pixels, and
@@ -723,3 +722,21 @@ Selected skin Undo restored the exact encoded model and setup mask;
 attachment/draw order and source skin-specific deform CPU results were
 checked independently. The existing SPX/1–17 format remains unchanged
 without skin variant tables.
+
+### Native skin authoring
+
+For an existing project, Skins → Enable native skins explicitly creates
+managed placeholders from current attachments/groups and migrates held
+selection keys. New skin creates an empty override set (default fallback);
+Clone active copies explicit variants and selects the newly authored skin
+in one history transaction. In Slots, managed nondefault skin Inspector
+can Clone default override or Remove override (explicit fallback, subject
+to referenced delete guards). Native geometry remains independently editable;
+exact skin/placeholder/variant construction, custom geometry binding,
+renaming and guarded delete are also available through CLI.
+
+Actual M4 CGL registered native workflow: enable, clone, edit clone-region
+width independently, Save byte-identical to equivalent CLI, 3,891 changed
+framebuffer mask pixels, exact Undo. Then New skin, registered clone default
+override and remove override restored fallback. No arbitrary physical file
+operations or implicit remapping.

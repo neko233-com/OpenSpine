@@ -50,6 +50,50 @@ pub class Model {
         }}
         self.AssetBindings.Push(new AssetBinding{AttachmentId:id,Guid:guid});self.AssetRevision+=1;return true;
     }
+    // Add an existing ungrouped geometry to one managed slot's contiguous
+    // layer block in setup and every held draw permutation.
+    pub fn InsertSkinMember(group:string,id:string)->bool{
+        const g=FindSlotGroup(self,group);if(g<0 || SkinSlotIndex(self,group)<0 || AttachmentGroupIndex(self,id)>=0){return false;}
+        var exists=false;for i in 0..self.Slots.Len(){if(self.Slots[i].Id==id){exists=true;}}for i in 0..self.Meshes.Len(){if(self.Meshes[i].Id==id){exists=true;}}if(!exists){return false;}
+        const members=self.SlotGroups[g].Members;
+        var setup:[string]=[];const order=AttachmentOrder(self);for i in 0..order.Len(){setup.Push(order[i].Id.AsBytes().AsString());}
+        const next=SkinOrderInsert(setup,members,id);if(next.Len()==0){return false;}self.DrawOrder=next;
+        for i in 0..self.DrawKeys.Len(){const row=SkinOrderInsert(self.DrawKeys[i].Ids,members,id);if(row.Len()==0){return false;}self.DrawKeys[i].Ids=row;}
+        self.SlotGroups[g].Members.Push(id.AsBytes().AsString());return true;
+    }
+    pub fn CloneSkinGeometry(source:string,id:string,group:string)->bool{
+        if(source==id || !ValidId(id)){return false;}for i in 0..self.Slots.Len(){if(self.Slots[i].Id==id){return false;}}
+        for i in 0..self.Meshes.Len(){if(self.Meshes[i].Id==id){return false;}}
+        var path="";var found=false;
+        for i in 0..self.Slots.Len(){const r=self.Slots[i];if(r.Id!=source){continue;}
+            if(self.Slots.Len()>=256){return false;}path=r.AssetPath.AsBytes().AsString();
+            self.Slots.Push(new RegionSlot{Id:id.AsBytes().AsString(),Name:r.Name.AsBytes().AsString(),BoneIndex:r.BoneIndex,AssetPath:path.AsBytes().AsString(),X:r.X,Y:r.Y,Rotation:r.Rotation,Width:r.Width,Height:r.Height});found=true;break;
+        }
+        if(!found){for i in 0..self.Meshes.Len(){const mesh=self.Meshes[i];if(mesh.Id!=source){continue;}if(self.Meshes.Len()>=32){return false;}
+            path=mesh.AssetPath.AsBytes().AsString();var vertices:[MeshVertex]=[];var indices:[int32]=[];
+            for j in 0..mesh.Vertices.Len(){const v=mesh.Vertices[j];var influences:[MeshInfluence]=[];for k in 0..v.Influences.Len(){const e=v.Influences[k];influences.Push(new MeshInfluence{BoneIndex:e.BoneIndex,X:e.X,Y:e.Y,WeightUnits:e.WeightUnits});}vertices.Push(new MeshVertex{U:v.U,V:v.V,Influences:influences});}
+            for j in 0..mesh.Indices.Len(){indices.Push(mesh.Indices[j]);}
+            self.Meshes.Push(new MeshSlot{Id:id.AsBytes().AsString(),Name:mesh.Name.AsBytes().AsString(),AssetPath:path.AsBytes().AsString(),Vertices:vertices,Indices:indices});found=true;break;
+        }}
+        if(!found || !self.BindAssetPath(id,path) || !self.InsertSkinMember(group,id)){return false;}
+        const atlas=AtlasIndex(self,source);if(atlas>=0){const a=self.Atlas[atlas];self.Atlas.Push(new AtlasRect{Id:id.AsBytes().AsString(),X:a.X,Y:a.Y,Width:a.Width,Height:a.Height});}
+        const metadata=MeshMetadataIndex(self,source);if(metadata>=0){const r=self.MeshMetadata[metadata];var edges:[int32]=[];for j in 0..r.Edges.Len(){edges.Push(r.Edges[j]);}
+            self.MeshMetadata.Push(new MeshMetadata{Id:id.AsBytes().AsString(),Mask:r.Mask,Hull:r.Hull,EdgeScale:r.EdgeScale,Edges:edges,Width:r.Width,Height:r.Height});}
+        const keyCount=self.DeformKeys.Len();for i in 0..keyCount{const k=self.DeformKeys[i];if(k.MeshId!=source){continue;}var values:[float64]=[];for j in 0..k.Values.Len(){values.Push(k.Values[j]);}
+            self.DeformKeys.Push(new DeformKey{ClipIndex:k.ClipIndex,MeshId:id.AsBytes().AsString(),Time:k.Time,Mode:k.Mode,Step:k.Step,Values:values});}
+        const curveCount=self.DeformCurves.Len();for i in 0..curveCount{const c=self.DeformCurves[i];if(c.MeshId!=source){continue;}
+            self.DeformCurves.Push(new DeformCurve{ClipIndex:c.ClipIndex,MeshId:id.AsBytes().AsString(),Start:c.Start,End:c.End,RawStart:c.RawStart,RawEnd:c.RawEnd,X1:c.X1,Y1:c.Y1,X2:c.X2,Y2:c.Y2});}
+        return true;
+    }
+    pub fn DetachSkinGeometry(id:string)->bool{
+        const g=AttachmentGroupIndex(self,id);if(g<0 || SkinSlotIndex(self,self.SlotGroups[g].Id)<0 || self.SlotGroups[g].Members.Len()<=1 || HasDeform(self,id)){return false;}
+        if(!self.UnbindAsset(id)){return false;}
+        var members:[string]=[];for i in 0..self.SlotGroups[g].Members.Len(){const member=self.SlotGroups[g].Members[i];if(member!=id){members.Push(member.AsBytes().AsString());}}
+        self.SlotGroups[g].Members=members;
+        self.DrawOrder=SkinOrderWithout(self.DrawOrder,id);
+        for i in 0..self.DrawKeys.Len(){self.DrawKeys[i].Ids=SkinOrderWithout(self.DrawKeys[i].Ids,id);}
+        return true;
+    }
     pub fn UnbindAsset(id:string)->bool{
         if(self.AssetRevision==0){return true;}if(self.AssetRevision>=2147483646){return false;}
         var out:[AssetBinding]=[];var found=false;
@@ -193,6 +237,13 @@ fn ValidAsset(path: string) -> bool {
 // Back to front, independent of the region/mesh storage index.
 pub class AttachmentRef { Id:string; Index:int32; Mesh:bool; }
 pub fn AttachmentOrder(m:Model)->[AttachmentRef] {return OrderFromIds(m,m.DrawOrder);}
+fn SkinOrderWithout(ids:[string],id:string)->[string]{
+    var out:[string]=[];for i in 0..ids.Len(){if(ids[i]!=id){out.Push(ids[i].AsBytes().AsString());}}return out;
+}
+fn SkinOrderInsert(ids:[string],members:[string],id:string)->[string]{
+    var last:int32=-1;for i in 0..ids.Len(){for j in 0..members.Len(){if(ids[i]==members[j]){last=i;}}}if(last<0){return [];}
+    var out:[string]=[];for i in 0..ids.Len(){if(ids[i]!=id){out.Push(ids[i].AsBytes().AsString());}if(i==last){out.Push(id.AsBytes().AsString());}}return out;
+}
 fn OrderFromIds(m:Model,ids:[string])->[AttachmentRef] {
     var result:[AttachmentRef]=[];
     if(ids.Len()==0){
@@ -243,6 +294,9 @@ pub fn AttachmentKeyIndex(m:Model,clip:int32,time:float64,group:string)->int32{
 pub fn FindSkin(m:Model,id:string)->int32{for i in 0..m.Skins.Len(){if(m.Skins[i].Id==id){return i;}}return -1;}
 pub fn SkinSlotIndex(m:Model,group:string)->int32{for i in 0..m.SkinSlots.Len(){if(m.SkinSlots[i].GroupId==group){return i;}}return -1;}
 pub fn PlaceholderIndex(m:Model,id:string)->int32{for i in 0..m.SkinPlaceholders.Len(){if(m.SkinPlaceholders[i].Id==id){return i;}}return -1;}
+pub fn HasExplicitSkinVariant(m:Model,skin:string,placeholder:string)->bool{
+    for i in 0..m.SkinVariants.Len(){const v=m.SkinVariants[i];if(v.SkinId==skin && v.PlaceholderId==placeholder){return true;}}return false;
+}
 pub fn SkinVariantNameForGeometry(m:Model,id:string)->string{
     for i in 0..m.SkinVariants.Len(){const v=m.SkinVariants[i];if(v.GeometryId==id){const s=FindSkin(m,v.SkinId);if(s>=0){return m.Skins[s].Name.AsBytes().AsString();}}}return "";
 }

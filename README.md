@@ -577,3 +577,7 @@ SPX/18 supports bounded original multi-skin region/mesh variants with separate
 stable skin, placeholder and geometry identities, default fallback and exact
 animation placeholder keys. Skins selection and placeholder editing support
 Undo. [Native/source skin contract](docs/SPX.md#spx-version-18-named-skin-variants-and-stable-placeholders).
+
+Native skin construction now supports explicit migration, add/rename/clone,
+custom placeholder/variant binding and guarded deletion; Skins and Slots
+offer actual clone/override authoring and Undo. [Native skin commands](docs/SPX.md#native-skin-and-variant-authoring).

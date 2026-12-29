@@ -344,6 +344,7 @@ fn Hierarchy(view:gui.Ui,state:editor.State,height:int64,preview:PreviewSession)
         if(row.hasChildren && preview.Hierarchy.Query==""){gui.hit(view,"treeExpand:"+row.id,x-2,y,15,22);}
     }
     if(preview.Hierarchy.Visible==0){CompactLabel(view,10,Top+88,Side-20,"No matching items",Muted,Panel);}
+    if(state.TreeTab==2 && state.Model.Skins.Len()==0 && !state.Animation && !state.Playing && state.Model.Slots.Len()+state.Model.Meshes.Len()>0){CompactButton(view,"skinsEnable",8,Top+height-27,Side-16,"Enable native skins",Ink,Selected);return;}
     if(state.TreeTab==3 && state.Model.AssetRevision==0 && !state.Animation && !state.Playing){CompactButton(view,"assetCatalogEnable",8,Top+height-27,Side-16,"Enable stable asset GUIDs",Ink,Selected);return;}
     if(state.CanEditSelectedBone()){CompactButton(view,"boneAddChild",8,Top+height-27,(Side-20)/2,"Add child",Ink,Surface);CompactButton(view,"boneDelete",Side/2+2,Top+height-27,(Side-20)/2,"Delete bone",Ink,Surface);}
 }
@@ -379,6 +380,10 @@ fn AtlasProperties(view:gui.Ui,state:editor.State,x:int64,y:int64,preview:Previe
     Property(view,state,x,y+78,"Atlas width",rect.Width as float64,"atlasWidth",enabled && loaded);
     Property(view,state,x,y+104,"Atlas height",rect.Height as float64,"atlasHeight",enabled && loaded);
 }
+fn GroupPropertiesHeight(state:editor.State)->int64{
+    const i=state.SelectedGroup();if(i<0){return 0;}
+    if(project.SkinSlotIndex(state.Model,state.Model.SlotGroups[i].Id)>=0 && state.Model.ActiveSkin!="default"){return 120;}return 94;
+}
 fn GroupProperties(view:gui.Ui,state:editor.State,x:int64,y:int64){
     const index=state.SelectedGroup();if(index<0){return;}
     const group=state.Model.SlotGroups[index];var member=state.GroupActive();const variant=project.SkinVariantNameForGeometry(state.Model,member);if(member==""){member="(hidden)";}else{const region=edit.FindSlot(state.Model,member);const mesh=edit.FindMesh(state.Model,member);if(region>=0){member=state.Model.Slots[region].Name;}else if(mesh>=0){member=state.Model.Meshes[mesh].Name;}}if(variant!=""){member+=" ["+variant+"]";}
@@ -388,6 +393,11 @@ fn GroupProperties(view:gui.Ui,state:editor.State,x:int64,y:int64){
         var label="Activate";if(state.Animation){label="Key active";}if(project.SkinSlotIndex(state.Model,group.Id)>=0){label="Use name";if(state.Animation){label="Key name";}}
         CompactButton(view,"groupActivate",x+12,y+41,112,label,Ink,Selected);CompactButton(view,"groupHide",x+132,y+41,112,"Hide",Ink,Surface);
         if(state.HasCurrentAttachmentKey()){CompactButton(view,"groupRemoveKey",x+12,y+65,232,"Remove switch key",Ink,Surface);}
+        if(!state.Animation && state.Model.ActiveSkin!="default" && project.SkinSlotIndex(state.Model,group.Id)>=0){
+            const p=state.SelectedPlaceholder();
+            if(p!="" && project.HasExplicitSkinVariant(state.Model,state.Model.ActiveSkin,p)){CompactButton(view,"skinOverrideRemove",x+12,y+89,230,"Remove override",Ink,Surface);}
+            else if(p!="" && project.ResolveSkinPlaceholder(state.Model,"default",p)!=""){CompactButton(view,"skinOverrideClone",x+12,y+89,230,"Clone default override",Ink,Selected);}
+        }
     }
 }
 fn RegionProperties(view:gui.Ui,state:editor.State,x:int64,index:int32,preview:PreviewSession) {
@@ -447,7 +457,7 @@ fn MeshProperties(view:gui.Ui,state:editor.State,x:int64,index:int32,preview:Pre
     CompactLabel(view,x+12,Top+227,230,mesh.AssetPath,Ink,Panel);
     DrawOrderProperties(view,state,x,Top+249);
     AtlasProperties(view,state,x,Top+276,preview);var groupY=Top+302;if(state.SelectedAtlasIndex()>=0){groupY=Top+405;}GroupProperties(view,state,x,groupY);
-    if(state.SelectedGroup()>=0){groupY+=94;}
+    if(state.SelectedGroup()>=0){groupY+=GroupPropertiesHeight(state);}
     const meta=project.MeshMetadataIndex(state.Model,mesh.Id);if(meta>=0){
         const r=state.Model.MeshMetadata[meta];CompactLabel(view,x+12,groupY,230,"SOURCE MESH METADATA",Accent,Panel);
         var hull="absent";if(r.Mask%2==1){hull=ToString(r.Hull);}
@@ -532,12 +542,12 @@ fn EventProperties(view:gui.Ui,state:editor.State,x:int64,index:int32){
     CompactLabel(view,x+12,Top+257,230,"Text payload: exact CLI edit",Muted,Panel);
 }
 fn InspectorContentHeight(state:editor.State)->int64{
-    if(state.TreeTab==2 && state.Model.Skins.Len()>0){return 170;}
+    if(state.TreeTab==2 && state.Model.Skins.Len()>0){return 190;}
     if(state.TreeTab==3 && state.SelectedAsset()>=0){var count:int64=0;for i in 0..state.Model.AssetBindings.Len(){if(state.Model.AssetBindings[i].Guid==state.AssetGuid){count+=1;}}return 164+count*24;}
 
     if(state.SelectedEvent()>=0){return 283;}
-    if(state.SelectedSlot()>=0){var h:int64=334;if(state.SelectedAtlasIndex()>=0){h=437;}if(state.SelectedGroup()>=0){h+=94;}return h;}
-    if(state.SelectedMesh()>=0){var h:int64=302;if(state.SelectedAtlasIndex()>=0){h=405;}if(state.SelectedGroup()>=0){h+=94;}if(project.MeshMetadataIndex(state.Model,state.MeshId)>=0){h+=98;}if(state.CanEditVertex()){h+=264;}if(state.CanEditDeform()){h+=156;}return h;}
+    if(state.SelectedSlot()>=0){var h:int64=334;if(state.SelectedAtlasIndex()>=0){h=437;}h+=GroupPropertiesHeight(state);return h;}
+    if(state.SelectedMesh()>=0){var h:int64=302;if(state.SelectedAtlasIndex()>=0){h=405;}h+=GroupPropertiesHeight(state);if(project.MeshMetadataIndex(state.Model,state.MeshId)>=0){h+=98;}if(state.CanEditVertex()){h+=264;}if(state.CanEditDeform()){h+=156;}return h;}
     if(state.IkSelected){return 250;}
     if(state.Bone<0 || state.Bone>=state.Model.Bones.Len()){return 60;}
     if(state.Stage==4){if(state.SelectedCurve()>=0){if(state.Model.Curves[state.SelectedCurve()].Source.Len()>0){return 378;}return 464;}return 354;}
@@ -595,7 +605,8 @@ fn PropertyBody(view:gui.Ui,state:editor.State,height:int64,preview:PreviewSessi
         CompactLabel(view,x+12,Top+56,230,"ACTIVE SKIN / "+skin.Id,Muted,Panel);
         var count:int32=0;for i in 0..state.Model.SkinVariants.Len(){if(state.Model.SkinVariants[i].SkinId==skin.Id){count+=1;}}
         CompactLabel(view,x+12,Top+82,230,"Variants: "+ToString(count),Ink,Panel);
-        CompactLabel(view,x+12,Top+106,230,"Missing names fall back to default",Muted,Panel);return;
+        CompactLabel(view,x+12,Top+106,230,"Missing names fall back to default",Muted,Panel);
+        if(!state.Animation && !state.Playing && state.Model.Skins.Len()<32){CompactButton(view,"skinAdd",x+12,Top+130,112,"New skin",Ink,Surface);CompactButton(view,"skinClone",x+132,Top+130,112,"Clone active",Ink,Selected);}return;
     }
     if(state.TreeTab==3 && state.SelectedAsset()>=0){AssetProperties(view,state,x,state.SelectedAsset());return;}
     const event=state.SelectedEvent();if(event>=0){EventProperties(view,state,x,event);return;}
@@ -1021,6 +1032,11 @@ pub fn Action(view:gui.Ui,state:editor.State,path:string,key:int64,target:string
     if(target=="groupActivate"){state.ActivateSelectedGroup(false);return;}
     if(target=="groupHide"){state.ActivateSelectedGroup(true);return;}
     if(target=="groupRemoveKey"){state.RemoveSelectedAttachmentKey();return;}
+    if(target=="skinsEnable"){state.EnableNativeSkins();return;}
+    if(target=="skinAdd"){state.CreateSkin(false);return;}
+    if(target=="skinClone"){state.CreateSkin(true);return;}
+    if(target=="skinOverrideClone"){state.ChangeSelectedOverride(false);return;}
+    if(target=="skinOverrideRemove"){state.ChangeSelectedOverride(true);return;}
     if(target.StartsWith("skinKey:")){for i in 0..state.Model.SkinKeys.Len(){if(target==project.SkinKeyIdentity(state.Model,i)){state.SelectSkinKey(i);return;}}}
     if(target.StartsWith("skin:")){for i in 0..state.Model.Skins.Len(){const id=state.Model.Skins[i].Id;if(target=="skin:"+id){state.SelectSkin(id);return;}}}
     if(target.StartsWith("attachmentKey:")){for i in 0..state.Model.AttachmentKeys.Len(){if(target==project.AttachmentKeyIdentity(state.Model,i)){state.SelectAttachmentKey(i);return;}}}
@@ -1975,4 +1991,33 @@ pub fn RunMultiSkinSmoke(input:string,baseCapture:string,altCapture:string,fallb
     Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"setup",preview);Draw(view,state,input,preview);gui.present(view);
     ProbeClick(view,state,input,"treeTab:2",preview);Draw(view,state,input,preview);view.capture_path=undoCapture;gui.present(view);
     preview.Clear(view);gui.shutdown(view);Io.Println("registered named skin override, default fallback, skin key and hide, Undo exact passed");
+}
+
+pub fn RunSkinAuthorSmoke(input:string,output:string,beforeCapture:string,afterCapture:string,undoCapture:string){
+    var state=editor.Create();state.Reload(input);const initial=project.Encode(state.Model);AssertEq(state.Model.Skins.Len(),0);
+    var view=gui.window("OpenSpine native skin authoring",1280,800);var preview=NewPreview();gui.poll(view);
+    Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"slot:0",preview);AssertEq(state.SlotId,"Region");
+    ProbeClick(view,state,input,"treeTab:2",preview);Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"skinsEnable",preview);
+    const enabled=project.Encode(state.Model);AssertEq(state.Model.ActiveSkin,"default");AssertEq(state.Model.SkinKeys.Len(),1);
+    const placeholder=project.SkinPlaceholderForGeometry(state.Model,"Region");
+    Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"skinClone",preview);
+    AssertEq(state.Model.ActiveSkin,"Skin1");const cloneId=project.ResolveSkinPlaceholder(state.Model,"Skin1",placeholder);Assert(cloneId!="Region");AssertEq(state.SlotId,cloneId);
+    const clone=project.Encode(state.Model);
+    ProbeClick(view,state,input,"treeTab:1",preview);Draw(view,state,input,preview);view.capture_path=beforeCapture;gui.present(view);
+    ProbeClick(view,state,input,"regionWidth+",preview);AssertEq(state.Model.Slots[state.SelectedSlot()].Width,85.0);AssertEq(state.Model.Slots[0].Width,80.0);
+    const changed=project.Encode(state.Model);Draw(view,state,input,preview);view.capture_path=afterCapture;gui.present(view);
+    ProbeClick(view,state,output,"save",preview);Assert(Fs.Exists(output));AssertEq(project.Encode(project.Load(output).Value),changed);
+    ProbeClick(view,state,input,"undo",preview);AssertEq(project.Encode(state.Model),clone);
+    Draw(view,state,input,preview);view.capture_path=undoCapture;gui.present(view);
+    ProbeClick(view,state,input,"undo",preview);AssertEq(project.Encode(state.Model),enabled);
+    ProbeClick(view,state,input,"undo",preview);AssertEq(project.Encode(state.Model),initial);
+    Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"slot:0",preview);ProbeClick(view,state,input,"treeTab:2",preview);
+    Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"skinsEnable",preview);Draw(view,state,input,preview);gui.present(view);
+    ProbeClick(view,state,input,"skinAdd",preview);AssertEq(state.Model.ActiveSkin,"Skin1");AssertEq(project.ResolveSkinPlaceholder(state.Model,"Skin1",placeholder),"Region");
+    ProbeClick(view,state,input,"treeTab:1",preview);Draw(view,state,input,preview);gui.present(view);
+    if(!HasHit(view,"skinOverrideClone")){state.SetInspectorScroll(InspectorLimit,InspectorLimit);Draw(view,state,input,preview);gui.present(view);}
+    ProbeClick(view,state,input,"skinOverrideClone",preview);AssertEq(project.ResolveSkinPlaceholder(state.Model,"Skin1",placeholder),cloneId);
+    Draw(view,state,input,preview);gui.present(view);if(!HasHit(view,"skinOverrideRemove")){state.SetInspectorScroll(InspectorLimit,InspectorLimit);Draw(view,state,input,preview);gui.present(view);}
+    ProbeClick(view,state,input,"skinOverrideRemove",preview);AssertEq(project.ResolveSkinPlaceholder(state.Model,"Skin1",placeholder),"Region");
+    preview.Clear(view);gui.shutdown(view);Io.Println("native registered enable/clone/edit/save/Undo, empty skin override clone/remove passed");
 }
