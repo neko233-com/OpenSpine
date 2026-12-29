@@ -619,3 +619,9 @@ Use the independent [Wang runtime package](runtime/README.md) and explicit
 for a versioned canonical bounded SPXRBIN1 envelope, resource GUID manifest,
 affine CPU bone/triangle snapshots and events. It uses the editor's same checked
 model/geometry; no GUI dependency, image loader or GPU API.
+
+## Agent-native atomic batch
+
+See [strict transactional JSON request and reviewed plan](docs/AgentBatch.md)
+for `plan-batch` and exclusive `apply-batch` with exact source/batch/result
+digests, typed edits, and no partial output or asset move.

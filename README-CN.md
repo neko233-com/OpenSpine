@@ -310,3 +310,9 @@ SPX/22 支持真正独立的凸多边形裁剪附件，即使结束 Slot 的附�
 和 `export-resources INPUT.spx NEW.json` 显式导出带版本、长度和 SHA-256 校验的
 SPXRBIN1 包及资源 GUID 清单；与编辑器共享仿射姿态、骨骼蒙皮、裁剪和事件求值。
 纯 CPU 快照，不依赖 GUI，不自动复制资源，也不代表已完成 GPU 蒙皮或外部引擎集成。
+
+## Agent 批量事务
+
+使用 `plan-batch` 只读预审，再以计划 SHA-256 调用 `apply-batch`，
+所有受检操作必须全部成功才生成一个同目录新 SPX 文件；旧项目及资源不改动。
+详见 [严格 JSON 事务格式](docs/AgentBatch.md)。

@@ -1,3 +1,4 @@
+import "./JsonFields.wang" as strictjson;
 // Conservative read-only adapter. No source project or resource writes.
 import "../runtime/src/Project.wang" as project;
 import jsonwire;
@@ -6,108 +7,20 @@ import utf8;
 import baseenc;
 
 pub class ImportResult { Ok: bool; Value: project.Model; Error: string; }
-class Field { Name: string; Value: int32; }
-class Fields { Ok: bool; Value: [Field]; }
-class NumberResult { Ok: bool; Value: float64; }
 fn Error(message: string) -> ImportResult {
     return new ImportResult { Ok: false, Value: project.NewEmpty("Invalid"), Error: message };
-}
-fn Kind(scan: jsonwire.Scan, index: int32) -> string {
-    if (index < 0 || index >= scan.tokens.Len()) { return ""; }
-    return scan.tokens.Get(index).kind;
-}
-fn Text(scan: jsonwire.Scan,index: int32) -> string {
-    if (Kind(scan,index) != "string" && Kind(scan,index) != "key") { return ""; }
-    const token = scan.tokens.Get(index);
-    const result = jsonwire.decode_string_window(scan.data,token.start,token.end-token.start,1024,1024);
-    if (!result.ok) { return ""; }
-    return result.data.AsString();
-}
-fn Raw(scan: jsonwire.Scan,index: int32) -> string {
-    if (index < 0 || index >= scan.tokens.Len()) { return ""; }
-    const t = scan.tokens.Get(index);
-    return scan.data.Slice(t.start,t.end).AsString();
-}
-fn Next(scan: jsonwire.Scan,index: int32) -> int32 {
-    const kind = Kind(scan,index);
-    if (kind != "object_start" && kind != "array_start") { return index+1; }
-    var depth: int32 = 1;
-    var i = index+1;
-    while (i < scan.tokens.Len() && depth > 0) {
-        const t = Kind(scan,i);
-        if (t == "object_start" || t == "array_start") { depth += 1; }
-        if (t == "object_end" || t == "array_end") { depth -= 1; }
-        i += 1;
-    }
-    return i;
-}
-fn Has(allowed: string,name: string) -> bool {
-    const fields = allowed.Split("|");
-    for i in 0..fields.Len() { if (fields.Get(i) == name) { return true; } }
-    return false;
-}
-fn Object(scan: jsonwire.Scan,index: int32,allowed: string) -> Fields {
-    var result = new Fields { Ok: false, Value: [] };
-    if (Kind(scan,index) != "object_start") { return result; }
-    var i = index+1;
-    while (Kind(scan,i) != "object_end") {
-        if (Kind(scan,i) != "key" || Kind(scan,i+1) != "colon") { return result; }
-        const name = Text(scan,i);
-        if (name == "" || (allowed != "*" && !Has(allowed,name))) { return result; }
-        for j in 0..result.Value.Len() { if (result.Value[j].Name == name) { return result; } }
-        result.Value.Push(new Field { Name: name, Value: i+2 });
-        i = Next(scan,i+2);
-        if (Kind(scan,i) == "comma") { i += 1; }
-        else if (Kind(scan,i) != "object_end") { return result; }
-    }
-    result.Ok = true;
-    return result;
-}
-fn FieldAt(fields: Fields,name: string) -> int32 {
-    for i in 0..fields.Value.Len() { if (fields.Value[i].Name == name) { return fields.Value[i].Value; } }
-    return -1;
-}
-fn EmptyOrAbsent(scan: jsonwire.Scan,index: int32,kind: string) -> bool {
-    if (index < 0) { return true; }
-    if (kind == "object") { return Kind(scan,index) == "object_start" && Kind(scan,index+1) == "object_end"; }
-    return Kind(scan,index) == "array_start" && Kind(scan,index+1) == "array_end";
-}
-// Read finite plain-decimal transform values only, limited to six fractional
-// digits and the native model magnitude. No exponent or arbitrary precision
-// interpretation is silently undertaken; import is a native-model conversion.
-fn Numeric(scan: jsonwire.Scan,index: int32,defaultValue: float64) -> NumberResult {
-    if (index < 0) { return new NumberResult { Ok: true, Value: defaultValue }; }
-    var result = new NumberResult { Ok: false, Value: 0.0 };
-    if (Kind(scan,index) != "number") { return result; }
-    const raw = Raw(scan,index).AsBytes();
-    if (raw.Len() == 0 || raw.Len() > 16) { return result; }
-    var negative = false; var start: int32 = 0;
-    if (raw[0] == 45) { negative = true; start = 1; }
-    var integer: int64 = 0; var fractional: int64 = 0; var divisor: int64 = 1; var dot = false;
-    for i in start..raw.Len() {
-        const c = raw[i] as int32;
-        if (c == 46 && !dot) { dot = true; }
-        else if (c >= 48 && c <= 57) {
-            if (dot) { fractional = fractional*10+c-48; divisor *= 10; if (divisor > 1000000) { return result; } }
-            else { integer = integer*10+c-48; if (integer > 1000000) { return result; } }
-        } else { return result; }
-    }
-    var value = (integer as float64)+(fractional as float64)/(divisor as float64);
-    if (value > 1000000.0) { return result; }
-    if (negative) { value = -value; }
-    return new NumberResult { Ok: true, Value: value };
 }
 // One default skin, potentially several region alternatives per logical slot.
 // Native geometry IDs remain stable and distinct from original slot names.
 class AnimatedSlots { Ok:bool; Names:[string]; }
 fn SourceAnimatedSlots(scan:jsonwire.Scan,index:int32)->AnimatedSlots{
     var names:[string]=[];if(index<0){return new AnimatedSlots{Ok:true,Names:names};}
-    const animations=Object(scan,index,"*");if(!animations.Ok || animations.Value.Len()>32){return new AnimatedSlots{Ok:false,Names:[]};}
+    const animations=strictjson.Object(scan,index,"*");if(!animations.Ok || animations.Value.Len()>32){return new AnimatedSlots{Ok:false,Names:[]};}
     var seen:Map<string,bool> = Map.New();
     for i in 0..animations.Value.Len(){
-        const animation=Object(scan,animations.Value[i].Value,"*");if(!animation.Ok){return new AnimatedSlots{Ok:false,Names:[]};}
-        const at=FieldAt(animation,"slots");if(at<0){continue;}
-        const slots=Object(scan,at,"*");if(!slots.Ok || slots.Value.Len()>256){return new AnimatedSlots{Ok:false,Names:[]};}
+        const animation=strictjson.Object(scan,animations.Value[i].Value,"*");if(!animation.Ok){return new AnimatedSlots{Ok:false,Names:[]};}
+        const at=strictjson.FieldAt(animation,"slots");if(at<0){continue;}
+        const slots=strictjson.Object(scan,at,"*");if(!slots.Ok || slots.Value.Len()>256){return new AnimatedSlots{Ok:false,Names:[]};}
         for j in 0..slots.Value.Len(){const name=slots.Value[j].Name;if(!seen.Has(name)){seen.Set(name,true);names.Push(name);}}
     }
     return new AnimatedSlots{Ok:true,Names:names};
@@ -121,10 +34,10 @@ fn AlternateId(slot:string,attachment:string,salt:int32)->string{
 }
 class MeshNumbers{Ok:bool;Values:[float64];}
 fn MeshArray(scan:jsonwire.Scan,index:int32,limit:int32)->MeshNumbers{
-    var result=new MeshNumbers{Ok:false,Values:[]};if(Kind(scan,index)!="array_start"){return result;}
-    var i=index+1;while(Kind(scan,i)!="array_end"){
-        if(result.Values.Len()>=limit){return result;}const n=Numeric(scan,i,0.0);if(!n.Ok){return result;}result.Values.Push(n.Value);
-        i+=1;if(Kind(scan,i)=="comma"){i+=1;}else if(Kind(scan,i)!="array_end"){return result;}
+    var result=new MeshNumbers{Ok:false,Values:[]};if(strictjson.Kind(scan,index)!="array_start"){return result;}
+    var i=index+1;while(strictjson.Kind(scan,i)!="array_end"){
+        if(result.Values.Len()>=limit){return result;}const n=strictjson.Numeric(scan,i,0.0);if(!n.Ok){return result;}result.Values.Push(n.Value);
+        i+=1;if(strictjson.Kind(scan,i)=="comma"){i+=1;}else if(strictjson.Kind(scan,i)!="array_end"){return result;}
     }result.Ok=true;return result;
 }
 class MeshImport{Ok:bool;Value:project.MeshSlot;Metadata:project.MeshMetadata;Layout:SourceMeshLayout;}
@@ -139,12 +52,12 @@ fn CoversHull(edges:[int32],hull:int32,scale:int32)->bool{
     }return true;
 }
 class SourceMeshMeta {Ok:bool;Value:project.MeshMetadata;}
-fn ReadMeshMeta(scan:jsonwire.Scan,fields:Fields,id:string,count:int32)->SourceMeshMeta{
+fn ReadMeshMeta(scan:jsonwire.Scan,fields:strictjson.Fields,id:string,count:int32)->SourceMeshMeta{
     var r=EmptyMeshMeta(id);var failure=new SourceMeshMeta{Ok:false,Value:EmptyMeshMeta(id)};
-    const hull=FieldAt(fields,"hull");if(hull>=0){const n=Numeric(scan,hull,0.0);if(!n.Ok || n.Value<0.0 || n.Value>count as float64 || n.Value!=(n.Value as int32) as float64 || (n.Value>0.0 && n.Value<3.0)){return failure;}r.Mask+=1;r.Hull=n.Value as int32;}
-    const edge=FieldAt(fields,"edges");if(edge>=0){
+    const hull=strictjson.FieldAt(fields,"hull");if(hull>=0){const n=strictjson.Numeric(scan,hull,0.0);if(!n.Ok || n.Value<0.0 || n.Value>count as float64 || n.Value!=(n.Value as int32) as float64 || (n.Value>0.0 && n.Value<3.0)){return failure;}r.Mask+=1;r.Hull=n.Value as int32;}
+    const edge=strictjson.FieldAt(fields,"edges");if(edge>=0){
         r.Mask+=2;
-        if(Kind(scan,edge)!="null"){
+        if(strictjson.Kind(scan,edge)!="null"){
             const a=MeshArray(scan,edge,6144);if(!a.Ok || a.Values.Len()%2!=0){return failure;}var direct=true;var doubled=true;
             for i in 0..a.Values.Len(){const n=a.Values[i];if(n<0.0 || n>2046.0 || n!=(n as int32) as float64){return failure;}
                 const v=n as int32;r.Edges.Push(v);if(v>=count){direct=false;}if(v%2!=0 || v/2>=count){doubled=false;}}
@@ -157,17 +70,17 @@ fn ReadMeshMeta(scan:jsonwire.Scan,fields:Fields,id:string,count:int32)->SourceM
             else if(!direct){r.EdgeScale=2;}
         }
     }
-    const width=FieldAt(fields,"width");if(width>=0){const v=Numeric(scan,width,0.0);if(!v.Ok || v.Value<0.0){return failure;}r.Mask+=4;r.Width=v.Value;}
-    const height=FieldAt(fields,"height");if(height>=0){const v=Numeric(scan,height,0.0);if(!v.Ok || v.Value<0.0){return failure;}r.Mask+=8;r.Height=v.Value;}
+    const width=strictjson.FieldAt(fields,"width");if(width>=0){const v=strictjson.Numeric(scan,width,0.0);if(!v.Ok || v.Value<0.0){return failure;}r.Mask+=4;r.Width=v.Value;}
+    const height=strictjson.FieldAt(fields,"height");if(height>=0){const v=strictjson.Numeric(scan,height,0.0);if(!v.Ok || v.Value<0.0){return failure;}r.Mask+=8;r.Height=v.Value;}
     return new SourceMeshMeta{Ok:true,Value:r};
 }
-fn ImportMesh(scan:jsonwire.Scan,entry:Field,id:string,bone:int32,boneCount:int32,prefix:string)->MeshImport{
-    const fields=Object(scan,entry.Value,"type|path|uvs|triangles|vertices|hull|edges|width|height|color");
-    if(!fields.Ok || Text(scan,FieldAt(fields,"type"))!="mesh"){return MeshFailure();}
-    const path=Text(scan,FieldAt(fields,"path"));const local=fs.virtual_path(path);
+fn ImportMesh(scan:jsonwire.Scan,entry:strictjson.Field,id:string,bone:int32,boneCount:int32,prefix:string)->MeshImport{
+    const fields=strictjson.Object(scan,entry.Value,"type|path|uvs|triangles|vertices|hull|edges|width|height|color");
+    if(!fields.Ok || strictjson.Text(scan,strictjson.FieldAt(fields,"type"))!="mesh"){return MeshFailure();}
+    const path=strictjson.Text(scan,strictjson.FieldAt(fields,"path"));const local=fs.virtual_path(path);
     if(path=="" || !local.ok || local.value!=path){return MeshFailure();}
-    const uvs=MeshArray(scan,FieldAt(fields,"uvs"),2048);const raw=MeshArray(scan,FieldAt(fields,"vertices"),17408);
-    const tris=MeshArray(scan,FieldAt(fields,"triangles"),6144);const count=uvs.Values.Len()/2;
+    const uvs=MeshArray(scan,strictjson.FieldAt(fields,"uvs"),2048);const raw=MeshArray(scan,strictjson.FieldAt(fields,"vertices"),17408);
+    const tris=MeshArray(scan,strictjson.FieldAt(fields,"triangles"),6144);const count=uvs.Values.Len()/2;
     if(!uvs.Ok || !raw.Ok || !tris.Ok || count<3 || uvs.Values.Len()%2!=0 || tris.Values.Len()<3 || tris.Values.Len()%3!=0){return MeshFailure();}
     var indices:[int32]=[];for i in 0..tris.Values.Len(){
         const n=tris.Values[i];if(n<0.0 || n>=count as float64 || n!=(n as int32) as float64){return MeshFailure();}indices.Push(n as int32);
@@ -201,49 +114,49 @@ fn ImportMesh(scan:jsonwire.Scan,entry:Field,id:string,bone:int32,boneCount:int3
     const metadata=ReadMeshMeta(scan,fields,id,count);if(!metadata.Ok){return MeshFailure();}
     return new MeshImport{Ok:true,Value:new project.MeshSlot{Id:id,Name:entry.Name,AssetPath:prefix+path,Vertices:vertices,Indices:indices},Metadata:metadata.Value,Layout:new SourceMeshLayout{Id:id,Weighted:weighted,Map:mapping}};
 }
-class SourceSkin { Record:project.SkinRecord; Attachments:Fields; }
+class SourceSkin { Record:project.SkinRecord; Attachments:strictjson.Fields; }
 fn SourceSkinId(name:string)->string{if(name=="default"){return "default";}return "S"+Crypto.Sha256(name).AsBytes().Slice(0,63).AsString();}
 fn SourcePlaceholderId(group:string,name:string)->string{return "P"+Crypto.Sha256(ToString(group.AsBytes().Len())+":"+group+":"+name).AsBytes().Slice(0,63).AsString();}
 fn MultiGeometryId(skin:string,slot:string,name:string)->string{
     if(skin=="default"){if(slot==name){return slot;}return AlternateId(slot,name,0);}
     return "A"+Crypto.Sha256(ToString(skin.AsBytes().Len())+":"+skin+ToString(slot.AsBytes().Len())+":"+slot+":"+name).AsBytes().Slice(0,63).AsString();
 }
-fn EmptySkinArray(scan:jsonwire.Scan,index:int32)->bool{return index<0 || Kind(scan,index)=="null" || EmptyOrAbsent(scan,index,"array");}
+fn EmptySkinArray(scan:jsonwire.Scan,index:int32)->bool{return index<0 || strictjson.Kind(scan,index)=="null" || strictjson.EmptyOrAbsent(scan,index,"array");}
 fn ImportMultiSkins(scan:jsonwire.Scan,slots:int32,skins:int32,model:project.Model,prefix:string)->RegionImport{
     var result=new RegionImport{Clippings:[],Error:"",Slots:[],Meshes:[],Metadata:[],Layouts:[],Groups:[],Order:[],Skins:[],SkinSlots:[],Placeholders:[],Variants:[]};
-    if(Kind(scan,slots)!="array_start" || Kind(scan,skins)!="array_start"){return RegionFailure("missing source skin slots");}
+    if(strictjson.Kind(scan,slots)!="array_start" || strictjson.Kind(scan,skins)!="array_start"){return RegionFailure("missing source skin slots");}
     var reserved:Map<string,bool> = Map.New();var i=slots+1;
-    while(Kind(scan,i)!="array_end"){
-        const slot=Object(scan,i,"name|bone|attachment|color|blend");const name=Text(scan,FieldAt(slot,"name"));
+    while(strictjson.Kind(scan,i)!="array_end"){
+        const slot=strictjson.Object(scan,i,"name|bone|attachment|color|blend");const name=strictjson.Text(scan,strictjson.FieldAt(slot,"name"));
         if(!slot.Ok || name=="" || reserved.Has(name) || reserved.Len()>=256){return RegionFailure("invalid source skin slot");}reserved.Set(name,true);
-        i=Next(scan,i);if(Kind(scan,i)=="comma"){i+=1;}else if(Kind(scan,i)!="array_end"){return RegionFailure("invalid source slot array");}
+        i=strictjson.Next(scan,i);if(strictjson.Kind(scan,i)=="comma"){i+=1;}else if(strictjson.Kind(scan,i)!="array_end"){return RegionFailure("invalid source slot array");}
     }
     var sourceSkins:[SourceSkin]=[];var skinNames:Map<string,bool> = Map.New();i=skins+1;
-    while(Kind(scan,i)!="array_end"){
-        const skin=Object(scan,i,"name|attachments|bones|ik|transform|path|physics|slider|spxConstraintOrder");const name=Text(scan,FieldAt(skin,"name"));
+    while(strictjson.Kind(scan,i)!="array_end"){
+        const skin=strictjson.Object(scan,i,"name|attachments|bones|ik|transform|path|physics|slider|spxConstraintOrder");const name=strictjson.Text(scan,strictjson.FieldAt(skin,"name"));
         if(!skin.Ok || name=="" || skinNames.Has(name) || sourceSkins.Len()>=32){return RegionFailure("invalid source skin identity");}
         const restrictions:[string]=["bones","ik","transform","path","physics","slider","spxConstraintOrder"];
-        for j in 0..restrictions.Len(){if(!EmptySkinArray(scan,FieldAt(skin,restrictions[j]))){return RegionFailure("skin required bones or constraints unsupported");}}
-        const at=FieldAt(skin,"attachments");var attachments=new Fields{Ok:true,Value:[]};
-        if(at>=0 && Kind(scan,at)!="null"){attachments=Object(scan,at,"*");}
+        for j in 0..restrictions.Len(){if(!EmptySkinArray(scan,strictjson.FieldAt(skin,restrictions[j]))){return RegionFailure("skin required bones or constraints unsupported");}}
+        const at=strictjson.FieldAt(skin,"attachments");var attachments=new strictjson.Fields{Ok:true,Value:[]};
+        if(at>=0 && strictjson.Kind(scan,at)!="null"){attachments=strictjson.Object(scan,at,"*");}
         if(!attachments.Ok){return RegionFailure("invalid source skin attachments");}
         for j in 0..attachments.Value.Len(){if(!reserved.Has(attachments.Value[j].Name)){return RegionFailure("skin names unknown slot");}}
         const record=new project.SkinRecord{Id:SourceSkinId(name),Name:name};skinNames.Set(name,true);result.Skins.Push(record);
         sourceSkins.Push(new SourceSkin{Record:new project.SkinRecord{Id:record.Id.AsBytes().AsString(),Name:record.Name.AsBytes().AsString()},Attachments:attachments});
-        i=Next(scan,i);if(Kind(scan,i)=="comma"){i+=1;}else if(Kind(scan,i)!="array_end"){return RegionFailure("invalid source skin array");}
+        i=strictjson.Next(scan,i);if(strictjson.Kind(scan,i)=="comma"){i+=1;}else if(strictjson.Kind(scan,i)!="array_end"){return RegionFailure("invalid source skin array");}
     }
     if(sourceSkins.Len()<2 || !skinNames.Has("default")){return RegionFailure("multi-skin conversion requires default fallback");}
     var used:Map<string,bool> = Map.New();i=slots+1;
-    while(Kind(scan,i)!="array_end"){
-        const slot=Object(scan,i,"name|bone|attachment|color|blend");const name=Text(scan,FieldAt(slot,"name"));const at=FieldAt(slot,"attachment");var reference="";
-        if(at>=0 && Kind(scan,at)!="null"){if(Kind(scan,at)!="string"){return RegionFailure("invalid setup placeholder");}reference=Text(scan,at);}
-        const boneName=Text(scan,FieldAt(slot,"bone"));var bone:int32=-1;
+    while(strictjson.Kind(scan,i)!="array_end"){
+        const slot=strictjson.Object(scan,i,"name|bone|attachment|color|blend");const name=strictjson.Text(scan,strictjson.FieldAt(slot,"name"));const at=strictjson.FieldAt(slot,"attachment");var reference="";
+        if(at>=0 && strictjson.Kind(scan,at)!="null"){if(strictjson.Kind(scan,at)!="string"){return RegionFailure("invalid setup placeholder");}reference=strictjson.Text(scan,at);}
+        const boneName=strictjson.Text(scan,strictjson.FieldAt(slot,"bone"));var bone:int32=-1;
         for b in 0..model.Bones.Len(){if(model.Bones[b].Name==boneName){bone=b;}}
         if(bone<0){return RegionFailure("unknown skin slot bone");}
         var members:[string]=[];var placeholderNames:Map<string,string> = Map.New();var setup="";
         for s in 0..sourceSkins.Len(){
-            const source=sourceSkins[s];const rowAt=FieldAt(source.Attachments,name);if(rowAt<0){continue;}
-            const row=Object(scan,rowAt,"*");if(!row.Ok){return RegionFailure("invalid source per-slot skin row");}
+            const source=sourceSkins[s];const rowAt=strictjson.FieldAt(source.Attachments,name);if(rowAt<0){continue;}
+            const row=strictjson.Object(scan,rowAt,"*");if(!row.Ok){return RegionFailure("invalid source per-slot skin row");}
             for j in 0..row.Value.Len(){
                 const entry=row.Value[j];if(result.Slots.Len()+result.Meshes.Len()>=288){return RegionFailure("native attachment limit");}
                 var placeholder="";if(placeholderNames.Has(entry.Name)){placeholder=placeholderNames.Get(entry.Name);}
@@ -252,16 +165,16 @@ fn ImportMultiSkins(scan:jsonwire.Scan,slots:int32,skins:int32,model:project.Mod
                 if(entry.Name==reference){setup=placeholder;}
                 const id=MultiGeometryId(source.Record.Name,name,entry.Name);
                 if(used.Has(id) || (id!=name && reserved.Has(id))){return RegionFailure("skin geometry identity collision");}used.Set(id,true);
-                const general=Object(scan,entry.Value,"*");if(!general.Ok){return RegionFailure("invalid skin attachment");}
-                if(Text(scan,FieldAt(general,"type"))=="mesh"){
+                const general=strictjson.Object(scan,entry.Value,"*");if(!general.Ok){return RegionFailure("invalid skin attachment");}
+                if(strictjson.Text(scan,strictjson.FieldAt(general,"type"))=="mesh"){
                     const mesh=ImportMesh(scan,entry,id,bone,model.Bones.Len(),prefix);if(!mesh.Ok || result.Meshes.Len()>=32){return RegionFailure("unsupported skin mesh");}
                     result.Meshes.Push(mesh.Value);result.Layouts.Push(mesh.Layout);if(mesh.Metadata.Mask>0){result.Metadata.Push(mesh.Metadata);}
                 }else{
-                    const region=Object(scan,entry.Value,"type|path|x|y|rotation|width|height|color");const kind=FieldAt(region,"type");
-                    if(!region.Ok || (kind>=0 && Text(scan,kind)!="region") || result.Slots.Len()>=256){return RegionFailure("unsupported skin attachment type");}
-                    const path=Text(scan,FieldAt(region,"path"));const local=fs.virtual_path(path);if(path=="" || !local.ok || local.value!=path){return RegionFailure("invalid skin relative asset path");}
-                    const x=Numeric(scan,FieldAt(region,"x"),0.0);const y=Numeric(scan,FieldAt(region,"y"),0.0);const rot=Numeric(scan,FieldAt(region,"rotation"),0.0);
-                    const w=Numeric(scan,FieldAt(region,"width"),0.0);const h=Numeric(scan,FieldAt(region,"height"),0.0);
+                    const region=strictjson.Object(scan,entry.Value,"type|path|x|y|rotation|width|height|color");const kind=strictjson.FieldAt(region,"type");
+                    if(!region.Ok || (kind>=0 && strictjson.Text(scan,kind)!="region") || result.Slots.Len()>=256){return RegionFailure("unsupported skin attachment type");}
+                    const path=strictjson.Text(scan,strictjson.FieldAt(region,"path"));const local=fs.virtual_path(path);if(path=="" || !local.ok || local.value!=path){return RegionFailure("invalid skin relative asset path");}
+                    const x=strictjson.Numeric(scan,strictjson.FieldAt(region,"x"),0.0);const y=strictjson.Numeric(scan,strictjson.FieldAt(region,"y"),0.0);const rot=strictjson.Numeric(scan,strictjson.FieldAt(region,"rotation"),0.0);
+                    const w=strictjson.Numeric(scan,strictjson.FieldAt(region,"width"),0.0);const h=strictjson.Numeric(scan,strictjson.FieldAt(region,"height"),0.0);
                     if(!x.Ok || !y.Ok || !rot.Ok || !w.Ok || !h.Ok){return RegionFailure("invalid skin region geometry");}
                     result.Slots.Push(new project.RegionSlot{Id:id,Name:entry.Name,BoneIndex:bone,AssetPath:prefix+path,X:x.Value,Y:y.Value,Rotation:rot.Value,Width:w.Value,Height:h.Value});
                 }
@@ -270,52 +183,52 @@ fn ImportMultiSkins(scan:jsonwire.Scan,slots:int32,skins:int32,model:project.Mod
         }
         if(members.Len()==0 || (reference!="" && setup=="")){return RegionFailure("source skin slot has no supported variants or setup placeholder");}
         result.Groups.Push(new project.SlotGroup{Id:name,Setup:"",Members:members});result.SkinSlots.Push(new project.SkinSlot{GroupId:name,SetupPlaceholder:setup});
-        i=Next(scan,i);if(Kind(scan,i)=="comma"){i+=1;}else if(Kind(scan,i)!="array_end"){return RegionFailure("invalid source slot array");}
+        i=strictjson.Next(scan,i);if(strictjson.Kind(scan,i)=="comma"){i+=1;}else if(strictjson.Kind(scan,i)!="array_end"){return RegionFailure("invalid source slot array");}
     }return result;
 }
 fn ImportRegions(scan:jsonwire.Scan,slots:int32,skins:int32,model:project.Model,prefix:string,animated:[string])->RegionImport{
     var regions:[project.RegionSlot]=[];var groups:[project.SlotGroup]=[];var meshes:[project.MeshSlot]=[];var metadata:[project.MeshMetadata]=[];var layouts:[SourceMeshLayout]=[];var order:[string]=[];var clippings:[project.Clipping]=[];
-    if(EmptyOrAbsent(scan,slots,"array") && EmptyOrAbsent(scan,skins,"array")){return new RegionImport{Clippings:[],Error:"",Slots:regions,Meshes:meshes,Metadata:metadata,Layouts:layouts,Groups:groups,Order:order,Skins:[],SkinSlots:[],Placeholders:[],Variants:[]};}
-    if(Kind(scan,skins)=="array_start" && Kind(scan,skins+1)=="object_start" && Kind(scan,Next(scan,skins+1))=="comma"){return ImportMultiSkins(scan,slots,skins,model,prefix);}
-    if(Kind(scan,slots)!="array_start" || Kind(scan,skins)!="array_start" || Kind(scan,skins+1)!="object_start" || Kind(scan,Next(scan,skins+1))!="array_end"){return RegionFailure("exactly one default skin required");}
-    const skin=Object(scan,skins+1,"name|attachments");
-    const attachments=Object(scan,FieldAt(skin,"attachments"),"*");
-    if(!skin.Ok || Text(scan,FieldAt(skin,"name"))!="default" || !attachments.Ok){return RegionFailure("unsupported skin fields or name");}
+    if(strictjson.EmptyOrAbsent(scan,slots,"array") && strictjson.EmptyOrAbsent(scan,skins,"array")){return new RegionImport{Clippings:[],Error:"",Slots:regions,Meshes:meshes,Metadata:metadata,Layouts:layouts,Groups:groups,Order:order,Skins:[],SkinSlots:[],Placeholders:[],Variants:[]};}
+    if(strictjson.Kind(scan,skins)=="array_start" && strictjson.Kind(scan,skins+1)=="object_start" && strictjson.Kind(scan,strictjson.Next(scan,skins+1))=="comma"){return ImportMultiSkins(scan,slots,skins,model,prefix);}
+    if(strictjson.Kind(scan,slots)!="array_start" || strictjson.Kind(scan,skins)!="array_start" || strictjson.Kind(scan,skins+1)!="object_start" || strictjson.Kind(scan,strictjson.Next(scan,skins+1))!="array_end"){return RegionFailure("exactly one default skin required");}
+    const skin=strictjson.Object(scan,skins+1,"name|attachments");
+    const attachments=strictjson.Object(scan,strictjson.FieldAt(skin,"attachments"),"*");
+    if(!skin.Ok || strictjson.Text(scan,strictjson.FieldAt(skin,"name"))!="default" || !attachments.Ok){return RegionFailure("unsupported skin fields or name");}
     var reserved:Map<string,bool> = Map.New();var slotCount:int32=0;var i=slots+1;
-    while(Kind(scan,i)!="array_end"){
-        const slot=Object(scan,i,"name|bone|attachment|color|blend");const name=Text(scan,FieldAt(slot,"name"));
+    while(strictjson.Kind(scan,i)!="array_end"){
+        const slot=strictjson.Object(scan,i,"name|bone|attachment|color|blend");const name=strictjson.Text(scan,strictjson.FieldAt(slot,"name"));
         if(!slot.Ok || name=="" || reserved.Has(name) || slotCount>=256){return RegionFailure("invalid/duplicate source slot identity");}
-        reserved.Set(name,true);slotCount+=1;i=Next(scan,i);
-        if(Kind(scan,i)=="comma"){i+=1;}else if(Kind(scan,i)!="array_end"){return RegionFailure("invalid slot array");}
+        reserved.Set(name,true);slotCount+=1;i=strictjson.Next(scan,i);
+        if(strictjson.Kind(scan,i)=="comma"){i+=1;}else if(strictjson.Kind(scan,i)!="array_end"){return RegionFailure("invalid slot array");}
     }
     if(slotCount==0 || slotCount!=attachments.Value.Len()){return RegionFailure("unreferenced skin attachments");}
     var used:Map<string,bool> = Map.New();i=slots+1;
-    while(Kind(scan,i)!="array_end"){
-        const slot=Object(scan,i,"name|bone|attachment|color|blend");const name=Text(scan,FieldAt(slot,"name"));
-        const at=FieldAt(slot,"attachment");var reference="";
-        if(at>=0 && Kind(scan,at)!="null"){
-            if(Kind(scan,at)!="string"){return RegionFailure("invalid setup attachment");}
-            reference=Text(scan,at);if(reference=="" && Raw(scan,at)!=r#""""#){return RegionFailure("invalid setup attachment text");}
+    while(strictjson.Kind(scan,i)!="array_end"){
+        const slot=strictjson.Object(scan,i,"name|bone|attachment|color|blend");const name=strictjson.Text(scan,strictjson.FieldAt(slot,"name"));
+        const at=strictjson.FieldAt(slot,"attachment");var reference="";
+        if(at>=0 && strictjson.Kind(scan,at)!="null"){
+            if(strictjson.Kind(scan,at)!="string"){return RegionFailure("invalid setup attachment");}
+            reference=strictjson.Text(scan,at);if(reference=="" && strictjson.Raw(scan,at)!=r#""""#){return RegionFailure("invalid setup attachment text");}
         }
-        const boneName=Text(scan,FieldAt(slot,"bone"));var bone:int32=-1;
+        const boneName=strictjson.Text(scan,strictjson.FieldAt(slot,"bone"));var bone:int32=-1;
         for b in 0..model.Bones.Len(){if(model.Bones[b].Name==boneName){bone=b;}}
         if(bone<0){return RegionFailure("unknown slot bone");}
-        const row=Object(scan,FieldAt(attachments,name),"*");
+        const row=strictjson.Object(scan,strictjson.FieldAt(attachments,name),"*");
         if(!row.Ok || row.Value.Len()==0){return RegionFailure("source slot has no supported default attachments");}
         var groupNeeded=row.Value.Len()!=1 || reference!=name || row.Value[0].Name!=name;
         for a in 0..animated.Len(){if(animated[a]==name){groupNeeded=true;}}
         var members:[string]=[];var setup="";
         for j in 0..row.Value.Len(){
             if(regions.Len()+meshes.Len()>=288){return RegionFailure("native attachment count limit");}
-            const entry=row.Value[j];const general=Object(scan,entry.Value,"*");if(!general.Ok){return RegionFailure("invalid attachment fields");}
-            if(Text(scan,FieldAt(general,"type"))=="clipping"){
+            const entry=row.Value[j];const general=strictjson.Object(scan,entry.Value,"*");if(!general.Ok){return RegionFailure("invalid attachment fields");}
+            if(strictjson.Text(scan,strictjson.FieldAt(general,"type"))=="clipping"){
                 if(clippings.Len()>0||row.Value.Len()!=1||reference!=entry.Name||used.Has(name)){return RegionFailure("nested, alternative or inactive clipping unsupported");}
                 for a in 0..animated.Len(){if(animated[a]==name){return RegionFailure("animated clipping attachment unsupported");}}
-                const fields=Object(scan,entry.Value,"type|vertexCount|vertices|end|convex|inverse|color");const count=project.ParseEventInteger(Raw(scan,FieldAt(fields,"vertexCount")));const raw=MeshArray(scan,FieldAt(fields,"vertices"),128);
+                const fields=strictjson.Object(scan,entry.Value,"type|vertexCount|vertices|end|convex|inverse|color");const count=project.ParseEventInteger(strictjson.Raw(scan,strictjson.FieldAt(fields,"vertexCount")));const raw=MeshArray(scan,strictjson.FieldAt(fields,"vertices"),128);
                 if(!fields.Ok||!count.Ok||count.Value<3||count.Value>64||!raw.Ok||raw.Values.Len()!=count.Value*2){return RegionFailure("unsupported weighted or invalid clipping polygon");}
-                const inverse=FieldAt(fields,"inverse");const convex=FieldAt(fields,"convex");if((inverse>=0&&Raw(scan,inverse)!="false")||(convex>=0&&Raw(scan,convex)!="false"&&Raw(scan,convex)!="true")){return RegionFailure("inverse or invalid clipping flag unsupported");}
-                var ending="";const endAt=FieldAt(fields,"end");if(endAt>=0){if(Kind(scan,endAt)!="string"){return RegionFailure("invalid clipping end slot");}ending=Text(scan,endAt);}
-                var color="";const colorAt=FieldAt(fields,"color");if(colorAt>=0){color=Text(scan,colorAt);if(!project.ParseTintHex(color).Ok){return RegionFailure("invalid clipping author color");}}
+                const inverse=strictjson.FieldAt(fields,"inverse");const convex=strictjson.FieldAt(fields,"convex");if((inverse>=0&&strictjson.Raw(scan,inverse)!="false")||(convex>=0&&strictjson.Raw(scan,convex)!="false"&&strictjson.Raw(scan,convex)!="true")){return RegionFailure("inverse or invalid clipping flag unsupported");}
+                var ending="";const endAt=strictjson.FieldAt(fields,"end");if(endAt>=0){if(strictjson.Kind(scan,endAt)!="string"){return RegionFailure("invalid clipping end slot");}ending=strictjson.Text(scan,endAt);}
+                var color="";const colorAt=strictjson.FieldAt(fields,"color");if(colorAt>=0){color=strictjson.Text(scan,colorAt);if(!project.ParseTintHex(color).Ok){return RegionFailure("invalid clipping author color");}}
                 var points:[float64]=[];for k in 0..raw.Values.Len(){points.Push((raw.Values[k] as float32) as float64);}
                 var endKind:int32=0;if(ending!=""){endKind=1;}
                 clippings.Push(new project.Clipping{Id:name.AsBytes().AsString(),Name:entry.Name.AsBytes().AsString(),BoneIndex:bone,EndKind:endKind,EndId:ending.AsBytes().AsString(),Color:color.AsBytes().AsString(),Points:points});
@@ -328,24 +241,24 @@ fn ImportRegions(scan:jsonwire.Scan,slots:int32,skins:int32,model:project.Model,
                 if(reserved.Has(id) || used.Has(id)){return RegionFailure("alternate attachment ID collision");}
             }else if(used.Has(id)){return RegionFailure("duplicate geometry ID");}
             used.Set(id,true);
-            if(Text(scan,FieldAt(general,"type"))=="mesh"){
+            if(strictjson.Text(scan,strictjson.FieldAt(general,"type"))=="mesh"){
                 const mesh=ImportMesh(scan,entry,id,bone,model.Bones.Len(),prefix);if(!mesh.Ok || meshes.Len()>=32){return RegionFailure("unsupported or invalid original mesh geometry/weights/fields");}
                 meshes.Push(mesh.Value);layouts.Push(mesh.Layout);if(mesh.Metadata.Mask>0){metadata.Push(mesh.Metadata);}members.Push(id);order.Push(id);if(entry.Name==reference){setup=id;}continue;
             }
             if(regions.Len()>=256){return RegionFailure("native region count limit");}
-            const region=Object(scan,entry.Value,"type|path|x|y|rotation|width|height|color");
-            const kind=FieldAt(region,"type");if(!region.Ok || (kind>=0 && Text(scan,kind)!="region")){return RegionFailure("unsupported alternate attachment fields/type");}
-            const path=Text(scan,FieldAt(region,"path"));const local=fs.virtual_path(path);
+            const region=strictjson.Object(scan,entry.Value,"type|path|x|y|rotation|width|height|color");
+            const kind=strictjson.FieldAt(region,"type");if(!region.Ok || (kind>=0 && strictjson.Text(scan,kind)!="region")){return RegionFailure("unsupported alternate attachment fields/type");}
+            const path=strictjson.Text(scan,strictjson.FieldAt(region,"path"));const local=fs.virtual_path(path);
             if(path=="" || !local.ok || local.value!=path){return RegionFailure("invalid region relative asset path");}
-            const x=Numeric(scan,FieldAt(region,"x"),0.0);const y=Numeric(scan,FieldAt(region,"y"),0.0);
-            const rotation=Numeric(scan,FieldAt(region,"rotation"),0.0);const width=Numeric(scan,FieldAt(region,"width"),0.0);const height=Numeric(scan,FieldAt(region,"height"),0.0);
+            const x=strictjson.Numeric(scan,strictjson.FieldAt(region,"x"),0.0);const y=strictjson.Numeric(scan,strictjson.FieldAt(region,"y"),0.0);
+            const rotation=strictjson.Numeric(scan,strictjson.FieldAt(region,"rotation"),0.0);const width=strictjson.Numeric(scan,strictjson.FieldAt(region,"width"),0.0);const height=strictjson.Numeric(scan,strictjson.FieldAt(region,"height"),0.0);
             if(!x.Ok || !y.Ok || !rotation.Ok || !width.Ok || !height.Ok){return RegionFailure("invalid region geometry");}
             regions.Push(new project.RegionSlot{Id:id,Name:entry.Name,BoneIndex:bone,AssetPath:prefix+path,X:x.Value,Y:y.Value,Rotation:rotation.Value,Width:width.Value,Height:height.Value});
             members.Push(id);order.Push(id);if(entry.Name==reference){setup=id;}
         }
         if(reference!="" && setup==""){return RegionFailure("setup attachment missing from default skin");}
         if(groupNeeded){groups.Push(new project.SlotGroup{Id:name,Setup:setup,Members:members});}
-        i=Next(scan,i);if(Kind(scan,i)=="comma"){i+=1;}else if(Kind(scan,i)!="array_end"){return RegionFailure("invalid slot array");}
+        i=strictjson.Next(scan,i);if(strictjson.Kind(scan,i)=="comma"){i+=1;}else if(strictjson.Kind(scan,i)!="array_end"){return RegionFailure("invalid slot array");}
     }
     for i in 0..clippings.Len(){if(clippings[i].EndKind==1){for j in 0..groups.Len(){if(groups[j].Id==clippings[i].EndId){clippings[i].EndKind=2;}}}}
     return new RegionImport{Clippings:clippings,Error:"",Slots:regions,Meshes:meshes,Metadata:metadata,Layouts:layouts,Groups:groups,Order:order,Skins:[],SkinSlots:[],Placeholders:[],Variants:[]};
@@ -358,48 +271,48 @@ class LinearTrack { Ok: bool; Keys: [TrackKey]; Sampled:bool; }
 fn ReadTrack(scan: jsonwire.Scan,index: int32,rotation: bool) -> LinearTrack {
     var track = new LinearTrack { Ok: false, Keys: [], Sampled:false };
     if (index < 0) { track.Ok = true; return track; }
-    if (Kind(scan,index) != "array_start") { return track; }
+    if (strictjson.Kind(scan,index) != "array_start") { return track; }
     var i = index+1;
     var last: float64 = -1.0;
-    while (Kind(scan,i) != "array_end") {
+    while (strictjson.Kind(scan,i) != "array_end") {
         var allowed = "time|x|y|curve";
         if (rotation) { allowed = "time|value|angle|curve"; }
-        const key = Object(scan,i,allowed);
+        const key = strictjson.Object(scan,i,allowed);
         if (!key.Ok || track.Keys.Len() >= 4096) { return track; }
-        const curve=FieldAt(key,"curve");var step=false;var controls:[float64]=[];
+        const curve=strictjson.FieldAt(key,"curve");var step=false;var controls:[float64]=[];
         if(curve>=0){
-            if(Text(scan,curve)=="stepped"){step=true;}
-            else if(Kind(scan,curve)=="array_start"){
+            if(strictjson.Text(scan,curve)=="stepped"){step=true;}
+            else if(strictjson.Kind(scan,curve)=="array_start"){
                 var count:int32=8;if(rotation){count=4;}
                 var j=curve+1;
-                while(Kind(scan,j)!="array_end"){
-                    const value=Numeric(scan,j,0.0);if(!value.Ok || controls.Len()>=count){return track;}
+                while(strictjson.Kind(scan,j)!="array_end"){
+                    const value=strictjson.Numeric(scan,j,0.0);if(!value.Ok || controls.Len()>=count){return track;}
                     controls.Push(value.Value);j+=1;
-                    if(Kind(scan,j)=="comma"){j+=1;}else if(Kind(scan,j)!="array_end"){return track;}
+                    if(strictjson.Kind(scan,j)=="comma"){j+=1;}else if(strictjson.Kind(scan,j)!="array_end"){return track;}
                 }
                 if(controls.Len()!=count){return track;}
                 if(rotation && (Math.Abs(controls[1])>180.0 || Math.Abs(controls[3])>180.0)){return track;}
                 track.Sampled=true;
             }else{return track;}
         }
-        const time = Numeric(scan,FieldAt(key,"time"),0.0);
-        var x = Numeric(scan,FieldAt(key,"x"),0.0);
-        const y = Numeric(scan,FieldAt(key,"y"),0.0);
+        const time = strictjson.Numeric(scan,strictjson.FieldAt(key,"time"),0.0);
+        var x = strictjson.Numeric(scan,strictjson.FieldAt(key,"x"),0.0);
+        const y = strictjson.Numeric(scan,strictjson.FieldAt(key,"y"),0.0);
         if (rotation) {
-            const value = FieldAt(key,"value");
-            const angle = FieldAt(key,"angle");
+            const value = strictjson.FieldAt(key,"value");
+            const angle = strictjson.FieldAt(key,"angle");
             if (value >= 0 && angle >= 0) { return track; }
-            if (value >= 0) { x = Numeric(scan,value,0.0); }
-            else { x = Numeric(scan,angle,0.0); }
+            if (value >= 0) { x = strictjson.Numeric(scan,value,0.0); }
+            else { x = strictjson.Numeric(scan,angle,0.0); }
             // Only angles without a possible wrapped or shortest-path choice.
             if (Math.Abs(x.Value) > 180.0 || (track.Keys.Len() > 0 && Math.Abs(x.Value-track.Keys[track.Keys.Len()-1].X) >= 180.0)) { return track; }
         }
         if (!time.Ok || !x.Ok || !y.Ok || time.Value <= last || (last < 0.0 && time.Value != 0.0)) { return track; }
         track.Keys.Push(new TrackKey { Time: time.Value, RawTime:time.Value, X: x.Value, Y: y.Value, Stepped:step, Controls:controls });
         last = time.Value;
-        i = Next(scan,i);
-        if (Kind(scan,i) == "comma") { i += 1; }
-        else if (Kind(scan,i) != "array_end") { return track; }
+        i = strictjson.Next(scan,i);
+        if (strictjson.Kind(scan,i) == "comma") { i += 1; }
+        else if (strictjson.Kind(scan,i) != "array_end") { return track; }
     }
     track.Ok = track.Keys.Len() > 0 && !track.Keys[track.Keys.Len()-1].Stepped && track.Keys[track.Keys.Len()-1].Controls.Len()==0;
     return track;
@@ -431,22 +344,22 @@ fn OutgoingSampled(track:LinearTrack,next:int32,time:float64)->bool{
     return next>0 && next<track.Keys.Len() && track.Keys[next-1].Controls.Len()>0 && track.Keys[next-1].Time==time;
 }
 class EventPayload { Ok:bool; Mask:int32; Integer:int32; Number:float64; Text:string; }
-fn ReadEventPayload(scan:jsonwire.Scan,fields:Fields)->EventPayload{
+fn ReadEventPayload(scan:jsonwire.Scan,fields:strictjson.Fields)->EventPayload{
     var payload=new EventPayload{Ok:false,Mask:0,Integer:0,Number:0.0,Text:""};
-    const integer=FieldAt(fields,"int");const number=FieldAt(fields,"float");const text=FieldAt(fields,"string");
-    if(integer>=0){if(Kind(scan,integer)!="number"){return payload;}const n=project.ParseEventInteger(Raw(scan,integer));if(!n.Ok){return payload;}payload.Integer=n.Value;payload.Mask+=1;}
-    if(number>=0){const n=Numeric(scan,number,0.0);if(!n.Ok){return payload;}payload.Number=n.Value;payload.Mask+=2;}
-    if(text>=0){if(Kind(scan,text)!="string"){return payload;}const value=Text(scan,text);if(value=="" && Raw(scan,text)!=r#""""#){return payload;}payload.Text=value;payload.Mask+=4;}
+    const integer=strictjson.FieldAt(fields,"int");const number=strictjson.FieldAt(fields,"float");const text=strictjson.FieldAt(fields,"string");
+    if(integer>=0){if(strictjson.Kind(scan,integer)!="number"){return payload;}const n=project.ParseEventInteger(strictjson.Raw(scan,integer));if(!n.Ok){return payload;}payload.Integer=n.Value;payload.Mask+=1;}
+    if(number>=0){const n=strictjson.Numeric(scan,number,0.0);if(!n.Ok){return payload;}payload.Number=n.Value;payload.Mask+=2;}
+    if(text>=0){if(strictjson.Kind(scan,text)!="string"){return payload;}const value=strictjson.Text(scan,text);if(value=="" && strictjson.Raw(scan,text)!=r#""""#){return payload;}payload.Text=value;payload.Mask+=4;}
     payload.Ok=true;return payload;
 }
 class EventDefinitionImport { Error:string; Definitions:[project.EventDefinition]; }
 fn ImportEventDefinitions(scan:jsonwire.Scan,index:int32)->EventDefinitionImport{
     var definitions:[project.EventDefinition]=[];
     if(index<0){return new EventDefinitionImport{Error:"",Definitions:definitions};}
-    const root=Object(scan,index,"*");
+    const root=strictjson.Object(scan,index,"*");
     if(!root.Ok || root.Value.Len()>256){return new EventDefinitionImport{Error:"invalid source event definitions",Definitions:[]};}
     for i in 0..root.Value.Len(){
-        const entry=root.Value[i];const fields=Object(scan,entry.Value,"int|float|string");
+        const entry=root.Value[i];const fields=strictjson.Object(scan,entry.Value,"int|float|string");
         if(!fields.Ok){return new EventDefinitionImport{Error:"unsupported source event metadata/audio",Definitions:[]};}
         const payload=ReadEventPayload(scan,fields);
         if(!payload.Ok){return new EventDefinitionImport{Error:"invalid source event payload",Definitions:[]};}
@@ -474,20 +387,20 @@ fn ImportDrawOrder(scan:jsonwire.Scan,index:int32,model:project.Model)->SourceOr
     if(count==0){return failed;}
     var positions:[int32]=[];var moved:[bool]=[];
     for i in 0..count{positions.Push(-1);moved.Push(false);}
-    if(index>=0 && Kind(scan,index)!="null"){
-        if(Kind(scan,index)!="array_start"){return failed;}
+    if(index>=0 && strictjson.Kind(scan,index)!="null"){
+        if(strictjson.Kind(scan,index)!="array_start"){return failed;}
         var i=index+1;var previous:int32=-1;
-        while(Kind(scan,i)!="array_end"){
-            const entry=Object(scan,i,"slot|offset");if(!entry.Ok){return failed;}
-            const name=Text(scan,FieldAt(entry,"slot"));var source:int32=-1;
+        while(strictjson.Kind(scan,i)!="array_end"){
+            const entry=strictjson.Object(scan,i,"slot|offset");if(!entry.Ok){return failed;}
+            const name=strictjson.Text(scan,strictjson.FieldAt(entry,"slot"));var source:int32=-1;
             for j in 0..count{if(logical[j].Name==name){source=j;}}
             if(source<=previous){return failed;}previous=source;
-            const offsetAt=FieldAt(entry,"offset");var offset:int32=0;
-            if(offsetAt>=0){if(Kind(scan,offsetAt)!="number"){return failed;}const number=project.ParseEventInteger(Raw(scan,offsetAt));if(!number.Ok){return failed;}offset=number.Value;}
+            const offsetAt=strictjson.FieldAt(entry,"offset");var offset:int32=0;
+            if(offsetAt>=0){if(strictjson.Kind(scan,offsetAt)!="number"){return failed;}const number=project.ParseEventInteger(strictjson.Raw(scan,offsetAt));if(!number.Ok){return failed;}offset=number.Value;}
             const target=(source as int64)+(offset as int64);
             if(target<0 || target>=count as int64 || positions[target as int32]!=-1){return failed;}
             positions[target as int32]=source;moved[source]=true;
-            i=Next(scan,i);if(Kind(scan,i)=="comma"){i+=1;}else if(Kind(scan,i)!="array_end"){return failed;}
+            i=strictjson.Next(scan,i);if(strictjson.Kind(scan,i)=="comma"){i+=1;}else if(strictjson.Kind(scan,i)!="array_end"){return failed;}
         }
     }
     var next:int32=0;
@@ -522,45 +435,45 @@ fn SourceMeshTarget(model:project.Model,skin:string,slot:string,name:string)->in
 }
 fn SourceDeforms(scan:jsonwire.Scan,index:int32,model:project.Model,layouts:[SourceMeshLayout])->SourceDeformImport{
     var failed=new SourceDeformImport{Ok:false,Keys:[],Curves:[],Durations:[]};var result=new SourceDeformImport{Ok:true,Keys:[],Curves:[],Durations:[]};
-    if(index<0){return result;}const animations=Object(scan,index,"*");if(!animations.Ok){return failed;}
+    if(index<0){return result;}const animations=strictjson.Object(scan,index,"*");if(!animations.Ok){return failed;}
     var scalars:int32=0;
     for a in 0..animations.Value.Len(){
-        var duration:float64=0.0;const fields=Object(scan,animations.Value[a].Value,"*");if(!fields.Ok){return failed;}
-        const at=FieldAt(fields,"attachments");if(at<0){result.Durations.Push(duration);continue;}
-        const skins=Object(scan,at,"*");if(!skins.Ok || skins.Value.Len()>32){return failed;}
+        var duration:float64=0.0;const fields=strictjson.Object(scan,animations.Value[a].Value,"*");if(!fields.Ok){return failed;}
+        const at=strictjson.FieldAt(fields,"attachments");if(at<0){result.Durations.Push(duration);continue;}
+        const skins=strictjson.Object(scan,at,"*");if(!skins.Ok || skins.Value.Len()>32){return failed;}
         for sk in 0..skins.Value.Len(){const skin=skins.Value[sk];
         if(model.Skins.Len()==0 && skin.Name!="default"){return failed;}
         if(model.Skins.Len()>0 && project.FindSkin(model,SourceSkinId(skin.Name))<0){return failed;}
-        const slots=Object(scan,skin.Value,"*");if(!slots.Ok || slots.Value.Len()>256){return failed;}
+        const slots=strictjson.Object(scan,skin.Value,"*");if(!slots.Ok || slots.Value.Len()>256){return failed;}
         for s in 0..slots.Value.Len(){
-            const slot=slots.Value[s];const attachments=Object(scan,slot.Value,"*");if(!attachments.Ok){return failed;}
+            const slot=slots.Value[s];const attachments=strictjson.Object(scan,slot.Value,"*");if(!attachments.Ok){return failed;}
             for b in 0..attachments.Value.Len(){
                 const attachment=attachments.Value[b];const target=SourceMeshTarget(model,skin.Name,slot.Name,attachment.Name);if(target<0){return failed;}
                 const mesh=model.Meshes[target];var layoutIndex:int32=-1;
                 for j in 0..layouts.Len(){if(layouts[j].Id==mesh.Id){layoutIndex=j;}}
                 if(layoutIndex<0){return failed;}const layout=layouts[layoutIndex];const size=project.DeformSize(mesh);
                 if(layout.Map.Len()!=size){return failed;}
-                const timeline=Object(scan,attachment.Value,"deform");const keys=FieldAt(timeline,"deform");
-                if(!timeline.Ok || Kind(scan,keys)!="array_start"){return failed;}
+                const timeline=strictjson.Object(scan,attachment.Value,"deform");const keys=strictjson.FieldAt(timeline,"deform");
+                if(!timeline.Ok || strictjson.Kind(scan,keys)!="array_start"){return failed;}
                 var i=keys+1;var previous:float64=-1.0;var previousRaw:float64=-1.0;var pending:[float64]=[];
-                while(Kind(scan,i)!="array_end"){
+                while(strictjson.Kind(scan,i)!="array_end"){
                     if(result.Keys.Len()>=1024){return failed;}scalars+=size;if(scalars>32768){return failed;}
-                    const k=Object(scan,i,"time|vertices|offset|curve");if(!k.Ok){return failed;}
-                    const raw=Numeric(scan,FieldAt(k,"time"),0.0);const frame=(raw.Value as float32) as float64;
+                    const k=strictjson.Object(scan,i,"time|vertices|offset|curve");if(!k.Ok){return failed;}
+                    const raw=strictjson.Numeric(scan,strictjson.FieldAt(k,"time"),0.0);const frame=(raw.Value as float32) as float64;
                     if(!raw.Ok || raw.Value<0.0 || frame<=previous){return failed;}
                     if(pending.Len()==4){
                         if(result.Curves.Len()>=1024){return failed;}
                         result.Curves.Push(new project.DeformCurve{ClipIndex:a,MeshId:mesh.Id,Start:previous,End:frame,RawStart:previousRaw,RawEnd:raw.Value,X1:pending[0],Y1:pending[1],X2:pending[2],Y2:pending[3]});
                     }
                     previous=frame;previousRaw=raw.Value;if(frame>duration){duration=frame;}pending=[];
-                    const curve=FieldAt(k,"curve");var step=false;
+                    const curve=strictjson.FieldAt(k,"curve");var step=false;
                     if(curve>=0){
-                        if(Text(scan,curve)=="stepped"){step=true;}
+                        if(strictjson.Text(scan,curve)=="stepped"){step=true;}
                         else{const controls=MeshArray(scan,curve,4);if(!controls.Ok || controls.Values.Len()!=4){return failed;}pending=controls.Values;}
                     }
-                    var offset:int32=0;const offsetAt=FieldAt(k,"offset");
-                    if(offsetAt>=0){const n=project.ParseEventInteger(Raw(scan,offsetAt));if(!n.Ok || n.Value<0 || n.Value>size){return failed;}offset=n.Value;}
-                    var sparse:[float64]=[];const verts=FieldAt(k,"vertices");
+                    var offset:int32=0;const offsetAt=strictjson.FieldAt(k,"offset");
+                    if(offsetAt>=0){const n=project.ParseEventInteger(strictjson.Raw(scan,offsetAt));if(!n.Ok || n.Value<0 || n.Value>size){return failed;}offset=n.Value;}
+                    var sparse:[float64]=[];const verts=strictjson.FieldAt(k,"vertices");
                     if(verts>=0){const v=MeshArray(scan,verts,size);if(!v.Ok || offset+v.Values.Len()>size){return failed;}sparse=v.Values;}
                     else if(offset!=0){return failed;}
                     if(sparse.Len()==0 && offset!=0){return failed;}
@@ -572,7 +485,7 @@ fn SourceDeforms(scan:jsonwire.Scan,index:int32,model:project.Model,layouts:[Sou
                         if(mode==1){values.Push(((neutral[j] as float32)+delta) as float64);}else{values.Push(delta as float64);}
                     }
                     result.Keys.Push(new project.DeformKey{ClipIndex:a,MeshId:mesh.Id,Time:frame,Mode:mode,Step:step,Values:values});
-                    i=Next(scan,i);if(Kind(scan,i)=="comma"){i+=1;}else if(Kind(scan,i)!="array_end"){return failed;}
+                    i=strictjson.Next(scan,i);if(strictjson.Kind(scan,i)=="comma"){i+=1;}else if(strictjson.Kind(scan,i)!="array_end"){return failed;}
                 }
                 if(previous<0.0 || pending.Len()!=0){return failed;}
             }
@@ -584,27 +497,27 @@ fn SourceDeforms(scan:jsonwire.Scan,index:int32,model:project.Model,layouts:[Sou
 class SourceSkinAnimation {Ok:bool;Keys:[project.SkinKey];Durations:[float64];}
 fn SourceSkinTracks(scan:jsonwire.Scan,index:int32,model:project.Model)->SourceSkinAnimation{
     var result=new SourceSkinAnimation{Ok:true,Keys:[],Durations:[]};const failure=new SourceSkinAnimation{Ok:false,Keys:[],Durations:[]};
-    if(index<0){return result;}const animations=Object(scan,index,"*");if(!animations.Ok){return failure;}
+    if(index<0){return result;}const animations=strictjson.Object(scan,index,"*");if(!animations.Ok){return failure;}
     for a in 0..animations.Value.Len(){
-        var duration:float64=0.0;const fields=Object(scan,animations.Value[a].Value,"*");if(!fields.Ok){return failure;}
-        const at=FieldAt(fields,"slots");if(at<0 || model.Skins.Len()==0){result.Durations.Push(duration);continue;}
-        const tracks=Object(scan,at,"*");if(!tracks.Ok || tracks.Value.Len()>256){return failure;}
+        var duration:float64=0.0;const fields=strictjson.Object(scan,animations.Value[a].Value,"*");if(!fields.Ok){return failure;}
+        const at=strictjson.FieldAt(fields,"slots");if(at<0 || model.Skins.Len()==0){result.Durations.Push(duration);continue;}
+        const tracks=strictjson.Object(scan,at,"*");if(!tracks.Ok || tracks.Value.Len()>256){return failure;}
         for j in 0..tracks.Value.Len(){
             const track=tracks.Value[j];if(project.SkinSlotIndex(model,track.Name)<0){return failure;}
-            const section=Object(scan,track.Value,"attachment|rgba|rgb|alpha");const keys=FieldAt(section,"attachment");if(!section.Ok){return failure;}if(keys<0){continue;}if(Kind(scan,keys)!="array_start"){return failure;}
+            const section=strictjson.Object(scan,track.Value,"attachment|rgba|rgb|alpha");const keys=strictjson.FieldAt(section,"attachment");if(!section.Ok){return failure;}if(keys<0){continue;}if(strictjson.Kind(scan,keys)!="array_start"){return failure;}
             var i=keys+1;var previous:float64=-1.0;
-            while(Kind(scan,i)!="array_end"){
+            while(strictjson.Kind(scan,i)!="array_end"){
                 if(result.Keys.Len()>=4096){return failure;}
-                const key=Object(scan,i,"name|time");const raw=Numeric(scan,FieldAt(key,"time"),0.0);const frame=(raw.Value as float32) as float64;
+                const key=strictjson.Object(scan,i,"name|time");const raw=strictjson.Numeric(scan,strictjson.FieldAt(key,"time"),0.0);const frame=(raw.Value as float32) as float64;
                 if(!key.Ok || !raw.Ok || raw.Value<0.0 || frame<=previous){return failure;}
-                var active="";const nameAt=FieldAt(key,"name");
-                if(nameAt>=0 && Kind(scan,nameAt)!="null"){
-                    if(Kind(scan,nameAt)!="string" || Text(scan,nameAt)==""){return failure;}
-                    active=SourcePlaceholderId(track.Name,Text(scan,nameAt));if(project.PlaceholderIndex(model,active)<0){return failure;}
+                var active="";const nameAt=strictjson.FieldAt(key,"name");
+                if(nameAt>=0 && strictjson.Kind(scan,nameAt)!="null"){
+                    if(strictjson.Kind(scan,nameAt)!="string" || strictjson.Text(scan,nameAt)==""){return failure;}
+                    active=SourcePlaceholderId(track.Name,strictjson.Text(scan,nameAt));if(project.PlaceholderIndex(model,active)<0){return failure;}
                 }
                 result.Keys.Push(new project.SkinKey{ClipIndex:a,Time:frame,GroupId:track.Name,PlaceholderId:active});
                 previous=frame;if(frame>duration){duration=frame;}
-                i=Next(scan,i);if(Kind(scan,i)=="comma"){i+=1;}else if(Kind(scan,i)!="array_end"){return failure;}
+                i=strictjson.Next(scan,i);if(strictjson.Kind(scan,i)=="comma"){i+=1;}else if(strictjson.Kind(scan,i)!="array_end"){return failure;}
             }
         }result.Durations.Push(duration);
     }return result;
@@ -623,52 +536,52 @@ fn SourceTintGeometry(m:project.Model,skin:string,slot:string,name:string)->stri
 }
 fn SourceTints(scan:jsonwire.Scan,slots:int32,skins:int32,animations:int32,m:project.Model)->SourceTintImport{
     var result=new SourceTintImport{Ok:true,Tints:[],Keys:[],Durations:[]};const failure=new SourceTintImport{Ok:false,Tints:[],Keys:[],Durations:[]};
-    if(Kind(scan,slots)=="array_start"){
-        var i=slots+1;while(Kind(scan,i)!="array_end"){
-            const f=Object(scan,i,"name|bone|attachment|color|blend");const name=Text(scan,FieldAt(f,"name"));const kind=SlotTintKind(m,name);
-            if(project.ClippingIndex(m,name)>=0){if(!f.Ok||FieldAt(f,"color")>=0||FieldAt(f,"blend")>=0){return failure;}i=Next(scan,i);if(Kind(scan,i)=="comma"){i+=1;}else if(Kind(scan,i)!="array_end"){return failure;}continue;}
-            if(!f.Ok||kind<0){return failure;}const blendAt=FieldAt(f,"blend");if(blendAt>=0&&Text(scan,blendAt)!="normal"&&Raw(scan,blendAt)!=r#""""#){return failure;}
-            const at=FieldAt(f,"color");if(at>=0){
-                const color=project.ParseTintHex(Text(scan,at));if(!color.Ok){return failure;}
+    if(strictjson.Kind(scan,slots)=="array_start"){
+        var i=slots+1;while(strictjson.Kind(scan,i)!="array_end"){
+            const f=strictjson.Object(scan,i,"name|bone|attachment|color|blend");const name=strictjson.Text(scan,strictjson.FieldAt(f,"name"));const kind=SlotTintKind(m,name);
+            if(project.ClippingIndex(m,name)>=0){if(!f.Ok||strictjson.FieldAt(f,"color")>=0||strictjson.FieldAt(f,"blend")>=0){return failure;}i=strictjson.Next(scan,i);if(strictjson.Kind(scan,i)=="comma"){i+=1;}else if(strictjson.Kind(scan,i)!="array_end"){return failure;}continue;}
+            if(!f.Ok||kind<0){return failure;}const blendAt=strictjson.FieldAt(f,"blend");if(blendAt>=0&&strictjson.Text(scan,blendAt)!="normal"&&strictjson.Raw(scan,blendAt)!=r#""""#){return failure;}
+            const at=strictjson.FieldAt(f,"color");if(at>=0){
+                const color=project.ParseTintHex(strictjson.Text(scan,at));if(!color.Ok){return failure;}
                 result.Tints.Push(new project.TintRecord{Kind:kind,TargetId:name,Value:new project.TintColor{R:color.Value.R,G:color.Value.G,B:color.Value.B,A:color.Value.A}});
             }
-            i=Next(scan,i);if(Kind(scan,i)=="comma"){i+=1;}else if(Kind(scan,i)!="array_end"){return failure;}
+            i=strictjson.Next(scan,i);if(strictjson.Kind(scan,i)=="comma"){i+=1;}else if(strictjson.Kind(scan,i)!="array_end"){return failure;}
         }
     }
-    if(Kind(scan,skins)=="array_start"){
-        var i=skins+1;while(Kind(scan,i)!="array_end"){
-            const f=Object(scan,i,"*");const name=Text(scan,FieldAt(f,"name"));const at=FieldAt(f,"attachments");
-            if(at>=0&&Kind(scan,at)!="null"){
-                const attachments=Object(scan,at,"*");if(!attachments.Ok){return failure;}
-                for j in 0..attachments.Value.Len(){const row=attachments.Value[j];if(project.ClippingIndex(m,row.Name)>=0){continue;}const entries=Object(scan,row.Value,"*");if(!entries.Ok){return failure;}
-                    for k in 0..entries.Value.Len(){const entry=entries.Value[k];const fields=Object(scan,entry.Value,"*");const colorAt=FieldAt(fields,"color");if(colorAt<0){continue;}
-                        const id=SourceTintGeometry(m,name,row.Name,entry.Name);const color=project.ParseTintHex(Text(scan,colorAt));if(id==""||!color.Ok){return failure;}
+    if(strictjson.Kind(scan,skins)=="array_start"){
+        var i=skins+1;while(strictjson.Kind(scan,i)!="array_end"){
+            const f=strictjson.Object(scan,i,"*");const name=strictjson.Text(scan,strictjson.FieldAt(f,"name"));const at=strictjson.FieldAt(f,"attachments");
+            if(at>=0&&strictjson.Kind(scan,at)!="null"){
+                const attachments=strictjson.Object(scan,at,"*");if(!attachments.Ok){return failure;}
+                for j in 0..attachments.Value.Len(){const row=attachments.Value[j];if(project.ClippingIndex(m,row.Name)>=0){continue;}const entries=strictjson.Object(scan,row.Value,"*");if(!entries.Ok){return failure;}
+                    for k in 0..entries.Value.Len(){const entry=entries.Value[k];const fields=strictjson.Object(scan,entry.Value,"*");const colorAt=strictjson.FieldAt(fields,"color");if(colorAt<0){continue;}
+                        const id=SourceTintGeometry(m,name,row.Name,entry.Name);const color=project.ParseTintHex(strictjson.Text(scan,colorAt));if(id==""||!color.Ok){return failure;}
                         result.Tints.Push(new project.TintRecord{Kind:2,TargetId:id,Value:new project.TintColor{R:color.Value.R,G:color.Value.G,B:color.Value.B,A:color.Value.A}});
                     }}
             }
-            i=Next(scan,i);if(Kind(scan,i)=="comma"){i+=1;}else if(Kind(scan,i)!="array_end"){return failure;}
+            i=strictjson.Next(scan,i);if(strictjson.Kind(scan,i)=="comma"){i+=1;}else if(strictjson.Kind(scan,i)!="array_end"){return failure;}
         }
     }
-    if(animations<0){return result;}const all=Object(scan,animations,"*");if(!all.Ok){return failure;}
+    if(animations<0){return result;}const all=strictjson.Object(scan,animations,"*");if(!all.Ok){return failure;}
     for a in 0..all.Value.Len(){
-        var duration:float64=0.0;const anim=Object(scan,all.Value[a].Value,"*");const slotsAt=FieldAt(anim,"slots");
-        if(slotsAt<0){result.Durations.Push(duration);continue;}const tracks=Object(scan,slotsAt,"*");if(!tracks.Ok){return failure;}
+        var duration:float64=0.0;const anim=strictjson.Object(scan,all.Value[a].Value,"*");const slotsAt=strictjson.FieldAt(anim,"slots");
+        if(slotsAt<0){result.Durations.Push(duration);continue;}const tracks=strictjson.Object(scan,slotsAt,"*");if(!tracks.Ok){return failure;}
         for j in 0..tracks.Value.Len(){
-            const row=tracks.Value[j];const kind=SlotTintKind(m,row.Name);const fields=Object(scan,row.Value,"attachment|rgba|rgb|alpha");if(kind<0||!fields.Ok){return failure;}
-            const names:[string]=["rgb","alpha","rgba"];for n in 0..3{const at=FieldAt(fields,names[n]);if(at<0){continue;}
-                if(Kind(scan,at)!="array_start"){return failure;}const mask=n+1;var previous:float64=-1.0;var i=at+1;
-                while(Kind(scan,i)!="array_end"){
+            const row=tracks.Value[j];const kind=SlotTintKind(m,row.Name);const fields=strictjson.Object(scan,row.Value,"attachment|rgba|rgb|alpha");if(kind<0||!fields.Ok){return failure;}
+            const names:[string]=["rgb","alpha","rgba"];for n in 0..3{const at=strictjson.FieldAt(fields,names[n]);if(at<0){continue;}
+                if(strictjson.Kind(scan,at)!="array_start"){return failure;}const mask=n+1;var previous:float64=-1.0;var i=at+1;
+                while(strictjson.Kind(scan,i)!="array_end"){
                     if(result.Keys.Len()>=4096){return failure;}var allowed="time|color|curve";if(mask==2){allowed="time|value|curve";}
-                    const key=Object(scan,i,allowed);const t=Numeric(scan,FieldAt(key,"time"),0.0);const time=(t.Value as float32) as float64;
+                    const key=strictjson.Object(scan,i,allowed);const t=strictjson.Numeric(scan,strictjson.FieldAt(key,"time"),0.0);const time=(t.Value as float32) as float64;
                     if(!key.Ok||!t.Ok||t.Value<0.0||time<=previous){return failure;}previous=time;if(time>duration){duration=time;}
-                    var value=project.WhiteTint();if(mask==2){const alpha=Numeric(scan,FieldAt(key,"value"),0.0);if(!alpha.Ok||alpha.Value<0.0||alpha.Value>1.0){return failure;}value=new project.TintColor{R:0.0,G:0.0,B:0.0,A:(alpha.Value as float32) as float64};}
-                    else{const color=project.ParseTintHex(Text(scan,FieldAt(key,"color")));if(!color.Ok){return failure;}
+                    var value=project.WhiteTint();if(mask==2){const alpha=strictjson.Numeric(scan,strictjson.FieldAt(key,"value"),0.0);if(!alpha.Ok||alpha.Value<0.0||alpha.Value>1.0){return failure;}value=new project.TintColor{R:0.0,G:0.0,B:0.0,A:(alpha.Value as float32) as float64};}
+                    else{const color=project.ParseTintHex(strictjson.Text(scan,strictjson.FieldAt(key,"color")));if(!color.Ok){return failure;}
                         var opacity:float64=0.0;if(mask==3){opacity=(color.Value.A as float32) as float64;}
                         value=new project.TintColor{R:(color.Value.R as float32) as float64,G:(color.Value.G as float32) as float64,B:(color.Value.B as float32) as float64,A:opacity};
                     }
-                    const curve=FieldAt(key,"curve");var step=false;if(curve>=0&&Kind(scan,curve)!="null"){if(Text(scan,curve)!="stepped"){return failure;}step=true;}
+                    const curve=strictjson.FieldAt(key,"curve");var step=false;if(curve>=0&&strictjson.Kind(scan,curve)!="null"){if(strictjson.Text(scan,curve)!="stepped"){return failure;}step=true;}
                     result.Keys.Push(new project.TintKey{ClipIndex:a,Kind:kind,TargetId:row.Name.AsBytes().AsString(),Time:time,Mask:mask,Source:true,Step:step,Value:new project.TintColor{R:value.R,G:value.G,B:value.B,A:value.A}});
-                    i=Next(scan,i);if(Kind(scan,i)=="comma"){i+=1;}else if(Kind(scan,i)!="array_end"){return failure;}
+                    i=strictjson.Next(scan,i);if(strictjson.Kind(scan,i)=="comma"){i+=1;}else if(strictjson.Kind(scan,i)!="array_end"){return failure;}
                 }
             }
         }result.Durations.Push(duration);
@@ -677,21 +590,21 @@ fn SourceTints(scan:jsonwire.Scan,slots:int32,skins:int32,animations:int32,m:pro
 class SourceScaleImport { Ok:bool; Keys:[project.ScaleKey]; Durations:[float64]; }
 fn SourceScales(scan:jsonwire.Scan,animations:int32,m:project.Model)->SourceScaleImport{
     var result=new SourceScaleImport{Ok:true,Keys:[],Durations:[]};const failure=new SourceScaleImport{Ok:false,Keys:[],Durations:[]};
-    if(animations<0){return result;}const all=Object(scan,animations,"*");if(!all.Ok){return failure;}
-    for a in 0..all.Value.Len(){var duration:float64=0.0;const anim=Object(scan,all.Value[a].Value,"*");const at=FieldAt(anim,"bones");
-        if(at<0){result.Durations.Push(duration);continue;}const tracks=Object(scan,at,"*");if(!tracks.Ok){return failure;}
+    if(animations<0){return result;}const all=strictjson.Object(scan,animations,"*");if(!all.Ok){return failure;}
+    for a in 0..all.Value.Len(){var duration:float64=0.0;const anim=strictjson.Object(scan,all.Value[a].Value,"*");const at=strictjson.FieldAt(anim,"bones");
+        if(at<0){result.Durations.Push(duration);continue;}const tracks=strictjson.Object(scan,at,"*");if(!tracks.Ok){return failure;}
         for j in 0..tracks.Value.Len(){const row=tracks.Value[j];var bone:int32=-1;for k in 0..m.Bones.Len(){if(m.Bones[k].Name==row.Name){bone=k;}}
-            const fields=Object(scan,row.Value,"translate|rotate|scale|scalex|scaley|shear|shearx|sheary");if(bone<0||!fields.Ok){return failure;}
-            const both=FieldAt(fields,"scale");const onlyX=FieldAt(fields,"scalex");const onlyY=FieldAt(fields,"scaley");if(both>=0&&(onlyX>=0||onlyY>=0)){return failure;}
-            const timelines:[int32]=[both,onlyX,onlyY];for k in 0..3{const track=timelines[k];if(track<0){continue;}if(Kind(scan,track)!="array_start"){return failure;}
-                var i=track+1;var previous:float64=-1.0;while(Kind(scan,i)!="array_end"){
-                    if(result.Keys.Len()>=4095){return failure;}var allowed="time|value|curve";if(k==0){allowed="time|x|y|curve";}const key=Object(scan,i,allowed);
-                    const raw=Numeric(scan,FieldAt(key,"time"),0.0);const time=(raw.Value as float32) as float64;if(!key.Ok||!raw.Ok||raw.Value<0.0||time<=previous){return failure;}previous=time;duration=Math.Max(duration,time);
-                    const curve=FieldAt(key,"curve");var step=false;if(curve>=0&&Kind(scan,curve)!="null"){if(Text(scan,curve)!="stepped"){return failure;}step=true;}
-                    if(k==0){const x=Numeric(scan,FieldAt(key,"x"),1.0);const y=Numeric(scan,FieldAt(key,"y"),1.0);if(!x.Ok||!y.Ok||!project.ValidScale(x.Value)||!project.ValidScale(y.Value)){return failure;}
+            const fields=strictjson.Object(scan,row.Value,"translate|rotate|scale|scalex|scaley|shear|shearx|sheary");if(bone<0||!fields.Ok){return failure;}
+            const both=strictjson.FieldAt(fields,"scale");const onlyX=strictjson.FieldAt(fields,"scalex");const onlyY=strictjson.FieldAt(fields,"scaley");if(both>=0&&(onlyX>=0||onlyY>=0)){return failure;}
+            const timelines:[int32]=[both,onlyX,onlyY];for k in 0..3{const track=timelines[k];if(track<0){continue;}if(strictjson.Kind(scan,track)!="array_start"){return failure;}
+                var i=track+1;var previous:float64=-1.0;while(strictjson.Kind(scan,i)!="array_end"){
+                    if(result.Keys.Len()>=4095){return failure;}var allowed="time|value|curve";if(k==0){allowed="time|x|y|curve";}const key=strictjson.Object(scan,i,allowed);
+                    const raw=strictjson.Numeric(scan,strictjson.FieldAt(key,"time"),0.0);const time=(raw.Value as float32) as float64;if(!key.Ok||!raw.Ok||raw.Value<0.0||time<=previous){return failure;}previous=time;duration=Math.Max(duration,time);
+                    const curve=strictjson.FieldAt(key,"curve");var step=false;if(curve>=0&&strictjson.Kind(scan,curve)!="null"){if(strictjson.Text(scan,curve)!="stepped"){return failure;}step=true;}
+                    if(k==0){const x=strictjson.Numeric(scan,strictjson.FieldAt(key,"x"),1.0);const y=strictjson.Numeric(scan,strictjson.FieldAt(key,"y"),1.0);if(!x.Ok||!y.Ok||!project.ValidScale(x.Value)||!project.ValidScale(y.Value)){return failure;}
                         result.Keys.Push(new project.ScaleKey{ClipIndex:a,BoneIndex:bone,Axis:0,Time:time,Value:(x.Value as float32) as float64,Source:true,Step:step});result.Keys.Push(new project.ScaleKey{ClipIndex:a,BoneIndex:bone,Axis:1,Time:time,Value:(y.Value as float32) as float64,Source:true,Step:step});}
-                    else{const value=Numeric(scan,FieldAt(key,"value"),1.0);if(!value.Ok||!project.ValidScale(value.Value)){return failure;}result.Keys.Push(new project.ScaleKey{ClipIndex:a,BoneIndex:bone,Axis:k-1,Time:time,Value:(value.Value as float32) as float64,Source:true,Step:step});}
-                    i=Next(scan,i);if(Kind(scan,i)=="comma"){i+=1;}else if(Kind(scan,i)!="array_end"){return failure;}
+                    else{const value=strictjson.Numeric(scan,strictjson.FieldAt(key,"value"),1.0);if(!value.Ok||!project.ValidScale(value.Value)){return failure;}result.Keys.Push(new project.ScaleKey{ClipIndex:a,BoneIndex:bone,Axis:k-1,Time:time,Value:(value.Value as float32) as float64,Source:true,Step:step});}
+                    i=strictjson.Next(scan,i);if(strictjson.Kind(scan,i)=="comma"){i+=1;}else if(strictjson.Kind(scan,i)!="array_end"){return failure;}
                 }
             }
         }result.Durations.Push(duration);
@@ -700,21 +613,21 @@ fn SourceScales(scan:jsonwire.Scan,animations:int32,m:project.Model)->SourceScal
 class SourceShearImport { Ok:bool; Keys:[project.ShearKey]; Durations:[float64]; }
 fn SourceShears(scan:jsonwire.Scan,animations:int32,m:project.Model)->SourceShearImport{
     var result=new SourceShearImport{Ok:true,Keys:[],Durations:[]};const failure=new SourceShearImport{Ok:false,Keys:[],Durations:[]};
-    if(animations<0){return result;}const all=Object(scan,animations,"*");if(!all.Ok){return failure;}
-    for a in 0..all.Value.Len(){var duration:float64=0.0;const anim=Object(scan,all.Value[a].Value,"*");const at=FieldAt(anim,"bones");
-        if(at<0){result.Durations.Push(duration);continue;}const tracks=Object(scan,at,"*");if(!tracks.Ok){return failure;}
+    if(animations<0){return result;}const all=strictjson.Object(scan,animations,"*");if(!all.Ok){return failure;}
+    for a in 0..all.Value.Len(){var duration:float64=0.0;const anim=strictjson.Object(scan,all.Value[a].Value,"*");const at=strictjson.FieldAt(anim,"bones");
+        if(at<0){result.Durations.Push(duration);continue;}const tracks=strictjson.Object(scan,at,"*");if(!tracks.Ok){return failure;}
         for j in 0..tracks.Value.Len(){const row=tracks.Value[j];var bone:int32=-1;for k in 0..m.Bones.Len(){if(m.Bones[k].Name==row.Name){bone=k;}}
-            const fields=Object(scan,row.Value,"translate|rotate|scale|scalex|scaley|shear|shearx|sheary");if(bone<0||!fields.Ok){return failure;}
-            const both=FieldAt(fields,"shear");const onlyX=FieldAt(fields,"shearx");const onlyY=FieldAt(fields,"sheary");if(both>=0&&(onlyX>=0||onlyY>=0)){return failure;}
-            const timelines:[int32]=[both,onlyX,onlyY];for k in 0..3{const track=timelines[k];if(track<0){continue;}if(Kind(scan,track)!="array_start"){return failure;}
-                var i=track+1;var previous:float64=-1.0;while(Kind(scan,i)!="array_end"){
-                    if(result.Keys.Len()>=4095){return failure;}var allowed="time|value|curve";if(k==0){allowed="time|x|y|curve";}const key=Object(scan,i,allowed);
-                    const raw=Numeric(scan,FieldAt(key,"time"),0.0);const time=(raw.Value as float32) as float64;if(!key.Ok||!raw.Ok||raw.Value<0.0||time<=previous){return failure;}previous=time;duration=Math.Max(duration,time);
-                    const curve=FieldAt(key,"curve");var step=false;if(curve>=0&&Kind(scan,curve)!="null"){if(Text(scan,curve)!="stepped"){return failure;}step=true;}
-                    if(k==0){const x=Numeric(scan,FieldAt(key,"x"),0.0);const y=Numeric(scan,FieldAt(key,"y"),0.0);if(!x.Ok||!y.Ok||!project.ValidShear(x.Value)||!project.ValidShear(y.Value)){return failure;}
+            const fields=strictjson.Object(scan,row.Value,"translate|rotate|scale|scalex|scaley|shear|shearx|sheary");if(bone<0||!fields.Ok){return failure;}
+            const both=strictjson.FieldAt(fields,"shear");const onlyX=strictjson.FieldAt(fields,"shearx");const onlyY=strictjson.FieldAt(fields,"sheary");if(both>=0&&(onlyX>=0||onlyY>=0)){return failure;}
+            const timelines:[int32]=[both,onlyX,onlyY];for k in 0..3{const track=timelines[k];if(track<0){continue;}if(strictjson.Kind(scan,track)!="array_start"){return failure;}
+                var i=track+1;var previous:float64=-1.0;while(strictjson.Kind(scan,i)!="array_end"){
+                    if(result.Keys.Len()>=4095){return failure;}var allowed="time|value|curve";if(k==0){allowed="time|x|y|curve";}const key=strictjson.Object(scan,i,allowed);
+                    const raw=strictjson.Numeric(scan,strictjson.FieldAt(key,"time"),0.0);const time=(raw.Value as float32) as float64;if(!key.Ok||!raw.Ok||raw.Value<0.0||time<=previous){return failure;}previous=time;duration=Math.Max(duration,time);
+                    const curve=strictjson.FieldAt(key,"curve");var step=false;if(curve>=0&&strictjson.Kind(scan,curve)!="null"){if(strictjson.Text(scan,curve)!="stepped"){return failure;}step=true;}
+                    if(k==0){const x=strictjson.Numeric(scan,strictjson.FieldAt(key,"x"),0.0);const y=strictjson.Numeric(scan,strictjson.FieldAt(key,"y"),0.0);if(!x.Ok||!y.Ok||!project.ValidShear(x.Value)||!project.ValidShear(y.Value)){return failure;}
                         result.Keys.Push(new project.ShearKey{ClipIndex:a,BoneIndex:bone,Axis:0,Time:time,Value:(x.Value as float32) as float64,Source:true,Step:step});result.Keys.Push(new project.ShearKey{ClipIndex:a,BoneIndex:bone,Axis:1,Time:time,Value:(y.Value as float32) as float64,Source:true,Step:step});}
-                    else{const value=Numeric(scan,FieldAt(key,"value"),0.0);if(!value.Ok||!project.ValidShear(value.Value)){return failure;}result.Keys.Push(new project.ShearKey{ClipIndex:a,BoneIndex:bone,Axis:k-1,Time:time,Value:(value.Value as float32) as float64,Source:true,Step:step});}
-                    i=Next(scan,i);if(Kind(scan,i)=="comma"){i+=1;}else if(Kind(scan,i)!="array_end"){return failure;}
+                    else{const value=strictjson.Numeric(scan,strictjson.FieldAt(key,"value"),0.0);if(!value.Ok||!project.ValidShear(value.Value)){return failure;}result.Keys.Push(new project.ShearKey{ClipIndex:a,BoneIndex:bone,Axis:k-1,Time:time,Value:(value.Value as float32) as float64,Source:true,Step:step});}
+                    i=strictjson.Next(scan,i);if(strictjson.Kind(scan,i)=="comma"){i+=1;}else if(strictjson.Kind(scan,i)!="array_end"){return failure;}
                 }
             }
         }result.Durations.Push(duration);
@@ -723,15 +636,15 @@ fn SourceShears(scan:jsonwire.Scan,animations:int32,m:project.Model)->SourceShea
 fn ImportAnimations(scan: jsonwire.Scan,index: int32,model: project.Model,allowSampled:bool,deformDurations:[float64],skinDurations:[float64],tintDurations:[float64],scaleDurations:[float64],shearDurations:[float64]) -> AnimationImport {
     var clips:[project.Clip]=[];var curves:[project.Curve]=[];var eventKeys:[project.EventKey]=[];var drawKeys:[project.DrawKey]=[];var drawRefs:int32=0;var attachmentKeys:List<project.AttachmentKey> = List.New();
     if (index < 0) { return new AnimationImport{Error:"",Clips:clips,Curves:curves,EventKeys:eventKeys,DrawKeys:drawKeys,AttachmentKeys:OwnedAttachmentKeys(attachmentKeys)}; }
-    const animations = Object(scan,index,"*");
+    const animations = strictjson.Object(scan,index,"*");
     if (!animations.Ok || animations.Value.Len() > 32) { return new AnimationImport{Error:"invalid or oversized animations",Clips:[],Curves:[],EventKeys:[],DrawKeys:[],AttachmentKeys:[]}; }
     var total: int32 = 0;
     for a in 0..animations.Value.Len() {
         const animation = animations.Value[a];
-        const fields = Object(scan,animation.Value,"bones|events|drawOrder|slots|attachments");
+        const fields = strictjson.Object(scan,animation.Value,"bones|events|drawOrder|slots|attachments");
         if (!fields.Ok) { return new AnimationImport{Error:"unsupported animation data",Clips:[],Curves:[],EventKeys:[],DrawKeys:[],AttachmentKeys:[]}; }
-        var tracks=new Fields{Ok:true,Value:[]};
-        const boneAt=FieldAt(fields,"bones");if(boneAt>=0){tracks=Object(scan,boneAt,"*");}
+        var tracks=new strictjson.Fields{Ok:true,Value:[]};
+        const boneAt=strictjson.FieldAt(fields,"bones");if(boneAt>=0){tracks=strictjson.Object(scan,boneAt,"*");}
         if (!tracks.Ok || tracks.Value.Len() > 256) { return new AnimationImport{Error:"unsupported oversized animation",Clips:[],Curves:[],EventKeys:[],DrawKeys:[],AttachmentKeys:[]}; }
         var clip = new project.Clip { Name: animation.Name, Duration: Math.Max(Math.Max(Math.Max(Math.Max(deformDurations[a],skinDurations[a]),tintDurations[a]),scaleDurations[a]),shearDurations[a]), Keys: [] };
         for b in 0..tracks.Value.Len() {
@@ -739,10 +652,10 @@ fn ImportAnimations(scan: jsonwire.Scan,index: int32,model: project.Model,allowS
             var bone: int32 = -1;
             for j in 0..model.Bones.Len() { if (model.Bones[j].Name == track.Name) { bone = j; } }
             if (bone < 0) { return new AnimationImport{Error:"animation names unknown bone",Clips:[],Curves:[],EventKeys:[],DrawKeys:[],AttachmentKeys:[]}; }
-            const timelines = Object(scan,track.Value,"translate|rotate|scale|scalex|scaley|shear|shearx|sheary");
+            const timelines = strictjson.Object(scan,track.Value,"translate|rotate|scale|scalex|scaley|shear|shearx|sheary");
             if (!timelines.Ok || timelines.Value.Len() == 0) { return new AnimationImport{Error:"unsupported bone timeline",Clips:[],Curves:[],EventKeys:[],DrawKeys:[],AttachmentKeys:[]}; }
-            var translate = ReadTrack(scan,FieldAt(timelines,"translate"),false);
-            var rotate = ReadTrack(scan,FieldAt(timelines,"rotate"),true);
+            var translate = ReadTrack(scan,strictjson.FieldAt(timelines,"translate"),false);
+            var rotate = ReadTrack(scan,strictjson.FieldAt(timelines,"rotate"),true);
             if (!translate.Ok || !rotate.Ok) { return new AnimationImport{Error:"unsupported transform keys, curve, angle, order or fields",Clips:[],Curves:[],EventKeys:[],DrawKeys:[],AttachmentKeys:[]}; }
             if(translate.Sampled || rotate.Sampled){
                 if(!allowSampled){return new AnimationImport{Error:"sampled curves require explicit 4.3 source metadata",Clips:[],Curves:[],EventKeys:[],DrawKeys:[],AttachmentKeys:[]};}
@@ -779,37 +692,37 @@ fn ImportAnimations(scan: jsonwire.Scan,index: int32,model: project.Model,allowS
                 if (time > clip.Duration) { clip.Duration = time; }
             }
         }
-        const events=FieldAt(fields,"events");
+        const events=strictjson.FieldAt(fields,"events");
         if(events>=0){
-            if(Kind(scan,events)!="array_start"){return new AnimationImport{Error:"invalid source event timeline",Clips:[],Curves:[],EventKeys:[],DrawKeys:[],AttachmentKeys:[]};}
+            if(strictjson.Kind(scan,events)!="array_start"){return new AnimationImport{Error:"invalid source event timeline",Clips:[],Curves:[],EventKeys:[],DrawKeys:[],AttachmentKeys:[]};}
             var i=events+1;var ordinal:int32=0;var previous:float64=-1.0;
-            while(Kind(scan,i)!="array_end"){
+            while(strictjson.Kind(scan,i)!="array_end"){
                 if(eventKeys.Len()>=4096){return new AnimationImport{Error:"source event key limit",Clips:[],Curves:[],EventKeys:[],DrawKeys:[],AttachmentKeys:[]};}
-                const fields=Object(scan,i,"time|name|int|float|string");
+                const fields=strictjson.Object(scan,i,"time|name|int|float|string");
                 if(!fields.Ok){return new AnimationImport{Error:"unsupported source event key/audio override",Clips:[],Curves:[],EventKeys:[],DrawKeys:[],AttachmentKeys:[]};}
-                const payload=ReadEventPayload(scan,fields);const name=Text(scan,FieldAt(fields,"name"));const time=Numeric(scan,FieldAt(fields,"time"),0.0);
+                const payload=ReadEventPayload(scan,fields);const name=strictjson.Text(scan,strictjson.FieldAt(fields,"name"));const time=strictjson.Numeric(scan,strictjson.FieldAt(fields,"time"),0.0);
                 if(!payload.Ok || name=="" || project.FindEventDefinition(model,name)<0 || !time.Ok || time.Value<0.0 || time.Value<previous){return new AnimationImport{Error:"invalid source event key/order/definition",Clips:[],Curves:[],EventKeys:[],DrawKeys:[],AttachmentKeys:[]};}
                 previous=time.Value;const frame=(time.Value as float32) as float64;
                 const id="Event_"+ToString(a)+"_"+ToString(ordinal);ordinal+=1;
                 eventKeys.Push(new project.EventKey{Id:id,ClipIndex:a,Time:frame,Name:name,OverrideMask:payload.Mask,Integer:payload.Integer,Number:payload.Number,Text:payload.Text});
                 if(frame>clip.Duration){clip.Duration=frame;}
-                i=Next(scan,i);if(Kind(scan,i)=="comma"){i+=1;}else if(Kind(scan,i)!="array_end"){return new AnimationImport{Error:"invalid source event array",Clips:[],Curves:[],EventKeys:[],DrawKeys:[],AttachmentKeys:[]};}
+                i=strictjson.Next(scan,i);if(strictjson.Kind(scan,i)=="comma"){i+=1;}else if(strictjson.Kind(scan,i)!="array_end"){return new AnimationImport{Error:"invalid source event array",Clips:[],Curves:[],EventKeys:[],DrawKeys:[],AttachmentKeys:[]};}
             }
         }
-        const attachments=FieldAt(fields,"slots");
+        const attachments=strictjson.FieldAt(fields,"slots");
         if(attachments>=0 && model.Skins.Len()==0){
-            const tracks=Object(scan,attachments,"*");if(!tracks.Ok || tracks.Value.Len()>256){return new AnimationImport{Error:"invalid source attachment timelines",Clips:[],Curves:[],EventKeys:[],DrawKeys:[],AttachmentKeys:[]};}
+            const tracks=strictjson.Object(scan,attachments,"*");if(!tracks.Ok || tracks.Value.Len()>256){return new AnimationImport{Error:"invalid source attachment timelines",Clips:[],Curves:[],EventKeys:[],DrawKeys:[],AttachmentKeys:[]};}
             for j in 0..tracks.Value.Len(){
-                const track=tracks.Value[j];const groupIndex=project.FindSlotGroup(model,track.Name);const fields=Object(scan,track.Value,"attachment|rgba|rgb|alpha");
-                const at=FieldAt(fields,"attachment");if(at<0&&fields.Ok){continue;}if(groupIndex<0 || !fields.Ok || Kind(scan,at)!="array_start"){return new AnimationImport{Error:"unsupported source slot timeline or unknown slot",Clips:[],Curves:[],EventKeys:[],DrawKeys:[],AttachmentKeys:[]};}
+                const track=tracks.Value[j];const groupIndex=project.FindSlotGroup(model,track.Name);const fields=strictjson.Object(scan,track.Value,"attachment|rgba|rgb|alpha");
+                const at=strictjson.FieldAt(fields,"attachment");if(at<0&&fields.Ok){continue;}if(groupIndex<0 || !fields.Ok || strictjson.Kind(scan,at)!="array_start"){return new AnimationImport{Error:"unsupported source slot timeline or unknown slot",Clips:[],Curves:[],EventKeys:[],DrawKeys:[],AttachmentKeys:[]};}
                 const group=model.SlotGroups[groupIndex];var i=at+1;var previous:float64=-1.0;
-                while(Kind(scan,i)!="array_end"){
+                while(strictjson.Kind(scan,i)!="array_end"){
                     if(attachmentKeys.Len()>=4096){return new AnimationImport{Error:"source attachment key limit",Clips:[],Curves:[],EventKeys:[],DrawKeys:[],AttachmentKeys:[]};}
-                    const key=Object(scan,i,"name|time");const raw=Numeric(scan,FieldAt(key,"time"),0.0);const frame=(raw.Value as float32) as float64;
+                    const key=strictjson.Object(scan,i,"name|time");const raw=strictjson.Numeric(scan,strictjson.FieldAt(key,"time"),0.0);const frame=(raw.Value as float32) as float64;
                     if(!key.Ok || !raw.Ok || raw.Value<0.0 || frame<=previous){return new AnimationImport{Error:"invalid/collapsed source attachment frame",Clips:[],Curves:[],EventKeys:[],DrawKeys:[],AttachmentKeys:[]};}
-                    var active="";const nameAt=FieldAt(key,"name");
-                    if(nameAt>=0 && Kind(scan,nameAt)!="null"){
-                        const name=Text(scan,nameAt);if(name=="" || Kind(scan,nameAt)!="string"){return new AnimationImport{Error:"empty/invalid source attachment name",Clips:[],Curves:[],EventKeys:[],DrawKeys:[],AttachmentKeys:[]};}
+                    var active="";const nameAt=strictjson.FieldAt(key,"name");
+                    if(nameAt>=0 && strictjson.Kind(scan,nameAt)!="null"){
+                        const name=strictjson.Text(scan,nameAt);if(name=="" || strictjson.Kind(scan,nameAt)!="string"){return new AnimationImport{Error:"empty/invalid source attachment name",Clips:[],Curves:[],EventKeys:[],DrawKeys:[],AttachmentKeys:[]};}
                         active=SourceAttachmentId(model,group,name);if(active==""){return new AnimationImport{Error:"source attachment not in default slot group",Clips:[],Curves:[],EventKeys:[],DrawKeys:[],AttachmentKeys:[]};}
                     }
                     const value=new project.AttachmentKey{ClipIndex:a,Time:frame,GroupId:group.Id,Active:active};
@@ -817,23 +730,23 @@ fn ImportAnimations(scan: jsonwire.Scan,index: int32,model: project.Model,allowS
                     while(position>0){const last=attachmentKeys.Get(position-1);if(last.ClipIndex!=a || last.Time<=frame){break;}position-=1;}
                     attachmentKeys.Insert(position,value);
                     previous=frame;if(frame>clip.Duration){clip.Duration=frame;}
-                    i=Next(scan,i);if(Kind(scan,i)=="comma"){i+=1;}else if(Kind(scan,i)!="array_end"){return new AnimationImport{Error:"invalid source attachment key array",Clips:[],Curves:[],EventKeys:[],DrawKeys:[],AttachmentKeys:[]};}
+                    i=strictjson.Next(scan,i);if(strictjson.Kind(scan,i)=="comma"){i+=1;}else if(strictjson.Kind(scan,i)!="array_end"){return new AnimationImport{Error:"invalid source attachment key array",Clips:[],Curves:[],EventKeys:[],DrawKeys:[],AttachmentKeys:[]};}
                 }
             }
         }
-        const draw=FieldAt(fields,"drawOrder");
+        const draw=strictjson.FieldAt(fields,"drawOrder");
         if(draw>=0){
-            if(Kind(scan,draw)!="array_start"){return new AnimationImport{Error:"invalid source draw order timeline",Clips:[],Curves:[],EventKeys:[],DrawKeys:[],AttachmentKeys:[]};}
+            if(strictjson.Kind(scan,draw)!="array_start"){return new AnimationImport{Error:"invalid source draw order timeline",Clips:[],Curves:[],EventKeys:[],DrawKeys:[],AttachmentKeys:[]};}
             var i=draw+1;var previous:float64=-1.0;
-            while(Kind(scan,i)!="array_end"){
+            while(strictjson.Kind(scan,i)!="array_end"){
                 if(drawKeys.Len()>=1024){return new AnimationImport{Error:"source draw key limit",Clips:[],Curves:[],EventKeys:[],DrawKeys:[],AttachmentKeys:[]};}
-                const key=Object(scan,i,"time|offsets");const rawTime=Numeric(scan,FieldAt(key,"time"),0.0);
-                const frame=(rawTime.Value as float32) as float64;const order=ImportDrawOrder(scan,FieldAt(key,"offsets"),model);
+                const key=strictjson.Object(scan,i,"time|offsets");const rawTime=strictjson.Numeric(scan,strictjson.FieldAt(key,"time"),0.0);
+                const frame=(rawTime.Value as float32) as float64;const order=ImportDrawOrder(scan,strictjson.FieldAt(key,"offsets"),model);
                 if(!key.Ok || !rawTime.Ok || rawTime.Value<0.0 || frame<=previous || !order.Ok){return new AnimationImport{Error:"invalid source draw order frame/offsets",Clips:[],Curves:[],EventKeys:[],DrawKeys:[],AttachmentKeys:[]};}
                 drawRefs+=order.Ids.Len();if(drawRefs>16384){return new AnimationImport{Error:"source draw key reference limit",Clips:[],Curves:[],EventKeys:[],DrawKeys:[],AttachmentKeys:[]};}
                 previous=frame;drawKeys.Push(new project.DrawKey{ClipIndex:a,Time:frame,Ids:order.Ids});
                 if(frame>clip.Duration){clip.Duration=frame;}
-                i=Next(scan,i);if(Kind(scan,i)=="comma"){i+=1;}else if(Kind(scan,i)!="array_end"){return new AnimationImport{Error:"invalid source draw order array",Clips:[],Curves:[],EventKeys:[],DrawKeys:[],AttachmentKeys:[]};}
+                i=strictjson.Next(scan,i);if(strictjson.Kind(scan,i)=="comma"){i+=1;}else if(strictjson.Kind(scan,i)!="array_end"){return new AnimationImport{Error:"invalid source draw order array",Clips:[],Curves:[],EventKeys:[],DrawKeys:[],AttachmentKeys:[]};}
             }
         }
         if (clip.Duration <= 0.0) { return new AnimationImport{Error:"animation requires a positive duration",Clips:[],Curves:[],EventKeys:[],DrawKeys:[],AttachmentKeys:[]}; }
@@ -851,24 +764,24 @@ fn RelativePrefix(path:string)->string {
     return value+"/";
 }
 fn ReadSourceProfile(scan:jsonwire.Scan,rootAt:int32,metadataAt:int32)->SourceProfile {
-    var root=".";var rootLexeme="";if(rootAt>=0){root=Text(scan,rootAt);rootLexeme=Raw(scan,rootAt);if(root==""){return ProfileError();}}
+    var root=".";var rootLexeme="";if(rootAt>=0){root=strictjson.Text(scan,rootAt);rootLexeme=strictjson.Raw(scan,rootAt);if(root==""){return ProfileError();}}
     if(root!="."){const relative=fs.virtual_path(root);if(!relative.ok || relative.value!=root){return ProfileError();}}
     const rootPrefix=RelativePrefix(root);if(rootPrefix=="!"){return ProfileError();}
     var metadata=r#"{}"#;var images="";
     if(metadataAt>=0){
-        const fields=Object(scan,metadataAt,"spine|images|hash|x|y|width|height|fps");if(!fields.Ok){return ProfileError();}
+        const fields=strictjson.Object(scan,metadataAt,"spine|images|hash|x|y|width|height|fps");if(!fields.Ok){return ProfileError();}
         for i in 0..fields.Value.Len(){const field=fields.Value[i];
             if(field.Name=="spine" || field.Name=="images" || field.Name=="hash"){
-                if(Kind(scan,field.Value)!="string"){return ProfileError();}
-            }else if(Kind(scan,field.Value)!="number"){return ProfileError();}
+                if(strictjson.Kind(scan,field.Value)!="string"){return ProfileError();}
+            }else if(strictjson.Kind(scan,field.Value)!="number"){return ProfileError();}
         }
-        const version=FieldAt(fields,"spine");
-        if(version>=0){const v=Text(scan,version);if(v!="4.3"){
+        const version=strictjson.FieldAt(fields,"spine");
+        if(version>=0){const v=strictjson.Text(scan,version);if(v!="4.3"){
             if(!v.StartsWith("4.3.") || v.AsBytes().Len()<=4 || v.AsBytes().Len()>16){return ProfileError();}
             const chars=v.AsBytes();for i in 4..chars.Len(){if(chars[i]<48 || chars[i]>57){return ProfileError();}}
         }}
-        const imagesAt=FieldAt(fields,"images");if(imagesAt>=0){images=Text(scan,imagesAt);if(images=="" && Raw(scan,imagesAt)!=r#""""#){return ProfileError();}}
-        const end=Next(scan,metadataAt);metadata=scan.data.Slice(scan.tokens.Get(metadataAt).start,scan.tokens.Get(end-1).end).AsString();
+        const imagesAt=strictjson.FieldAt(fields,"images");if(imagesAt>=0){images=strictjson.Text(scan,imagesAt);if(images=="" && strictjson.Raw(scan,imagesAt)!=r#""""#){return ProfileError();}}
+        const end=strictjson.Next(scan,metadataAt);metadata=scan.data.Slice(scan.tokens.Get(metadataAt).start,scan.tokens.Get(end-1).end).AsString();
         if(metadata.AsBytes().Len()>8192){return ProfileError();}
     }
     const imagePrefix=RelativePrefix(images);if(imagePrefix=="!"){return ProfileError();}
@@ -880,53 +793,53 @@ pub fn ConvertLegacy(text: string) -> ImportResult {
     if (raw.Len() == 0 || raw.Len() > 1048576 || utf8.first_error(raw) >= 0) { return Error("invalid input size or UTF-8"); }
     const scan = jsonwire.scan_window(raw,0,raw.Len(),1048576,32,8192);
     if (!scan.ok) { return Error("invalid or unsupported JSON envelope"); }
-    const root = Object(scan,0,"format|version|activeSkeleton|skeletons");
-    if (!root.Ok || Text(scan,FieldAt(root,"format")) != "spine-editor-x-project" || Kind(scan,FieldAt(root,"version")) != "number" || Raw(scan,FieldAt(root,"version")) != "1") { return Error("unsupported envelope version, fields or format"); }
-    const members = FieldAt(root,"skeletons");
-    if (Kind(scan,members) != "array_start" || Kind(scan,members+1) != "object_start" || Kind(scan,Next(scan,members+1)) != "array_end") { return Error("exactly one skeleton required"); }
-    const member = Object(scan,members+1,"name|assetRoot|document");
+    const root = strictjson.Object(scan,0,"format|version|activeSkeleton|skeletons");
+    if (!root.Ok || strictjson.Text(scan,strictjson.FieldAt(root,"format")) != "spine-editor-x-project" || strictjson.Kind(scan,strictjson.FieldAt(root,"version")) != "number" || strictjson.Raw(scan,strictjson.FieldAt(root,"version")) != "1") { return Error("unsupported envelope version, fields or format"); }
+    const members = strictjson.FieldAt(root,"skeletons");
+    if (strictjson.Kind(scan,members) != "array_start" || strictjson.Kind(scan,members+1) != "object_start" || strictjson.Kind(scan,strictjson.Next(scan,members+1)) != "array_end") { return Error("exactly one skeleton required"); }
+    const member = strictjson.Object(scan,members+1,"name|assetRoot|document");
     if (!member.Ok) { return Error("unsupported skeleton member fields"); }
-    const name = Text(scan,FieldAt(member,"name"));
+    const name = strictjson.Text(scan,strictjson.FieldAt(member,"name"));
     if (name == "") { return Error("invalid skeleton name"); }
-    const active = FieldAt(root,"activeSkeleton");
-    if (active >= 0 && Text(scan,active) != name) { return Error("invalid active skeleton"); }
-    const asset = FieldAt(member,"assetRoot");
-    const doc = Object(scan,FieldAt(member,"document"),"bones|slots|skins|animations|skeleton|events");
+    const active = strictjson.FieldAt(root,"activeSkeleton");
+    if (active >= 0 && strictjson.Text(scan,active) != name) { return Error("invalid active skeleton"); }
+    const asset = strictjson.FieldAt(member,"assetRoot");
+    const doc = strictjson.Object(scan,strictjson.FieldAt(member,"document"),"bones|slots|skins|animations|skeleton|events");
     if (!doc.Ok) { return Error("unsupported document data"); }
-    const profile=ReadSourceProfile(scan,asset,FieldAt(doc,"skeleton"));if(!profile.Ok){return Error("unsupported source metadata or relative resource root");}
-    const bones = FieldAt(doc,"bones");
-    if (Kind(scan,bones) != "array_start") { return Error("missing bones"); }
+    const profile=ReadSourceProfile(scan,asset,strictjson.FieldAt(doc,"skeleton"));if(!profile.Ok){return Error("unsupported source metadata or relative resource root");}
+    const bones = strictjson.FieldAt(doc,"bones");
+    if (strictjson.Kind(scan,bones) != "array_start") { return Error("missing bones"); }
     var model = project.NewEmpty(name);model.SourceRoot=profile.Root;model.SourceRootLexeme=profile.RootLexeme;model.SourceMetadata=profile.Metadata;
     var i = bones+1;
-    while (Kind(scan,i) != "array_end") {
+    while (strictjson.Kind(scan,i) != "array_end") {
         if (model.Bones.Len() >= 256) { return Error("native bone limit"); }
-        const fields = Object(scan,i,"name|parent|x|y|rotation|length|scaleX|scaleY|shearX|shearY|inherit");
+        const fields = strictjson.Object(scan,i,"name|parent|x|y|rotation|length|scaleX|scaleY|shearX|shearY|inherit");
         if (!fields.Ok) { return Error("unsupported bone fields"); }
-        const boneName = Text(scan,FieldAt(fields,"name"));
-        const parentAt = FieldAt(fields,"parent");
+        const boneName = strictjson.Text(scan,strictjson.FieldAt(fields,"name"));
+        const parentAt = strictjson.FieldAt(fields,"parent");
         var parent: int32 = -1;
         if (parentAt >= 0) {
-            const parentName = Text(scan,parentAt);
+            const parentName = strictjson.Text(scan,parentAt);
             for j in 0..model.Bones.Len() { if (model.Bones[j].Name == parentName) { parent = j; } }
             if (parent < 0) { return Error("unknown or non-preceding parent"); }
         }
-        const x = Numeric(scan,FieldAt(fields,"x"),0.0);
-        const y = Numeric(scan,FieldAt(fields,"y"),0.0);
-        const r = Numeric(scan,FieldAt(fields,"rotation"),0.0);
-        const length = Numeric(scan,FieldAt(fields,"length"),0.0);
+        const x = strictjson.Numeric(scan,strictjson.FieldAt(fields,"x"),0.0);
+        const y = strictjson.Numeric(scan,strictjson.FieldAt(fields,"y"),0.0);
+        const r = strictjson.Numeric(scan,strictjson.FieldAt(fields,"rotation"),0.0);
+        const length = strictjson.Numeric(scan,strictjson.FieldAt(fields,"length"),0.0);
         if (!x.Ok || !y.Ok || !r.Ok || !length.Ok) { return Error("unsupported transform number"); }
-        const sx=Numeric(scan,FieldAt(fields,"scaleX"),1.0);const sy=Numeric(scan,FieldAt(fields,"scaleY"),1.0);
-        const shx=Numeric(scan,FieldAt(fields,"shearX"),0.0);const shy=Numeric(scan,FieldAt(fields,"shearY"),0.0);const inherit=FieldAt(fields,"inherit");
-        if(!sx.Ok||!sy.Ok||!shx.Ok||!shy.Ok||!project.ValidShear(shx.Value)||!project.ValidShear(shy.Value)||!project.ValidScale(sx.Value)||!project.ValidScale(sy.Value)||(inherit>=0&&Text(scan,inherit)!="normal")){return Error("unsupported bone scale/shear/inheritance");}
+        const sx=strictjson.Numeric(scan,strictjson.FieldAt(fields,"scaleX"),1.0);const sy=strictjson.Numeric(scan,strictjson.FieldAt(fields,"scaleY"),1.0);
+        const shx=strictjson.Numeric(scan,strictjson.FieldAt(fields,"shearX"),0.0);const shy=strictjson.Numeric(scan,strictjson.FieldAt(fields,"shearY"),0.0);const inherit=strictjson.FieldAt(fields,"inherit");
+        if(!sx.Ok||!sy.Ok||!shx.Ok||!shy.Ok||!project.ValidShear(shx.Value)||!project.ValidShear(shy.Value)||!project.ValidScale(sx.Value)||!project.ValidScale(sy.Value)||(inherit>=0&&strictjson.Text(scan,inherit)!="normal")){return Error("unsupported bone scale/shear/inheritance");}
         if(shx.Value!=0.0||shy.Value!=0.0){model.BoneShears.Push(new project.BoneShear{BoneIndex:model.Bones.Len(),X:shx.Value,Y:shy.Value});}
         if(sx.Value!=1.0||sy.Value!=1.0){model.BoneScales.Push(new project.BoneScale{BoneIndex:model.Bones.Len(),X:sx.Value,Y:sy.Value});}
         model.Bones.Push(new project.Bone { Name: boneName, Parent: parent, X: x.Value, Y: y.Value, Rotation: r.Value, Length: length.Value });
-        i = Next(scan,i);
-        if (Kind(scan,i) == "comma") { i += 1; }
-        else if (Kind(scan,i) != "array_end") { return Error("invalid bone array"); }
+        i = strictjson.Next(scan,i);
+        if (strictjson.Kind(scan,i) == "comma") { i += 1; }
+        else if (strictjson.Kind(scan,i) != "array_end") { return Error("invalid bone array"); }
     }
-    const animated=SourceAnimatedSlots(scan,FieldAt(doc,"animations"));if(!animated.Ok){return Error("invalid source animation slot list");}
-    const regions = ImportRegions(scan,FieldAt(doc,"slots"),FieldAt(doc,"skins"),model,profile.Prefix,animated.Names);
+    const animated=SourceAnimatedSlots(scan,strictjson.FieldAt(doc,"animations"));if(!animated.Ok){return Error("invalid source animation slot list");}
+    const regions = ImportRegions(scan,strictjson.FieldAt(doc,"slots"),strictjson.FieldAt(doc,"skins"),model,profile.Prefix,animated.Names);
     if (regions.Error != "") { return Error(regions.Error); }
     model.Slots=regions.Slots;model.Meshes=regions.Meshes;model.Clippings=regions.Clippings;model.MeshMetadata=regions.Metadata;model.SlotGroups=regions.Groups;model.Skins=regions.Skins;model.SkinSlots=regions.SkinSlots;model.SkinPlaceholders=regions.Placeholders;model.SkinVariants=regions.Variants;if(model.Skins.Len()>0){model.ActiveSkin="default";}
     // Only record an explicit order when source order differs from native
@@ -934,19 +847,19 @@ pub fn ConvertLegacy(text: string) -> ImportResult {
     const implicit=project.AttachmentOrder(model);var explicit=false;
     for j in 0..implicit.Len(){if(implicit[j].Id!=regions.Order[j]){explicit=true;}}
     if(explicit){model.DrawOrder=regions.Order;}
-    const definitions=ImportEventDefinitions(scan,FieldAt(doc,"events"));if(definitions.Error!=""){return Error(definitions.Error);}
+    const definitions=ImportEventDefinitions(scan,strictjson.FieldAt(doc,"events"));if(definitions.Error!=""){return Error(definitions.Error);}
     model.EventDefinitions=definitions.Definitions;
-    const meta=Object(scan,FieldAt(doc,"skeleton"),"*");const version=Text(scan,FieldAt(meta,"spine"));
+    const meta=strictjson.Object(scan,strictjson.FieldAt(doc,"skeleton"),"*");const version=strictjson.Text(scan,strictjson.FieldAt(meta,"spine"));
     if(model.Clippings.Len()>0&&version!="4.3"&&!version.StartsWith("4.3.")){return Error("clipping requires explicit original 4.3 metadata");}
-    const deforms=SourceDeforms(scan,FieldAt(doc,"animations"),model,regions.Layouts);
+    const deforms=SourceDeforms(scan,strictjson.FieldAt(doc,"animations"),model,regions.Layouts);
     if(!deforms.Ok || (deforms.Keys.Len()>0 && version!="4.3" && !version.StartsWith("4.3."))){return Error("unsupported source deform timeline, target, curve or shape");}
-    const skinTracks=SourceSkinTracks(scan,FieldAt(doc,"animations"),model);if(!skinTracks.Ok){return Error("unsupported source skin attachment timeline");}
-    const tints=SourceTints(scan,FieldAt(doc,"slots"),FieldAt(doc,"skins"),FieldAt(doc,"animations"),model);if(!tints.Ok){return Error("unsupported source slot/attachment tint or color timeline");}
-    const scales=SourceScales(scan,FieldAt(doc,"animations"),model);
+    const skinTracks=SourceSkinTracks(scan,strictjson.FieldAt(doc,"animations"),model);if(!skinTracks.Ok){return Error("unsupported source skin attachment timeline");}
+    const tints=SourceTints(scan,strictjson.FieldAt(doc,"slots"),strictjson.FieldAt(doc,"skins"),strictjson.FieldAt(doc,"animations"),model);if(!tints.Ok){return Error("unsupported source slot/attachment tint or color timeline");}
+    const scales=SourceScales(scan,strictjson.FieldAt(doc,"animations"),model);
     if(!scales.Ok||((model.BoneScales.Len()>0||scales.Keys.Len()>0)&&version!="4.3"&&!version.StartsWith("4.3."))){return Error("unsupported source affine scale timeline or version");}
-    const shears=SourceShears(scan,FieldAt(doc,"animations"),model);
+    const shears=SourceShears(scan,strictjson.FieldAt(doc,"animations"),model);
     if(!shears.Ok||((model.BoneShears.Len()>0||shears.Keys.Len()>0)&&version!="4.3"&&!version.StartsWith("4.3."))){return Error("unsupported source affine shear timeline or version");}
-    const animations = ImportAnimations(scan,FieldAt(doc,"animations"),model,version=="4.3" || version.StartsWith("4.3."),deforms.Durations,skinTracks.Durations,tints.Durations,scales.Durations,shears.Durations);
+    const animations = ImportAnimations(scan,strictjson.FieldAt(doc,"animations"),model,version=="4.3" || version.StartsWith("4.3."),deforms.Durations,skinTracks.Durations,tints.Durations,scales.Durations,shears.Durations);
     if (animations.Error != "") { return Error(animations.Error); }
     model.Clips=animations.Clips;model.Curves=animations.Curves;model.EventKeys=animations.EventKeys;model.DrawKeys=animations.DrawKeys;model.AttachmentKeys=animations.AttachmentKeys;model.DeformKeys=deforms.Keys;model.DeformCurves=deforms.Curves;model.SkinKeys=skinTracks.Keys;model.Tints=tints.Tints;model.TintKeys=tints.Keys;model.ScaleKeys=scales.Keys;model.ShearKeys=shears.Keys;
     const validation = project.Validate(model);
@@ -988,22 +901,22 @@ pub fn PublishLegacy(input: string,output: string) -> string {
 // convert or reinterpret unknown values, and is distinct from native import.
 pub class InventoryResult { Ok:bool; Error:string; Value:json; }
 fn InventoryError(message:string)->InventoryResult{return new InventoryResult{Ok:false,Error:message,Value:Json.Object()};}
-fn Names(fields:Fields,allowed:string)->json {
+fn Names(fields:strictjson.Fields,allowed:string)->json {
     var output=Json.Array();
-    for i in 0..fields.Value.Len(){const name=fields.Value[i].Name;if(allowed=="" || !Has(allowed,name)){Json.Push(output,Json.FromString(name));}}
+    for i in 0..fields.Value.Len(){const name=fields.Value[i].Name;if(allowed=="" || !strictjson.Has(allowed,name)){Json.Push(output,Json.FromString(name));}}
     return output;
 }
 fn CollectionSize(scan:jsonwire.Scan,index:int32)->int32 {
     if(index<0){return 0;}
-    const kind=Kind(scan,index);
+    const kind=strictjson.Kind(scan,index);
     if(kind=="object_start"){
-        const fields=Object(scan,index,"*");if(!fields.Ok){return -1;}return fields.Value.Len();
+        const fields=strictjson.Object(scan,index,"*");if(!fields.Ok){return -1;}return fields.Value.Len();
     }
     if(kind!="array_start"){return -1;}
     var i=index+1;var count:int32=0;
-    while(Kind(scan,i)!="array_end"){
-        count+=1;i=Next(scan,i);
-        if(Kind(scan,i)=="comma"){i+=1;}else if(Kind(scan,i)!="array_end"){return -1;}
+    while(strictjson.Kind(scan,i)!="array_end"){
+        count+=1;i=strictjson.Next(scan,i);
+        if(strictjson.Kind(scan,i)=="comma"){i+=1;}else if(strictjson.Kind(scan,i)!="array_end"){return -1;}
     }
     return count;
 }
@@ -1020,15 +933,15 @@ fn CompanionInfo(path:string,projectDigest:string)->json {
     const text=read.data.AsString();Json.Set(out,"sha256",Json.FromString(Crypto.Sha256(text)));
     const scan=jsonwire.scan_window(read.data,0,read.data.Len(),1048576,32,8192);
     if(!scan.ok){Json.Set(out,"status",Json.FromString("malformed"));return out;}
-    const fields=Object(scan,0,"*");
+    const fields=strictjson.Object(scan,0,"*");
     if(!fields.Ok){Json.Set(out,"status",Json.FromString("malformed"));return out;}
     Json.Set(out,"fields",Names(fields,""));
-    Json.Set(out,"memberStateCount",Json.FromI64(CollectionSize(scan,FieldAt(fields,"skeletons")) as int64));
-    const format=Text(scan,FieldAt(fields,"format"));
-    const version=Raw(scan,FieldAt(fields,"version"));
+    Json.Set(out,"memberStateCount",Json.FromI64(CollectionSize(scan,strictjson.FieldAt(fields,"skeletons")) as int64));
+    const format=strictjson.Text(scan,strictjson.FieldAt(fields,"format"));
+    const version=strictjson.Raw(scan,strictjson.FieldAt(fields,"version"));
     var state="unsupported-format-or-version";
     if(format=="SpineEditorX.authoring" && version=="1"){
-        const expected=Text(scan,FieldAt(fields,"projectSha256"));
+        const expected=strictjson.Text(scan,strictjson.FieldAt(fields,"projectSha256"));
         if(expected==""){state="unbound";}
         else if(expected==projectDigest){state="digest-matched";}
         else{state="digest-mismatch";}
@@ -1042,38 +955,38 @@ pub fn Inventory(path:string)->InventoryResult {
     if(!read.ok || utf8.first_error(read.data)>=0){return InventoryError("cannot read bounded UTF-8 input");}
     const scan=jsonwire.scan_window(read.data,0,read.data.Len(),1048576,32,8192);
     if(!scan.ok){return InventoryError("invalid or oversized JSON source");}
-    const root=Object(scan,0,"*");
-    if(!root.Ok || Text(scan,FieldAt(root,"format"))!="spine-editor-x-project" || Raw(scan,FieldAt(root,"version"))!="1"){return InventoryError("unsupported or malformed project envelope");}
-    const members=FieldAt(root,"skeletons");if(Kind(scan,members)!="array_start"){return InventoryError("missing skeleton array");}
+    const root=strictjson.Object(scan,0,"*");
+    if(!root.Ok || strictjson.Text(scan,strictjson.FieldAt(root,"format"))!="spine-editor-x-project" || strictjson.Raw(scan,strictjson.FieldAt(root,"version"))!="1"){return InventoryError("unsupported or malformed project envelope");}
+    const members=strictjson.FieldAt(root,"skeletons");if(strictjson.Kind(scan,members)!="array_start"){return InventoryError("missing skeleton array");}
     var names:[string]=[];var list=Json.Array();var i=members+1;
-    while(Kind(scan,i)!="array_end"){
+    while(strictjson.Kind(scan,i)!="array_end"){
         if(names.Len()>=64){return InventoryError("inventory member limit");}
-        const member=Object(scan,i,"*");const name=Text(scan,FieldAt(member,"name"));
+        const member=strictjson.Object(scan,i,"*");const name=strictjson.Text(scan,strictjson.FieldAt(member,"name"));
         if(!member.Ok || name==""){return InventoryError("malformed member or missing identity");}
         for j in 0..names.Len(){if(names[j]==name){return InventoryError("duplicate skeleton identity");}}
         names.Push(name);
-        const doc=Object(scan,FieldAt(member,"document"),"*");if(!doc.Ok){return InventoryError("malformed member document");}
-        const end=Next(scan,i);
+        const doc=strictjson.Object(scan,strictjson.FieldAt(member,"document"),"*");if(!doc.Ok){return InventoryError("malformed member document");}
+        const end=strictjson.Next(scan,i);
         const raw=scan.data.Slice(scan.tokens.Get(i).start,scan.tokens.Get(end-1).end).AsString();
         // Evaluate only a temporary standalone candidate, never write it.
         const candidate=ConvertLegacy(r#"{"format":"spine-editor-x-project","version":1,"skeletons":["#+raw+"]}" );
         var item=Json.Object();Json.Set(item,"name",Json.FromString(name));
-        var assetRoot=".";const asset=FieldAt(member,"assetRoot");if(asset>=0){assetRoot=Text(scan,asset);}
+        var assetRoot=".";const asset=strictjson.FieldAt(member,"assetRoot");if(asset>=0){assetRoot=strictjson.Text(scan,asset);}
         Json.Set(item,"assetRoot",Json.FromString(assetRoot));
         Json.Set(item,"memberFields",Names(member,""));Json.Set(item,"documentFields",Names(doc,""));
         Json.Set(item,"unsupportedMemberFields",Names(member,"name|assetRoot|document"));
         Json.Set(item,"unsupportedDocumentFields",Names(doc,"bones|slots|skins|animations|skeleton"));
-        Json.Set(item,"bones",Json.FromI64(CollectionSize(scan,FieldAt(doc,"bones")) as int64));
-        Json.Set(item,"slots",Json.FromI64(CollectionSize(scan,FieldAt(doc,"slots")) as int64));
-        Json.Set(item,"skins",Json.FromI64(CollectionSize(scan,FieldAt(doc,"skins")) as int64));
-        Json.Set(item,"animations",Json.FromI64(CollectionSize(scan,FieldAt(doc,"animations")) as int64));
+        Json.Set(item,"bones",Json.FromI64(CollectionSize(scan,strictjson.FieldAt(doc,"bones")) as int64));
+        Json.Set(item,"slots",Json.FromI64(CollectionSize(scan,strictjson.FieldAt(doc,"slots")) as int64));
+        Json.Set(item,"skins",Json.FromI64(CollectionSize(scan,strictjson.FieldAt(doc,"skins")) as int64));
+        Json.Set(item,"animations",Json.FromI64(CollectionSize(scan,strictjson.FieldAt(doc,"animations")) as int64));
         Json.Set(item,"standaloneSubsetConvertible",Json.FromBool(candidate.Ok));Json.Set(item,"standaloneConversionError",Json.FromString(candidate.Error));
         Json.Push(list,item);i=end;
-        if(Kind(scan,i)=="comma"){i+=1;}else if(Kind(scan,i)!="array_end"){return InventoryError("malformed member array");}
+        if(strictjson.Kind(scan,i)=="comma"){i+=1;}else if(strictjson.Kind(scan,i)!="array_end"){return InventoryError("malformed member array");}
     }
     if(names.Len()==0){return InventoryError("empty skeleton array");}
-    var active=names[0];const activeAt=FieldAt(root,"activeSkeleton");
-    if(activeAt>=0){active=Text(scan,activeAt);var found=false;for j in 0..names.Len(){if(names[j]==active){found=true;}}if(!found){return InventoryError("unknown active skeleton");}}
+    var active=names[0];const activeAt=strictjson.FieldAt(root,"activeSkeleton");
+    if(activeAt>=0){active=strictjson.Text(scan,activeAt);var found=false;for j in 0..names.Len(){if(names[j]==active){found=true;}}if(!found){return InventoryError("unknown active skeleton");}}
     const text=read.data.AsString();const digest=Crypto.Sha256(text);
     const companion=CompanionInfo(path,digest);
     const strict=ConvertLegacy(text);
@@ -1082,7 +995,7 @@ pub fn Inventory(path:string)->InventoryResult {
     Json.Set(report,"memberCount",Json.FromI64(names.Len() as int64));Json.Set(report,"activeSkeleton",Json.FromString(active));
     Json.Set(report,"rootFields",Names(root,""));Json.Set(report,"unsupportedRootFields",Names(root,"format|version|activeSkeleton|skeletons"));
     Json.Set(report,"members",list);Json.Set(report,"authorCompanion",companion);
-    Json.Set(report,"memberExtractionBlockedByRootOrCompanion",Json.FromBool(!Object(scan,0,"format|version|activeSkeleton|skeletons").Ok || Json.AsString(Json.Get(companion,"status"))!="absent"));
+    Json.Set(report,"memberExtractionBlockedByRootOrCompanion",Json.FromBool(!strictjson.Object(scan,0,"format|version|activeSkeleton|skeletons").Ok || Json.AsString(Json.Get(companion,"status"))!="absent"));
     const companionAbsent=Json.AsString(Json.Get(companion,"status"))=="absent";
     var blocker=strict.Error;if(!companionAbsent){blocker="author state present or cannot verify absence";}
     Json.Set(report,"wholeProjectConvertible",Json.FromBool(strict.Ok && companionAbsent));Json.Set(report,"wholeProjectConversionError",Json.FromString(blocker));
@@ -1094,22 +1007,22 @@ fn SelectionError(message:string)->EditorSelection{return new EditorSelection{Ok
 // Validate only the envelope identities required to change activeSkeleton.
 // The entire payload is syntax-scanned but unknown values remain opaque.
 fn Selection(scan:jsonwire.Scan)->EditorSelection {
-    const root=Object(scan,0,"*");
-    if(!root.Ok || Text(scan,FieldAt(root,"format"))!="spine-editor-x-project" || Raw(scan,FieldAt(root,"version"))!="1"){return SelectionError("unsupported or malformed envelope");}
-    const members=FieldAt(root,"skeletons");if(Kind(scan,members)!="array_start"){return SelectionError("missing skeleton array");}
+    const root=strictjson.Object(scan,0,"*");
+    if(!root.Ok || strictjson.Text(scan,strictjson.FieldAt(root,"format"))!="spine-editor-x-project" || strictjson.Raw(scan,strictjson.FieldAt(root,"version"))!="1"){return SelectionError("unsupported or malformed envelope");}
+    const members=strictjson.FieldAt(root,"skeletons");if(strictjson.Kind(scan,members)!="array_start"){return SelectionError("missing skeleton array");}
     var names:[string]=[];var i=members+1;
-    while(Kind(scan,i)!="array_end"){
+    while(strictjson.Kind(scan,i)!="array_end"){
         if(names.Len()>=64){return SelectionError("selection member limit");}
-        const member=Object(scan,i,"*");const name=Text(scan,FieldAt(member,"name"));
-        if(!member.Ok || name=="" || Kind(scan,FieldAt(member,"document"))!="object_start"){return SelectionError("invalid member identity or document");}
+        const member=strictjson.Object(scan,i,"*");const name=strictjson.Text(scan,strictjson.FieldAt(member,"name"));
+        if(!member.Ok || name=="" || strictjson.Kind(scan,strictjson.FieldAt(member,"document"))!="object_start"){return SelectionError("invalid member identity or document");}
         for j in 0..names.Len(){if(names[j]==name){return SelectionError("duplicate member identity");}}
-        names.Push(name);i=Next(scan,i);
-        if(Kind(scan,i)=="comma"){i+=1;}else if(Kind(scan,i)!="array_end"){return SelectionError("malformed member array");}
+        names.Push(name);i=strictjson.Next(scan,i);
+        if(strictjson.Kind(scan,i)=="comma"){i+=1;}else if(strictjson.Kind(scan,i)!="array_end"){return SelectionError("malformed member array");}
     }
     if(names.Len()==0){return SelectionError("empty skeleton array");}
-    const active=FieldAt(root,"activeSkeleton");
+    const active=strictjson.FieldAt(root,"activeSkeleton");
     if(active>=0){
-        const value=Text(scan,active);var found=false;for j in 0..names.Len(){if(names[j]==value){found=true;}}
+        const value=strictjson.Text(scan,active);var found=false;for j in 0..names.Len(){if(names[j]==value){found=true;}}
         if(!found){return SelectionError("unknown active skeleton");}
     }
     return new EditorSelection{Ok:true,Error:"",ActiveToken:active,RootToken:0,Names:names};
@@ -1135,7 +1048,7 @@ pub fn SelectActiveToNew(input:string,output:string,name:string)->string {
     if(selected.ActiveToken<0){
         const at=scan.tokens.Get(selected.RootToken).end;
         text=read.data.Slice(0,at).AsString()+r#""activeSkeleton":"#+Json.Stringify(Json.FromString(name))+","+read.data.Slice(at,read.data.Len()).AsString();
-    }else if(Text(scan,selected.ActiveToken)!=name){
+    }else if(strictjson.Text(scan,selected.ActiveToken)!=name){
         const token=scan.tokens.Get(selected.ActiveToken);
         text=read.data.Slice(0,token.start).AsString()+Json.Stringify(Json.FromString(name))+read.data.Slice(token.end,read.data.Len()).AsString();
     }
@@ -1144,7 +1057,7 @@ pub fn SelectActiveToNew(input:string,output:string,name:string)->string {
     const checked=jsonwire.scan_window(bytesOut,0,bytesOut.Len(),1048576,32,8192);
     if(!checked.ok){return "cannot validate selected copy";}
     const identity=Selection(checked);
-    if(!identity.Ok || identity.ActiveToken<0 || Text(checked,identity.ActiveToken)!=name){return "cannot verify selected member";}
+    if(!identity.Ok || identity.ActiveToken<0 || strictjson.Text(checked,identity.ActiveToken)!=name){return "cannot verify selected member";}
     if(!CompanionAbsent(input) || !CompanionAbsent(output)){return "author companion changed; selection refused";}
     const written=Sys.FsWriteTextNewAtomic(output,text);
     if(!Json.AsBool(Json.Get(written,"ok"))){return "new selection output failed: "+Json.AsString(Json.Get(written,"kind"));}
@@ -1162,13 +1075,13 @@ pub fn PublishEditorMember(input:string,output:string,name:string)->string {
     const scan=jsonwire.scan_window(read.data,0,read.data.Len(),1048576,32,8192);
     if(!scan.ok){return "malformed or oversized project";}
     const identity=Selection(scan);if(!identity.Ok){return identity.Error;}
-    const root=Object(scan,0,"format|version|activeSkeleton|skeletons");
+    const root=strictjson.Object(scan,0,"format|version|activeSkeleton|skeletons");
     if(!root.Ok){return "member extraction refuses project-level fields outside supported envelope";}
-    const members=FieldAt(root,"skeletons");
+    const members=strictjson.FieldAt(root,"skeletons");
     var i=members+1;
-    while(Kind(scan,i)!="array_end"){
-        const member=Object(scan,i,"*");const end=Next(scan,i);
-        if(Text(scan,FieldAt(member,"name"))==name){
+    while(strictjson.Kind(scan,i)!="array_end"){
+        const member=strictjson.Object(scan,i,"*");const end=strictjson.Next(scan,i);
+        if(strictjson.Text(scan,strictjson.FieldAt(member,"name"))==name){
             const raw=scan.data.Slice(scan.tokens.Get(i).start,scan.tokens.Get(end-1).end).AsString();
             const candidate=ConvertLegacy(r#"{"format":"spine-editor-x-project","version":1,"skeletons":["#+raw+"]}");
             if(!candidate.Ok){return candidate.Error;}
@@ -1179,7 +1092,7 @@ pub fn PublishEditorMember(input:string,output:string,name:string)->string {
             if(!Json.AsBool(Json.Get(write,"ok"))){return "new member output failed: "+Json.AsString(Json.Get(write,"kind"));}
             return "";
         }
-        i=end;if(Kind(scan,i)=="comma"){i+=1;}
+        i=end;if(strictjson.Kind(scan,i)=="comma"){i+=1;}
     }
     return "unknown requested member";
 }
@@ -1193,21 +1106,21 @@ fn DecodeSnapshot(text:string)->SnapshotDecoded {
     const raw=text.AsBytes();if(raw.Len()>1048576 || utf8.first_error(raw)>=0){return SnapshotError("invalid snapshot input size or UTF-8");}
     const scan=jsonwire.scan_window(raw,0,raw.Len(),1048576,8,128);
     if(!scan.ok){return SnapshotError("malformed snapshot");}
-    const fields=Object(scan,0,"format|version|projectSha256|projectBase64|companionPresent|companionSha256|companionBase64");
-    if(!fields.Ok || fields.Value.Len()!=7 || Text(scan,FieldAt(fields,"format"))!="openspine-editor-snapshot" || Raw(scan,FieldAt(fields,"version"))!="1"){return SnapshotError("unsupported snapshot format");}
-    const flag=Raw(scan,FieldAt(fields,"companionPresent"));if(flag!="true" && flag!="false"){return SnapshotError("invalid snapshot companion flag");}
-    const projectAt=FieldAt(fields,"projectBase64");const companionAt=FieldAt(fields,"companionBase64");
-    if(Kind(scan,projectAt)!="string" || Kind(scan,companionAt)!="string"){return SnapshotError("invalid encoded payloads");}
+    const fields=strictjson.Object(scan,0,"format|version|projectSha256|projectBase64|companionPresent|companionSha256|companionBase64");
+    if(!fields.Ok || fields.Value.Len()!=7 || strictjson.Text(scan,strictjson.FieldAt(fields,"format"))!="openspine-editor-snapshot" || strictjson.Raw(scan,strictjson.FieldAt(fields,"version"))!="1"){return SnapshotError("unsupported snapshot format");}
+    const flag=strictjson.Raw(scan,strictjson.FieldAt(fields,"companionPresent"));if(flag!="true" && flag!="false"){return SnapshotError("invalid snapshot companion flag");}
+    const projectAt=strictjson.FieldAt(fields,"projectBase64");const companionAt=strictjson.FieldAt(fields,"companionBase64");
+    if(strictjson.Kind(scan,projectAt)!="string" || strictjson.Kind(scan,companionAt)!="string"){return SnapshotError("invalid encoded payloads");}
     const doc=Json.Parse(text);
     const codec=baseenc.base64(true);
     const projectData=codec.decode_limited(Json.AsString(Json.Get(doc,"projectBase64")),524288);
     const companionData=codec.decode_limited(Json.AsString(Json.Get(doc,"companionBase64")),524288);
     if(!projectData.ok || !companionData.ok || projectData.data.Len()+companionData.data.Len()>524288 || utf8.first_error(projectData.data)>=0 || utf8.first_error(companionData.data)>=0){return SnapshotError("invalid or oversized snapshot payload");}
     const projectText=projectData.data.AsString();const companionText=companionData.data.AsString();
-    if(Crypto.Sha256(projectText)!=Text(scan,FieldAt(fields,"projectSha256"))){return SnapshotError("project payload digest mismatch");}
+    if(Crypto.Sha256(projectText)!=strictjson.Text(scan,strictjson.FieldAt(fields,"projectSha256"))){return SnapshotError("project payload digest mismatch");}
     if(flag=="true"){
-        if(Crypto.Sha256(companionText)!=Text(scan,FieldAt(fields,"companionSha256"))){return SnapshotError("companion payload digest mismatch");}
-    }else if(companionText!="" || Text(scan,FieldAt(fields,"companionSha256"))!=""){return SnapshotError("unexpected absent companion payload");}
+        if(Crypto.Sha256(companionText)!=strictjson.Text(scan,strictjson.FieldAt(fields,"companionSha256"))){return SnapshotError("companion payload digest mismatch");}
+    }else if(companionText!="" || strictjson.Text(scan,strictjson.FieldAt(fields,"companionSha256"))!=""){return SnapshotError("unexpected absent companion payload");}
     const sourceScan=jsonwire.scan_window(projectData.data,0,projectData.data.Len(),1048576,32,8192);
     if(!sourceScan.ok || !Selection(sourceScan).Ok){return SnapshotError("invalid original project payload");}
     return new SnapshotDecoded{Ok:true,Error:"",ProjectText:projectText,CompanionPresent:flag=="true",CompanionText:companionText};
