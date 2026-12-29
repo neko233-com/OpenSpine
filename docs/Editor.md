@@ -1,6 +1,6 @@
 # OpenSpine editor
 
-The editor is a native Wang desktop application using `wang-gui`. The Wang CLI, project model, and editor share the original open `.spx` format. The checked package dependency uses the `main` selector and a committed exact lock revision, not a floating install: wang-gui commit `1b3c89afc81738fbc007ae015a452ea9902ca481`. It requires the canonical PascalCase/const-capable Wang compiler. The historic v0.6.0 tag remains unchanged.
+The editor is a native Wang desktop application using `wang-gui`. The Wang CLI, project model, and editor share the original open `.spx` format. The checked package dependency uses the `main` selector and a committed exact lock revision, not a floating install: wang-gui commit `e199b1d8b7269129d83c80810c6497643bf74ea4`. It requires the canonical PascalCase/const-capable Wang compiler. The historic v0.6.0 tag remains unchanged.
 
 ## Launch and editing
 
@@ -34,7 +34,7 @@ slots/mesh, clip, scrubs and switches Graph, then asserts serialized project
 bytes are unchanged. It is not a physical pointer test. No reference app
 pixels or private art are included. This is a source-informed layout stage,
 not a pixel comparison or a claim of complete original workflow parity.
-Dock resizing, richer camera interaction, actual tree expansion/visibility
+Dock resizing, remaining camera interaction fidelity, actual tree expansion/visibility
 editing, timeline captured drag and editable curve tangents are open. Zoom and pan are supported as described below.
 
 ```sh
@@ -64,6 +64,25 @@ pan, 10ms snapping, exact 500ms key selection, move to 510ms, Undo exact
 model-byte restoration, selected marker rendering, and Fit. Strict editor
 ownership passed. Ctrl+wheel routing exists but this registered-target
 probe invokes button actions, not physical mouse wheel events.
+
+### Viewport camera
+
+The visible workspace now has independent camera Fit, zoom +/- and directional
+pan controls. Mousewheel zooms with the nearest pointer-relative anchor
+and the empty viewport allows primary-button pan using native pointer capture.
+Camera zoom is bounded 12.5%–800% relative to the stable setup framing;
+offsets are bounded. Capture/focus loss or Escape restores the drag's
+original offset; release commits only camera state, never project data or
+history. Selecting bones/regions/meshes still uses the existing higher
+priority projected hits. Reload restores Fit.
+
+The tiny `CameraState.test.wang` passed VM/native 1/1, covering anchor
+geometry, bounded zoom, drag commit/cancel and exact model preservation.
+Actual 1280×800 M4 native `EditorCameraWorkspaceProbe.wang` uses registered
+buttons; a projected bone marker moved exactly +32 px with Pan Right, moved
+again at 125% zoom, and returned exactly to its original location on Fit.
+The camera framebuffer was rendered and inspected. Live physical pointer,
+mousewheel and focused OS capture remain unverified, not claimed.
 
 ## Rigid regions (SPX/2)
 

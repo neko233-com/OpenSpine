@@ -246,6 +246,7 @@ fn Viewport(view:gui.Ui,state:editor.State,height:int64,preview:PreviewSession) 
     if(w<1 || height<1){return;}
     gui.box(view,x,Top,w,height,Background);
     gui.clip(view,x,Top,w,height);
+    gui.hit(view,"cameraPan",x,Top,w,height);
     var yy=Top;var row:int64=0;while(yy<Top+height){var xx=x;var col:int64=0;while(xx<x+w){if((row+col)%2==1){gui.box(view,xx,yy,Math.Imin(24,x+w-xx),Math.Imin(24,Top+height-yy),0x19191B);}xx+=24;col+=1;}yy+=24;row+=1;}
     var centerX=x+w/2;
     var centerY=Top+height/2;
@@ -280,7 +281,8 @@ fn Viewport(view:gui.Ui,state:editor.State,height:int64,preview:PreviewSession) 
         }
     }
     var scale=Math.Min((w as float64)*0.72/Math.Max(1.0,maxX-minX),(height as float64)*0.72/Math.Max(1.0,maxY-minY));
-    scale=Math.Min(scale,4.0);
+    scale=Math.Min(scale,4.0)*state.CameraZoom;
+    centerX+=state.CameraX;centerY+=state.CameraY;
     centerX-=((minX+maxX)*0.5*scale) as int64;
     centerY+=((minY+maxY)*0.5*scale) as int64;
     gui.line(view,x,centerY,x+w,centerY,Rule);
@@ -392,6 +394,7 @@ fn Viewport(view:gui.Ui,state:editor.State,height:int64,preview:PreviewSession) 
     }
     gui.clip(view,0,0,0,0);
     var mode="SETUP";if(state.Animation){mode="ANIMATE";}CompactLabel(view,x+12,Top+8,110,mode,Ink,Background);
+    if(w>310){const hx=x+w-284;gui.box(view,hx,Top+5,280,28,HeaderColor);CompactButton(view,"cameraFit",hx+3,Top+8,42,"Fit",Ink,Surface);CompactButton(view,"cameraZoomIn",hx+48,Top+8,30,"+",Ink,Surface);CompactButton(view,"cameraZoomOut",hx+81,Top+8,30,"-",Ink,Surface);CompactButton(view,"cameraLeft",hx+114,Top+8,28,"<",Ink,Surface);CompactButton(view,"cameraRight",hx+145,Top+8,28,">",Ink,Surface);CompactButton(view,"cameraUp",hx+176,Top+8,28,"^",Ink,Surface);CompactButton(view,"cameraDown",hx+207,Top+8,28,"v",Ink,Surface);CompactLabel(view,hx+240,Top+8,40,ToString((state.CameraZoom*100.0) as int64)+"%",Muted,HeaderColor);}
     const hudW=Math.Imin(430,w-24);if(hudW>340 && height>180 && state.Stage!=5){const hx=x+(w-hudW)/2;const hy=Top+height-58;gui.box(view,hx,hy,hudW,48,HeaderColor);gui.box(view,hx,hy,hudW,1,Rule);
         CompactLabel(view,hx+7,hy+3,78,"Transform",Muted,HeaderColor);CompactButton(view,"x-",hx+86,hy+12,35,"X−",Ink,Surface);CompactButton(view,"x+",hx+124,hy+12,35,"X+",Ink,Surface);CompactButton(view,"y-",hx+162,hy+12,35,"Y−",Ink,Surface);CompactButton(view,"y+",hx+200,hy+12,35,"Y+",Ink,Surface);CompactButton(view,"rotation-",hx+238,hy+12,35,"R−",Ink,Surface);CompactButton(view,"rotation+",hx+276,hy+12,35,"R+",Ink,Surface);
         if(hudW>355 && state.CanEditSelectedBone()){CompactButton(view,"boneAddChild",hx+316,hy+12,Math.Imin(hudW-321,104),"Create",Ink,Surface);}}
@@ -544,6 +547,13 @@ fn Action(view:gui.Ui,state:editor.State,path:string,key:int64,target:string,pre
         var delta=0.01;if(target=="keyTimeEarlier"){delta=-delta;}
         const time=state.Time+delta;state.MoveSelectedKey(time);return;
     }
+    if(target=="cameraFit"){state.ResetCamera();return;}
+    if(target=="cameraZoomIn"){state.ZoomCamera(1.25,0,0);return;}
+    if(target=="cameraZoomOut"){state.ZoomCamera(0.8,0,0);return;}
+    if(target=="cameraLeft"){state.PanCamera(-32,0);return;}
+    if(target=="cameraRight"){state.PanCamera(32,0);return;}
+    if(target=="cameraUp"){state.PanCamera(0,-32);return;}
+    if(target=="cameraDown"){state.PanCamera(0,32);return;}
     if(target=="undo"){state.Undo();return;}
     if(target=="redo"){state.Redo();return;}
     if(target=="save"){state.Save(path);return;}
@@ -610,14 +620,24 @@ pub fn Run(initialPath:string,newFile:bool,capturePath:string) {
     var previous=os.monotonic_ms();var lastDraw:int64=0;
     while(!view.close){
         gui.poll(view);
-        if(view.close || (view.key==27 && state.AssetMode==0)){break;}
+        if(state.CameraDragging){
+            if(view.close || view.key==27 || !gui.pointer_focused(view)){state.FinishCameraPan(false);gui.release_pointer(view);view.dirty=true;if(view.close){break;}continue;}
+            if(view.key==514){state.UpdateCameraPan(view.host.x,view.host.y);state.FinishCameraPan(true);gui.release_pointer(view);view.dirty=true;}
+            else if(!gui.has_capture(view)){state.FinishCameraPan(false);gui.release_pointer(view);view.dirty=true;}
+            else if(view.key==512){state.UpdateCameraPan(view.host.x,view.host.y);view.dirty=true;}
+        }
+        else if(view.close || (view.key==27 && state.AssetMode==0)){break;}
+        if(state.AssetMode==0 && view.key==513 && view.target=="cameraPan" && !gui.has_capture(view) && gui.capture_pointer(view)){if(!state.BeginCameraPan(view.host.x,view.host.y)){gui.release_pointer(view);}}
+        if(state.AssetMode==0 && !state.CameraDragging && view.wheel!=0 && view.host.x>=0 && view.host.x<view.width-Inspector-AnimWidth-4 && view.host.y>=Top && view.host.y<view.height-Bottom){
+            const cx=(view.width-Inspector-AnimWidth-4)/2;const cy=Top+(view.height-Bottom-Top)/2;var factor=1.25;if(view.wheel<0){factor=0.8;}state.ZoomCamera(factor,view.host.x-cx,view.host.y-cy);view.dirty=true;
+        }
         if(state.AssetMode==0 && view.wheel!=0 && Bottom>0 && view.host.y>=view.height-Bottom && view.host.x>=Side){var op:int32=3;if(view.ctrl){op=1;}if(view.wheel<0){op+=1;}TimelineChange(view,state,op,view.host.x-Side);view.dirty=true;}
         if(state.AssetMode==0 && view.wheel!=0 && view.host.x>=view.width-Inspector && view.host.y>=Top && view.host.y<Top+TreeHeight){
             var visible=Math.Imax(1,(TreeHeight-90)/22);
             state.Scroll=Math.Imax(0,Math.Imin(TreeCount(state)-visible,state.Scroll-view.wheel)) as int32;
             view.dirty=true;
         }
-        if((state.AssetMode!=0 && (view.key!=0 || view.text!="")) || view.key==513 || view.key==32){Action(view,state,initialPath,view.key,view.target,preview);view.dirty=true;}
+        if(!state.CameraDragging && ((state.AssetMode!=0 && (view.key!=0 || view.text!="")) || view.key==513 || view.key==32)){Action(view,state,initialPath,view.key,view.target,preview);view.dirty=true;}
         var now=os.monotonic_ms();
         if(state.Playing && now-lastDraw>=33){state.Tick((now-previous) as float64/1000.0);view.dirty=true;previous=now;}
         if(!state.Playing){previous=now;}
@@ -893,4 +913,20 @@ pub fn RunTimelineWorkspaceSmoke(input:string,capturePath:string){
     view.capture_path=capturePath;gui.present(view);
     ProbeClick(view,state,input,"timelineFit",preview);AssertEq(state.TimelineStart,0);AssertEq(state.TimelineSpan,1000000);
     AssertEq(project.Encode(state.Model),original);preview.Clear(view);gui.shutdown(view);Io.Println("timeline zoom/pan/snap/key edit native controls passed");
+}
+
+fn MarkerX(view:gui.Ui,id:string)->int64{
+    for i in 0..view.hits.Len(){const hit=view.hits.Get(i);if(hit.id==id && hit.w==17 && hit.h==17){return hit.x;}}
+    return -1;
+}
+pub fn RunCameraWorkspaceSmoke(input:string,fitCapture:string,movedCapture:string){
+    var state=editor.Create();state.Reload(input);const original=project.Encode(state.Model);
+    var view=gui.window("OpenSpine viewport camera",1280,800);var preview=NewPreview();gui.poll(view);
+    Draw(view,state,input,preview);const start=MarkerX(view,"bone:1");Assert(start>=0);view.capture_path=fitCapture;gui.present(view);
+    ProbeClick(view,state,input,"cameraRight",preview);Draw(view,state,input,preview);AssertEq(MarkerX(view,"bone:1"),start+32);
+    ProbeClick(view,state,input,"cameraDown",preview);ProbeClick(view,state,input,"cameraZoomIn",preview);AssertEq(state.CameraZoom,1.25);Draw(view,state,input,preview);
+    view.capture_path=movedCapture;gui.present(view);
+    ProbeClick(view,state,input,"cameraFit",preview);Draw(view,state,input,preview);AssertEq(state.CameraZoom,1.0);AssertEq(MarkerX(view,"bone:1"),start);
+    AssertEq(project.Encode(state.Model),original);Assert(!state.Dirty);
+    preview.Clear(view);gui.shutdown(view);Io.Println("native viewport pan/zoom/fit controls passed");
 }

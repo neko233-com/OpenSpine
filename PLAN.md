@@ -17,7 +17,7 @@ or art was copied.
 - [x] Edit VM/native 6/6 each and actual native editing plus failure preserves destination bytes.
 
 ## Stage 2: editor
-- [x] Native wang-gui editor integrated; current compact/borrow-safe timeline locked revision 1b3c89a.
+- [x] Native wang-gui editor integrated; current compact/borrow-safe timeline/viewport focus locked revision e199b1d.
 - [x] Strict editor/probe checks, state VM/native 3/3 each, macOS M4 OpenGL 1120×760 actual window and readback.
 - [x] Setup/animation modes, selection, transform editing, playback, timeline and key insertion/update (registered controls invoked programmatically).
 - [x] Explicit save/reload and change tracking (native registered-control probe).
@@ -25,7 +25,8 @@ or art was copied.
 - [x] Selected-bone exact previous/next key navigation and transactional one-key deletion with undo/redo; VM/native 8/8, actual native registered-control probe.
 - [x] Source-informed Modeling/Animation/Graph workspace: compact stage strip, right Tree/Inspector, dark checkerboard, clips list, bottom Dopesheet and read-only evaluated rotation graph. Strict consumer/probe checks and native 1280×800 actual captures; registered controls preserve source model.
 - [x] Bounded microsecond timeline zoom/pan/Fit, 10ms optional cursor snap, exact key marker selection and transactional ±10ms time edit preserving channels/steps, collision rejection and Undo. VM/native 1/1 and actual M4 1280×800 registered-target probe.
-- [ ] Actual reference pixel comparison, dock resize/camera interactions, tree expand/visibility, captured timeline drag/curve editing and physical input acceptance.
+- [x] Bounded viewport Fit, pan and cursor-anchored zoom; captured empty-space pan with focus/cancel rollback. VM/native camera state1/1 and actual M4 1280×800 registered control probe verifies +32px projected marker movement, Fit and unchanged model.
+- [ ] Actual reference pixel comparison, dock resizing, deeper camera parity, tree expand/visibility, captured timeline drag/curve editing and physical input acceptance.
 - [x] Registered setup hierarchy controls for child creation, dependency-safe removal and parent-first parent selection preserving local transforms; VM/native 9/9 and native probe.
 - [ ] Physical mouse acceptance, viewport handle drawing/dragging, arbitrary hierarchy reorder and world-preserving reparent.
 
