@@ -179,7 +179,7 @@ perform GPU skinning or validate physical mouse input.
 ### Explicit JSON editor project conversion
 
 Two different project families currently use the `.spx` extension. Native
-OpenSpine SPX/1–24 is tab-separated; JSON editor-project version 1 is a different
+OpenSpine SPX/1–25 is tab-separated; JSON editor-project version 1 is a different
 format. Ordinary open/validate rejects JSON rather than confusing the formats.
 A separately invoked converter accepts a deliberately narrow bind-pose, rigid region, and linear translation/rotation subset:
 
@@ -644,3 +644,24 @@ crosshairs have separate stable IDs; captured setup target drag updates
 the solved pose in preview before a single checked history transaction.
 No claim of original constraint ordering, softness/stretch/mix,
 target-bone animation, or full renderer parity.
+
+### Animated world-space IK target/mix tracks (SPX/25)
+
+```sh
+openspine set-ik-mix Model.spx Model.spx Aim 0.5
+openspine set-ik-key Model.spx Model.spx Walk Aim x 0.25 linear 40
+openspine set-ik-key Model.spx Model.spx Walk Aim mix 0.25 stepped 0.75
+openspine inspect-ik-keys Model.spx
+openspine remove-ik-key Model.spx Model.spx Walk Aim mix 0.25
+```
+
+Setup mix is 0..1 (1 default, omitted in old wire). A clip can key
+world X, world Y or mix independently with outgoing linear/step and
+setup before the first key, hold after the last. Mix 0 is exact FK,
+mix 1 is the original rigid IK solution, partial mix interpolates local
+angles via shortest arc while preserving each contiguous segment length.
+Crossfade interpolates target/mix parameters before solving. Inspector
+supports setup mix and animation channel keys; the selected constraint
+has three stable exact timeline rows. This is native world-target
+animation, not original target-bone constraint import or stretch,
+softness, arbitrary ordering or other constraint modes.

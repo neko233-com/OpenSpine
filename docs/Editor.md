@@ -940,3 +940,25 @@ VM/native2/2 each, legacy persisted IK5/5 each, state15/15 VM, and
 historical one-chain native registered inspector gate passed. Compiler
 SHA256 `be29526469f4c97b73ea3e7dbdd71bb639321d04e621fac9aeaaed30ddd0a042`.
 No physical input or original full constraint parity claim.
+
+### Animated world-target IK keys
+
+With a constraint selected in Animation, the Inspector edits sampled
+World X/Y and Mix values as exact keys at cursor. Channel X/Y/Mix buttons
+select a track; Set key at cursor captures the current unrounded sample.
+Linear/Stepped changes outgoing interval, Remove key removes only the
+exact channel/time. Three Dopesheet rows expose stable
+`ikKey:<clip>:<constraint-id>:<channel>:<float64-time-hex>` markers;
+activation selects that exact constraint/channel/time. In Modeling,
+Mix 0–1 directly changes setup (default 1 omitted). Whole-frame sampling
+uses setup before the first key, holds after the last. Midway mix
+preserves lengths via local angular interpolation, not world matrix lerp.
+Mix0 exact FK, mix1 legacy IK, and runtime crossfade blends target/mix
+before solve. Original target-bone semantics, stretch/softness, coupled
+constraint ordering and cubic IK tracks are not supported.
+
+Actual synthetic M4 CGL registered Animation/Inspector timeline edit
+at t=0.5 changed 3,435 scene pixels, exact marker selection and stepped
+toggle/Undo, saved/reopened bytes; VM/native3/3 each, adjacent SPX24
+ordinary key codec and disjoint IK checks passed. Compiler SHA256
+`be29526469f4c97b73ea3e7dbdd71bb639321d04e621fac9aeaaed30ddd0a042`.

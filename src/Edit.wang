@@ -254,6 +254,7 @@ pub fn RemoveClip(model: project.Model, index: int32) -> EditResult {
     var clips: [project.Clip] = [];
     for i in 0..m.Clips.Len() { if (i != index) { clips.Push(m.Clips[i]); } }
     m.Clips = clips;
+    var ikKeys:[project.IkKey]=[];for i in 0..m.IkKeys.Len(){var k=m.IkKeys[i];if(k.ClipIndex!=index){if(k.ClipIndex>index){k.ClipIndex-=1;}ikKeys.Push(k);}}m.IkKeys=ikKeys;
     var shearKeys:[project.ShearKey]=[];for i in 0..m.ShearKeys.Len(){var k=m.ShearKeys[i];if(k.ClipIndex!=index){if(k.ClipIndex>index){k.ClipIndex-=1;}shearKeys.Push(k);}}m.ShearKeys=shearKeys;
     var scaleKeys:[project.ScaleKey]=[];for i in 0..m.ScaleKeys.Len(){var k=m.ScaleKeys[i];if(k.ClipIndex!=index){if(k.ClipIndex>index){k.ClipIndex-=1;}scaleKeys.Push(k);}}m.ScaleKeys=scaleKeys;
     var tintKeys:[project.TintKey]=[];for i in 0..m.TintKeys.Len(){var k=m.TintKeys[i];if(k.ClipIndex!=index){if(k.ClipIndex>index){k.ClipIndex-=1;}tintKeys.Push(k);}}m.TintKeys=tintKeys;
@@ -837,7 +838,22 @@ pub fn SetIk(model:project.Model,id:string,root:int32,child:int32,targetX:float6
 pub fn RemoveIk(model:project.Model,id:string)->EditResult {
     var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
     if(project.FindIk(m,id)<0){return Failure("unknown IK constraint");}
-    var remaining:[project.IkConstraint]=[];for i in 0..m.Ik.Len(){const c=m.Ik[i];if(c.Id!=id){remaining.Push(new project.IkConstraint{Id:c.Id,Root:c.Root,Child:c.Child,TargetX:c.TargetX,TargetY:c.TargetY,Bend:c.Bend});}}m.Ik=remaining;return Checked(m);
+    var remaining:[project.IkConstraint]=[];for i in 0..m.Ik.Len(){const c=m.Ik[i];if(c.Id!=id){remaining.Push(new project.IkConstraint{Id:c.Id,Root:c.Root,Child:c.Child,TargetX:c.TargetX,TargetY:c.TargetY,Bend:c.Bend});}}m.Ik=remaining;var mixes:[project.IkMix]=[];for i in 0..m.IkMixes.Len(){if(m.IkMixes[i].Id!=id){mixes.Push(m.IkMixes[i]);}}m.IkMixes=mixes;
+    var keys:[project.IkKey]=[];for i in 0..m.IkKeys.Len(){if(m.IkKeys[i].Id!=id){keys.Push(m.IkKeys[i]);}}m.IkKeys=keys;return Checked(m);
+}
+pub fn SetIkMix(model:project.Model,id:string,value:float64)->EditResult{
+    if(project.FindIk(model,id)<0||!project.ValidIkValue(2,value)){return Failure("invalid IK setup mix");}var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
+    var out:[project.IkMix]=[];var found=false;for i in 0..m.IkMixes.Len(){const c=m.IkMixes[i];if(c.Id==id){found=true;if(value!=1.0){out.Push(new project.IkMix{Id:id,Value:value});}}else{out.Push(c);}}
+    if(!found&&value!=1.0){out.Push(new project.IkMix{Id:id,Value:value});}m.IkMixes=out;return Checked(m);
+}
+pub fn SetIkKey(model:project.Model,clip:int32,id:string,channel:int32,time:float64,value:float64,step:bool)->EditResult{
+    if(clip<0||clip>=model.Clips.Len()||project.FindIk(model,id)<0||!project.ValidIkValue(channel,value)||(Math.Float64ToBits(time)/4503599627370496)%2048==2047||time<0.0||time>model.Clips[clip].Duration){return Failure("invalid IK key");}
+    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;var out:[project.IkKey]=[];var inserted=false;
+    for i in 0..m.IkKeys.Len(){const k=m.IkKeys[i];if(k.ClipIndex==clip&&k.Id==id&&k.Channel==channel){if(k.Time>=time&&!inserted){out.Push(new project.IkKey{ClipIndex:clip,Id:id,Channel:channel,Time:time,Value:value,Step:step});inserted=true;}if(k.Time==time){continue;}}out.Push(k);}
+    if(!inserted){out.Push(new project.IkKey{ClipIndex:clip,Id:id,Channel:channel,Time:time,Value:value,Step:step});}m.IkKeys=out;return Checked(m);
+}
+pub fn RemoveIkKey(model:project.Model,clip:int32,id:string,channel:int32,time:float64)->EditResult{
+    if(project.IkKeyIndex(model,clip,id,channel,time)<0){return Failure("unknown IK key");}var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;var out:[project.IkKey]=[];for i in 0..m.IkKeys.Len(){const k=m.IkKeys[i];if(k.ClipIndex!=clip||k.Id!=id||k.Channel!=channel||k.Time!=time){out.Push(k);}}m.IkKeys=out;return Checked(m);
 }
 fn FiniteWorld(value:float64)->bool{
     if((Math.Float64ToBits(value)/4503599627370496)%2048==2047){return false;}return value>=-1000000000.0 && value<=1000000000.0;

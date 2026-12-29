@@ -1,0 +1,37 @@
+import "../runtime/src/Project.wang" as project;
+import "../runtime/src/Runtime.wang" as runtime;
+import "../src/Edit.wang" as edit;
+import "../src/EditorState.wang" as editor;
+fn Near(a:float64,b:float64){Assert(Math.Abs(a-b)<0.000001);}
+fn Chain()->project.Model{
+    var m=project.NewEmpty("Animated IK");
+    m.Bones.Push(new project.Bone{Name:"Root",Parent:-1,X:0.0,Y:0.0,Rotation:0.0,Length:10.0});m.Bones.Push(new project.Bone{Name:"Child",Parent:0,X:10.0,Y:0.0,Rotation:0.0,Length:10.0});m.Bones.Push(new project.Bone{Name:"Tip",Parent:1,X:10.0,Y:0.0,Rotation:0.0,Length:1.0});
+    const a=edit.AddClip(m,"Move",1.0);Assert(a.Ok);const c=edit.SetKey(a.Value,0,0,0.0,0.0,0.0,0.0);Assert(c.Ok);const d=edit.AddClip(c.Value,"Other",1.0);Assert(d.Ok);return d.Value;
+}
+fn Base()->project.Model{const m=edit.SetIk(Chain(),"Aim",0,1,10.0,10.0,1);Assert(m.Ok);return m.Value;}
+fn Key(m:project.Model,clip:int32,channel:int32,time:float64,value:float64,step:bool)->project.Model{const r=edit.SetIkKey(m,clip,"Aim",channel,time,value,step);Assert(r.Ok);return r.Value;}
+@Test
+fn StaticMixEndpointsAndLocalJointLengths(){
+    const base=Base();const original=project.Encode(base);const zero=edit.SetIkMix(base,"Aim",0.0);Assert(zero.Ok);const fk=project.Evaluate(Chain(),-1,0.0);const p=project.Evaluate(zero.Value,-1,0.0);for i in 0..3{AssertEq(p[i].X,fk[i].X);AssertEq(p[i].Y,fk[i].Y);AssertEq(p[i].Rotation,fk[i].Rotation);}
+    const half=edit.SetIkMix(base,"Aim",0.5);Assert(half.Ok);const h=project.Evaluate(half.Value,-1,0.0);Near(h[2].X,17.071067811865475);Near(h[2].Y,7.071067811865475);Near(Math.Sqrt((h[1].X-h[0].X)*(h[1].X-h[0].X)+(h[1].Y-h[0].Y)*(h[1].Y-h[0].Y)),10.0);
+    const full=edit.SetIkMix(half.Value,"Aim",1.0);Assert(full.Ok);AssertEq(project.Encode(full.Value),original);Assert(!edit.SetIkMix(base,"Aim",1.1).Ok);
+    const exact=project.Encode(half.Value);Assert(exact.StartsWith("SPX\t25\n"));const read=project.Decode(exact);Assert(read.Ok);AssertEq(project.Encode(read.Value),exact);
+}
+@Test
+fn IndependentTracksStepBoundaryCrossfadeAndLifecycle(){
+    var m=Base();m=Key(m,0,0,0.0,10.0,false);m=Key(m,0,0,1.0,0.0,false);m=Key(m,0,1,0.0,10.0,true);m=Key(m,0,1,0.75,12.0,false);m=Key(m,0,2,0.0,1.0,false);m=Key(m,0,2,0.5,0.5,false);m=Key(m,0,2,1.0,1.0,false);
+    Near(project.SampleIkValue(m,0,"Aim",0,0.5),5.0);Near(project.SampleIkValue(m,0,"Aim",1,0.749),10.0);Near(project.SampleIkValue(m,0,"Aim",1,0.75),12.0);Near(project.SampleIkValue(m,0,"Aim",2,0.25),0.75);
+    const end=project.Evaluate(m,0,1.0);Near(end[2].X,0.0);Near(end[2].Y,12.0);
+    const exact=project.Encode(m);const checked=project.Decode(exact);Assert(checked.Ok);AssertEq(project.Encode(checked.Value),exact);
+    const pack=runtime.PackProject(exact);Assert(pack.Ok);const rig=runtime.Parse(pack.Data);const frame=rig.Sample("Move",1.0,"");Assert(frame.Ok);Near(frame.Bones[2].Y,12.0);const blend=rig.Blend("Move",1.0,"Other",0.0,0.5,"");Assert(blend.Ok);Near(blend.Bones[2].X,5.0);Near(blend.Bones[2].Y,11.0);
+    Assert(!edit.SetIkKey(m,0,"Aim",2,0.5,1.1,false).Ok);Assert(!edit.SetClip(m,0,"Move",0.5).Ok);
+    const removed=edit.RemoveIk(m,"Aim");Assert(removed.Ok);AssertEq(removed.Value.IkMixes.Len(),0);AssertEq(removed.Value.IkKeys.Len(),0);AssertEq(project.Encode(removed.Value),project.Encode(Chain()));
+    m=Key(m,1,2,0.3,0.333,false);const drop=edit.RemoveClip(m,0);Assert(drop.Ok);AssertEq(drop.Value.IkKeys.Len(),1);AssertEq(drop.Value.IkKeys[0].ClipIndex,0);
+}
+@Test
+fn ExactCursorKeyEditStepAndUndo(){
+    var state=editor.Create();state.Model=Key(Base(),0,2,0.0,0.333,false);state.Clip=0;state.ResetHistory();Assert(state.SetWorkspace(3));Assert(state.SelectIk("Aim"));Assert(state.Scrub(0.5));Assert(state.SetIkChannel(2));
+    const original=project.Encode(state.Model);Assert(state.SetIkKeyAtCursor());const key=state.CurrentIkKey();Assert(key>=0);AssertEq(state.Model.IkKeys[key].Value,0.333);const inserted=project.Encode(state.Model);
+    Assert(state.ChangeIkKey(false));Assert(state.Model.IkKeys[state.CurrentIkKey()].Step);Assert(state.Undo());AssertEq(project.Encode(state.Model),inserted);Assert(state.Undo());AssertEq(project.Encode(state.Model),original);
+    Assert(state.Redo());AssertEq(project.Encode(state.Model),inserted);Assert(state.SelectIkKey(state.CurrentIkKey()));AssertEq(state.Time,0.5);Assert(state.ChangeIkKey(true));AssertEq(project.Encode(state.Model),original);
+}

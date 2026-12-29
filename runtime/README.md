@@ -105,7 +105,7 @@ The bounded byte envelope is **not an optimized binary skeletal codec**:
 | 0..7 | ASCII `SPXRBIN1` |
 | 8..11 | Unsigned big-endian canonical payload byte length, 1..1,048,576 |
 | 12..75 | 64 lowercase ASCII hex SHA-256 of payload |
-| 76..end | Canonical UTF-8 native SPX/1–24 runtime-only payload |
+| 76..end | Canonical UTF-8 native SPX/1–25 runtime-only payload |
 
 No trailing bytes; invalid magic/length/UTF-8/digest/schema,
 noncanonical re-encoding, author records and unused asset GUID records refuse.
@@ -162,3 +162,16 @@ constrained bones or ancestor-constrained roots), affine IK and child
 translation keys outside contiguous setup refuse. Earlier single-chain
 native formats remain byte-exact. The SPXRBIN1 envelope is unchanged;
 SPX/24 payloads require 1.3.0 or later readers supporting this version.
+
+### Animated IK target/mix (1.4.0)
+
+SPX/25 provides optional setup mix and independent per-clip world X/Y/mix
+key tracks. Runtime sampling uses one dense key pass per clip and
+linear/stepped, setup-before-first and hold-last semantics. Crossfade
+blends sampled target and mix before solving. Mix zero is exact authored
+FK, one is exact previous rigid solver, and partial mix interpolates
+local root and child angles via shortest arc, keeping both contiguous
+segment lengths. Explicit target-bone input, ordered coupled constraints,
+softness, stretch and cubic tracks remain outside this contract. Earlier
+valid native payloads remain readable by 1.4.0, SPX/25 requires this reader
+or later; SPXRBIN1 framing unchanged.
