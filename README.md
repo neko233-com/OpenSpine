@@ -525,5 +525,16 @@ animation keys hold selected attachment. Members remain contiguous in
 every layer order and move as a whole block; unsafe splits, deletion or
 rebinding refuse. Inspector Activate/Hide, attachment timeline and key
 removal preserve exact Undo. Real native overlap 24,768 pixels switched
-then hidden, wrap/Undo exact and saved bytes match CLI. Current native
-slot model, not yet source alternative skin migration.
+then hidden, wrap/Undo exact and saved bytes match CLI. Supported source default-skin alternative region mapping now shares this native model.
+
+### Original source attachment subset
+
+Explicit source conversion accepts multiple rigid region alternatives in
+one original default skin, plus animation slots/attachment keys. Stable
+logical source slots and deterministic alternate IDs remain separate; the
+same legacy single named region still uses its previous implicit ID.
+Null/missing key name hides; unknown or explicit empty names, unsupported
+skin/type/tint, and collapsed frame times fail closed. Source drawOrder
+offsets move logical slots, expanding member blocks. Actual imported
+fixture: 17,462 pixels switch/hide and exact Undo, logical group rows and
+readable active names. No multi-skin/weighted-mesh source conversion claim.

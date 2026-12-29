@@ -105,7 +105,15 @@ fn SelectedTreeId(state:editor.State)->string{
     if(state.Bone>=0 && state.Bone<state.Model.Bones.Len()){return BoneTreeId(state,state.Bone);}
     return "";
 }
+pub fn GroupTreeParentBone(state:editor.State,group:int32)->int32{
+    if(group<0 || group>=state.Model.SlotGroups.Len()){return -1;}
+    var bone:int32=-1;const g=state.Model.SlotGroups[group];
+    for i in 0..g.Members.Len(){const index=edit.FindSlot(state.Model,g.Members[i]);if(index<0){return -1;}const parent=state.Model.Slots[index].BoneIndex;
+        if(bone<0){bone=parent;}else if(parent!=bone){return -1;}
+    }return bone;
+}
 fn TreeTarget(state:editor.State,id:string)->string{
+    for i in 0..state.Model.SlotGroups.Len(){if("G:"+state.Model.SlotGroups[i].Id==id){return "groupSelect:"+state.Model.SlotGroups[i].Id;}}
     for i in 0..state.Model.Bones.Len(){if(BoneTreeId(state,i)==id){return "bone:"+ToString(i);}}
     for i in 0..state.Model.Slots.Len(){if("R:"+state.Model.Slots[i].Id==id){return "slot:"+ToString(i);}}
     for i in 0..state.Model.Meshes.Len(){if("M:"+state.Model.Meshes[i].Id==id){return "mesh:"+ToString(i);}}
@@ -143,12 +151,19 @@ class HierarchySession{
                 const bone=state.Model.Bones[i];var parent="";if(bone.Parent>=0){parent=BoneTreeId(state,bone.Parent);}
                 if(!gui.tree_add(tree,BoneTreeId(state,i),parent,bone.Name,"bone",true)){self.Visible=0;return false;}
             }}
+            if(tab==0 || tab==1){
+                for i in 0..state.Model.SlotGroups.Len(){
+                    const group=state.Model.SlotGroups[i];var parent="";const bone=GroupTreeParentBone(state,i);
+                    if(tab==0 && bone>=0){parent=BoneTreeId(state,bone);}
+                    if(!gui.tree_add(tree,"G:"+group.Id,parent,group.Id,"slot",true)){self.Visible=0;return false;}
+                }
+            }
             if(tab==0 || tab==1 || tab==3){
                 for i in 0..state.Model.Slots.Len(){const slot=state.Model.Slots[i];var label=slot.Name;var icon="slot";var parent="";
-                    if(tab==0){parent=BoneTreeId(state,slot.BoneIndex);}if(tab==3){label=slot.AssetPath;icon="image";if(label==""){label=slot.Name;}}
+                    if(tab==0){parent=BoneTreeId(state,slot.BoneIndex);}const group=project.AttachmentGroupIndex(state.Model,slot.Id);if(tab!=3 && group>=0){parent="G:"+state.Model.SlotGroups[group].Id;}if(tab==3){label=slot.AssetPath;icon="image";if(label==""){label=slot.Name;}}
                     if(!gui.tree_add(tree,"R:"+slot.Id,parent,label,icon,true)){self.Visible=0;return false;}}
-                for i in 0..state.Model.Meshes.Len(){const mesh=state.Model.Meshes[i];var label=mesh.Name;var icon="slot";if(tab==3){label=mesh.AssetPath;icon="image";if(label==""){label=mesh.Name;}}
-                    if(!gui.tree_add(tree,"M:"+mesh.Id,"",label,icon,true)){self.Visible=0;return false;}}
+                for i in 0..state.Model.Meshes.Len(){const mesh=state.Model.Meshes[i];var label=mesh.Name;var icon="slot";var parent="";const group=project.AttachmentGroupIndex(state.Model,mesh.Id);if(tab!=3 && group>=0){parent="G:"+state.Model.SlotGroups[group].Id;}if(tab==3){label=mesh.AssetPath;icon="image";if(label==""){label=mesh.Name;}}
+                    if(!gui.tree_add(tree,"M:"+mesh.Id,parent,label,icon,true)){self.Visible=0;return false;}}
             }
             if(tab==2){if(!gui.tree_add(tree,"S:default","","Default (native attachments)","skin",true)){self.Visible=0;return false;}}
             if((tab==0 || tab==4) && state.Model.Ik.Len()==1){if(!gui.tree_add(tree,"I:"+state.Model.Ik[0].Id,"",state.Model.Ik[0].Id,"constraint",true)){self.Visible=0;return false;}}
@@ -320,7 +335,7 @@ fn AtlasProperties(view:gui.Ui,state:editor.State,x:int64,y:int64,preview:Previe
 }
 fn GroupProperties(view:gui.Ui,state:editor.State,x:int64,y:int64){
     const index=state.SelectedGroup();if(index<0){return;}
-    const group=state.Model.SlotGroups[index];var member=state.GroupActive();if(member==""){member="(hidden)";}
+    const group=state.Model.SlotGroups[index];var member=state.GroupActive();if(member==""){member="(hidden)";}else{const region=edit.FindSlot(state.Model,member);const mesh=edit.FindMesh(state.Model,member);if(region>=0){member=state.Model.Slots[region].Name;}else if(mesh>=0){member=state.Model.Meshes[mesh].Name;}}
     CompactLabel(view,x+12,y,230,"Slot: "+group.Id,Accent,Panel);
     CompactLabel(view,x+12,y+20,230,"Active: "+member,Muted,Panel);
     if(!state.Playing && state.AssetMode==0){
@@ -846,6 +861,7 @@ pub fn Action(view:gui.Ui,state:editor.State,path:string,key:int64,target:string
     if(target=="setup"){state.SetWorkspace(0);return;}
     if(target=="meshStage"){state.SetWorkspace(1);return;}
     if(target=="constraintsStage"){state.SetWorkspace(2);return;}
+    if(target.StartsWith("groupSelect:")){for i in 0..state.Model.SlotGroups.Len(){const id=state.Model.SlotGroups[i].Id;if(target=="groupSelect:"+id){state.SelectGroup(id);return;}}}
     if(target=="groupActivate"){state.ActivateSelectedGroup(false);return;}
     if(target=="groupHide"){state.ActivateSelectedGroup(true);return;}
     if(target=="groupRemoveKey"){state.RemoveSelectedAttachmentKey();return;}
@@ -1616,4 +1632,30 @@ pub fn RunSlotGroupSmoke(input:string,output:string,beforeCapture:string,activeC
     AssertEq(project.Encode(state.Model),original);AssertEq(state.GroupActive(),"Region");
     Draw(view,state,input,preview);view.capture_path=undoCapture;gui.present(view);
     preview.Clear(view);gui.shutdown(view);Io.Println("native logical slot exact active/hidden switch, wrap, save and undo passed");
+}
+
+pub fn RunSourceSlotSmoke(input:string,idleCapture:string,attackCapture:string,hiddenCapture:string,restoredCapture:string,undoCapture:string){
+    var state=editor.Create();state.Reload(input);const original=project.Encode(state.Model);
+    AssertEq(state.Model.SlotGroups.Len(),2);AssertEq(state.Model.AttachmentKeys.Len(),5);
+    const idle=state.Model.SlotGroups[0].Setup;const alt=state.Model.SlotGroups[0].Members[1];
+    var view=gui.window("OpenSpine imported logical attachment",1280,800);var preview=NewPreview();gui.poll(view);
+    Draw(view,state,input,preview);gui.present(view);Assert(HasHit(view,"groupSelect:Body"));ProbeClick(view,state,input,"groupSelect:Body",preview);AssertEq(state.SlotId,idle);
+    Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"animate",preview);
+    Assert(state.Scrub(0.249));AssertEq(state.GroupActive(),idle);
+    Draw(view,state,input,preview);view.capture_path=idleCapture;gui.present(view);
+    Assert(state.Scrub(0.25));AssertEq(state.GroupActive(),alt);
+    Draw(view,state,input,preview);view.capture_path=attackCapture;gui.present(view);
+    Assert(state.Scrub(0.5));AssertEq(state.GroupActive(),"");
+    Draw(view,state,input,preview);view.capture_path=hiddenCapture;gui.present(view);
+    Assert(state.Scrub(0.75));AssertEq(state.GroupActive(),idle);
+    Draw(view,state,input,preview);view.capture_path=restoredCapture;gui.present(view);
+    Assert(state.Scrub(0.25));Draw(view,state,input,preview);gui.present(view);
+    const marker=project.AttachmentKeyIdentity(state.Model,0);Assert(HasHit(view,marker));ProbeClick(view,state,input,marker,preview);
+    AssertEq(state.SlotId,alt);Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"slot:0",preview);AssertEq(state.SlotId,idle);
+    Draw(view,state,input,preview);gui.present(view);state.SetInspectorScroll(InspectorLimit,InspectorLimit);Draw(view,state,input,preview);gui.present(view);
+    ProbeClick(view,state,input,"groupActivate",preview);AssertEq(state.GroupActive(),idle);Assert(state.Dirty);
+    Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"undo",preview);
+    AssertEq(project.Encode(state.Model),original);AssertEq(state.GroupActive(),alt);Assert(!state.Dirty);
+    Draw(view,state,input,preview);view.capture_path=undoCapture;gui.present(view);
+    preview.Clear(view);gui.shutdown(view);Io.Println("native imported alternate skin region switch/hide/logical order and explicit Undo passed");
 }

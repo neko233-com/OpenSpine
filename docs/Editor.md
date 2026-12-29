@@ -588,5 +588,19 @@ contiguous group members and Back/Front moves the whole logical layer.
 Actual Mac M4 CGL with GUI 9b08d1b and style f4388fc:
 24,768 overlapping pixels switched region→mesh then hidden; playback-wrap
 and Undo restore every selected overlap pixel. Registered Save reopens
-byte-identically to CLI keys. No claim of original source alternate skin
-mapping or full multi-skin support.
+byte-identically to CLI keys. Supported source default-skin region alternatives are described below; no multi-skin claim.
+
+### Imported logical slot hierarchy
+
+Default-skin alternate regions import into a stable logical group while
+geometry keeps its original display name and deterministic ID. Bones/Slots
+Tree includes actual logical slot parent rows with selectable children;
+selecting a group chooses current active member (or a hidden group's first
+member for editing), and Inspector displays the readable active name.
+Source-created attachment markers are exact stable IDs. Actual source-shaped
+Mac M4 CGL fixture: 17,462 overlapping selected-region pixels changed on the
+source switch, hidden at null, restored at later key, and source-key
+replacement/Undo restored the original model and pixels. Ordinary typed Dev
+strict check passes with logical group parent links/selected group context;
+actual offscreen group protocol acceptance remains separate from the prior
+general semantic native app proof.

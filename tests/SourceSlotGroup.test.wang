@@ -1,0 +1,37 @@
+import "../src/Project.wang" as project;
+import "../src/EditorImport.wang" as legacy;
+fn Fixture()->string{
+    return r#"{"format":"spine-editor-x-project","version":1,"skeletons":[{"name":"Switch","document":{"skeleton":{"spine":"4.3"},"bones":[{"name":"Root","length":10}],"slots":[{"name":"Body","bone":"Root","attachment":"Idle"},{"name":"Overlay","bone":"Root","attachment":"Overlay"},{"name":"Blink","bone":"Root","attachment":"Blink"}],"skins":[{"name":"default","attachments":{"Body":{"Idle":{"type":"region","path":"Art/Idle.png","width":40,"height":40},"Attack":{"type":"region","path":"Art/Attack.png","width":40,"height":40}},"Overlay":{"Overlay":{"type":"region","path":"Art/Overlay.png","x":80,"width":10,"height":10}},"Blink":{"Blink":{"type":"region","path":"Art/Blink.png","x":-80,"width":10,"height":10}}}}],"animations":{"Move":{"slots":{"Body":{"attachment":[{"time":0.25,"name":"Attack"},{"time":0.5,"name":null},{"time":0.75,"name":"Idle"}]},"Blink":{"attachment":[{"time":0.5},{"time":0.75,"name":"Blink"}]}},"drawOrder":[{"time":0.5,"offsets":[{"slot":"Body","offset":2}]},{"time":1}]}}}}]}"#;
+}
+fn VisibleNames(m:project.Model,time:float64)->string{
+    const order=project.VisibleAttachmentOrderAt(m,0,time);var text="";
+    for i in 0..order.Len(){if(i>0){text+=",";}text+=m.Slots[order[i].Index].Name;}return text;
+}
+@Test
+fn AlternateSkinNamesStableGroupsNullAndLogicalOrder(){
+    const read=legacy.ConvertLegacy(Fixture());Assert(read.Ok);const m=read.Value;
+    AssertEq(m.Slots.Len(),4);AssertEq(m.SlotGroups.Len(),2);AssertEq(m.AttachmentKeys.Len(),5);AssertEq(m.DrawKeys.Len(),2);
+    AssertEq(m.SlotGroups[0].Id,"Body");AssertEq(m.SlotGroups[1].Id,"Blink");AssertEq(m.Slots[2].Id,"Overlay");AssertEq(m.Slots[3].Id,"Blink");
+    AssertEq(m.Slots[0].Name,"Idle");AssertEq(m.Slots[1].Name,"Attack");Assert(m.Slots[0].Id!="Body");Assert(m.Slots[1].Id!="Body");
+    AssertEq(VisibleNames(m,0.0),"Idle,Overlay,Blink");AssertEq(VisibleNames(m,0.25),"Attack,Overlay,Blink");
+    AssertEq(VisibleNames(m,0.5),"Overlay");AssertEq(VisibleNames(m,0.75),"Overlay,Blink,Idle");AssertEq(VisibleNames(m,1.0),"Idle,Overlay,Blink");
+    const encoded=project.Encode(m);Assert(encoded.StartsWith("SPX\t13\n"));AssertEq(project.Encode(project.Decode(encoded).Value),encoded);
+    const entries=r#""Idle":{"type":"region","path":"Art/Idle.png","width":40,"height":40},"Attack":{"type":"region","path":"Art/Attack.png","width":40,"height":40}"#;
+    const swapped=r#""Attack":{"type":"region","path":"Art/Attack.png","width":40,"height":40},"Idle":{"type":"region","path":"Art/Idle.png","width":40,"height":40}"#;
+    const reordered=legacy.ConvertLegacy(Fixture().Replace(entries,swapped));Assert(reordered.Ok);
+    AssertEq(reordered.Value.Slots[1].Id,m.Slots[0].Id);AssertEq(reordered.Value.Slots[0].Id,m.Slots[1].Id);
+    AssertEq(VisibleNames(reordered.Value,0.25),VisibleNames(m,0.25));
+}
+@Test
+fn InvalidMappingSkinUnknownAndHiddenSetup(){
+    const text=Fixture();
+    Assert(!legacy.ConvertLegacy(text.Replace(r#""attachment":"Idle""#,r#""attachment":"Missing""#)).Ok);
+    Assert(!legacy.ConvertLegacy(text.Replace(r#""name":"Attack""#,r#""name":"Missing""#)).Ok);
+    Assert(!legacy.ConvertLegacy(text.Replace(r#""name":"Attack""#,r#""name":"""#)).Ok);
+    Assert(!legacy.ConvertLegacy(text.Replace(r#""name":"default""#,r#""name":"alternate""#)).Ok);
+    Assert(!legacy.ConvertLegacy(text.Replace(r#""path":"Art/Attack.png""#,r#""path":"../Attack.png""#)).Ok);
+    Assert(!legacy.ConvertLegacy(text.Replace(r#""slots":{"Body":{"attachment""#,r#""slots":{"Body":{"rgba""#)).Ok);
+    Assert(!legacy.ConvertLegacy(text.Replace(r#""offsets":[{"slot":"Body""#,r#""offsets":[{"slot":"Attack""#)).Ok);
+    const hidden=legacy.ConvertLegacy(text.Replace(r#""attachment":"Idle""#,r#""attachment":null"#));Assert(hidden.Ok);
+    AssertEq(VisibleNames(hidden.Value,0.0),"Overlay,Blink");AssertEq(VisibleNames(hidden.Value,0.25),"Attack,Overlay,Blink");
+}

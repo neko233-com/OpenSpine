@@ -385,5 +385,29 @@ remove-slot-group INPUT OUTPUT GROUP, set-attachment-key INPUT OUTPUT CLIP
 TIME GROUP ACTIVE_OR_EMPTY, remove-attachment-key INPUT OUTPUT CLIP TIME
 GROUP, inspect-slot-groups, inspect-attachment-keys, inspect-visible INPUT
 [CLIP SECONDS]. Use empty argument "" for hidden, not a magic attachment
-ID. Native grouping is not yet source skin/attachment timeline import or
-multiple skins.
+ID. Native groups support the explicit default-skin source subset below; multiple skins and mesh/color source conversion remain open.
+
+
+### Original default-skin region alternatives and attachment keys
+
+The explicit wrapper-v1/4.3 importer now accepts one default skin with one or
+more rigid-region alternatives per original slot. Source slot names (native
+valid ASCII IDs) identify logical groups when alternatives, hidden setup or
+attachment timelines need them. Existing one-region same-name nonanimated
+slots retain prior implicit geometry IDs/bytes. The source attachment name
+remains its geometry display name. When it differs from the slot name,
+a deterministic bounded hash of slot/name plus collision salt creates the
+geometry ID; dictionary reordering does not change it. Group membership
+retains source logical slot order, original drawOrder offsets apply to
+logical slots, and expand every group contiguously.
+
+Source attachment keys under animation slots/attachment accept exact
+existing default-skin names, or null/missing name for hidden. Explicit
+empty key names, unknown names, malformed or collapsed float32 frame times,
+unsupported slot timelines (e.g. tint), nondefault/multiple skins, source
+mesh/other attachment kinds, and unsafe relative assets fail closed.
+No published private source/asset/fixture. Actual independently authored
+source-shaped fixture demonstrated 17,462 overlapping native pixels
+switching/hiding, restored source-key Undo and semantic logical group
+hierarchy; source/companion untouched. This is a supported region subset,
+not complete Spine/skin/export/runtime fidelity.
