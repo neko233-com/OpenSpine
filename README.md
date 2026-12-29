@@ -177,7 +177,7 @@ perform GPU skinning or validate physical mouse input.
 Two different project families currently use the `.spx` extension. Native
 OpenSpine SPX/1–3 is tab-separated; JSON editor-project version 1 is a different
 format. Ordinary open/validate rejects JSON rather than confusing the formats.
-A separately invoked converter accepts a deliberately narrow bind-pose subset:
+A separately invoked converter accepts a deliberately narrow bind-pose and linear translation subset:
 
 ```sh
 wang run src/Main.wang -- inspect-editor-project Original.spx
@@ -193,10 +193,13 @@ path. No overwrite/roundtrip compatibility is claimed.
 
 Supported input: one JSON skeleton, parent-first named bones, finite bounded
 plain decimal local X/Y/rotation/length (up to six fractional digits); no
-nonempty images, slots, skins, animations, resource or author state, unknown
+nonempty images, slots, skins, unsupported animations, resource or author state, unknown
 fields, duplicate names/keys, alternate versions, scale/shear, exponent
 numbers, or multi-skeleton projects. Empty supported optional collections
-are allowed, resource root absent or current directory only. Numeric values
+are allowed, resource root absent or current directory only. Animation support is
+limited to relative linear translate tracks beginning at time zero, with strictly
+increasing key times and positive clip duration. Nonlinear curves, rotation,
+scale, events, and all other tracks reject the conversion. Numeric values
 are converted to native binary64, not original JSON lexical preservation.
 A companion author-state file, or inability to verify its absence, rejects
 conversion. The 1 MiB tool input and 256-bone native-model limits are local
@@ -208,5 +211,5 @@ regression 9/9 each. Actual native CLI inspected and converted a tiny original
 synthetic project, verified source SHA unchanged, refused ordinary format
 confusion and refused conversion with an author-state companion without
 changing either file. Full source JSON preservation, resource remapping,
-multi-member projects, animations, constraints, authoring state, and
+multi-member projects, richer animations, constraints, authoring state, and
 import/export interoperability remain work items.

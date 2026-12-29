@@ -49,6 +49,8 @@ or art was copied. The original SPX schema is intentionally independent.
 - [ ] Lossless JSON envelope/unknown fields/numeric lexemes, multiple skeletons, version handling.
 - [ ] Resource-relative images/audio/atlas, portable packages, import/export fidelity.
 - [ ] Authoring sidecar preservation, revision/digest validation and transactional save/recovery.
+- [x] Bounded relative linear translation timeline import, native absolute key and midpoint pose validation; diagnostics on stderr.
+- [ ] Safe explicit no-overwrite destination; stdout shell redirect is not a safe publisher.
 - [ ] Full runtime/animation/skin/constraint/mesh compatibility, richer graph/dopesheet and headless workflows.
 - [ ] Independent representative project corpus and source-editor workflow parity acceptance.
 

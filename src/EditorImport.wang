@@ -52,7 +52,7 @@ fn Object(scan: jsonwire.Scan,index: int32,allowed: string) -> Fields {
     while (Kind(scan,i) != "object_end") {
         if (Kind(scan,i) != "key" || Kind(scan,i+1) != "colon") { return result; }
         const name = Text(scan,i);
-        if (name == "" || !Has(allowed,name)) { return result; }
+        if (name == "" || (allowed != "*" && !Has(allowed,name))) { return result; }
         for j in 0..result.Value.Len() { if (result.Value[j].Name == name) { return result; } }
         result.Value.Push(new Field { Name: name, Value: i+2 });
         i = Next(scan,i+2);
@@ -96,6 +96,54 @@ fn Numeric(scan: jsonwire.Scan,index: int32,defaultValue: float64) -> NumberResu
     if (negative) { value = -value; }
     return new NumberResult { Ok: true, Value: value };
 }
+// The native absolute local-key representation can safely model a restricted
+// linear translate track. Relative values are added to the original bind pose.
+// Other track combinations (including curves or rotations) are rejected.
+fn ImportAnimations(scan: jsonwire.Scan,index: int32,model: project.Model) -> string {
+    if (index < 0) { return ""; }
+    const animations = Object(scan,index,"*");
+    if (!animations.Ok || animations.Value.Len() > 32) { return "invalid or oversized animations"; }
+    var total: int32 = 0;
+    for a in 0..animations.Value.Len() {
+        const animation = animations.Value[a];
+        const fields = Object(scan,animation.Value,"bones");
+        if (!fields.Ok) { return "unsupported animation data"; }
+        const tracks = Object(scan,FieldAt(fields,"bones"),"*");
+        if (!tracks.Ok || tracks.Value.Len() == 0 || tracks.Value.Len() > 256) { return "unsupported empty or oversized animation"; }
+        var clip = new project.Clip { Name: animation.Name, Duration: 0.0, Keys: [] };
+        for b in 0..tracks.Value.Len() {
+            const track = tracks.Value[b];
+            var bone: int32 = -1;
+            for j in 0..model.Bones.Len() { if (model.Bones[j].Name == track.Name) { bone = j; } }
+            if (bone < 0) { return "animation names unknown bone"; }
+            const timelines = Object(scan,track.Value,"translate");
+            const translation = FieldAt(timelines,"translate");
+            if (!timelines.Ok || Kind(scan,translation) != "array_start") { return "unsupported bone timeline"; }
+            var i = translation+1;
+            var last: float64 = -1.0;
+            while (Kind(scan,i) != "array_end") {
+                const key = Object(scan,i,"time|x|y");
+                if (!key.Ok) { return "unsupported translation key fields"; }
+                const time = Numeric(scan,FieldAt(key,"time"),0.0);
+                const x = Numeric(scan,FieldAt(key,"x"),0.0);
+                const y = Numeric(scan,FieldAt(key,"y"),0.0);
+                if (!time.Ok || !x.Ok || !y.Ok || time.Value <= last || (last < 0.0 && time.Value != 0.0) || total >= 4096) { return "unsupported translation key order or value"; }
+                const bind = model.Bones[bone];
+                clip.Keys.Push(new project.Key { BoneIndex: bone, Time: time.Value, X: bind.X+x.Value, Y: bind.Y+y.Value, Rotation: bind.Rotation });
+                total += 1;
+                last = time.Value;
+                if (last > clip.Duration) { clip.Duration = last; }
+                i = Next(scan,i);
+                if (Kind(scan,i) == "comma") { i += 1; }
+                else if (Kind(scan,i) != "array_end") { return "invalid translation array"; }
+            }
+            if (last < 0.0) { return "empty translation track"; }
+        }
+        if (clip.Duration <= 0.0) { return "animation requires a positive duration"; }
+        model.Clips.Push(clip);
+    }
+    return "";
+}
 pub fn ConvertLegacy(text: string) -> ImportResult {
     const raw = text.AsBytes();
     if (raw.Len() == 0 || raw.Len() > 1048576 || utf8.first_error(raw) >= 0) { return Error("invalid input size or UTF-8"); }
@@ -114,7 +162,7 @@ pub fn ConvertLegacy(text: string) -> ImportResult {
     const asset = FieldAt(member,"assetRoot");
     if (asset >= 0 && Text(scan,asset) != ".") { return Error("unsupported resource root"); }
     const doc = Object(scan,FieldAt(member,"document"),"bones|slots|skins|animations|skeleton");
-    if (!doc.Ok || !EmptyOrAbsent(scan,FieldAt(doc,"slots"),"array") || !EmptyOrAbsent(scan,FieldAt(doc,"skins"),"array") || !EmptyOrAbsent(scan,FieldAt(doc,"animations"),"object") || !EmptyOrAbsent(scan,FieldAt(doc,"skeleton"),"object")) { return Error("unsupported non-bone document data"); }
+    if (!doc.Ok || !EmptyOrAbsent(scan,FieldAt(doc,"slots"),"array") || !EmptyOrAbsent(scan,FieldAt(doc,"skins"),"array") || !EmptyOrAbsent(scan,FieldAt(doc,"skeleton"),"object")) { return Error("unsupported non-bone document data"); }
     const bones = FieldAt(doc,"bones");
     if (Kind(scan,bones) != "array_start") { return Error("missing bones"); }
     var model = project.NewEmpty(name);
@@ -141,6 +189,8 @@ pub fn ConvertLegacy(text: string) -> ImportResult {
         if (Kind(scan,i) == "comma") { i += 1; }
         else if (Kind(scan,i) != "array_end") { return Error("invalid bone array"); }
     }
+    const animationError = ImportAnimations(scan,FieldAt(doc,"animations"),model);
+    if (animationError != "") { return Error(animationError); }
     const validation = project.Validate(model);
     if (validation != "") { return Error(validation); }
     return new ImportResult { Ok: true, Value: model, Error: "" };
