@@ -34,7 +34,7 @@ slots/mesh, clip, scrubs and switches Graph, then asserts serialized project
 bytes are unchanged. It is not a physical pointer test. No reference app
 pixels or private art are included. This is a source-informed layout stage,
 not a pixel comparison or a claim of complete original workflow parity.
-Dock resizing, remaining camera interaction fidelity, actual tree expansion/visibility
+Remaining dock/workspace features, camera interaction fidelity, actual tree expansion/visibility
 editing, editable curve tangents remain open; timeline key drag is supported as described below. Zoom and pan are supported as described below.
 
 ```sh
@@ -102,6 +102,26 @@ buttons; a projected bone marker moved exactly +32 px with Pan Right, moved
 again at 125% zoom, and returned exactly to its original location on Fit.
 The camera framebuffer was rendered and inspected. Live physical pointer,
 mousewheel and focused OS capture remain unverified, not claimed.
+
+### Resizable workspace partitions
+
+The reference-inspired default workspace can resize its right-side panel
+stack, the Tree/Inspector horizontal divider, and the full-width Animation
+timeline divider using native four-pixel captured splitters. Modeling and
+Animation retain separate Tree divider positions within a session. Minimum
+left/right and upper/lower sizes enforce valid layouts; native focus loss,
+Escape or a resized window cancels the active drag. These sizes are view
+state only, not SPX project data. Full floating/multiwindow docking and
+Inspector scrolling are not part of this increment.
+
+Actual M4 native 1280×800 `EditorDockWorkspaceProbe.wang` verifies three
+exact registered separator rectangles, conditional unfocused grab refusal,
+and a resized layout (right panel 307→387px, upper content 507→437px,
+tree 253→203px), rendering and exact model preservation. The probe uses
+toolkit setters to model completed resizing; it does not inject or claim
+physical pointer capture. Existing registered workspace probe also passed
+with the splitter geometry. The toolkit's focused lifecycle is tested
+separately in its own pure tests.
 
 ## Rigid regions (SPX/2)
 

@@ -27,7 +27,8 @@ or art was copied.
 - [x] Bounded microsecond timeline zoom/pan/Fit, 10ms optional cursor snap, exact key marker selection and transactional ±10ms time edit preserving channels/steps, collision rejection and Undo. VM/native 1/1 and actual M4 1280×800 registered-target probe.
 - [x] Bounded viewport Fit, pan and cursor-anchored zoom; captured empty-space pan with focus/cancel rollback. VM/native camera state1/1 and actual M4 1280×800 registered control probe verifies +32px projected marker movement, Fit and unchanged model.
 - [x] Captured timeline key drag with nonmutating candidate ghost, threshold, optional snap, focus/cancel guard and one validated release/Undo; VM/native1/1, actual native registered-marker/ghost probe.
-- [ ] Actual reference pixel comparison, dock resizing, deeper camera parity, tree expand/visibility, curve editing and physical input acceptance.
+- [x] Three bounded captured native workspace dividers, separate Modeling/Animation Tree sizes, cancel/focus guards, real registered separator hit geometry and resized M4 1280×800 screen/model isolation.
+- [ ] Actual reference pixel comparison, Inspector scrolling/floating dock windows, deeper camera parity, tree expand/visibility, curve editing and physical input acceptance.
 - [x] Registered setup hierarchy controls for child creation, dependency-safe removal and parent-first parent selection preserving local transforms; VM/native 9/9 and native probe.
 - [ ] Physical mouse acceptance, viewport handle drawing/dragging, arbitrary hierarchy reorder and world-preserving reparent.
 

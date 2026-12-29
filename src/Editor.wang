@@ -25,7 +25,60 @@ var Inspector:int64=264;
 var Bottom:int64=0;
 var TreeHeight:int64=300;
 var AnimWidth:int64=0;
-class PreviewSession { Texture:gui.Texture; SlotId:string; AssetPath:string;
+// Dock sizes are session UI state, never persisted inside SPX documents.
+class DockLayout{
+    Main:gui.SplitterControl;
+    ModelTree:gui.SplitterControl;
+    AnimationTree:gui.SplitterControl;
+    Timeline:gui.SplitterControl;
+    Width:int64;
+    Height:int64;
+    MainReady:bool;
+    ModelReady:bool;
+    AnimationReady:bool;
+    TimelineReady:bool;
+    Active:int32;
+    fn Configure(view:gui.Ui,animation:bool){
+        if(self.Active!=0 && (self.Width!=view.width || self.Height!=view.height)){self.Cancel(view);}
+        self.Width=view.width;self.Height=view.height;
+        const available=view.height-70;
+        if(!gui.splitter_dragging(self.Main)){gui.splitter_configure(self.Main,view.width,424,256,4);if(!self.MainReady){gui.splitter_set(self.Main,view.width-Math.Imax(256,Math.Imin(320,view.width*24/100))-4);self.MainReady=true;}}
+        if(animation && !gui.splitter_dragging(self.Timeline)){gui.splitter_configure(self.Timeline,available,330,140,4);if(!self.TimelineReady){gui.splitter_set(self.Timeline,available-Math.Imax(140,available*30/100)-4);self.TimelineReady=true;}}
+        var upper=available;if(animation){upper=gui.splitter_first(self.Timeline);}
+        if(animation){
+            if(!gui.splitter_dragging(self.AnimationTree)){gui.splitter_configure(self.AnimationTree,upper,130,200,4);if(!self.AnimationReady){gui.splitter_set(self.AnimationTree,upper*50/100);self.AnimationReady=true;}}
+        }else{
+            if(!gui.splitter_dragging(self.ModelTree)){gui.splitter_configure(self.ModelTree,upper,130,200,4);if(!self.ModelReady){gui.splitter_set(self.ModelTree,upper*52/100);self.ModelReady=true;}}
+        }
+    }
+    fn Begin(view:gui.Ui,target:string,animation:bool)->bool{
+        if(self.Active!=0){return false;}
+        if(target=="dockMain" && gui.splitter_begin(view,self.Main,target)){self.Active=1;return true;}
+        if(target=="dockTree" && !animation && gui.splitter_begin(view,self.ModelTree,target)){self.Active=2;return true;}
+        if(target=="dockTree" && animation && gui.splitter_begin(view,self.AnimationTree,target)){self.Active=3;return true;}
+        if(target=="dockTimeline" && animation && gui.splitter_begin(view,self.Timeline,target)){self.Active=4;return true;}
+        return false;
+    }
+    fn Cancel(view:gui.Ui){
+        if(self.Active==1){gui.splitter_cancel(view,self.Main);}
+        if(self.Active==2){gui.splitter_cancel(view,self.ModelTree);}
+        if(self.Active==3){gui.splitter_cancel(view,self.AnimationTree);}
+        if(self.Active==4){gui.splitter_cancel(view,self.Timeline);}
+        self.Active=0;
+    }
+    fn Update(view:gui.Ui){
+        var result="idle";
+        if(self.Active==1){result=gui.splitter_update(view,self.Main);}
+        if(self.Active==2){result=gui.splitter_update(view,self.ModelTree);}
+        if(self.Active==3){result=gui.splitter_update(view,self.AnimationTree);}
+        if(self.Active==4){result=gui.splitter_update(view,self.Timeline);}
+        if(result=="released" || result=="cancelled"){self.Active=0;}
+    }
+}
+fn NewDock()->DockLayout{
+    return new DockLayout{Main:gui.splitter_create(false,1280,969,424,256,4),ModelTree:gui.splitter_create(true,730,379,130,200,4),AnimationTree:gui.splitter_create(true,507,252,130,200,4),Timeline:gui.splitter_create(true,730,507,330,140,4),Width:0,Height:0,MainReady:false,ModelReady:false,AnimationReady:false,TimelineReady:false,Active:0};
+}
+class PreviewSession { Texture:gui.Texture; SlotId:string; AssetPath:string; Dock:DockLayout;
 fn Clear(view:gui.Ui){
     if(self.Texture.width>0){gui.release_texture_for(view,self.Texture);}
     self.Texture=gui.blank();self.SlotId="";self.AssetPath="";
@@ -64,7 +117,7 @@ fn Toggle(view:gui.Ui,state:editor.State,path:string){
     self.Texture=loaded;self.SlotId=id;self.AssetPath=assetPath;state.ReportStatus("Texture preview on");
 }
 }
-fn NewPreview()->PreviewSession{return new PreviewSession{Texture:gui.blank(),SlotId:"",AssetPath:""};}
+fn NewPreview()->PreviewSession{return new PreviewSession{Texture:gui.blank(),SlotId:"",AssetPath:"",Dock:NewDock()};}
 
 
 fn Format(value:float64)->string { var n=(value*10.0) as int64; var prefix=""; if(n<0){prefix="-";n=-n;} return prefix+ToString(n/10)+"."+ToString(n%10); }
@@ -235,7 +288,7 @@ fn Properties(view:gui.Ui,state:editor.State,height:int64,preview:PreviewSession
         if(bone.Parent+1<state.Bone){CompactButton(view,"parentNext",x+211,Top+189,30,"+",Ink,Selected);}
         CompactButton(view,"regionAdd",x+12,Top+218,112,"Add region",Ink,Selected);
         if(state.CanAddIk()){CompactButton(view,"ikAdd",x+132,Top+218,112,"Add IK",Ink,Selected);}
-    }else{CompactLabel(view,x+12,Top+218,230,"Parent: "+ToString(bone.Parent),Muted,Panel);}
+    }else if(height>=240){CompactLabel(view,x+12,Top+218,230,"Parent: "+ToString(bone.Parent),Muted,Panel);}
     if(height>=270){CompactLabel(view,x+12,Top+246,230,"X/Y: 5 units | angle: 5 deg",Muted,Panel);}
 }
 fn Pixel(value:float64,scale:float64,offset:int64)->int64 {
@@ -484,15 +537,19 @@ fn Draw(view:gui.Ui,state:editor.State,path:string,preview:PreviewSession){
     gui.begin(view);
     gui.box(view,0,0,view.width,view.height,Background);
     if(view.width<840 || view.height<580){gui.label(view,20,30,view.width-40,"Resize window to at least 840 x 580",Ink,Background);return;}
-    Top=70;Bottom=0;if(state.Animation){Bottom=Math.Imax(140,(view.height-Top)*30/100);}
-    var height=view.height-Top-Bottom;const right=Math.Imax(256,Math.Imin(320,view.width*24/100));AnimWidth=0;if(state.Animation){AnimWidth=168;}
-    TreeHeight=height*52/100;if(state.Animation){TreeHeight=height*50/100;}
+    Top=70;Bottom=0;preview.Dock.Configure(view,state.Animation);
+    var height=view.height-Top;const right=gui.splitter_second(preview.Dock.Main);AnimWidth=0;
+    if(state.Animation){AnimWidth=168;height=gui.splitter_first(preview.Dock.Timeline);Bottom=gui.splitter_second(preview.Dock.Timeline);}
+    TreeHeight=gui.splitter_first(preview.Dock.ModelTree);if(state.Animation){TreeHeight=gui.splitter_first(preview.Dock.AnimationTree);}
     Header(view,state,path);
     Side=0;Inspector=right+AnimWidth+4;Viewport(view,state,height,preview);
-    if(AnimWidth>0){AnimationList(view,state,view.width-right-AnimWidth,height);}
+    if(AnimWidth>0){AnimationList(view,state,view.width-right-AnimWidth-4,height);}
     Side=right;gui.origin(view,view.width-right,0);Hierarchy(view,state,TreeHeight);gui.origin(view,0,0);
-    Top=70+TreeHeight+2;Inspector=right;gui.clip(view,view.width-right,Top,right,height-TreeHeight-2);Properties(view,state,height-TreeHeight-2,preview);gui.clip(view,0,0,0,0);
+    Top=70+TreeHeight+4;Inspector=right;gui.clip(view,view.width-right,Top,right,height-TreeHeight-4);Properties(view,state,height-TreeHeight-4,preview);gui.clip(view,0,0,0,0);
     Top=70;Side=186;Timeline(view,state);
+    gui.splitter_draw(view,preview.Dock.Main,"dockMain",0,Top,height,Rule);
+    if(state.Animation){gui.splitter_draw(view,preview.Dock.AnimationTree,"dockTree",view.width-right,Top,right,Rule);gui.splitter_draw(view,preview.Dock.Timeline,"dockTimeline",0,Top,view.width,Rule);}
+    else{gui.splitter_draw(view,preview.Dock.ModelTree,"dockTree",view.width-right,Top,right,Rule);}
     if(state.AssetMode!=0){
         const x=(view.width-540)/2;const y=(view.height-190)/2;
         gui.box(view,x,y,540,190,Panel);gui.box(view,x,y,540,2,Accent);
@@ -627,7 +684,13 @@ pub fn Run(initialPath:string,newFile:bool,capturePath:string) {
     var previous=os.monotonic_ms();var lastDraw:int64=0;
     while(!view.close){
         gui.poll(view);
-        if(state.KeyDragging){
+        if(preview.Dock.Active!=0){
+            const cancel=view.close || view.key==27 || !gui.pointer_focused(view);
+            preview.Dock.Update(view);
+            if(view.close){break;}
+            if(cancel){continue;}
+        }
+        else if(state.KeyDragging){
             if(view.close || view.key==27 || !gui.pointer_focused(view)){state.FinishKeyDrag(false);gui.release_pointer(view);view.dirty=true;if(view.close){break;}continue;}
             if(view.key==514){state.UpdateKeyDrag(view.host.x,TimelineTimeAt(view,state,view.host.x));state.FinishKeyDrag(true);gui.release_pointer(view);view.dirty=true;}
             else if(!gui.has_capture(view)){state.FinishKeyDrag(false);gui.release_pointer(view);view.dirty=true;}
@@ -639,17 +702,18 @@ pub fn Run(initialPath:string,newFile:bool,capturePath:string) {
             else if(view.key==512){state.UpdateCameraPan(view.host.x,view.host.y);view.dirty=true;}
         }
         else if(view.close || (view.key==27 && state.AssetMode==0)){break;}
-        if(state.AssetMode==0 && !state.KeyDragging && view.key==513 && view.target=="cameraPan" && gui.pointer_focused(view) && !gui.has_capture(view) && gui.capture_pointer(view)){if(!state.BeginCameraPan(view.host.x,view.host.y)){gui.release_pointer(view);}}
-        if(state.AssetMode==0 && !state.CameraDragging && !state.KeyDragging && view.wheel!=0 && view.host.x>=0 && view.host.x<view.width-Inspector-AnimWidth-4 && view.host.y>=Top && view.host.y<view.height-Bottom){
+        if(state.AssetMode==0 && !state.KeyDragging && !state.CameraDragging && view.key==513 && view.target.StartsWith("dock")){preview.Dock.Begin(view,view.target,state.Animation);}
+        if(preview.Dock.Active==0 && state.AssetMode==0 && !state.KeyDragging && view.key==513 && view.target=="cameraPan" && gui.pointer_focused(view) && !gui.has_capture(view) && gui.capture_pointer(view)){if(!state.BeginCameraPan(view.host.x,view.host.y)){gui.release_pointer(view);}}
+        if(preview.Dock.Active==0 && state.AssetMode==0 && !state.CameraDragging && !state.KeyDragging && view.wheel!=0 && view.host.x>=0 && view.host.x<view.width-Inspector-AnimWidth-4 && view.host.y>=Top && view.host.y<view.height-Bottom){
             const cx=(view.width-Inspector-AnimWidth-4)/2;const cy=Top+(view.height-Bottom-Top)/2;var factor=1.25;if(view.wheel<0){factor=0.8;}state.ZoomCamera(factor,view.host.x-cx,view.host.y-cy);view.dirty=true;
         }
-        if(state.AssetMode==0 && !state.KeyDragging && !state.CameraDragging && view.wheel!=0 && Bottom>0 && view.host.y>=view.height-Bottom && view.host.x>=Side){var op:int32=3;if(view.ctrl){op=1;}if(view.wheel<0){op+=1;}TimelineChange(view,state,op,view.host.x-Side);view.dirty=true;}
-        if(state.AssetMode==0 && !state.KeyDragging && !state.CameraDragging && view.wheel!=0 && view.host.x>=view.width-Inspector && view.host.y>=Top && view.host.y<Top+TreeHeight){
+        if(preview.Dock.Active==0 && state.AssetMode==0 && !state.KeyDragging && !state.CameraDragging && view.wheel!=0 && Bottom>0 && view.host.y>=view.height-Bottom && view.host.x>=Side){var op:int32=3;if(view.ctrl){op=1;}if(view.wheel<0){op+=1;}TimelineChange(view,state,op,view.host.x-Side);view.dirty=true;}
+        if(preview.Dock.Active==0 && state.AssetMode==0 && !state.KeyDragging && !state.CameraDragging && view.wheel!=0 && view.host.x>=view.width-Inspector && view.host.y>=Top && view.host.y<Top+TreeHeight){
             var visible=Math.Imax(1,(TreeHeight-90)/22);
             state.Scroll=Math.Imax(0,Math.Imin(TreeCount(state)-visible,state.Scroll-view.wheel)) as int32;
             view.dirty=true;
         }
-        if(!state.CameraDragging && !state.KeyDragging && ((state.AssetMode!=0 && (view.key!=0 || view.text!="")) || view.key==513 || view.key==32)){Action(view,state,initialPath,view.key,view.target,preview);if(view.key==513 && view.target.StartsWith("timelineKey:") && state.AssetMode==0){BeginKeyPointer(view,state);}view.dirty=true;}
+        if(preview.Dock.Active==0 && !state.CameraDragging && !state.KeyDragging && ((state.AssetMode!=0 && (view.key!=0 || view.text!="")) || view.key==513 || view.key==32)){Action(view,state,initialPath,view.key,view.target,preview);if(view.key==513 && view.target.StartsWith("timelineKey:") && state.AssetMode==0){BeginKeyPointer(view,state);}view.dirty=true;}
         var now=os.monotonic_ms();
         if(state.Playing && now-lastDraw>=33){state.Tick((now-previous) as float64/1000.0);view.dirty=true;previous=now;}
         if(!state.Playing){previous=now;}
@@ -883,7 +947,7 @@ pub fn RunWorkspaceSmoke(input:string,modelingCapture:string,animationCapture:st
     Assert(state.Model.Bones.Len()>1 && state.Model.Clips.Len()>0 && state.Model.Meshes.Len()>0);
     var view=gui.window("OpenSpine workspace",1280,800);var preview=NewPreview();
     gui.poll(view);Assert(view.width>=840 && view.height>=580);
-    Draw(view,state,input,preview);AssertEq(state.Stage,0);AssertEq(Bottom,0);
+    Draw(view,state,input,preview);AssertEq(state.Stage,0);AssertEq(Bottom,0);gui.present(view);
     ProbeClick(view,state,input,"bone:1",preview);AssertEq(state.Bone,1);
     Draw(view,state,input,preview);view.capture_path=modelingCapture;gui.present(view);
     ProbeClick(view,state,input,"treeTab:1",preview);AssertEq(state.TreeTab,1);
@@ -893,8 +957,8 @@ pub fn RunWorkspaceSmoke(input:string,modelingCapture:string,animationCapture:st
     Draw(view,state,input,preview);gui.present(view);
     ProbeClick(view,state,input,"bone:1",preview);
     ProbeClick(view,state,input,"animate",preview);Assert(state.Animation && state.Stage==3);
-    Draw(view,state,input,preview);Assert(Bottom>=140 && AnimWidth==168);
-    ProbeClick(view,state,input,"clip:0",preview);Draw(view,state,input,preview);
+    Draw(view,state,input,preview);Assert(Bottom>=140 && AnimWidth==168);gui.present(view);
+    ProbeClick(view,state,input,"clip:0",preview);Draw(view,state,input,preview);gui.present(view);
     view.host.x=Side+(view.width-Side-20-1)/2;
     ProbeClick(view,state,input,"timeline",preview);
     Assert(state.Time>0.0 && state.Time<state.Duration());
@@ -910,18 +974,18 @@ pub fn RunTimelineWorkspaceSmoke(input:string,capturePath:string){
     const original=project.Encode(state.Model);
     var view=gui.window("OpenSpine timeline workspace",1280,800);var preview=NewPreview();gui.poll(view);
     Draw(view,state,input,preview);gui.present(view);
-    ProbeClick(view,state,input,"animate",preview);Draw(view,state,input,preview);
+    ProbeClick(view,state,input,"animate",preview);Draw(view,state,input,preview);gui.present(view);
     ProbeClick(view,state,input,"timelineZoomIn",preview);AssertEq(state.TimelineSpan,500000);Assert(state.TimelineStart>=249000 && state.TimelineStart<=251000);
-    Draw(view,state,input,preview);
+    Draw(view,state,input,preview);gui.present(view);
     ProbeClick(view,state,input,"timelinePanRight",preview);Assert(state.TimelineStart>=374000 && state.TimelineStart<=376000);
-    Draw(view,state,input,preview);
+    Draw(view,state,input,preview);gui.present(view);
     ProbeClick(view,state,input,"timelineSnap",preview);Assert(state.TimelineSnap);view.host.x=Side+(view.width-Side-20-1)/3;ProbeClick(view,state,input,"timeline",preview);AssertEq(TimeUnit(state.Time)%10000,0);
-    Draw(view,state,input,preview);
+    Draw(view,state,input,preview);gui.present(view);
     ProbeClick(view,state,input,"timelineKey:1",preview);AssertEq(state.Bone,1);AssertEq(state.Time,0.5);Assert(state.HasCurrentKey());
-    Draw(view,state,input,preview);
+    Draw(view,state,input,preview);gui.present(view);
     ProbeClick(view,state,input,"keyTimeLater",preview);AssertEq(state.Time,0.51);Assert(state.Dirty);Assert(state.HasCurrentKey());
-    Draw(view,state,input,preview);ProbeClick(view,state,input,"undo",preview);AssertEq(project.Encode(state.Model),original);Assert(!state.Dirty);
-    Draw(view,state,input,preview);ProbeClick(view,state,input,"timelineKey:1",preview);Draw(view,state,input,preview);
+    Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"undo",preview);AssertEq(project.Encode(state.Model),original);Assert(!state.Dirty);
+    Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"timelineKey:1",preview);Draw(view,state,input,preview);
     view.capture_path=capturePath;gui.present(view);
     ProbeClick(view,state,input,"timelineFit",preview);AssertEq(state.TimelineStart,0);AssertEq(state.TimelineSpan,1000000);
     AssertEq(project.Encode(state.Model),original);preview.Clear(view);gui.shutdown(view);Io.Println("timeline zoom/pan/snap/key edit native controls passed");
@@ -935,10 +999,10 @@ pub fn RunCameraWorkspaceSmoke(input:string,fitCapture:string,movedCapture:strin
     var state=editor.Create();state.Reload(input);const original=project.Encode(state.Model);
     var view=gui.window("OpenSpine viewport camera",1280,800);var preview=NewPreview();gui.poll(view);
     Draw(view,state,input,preview);const start=MarkerX(view,"bone:1");Assert(start>=0);view.capture_path=fitCapture;gui.present(view);
-    ProbeClick(view,state,input,"cameraRight",preview);Draw(view,state,input,preview);AssertEq(MarkerX(view,"bone:1"),start+32);
+    ProbeClick(view,state,input,"cameraRight",preview);Draw(view,state,input,preview);AssertEq(MarkerX(view,"bone:1"),start+32);gui.present(view);
     ProbeClick(view,state,input,"cameraDown",preview);ProbeClick(view,state,input,"cameraZoomIn",preview);AssertEq(state.CameraZoom,1.25);Draw(view,state,input,preview);
     view.capture_path=movedCapture;gui.present(view);
-    ProbeClick(view,state,input,"cameraFit",preview);Draw(view,state,input,preview);AssertEq(state.CameraZoom,1.0);AssertEq(MarkerX(view,"bone:1"),start);
+    ProbeClick(view,state,input,"cameraFit",preview);Draw(view,state,input,preview);AssertEq(state.CameraZoom,1.0);AssertEq(MarkerX(view,"bone:1"),start);gui.present(view);
     AssertEq(project.Encode(state.Model),original);Assert(!state.Dirty);
     preview.Clear(view);gui.shutdown(view);Io.Println("native viewport pan/zoom/fit controls passed");
 }
@@ -946,9 +1010,9 @@ pub fn RunCameraWorkspaceSmoke(input:string,fitCapture:string,movedCapture:strin
 pub fn RunKeyDragWorkspaceSmoke(input:string,capturePath:string){
     var state=editor.Create();state.Reload(input);const original=project.Encode(state.Model);
     var view=gui.window("OpenSpine key drag",1280,800);var preview=NewPreview();gui.poll(view);
-    Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"animate",preview);Draw(view,state,input,preview);
+    Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"animate",preview);Draw(view,state,input,preview);gui.present(view);
     ProbeClick(view,state,input,"timelineKey:1",preview);AssertEq(state.Time,0.5);
-    Draw(view,state,input,preview);
+    Draw(view,state,input,preview);gui.present(view);
     var marker:int64=-1;for i in 0..view.hits.Len(){const hit=view.hits.Get(i);if(hit.id=="timelineKey:1"){marker=hit.x+hit.w/2;}}
     Assert(marker>=0);
     // Do not fake OS focus: the executor may have an inactive window.
@@ -958,6 +1022,28 @@ pub fn RunKeyDragWorkspaceSmoke(input:string,capturePath:string){
     Assert(state.BeginKeyDrag(marker));const end=marker+130;Assert(state.UpdateKeyDrag(end,TimelineTimeAt(view,state,end)));Assert(state.KeyDragMoved);AssertEq(project.Encode(state.Model),original);
     Draw(view,state,input,preview);view.capture_path=capturePath;gui.present(view);
     Assert(state.FinishKeyDrag(true));Assert(state.Time>0.60 && state.Time<0.64);Assert(state.Dirty);
-    Draw(view,state,input,preview);ProbeClick(view,state,input,"undo",preview);AssertEq(project.Encode(state.Model),original);Assert(!state.Dirty);
+    Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"undo",preview);AssertEq(project.Encode(state.Model),original);Assert(!state.Dirty);
     preview.Clear(view);gui.shutdown(view);Io.Println("registered marker drag geometry/ghost/transaction probe passed");
+}
+
+fn DockHit(view:gui.Ui,id:string,x:int64,y:int64,w:int64,h:int64)->bool{
+    for i in 0..view.hits.Len(){const hit=view.hits.Get(i);if(hit.id==id && hit.x==x && hit.y==y && hit.w==w && hit.h==h){return true;}}return false;
+}
+pub fn RunDockWorkspaceSmoke(input:string,standardCapture:string,resizedCapture:string){
+    var state=editor.Create();state.Reload(input);const original=project.Encode(state.Model);
+    var view=gui.window("OpenSpine resize workspace",1280,800);var preview=NewPreview();gui.poll(view);
+    Draw(view,state,input,preview);
+    const main=gui.splitter_first(preview.Dock.Main);const right=gui.splitter_second(preview.Dock.Main);
+    Assert(DockHit(view,"dockMain",main,70,4,view.height-70));Assert(DockHit(view,"dockTree",view.width-right,70+TreeHeight,right,4));
+    if(!gui.pointer_focused(view)){view.key=513;view.target="dockMain";view.host.x=main+1;view.host.y=100;Assert(!preview.Dock.Begin(view,"dockMain",false));Assert(preview.Dock.Active==0);}
+    gui.present(view);ProbeClick(view,state,input,"animate",preview);Draw(view,state,input,preview);
+    const upper=gui.splitter_first(preview.Dock.Timeline);const originalTree=gui.splitter_first(preview.Dock.AnimationTree);
+    Assert(DockHit(view,"dockTimeline",0,70+upper,view.width,4));view.capture_path=standardCapture;gui.present(view);
+    Assert(gui.splitter_set(preview.Dock.Main,main-80));Assert(gui.splitter_set(preview.Dock.Timeline,upper-70));Draw(view,state,input,preview);gui.present(view);
+    Assert(gui.splitter_set(preview.Dock.AnimationTree,originalTree-50));Draw(view,state,input,preview);
+    const newRight=gui.splitter_second(preview.Dock.Main);const newUpper=gui.splitter_first(preview.Dock.Timeline);const newTree=gui.splitter_first(preview.Dock.AnimationTree);
+    AssertEq(newRight,right+80);AssertEq(newUpper,upper-70);AssertEq(newTree,originalTree-50);
+    Assert(DockHit(view,"dockMain",main-80,70,4,newUpper));Assert(DockHit(view,"dockTree",view.width-newRight,70+newTree,newRight,4));Assert(DockHit(view,"dockTimeline",0,70+newUpper,view.width,4));
+    view.capture_path=resizedCapture;gui.present(view);
+    AssertEq(project.Encode(state.Model),original);Assert(!state.Dirty);preview.Clear(view);gui.shutdown(view);Io.Println("actual dock separator geometry and resized workspace probe passed");
 }
