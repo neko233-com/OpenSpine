@@ -81,6 +81,7 @@ class BatchPanel{
 }
 fn Context(state:editor.State,preview:app.PreviewSession,panel:BatchPanel)->string{
     const value=Json.Object();
+    Json.Set(value,"meshDragging",Json.FromBool(state.MeshDrag.Active));Json.Set(value,"meshVertex",Json.FromI64(state.MeshVertex));
     Json.Set(value,"batchActive",Json.FromBool(panel.Active));Json.Set(value,"batchReady",Json.FromBool(panel.Ready));Json.Set(value,"batchPlanSha256",Json.FromString(panel.PlanHash));Json.Set(value,"batchResultSha256",Json.FromString(panel.ResultHash));Json.Set(value,"batchOperationCount",Json.FromI64(panel.Lines.Len()));Json.Set(value,"batchError",Json.FromString(ShortBatchText(panel.Error,256)));
     Json.Set(value,"project",Json.FromString(state.Model.Name));Json.Set(value,"modelSha256",Json.FromString(Crypto.Sha256(project.Encode(state.Model))));
     Json.Set(value,"stage",Json.FromI64(state.Stage));Json.Set(value,"dirty",Json.FromBool(state.Dirty));Json.Set(value,"animation",Json.FromBool(state.Animation));
@@ -105,7 +106,7 @@ fn Publish(session:gui_dev.Session,view:gui.Ui,state:editor.State,preview:app.Pr
     const stages:[string]=["setup","meshStage","constraintsStage","animate","graphStage","previewStage"];
     const stageLabels:[string]=["Modeling","Mesh","Constraints","Animation","Graph","Preview"];
     const tabs:[string]=["Bones","Slots","Skins","Images","IK"];
-    const busy=gui.has_capture(view)||state.CameraDragging||state.KeyDragging;const modal=state.AssetMode!=0||panel.Active;
+    const busy=gui.has_capture(view)||state.CameraDragging||state.KeyDragging||state.MeshDrag.Active;const modal=state.AssetMode!=0||panel.Active;
     for i in 0..view.hits.Len(){
         const hit=view.hits.Get(i);const left=Math.Imax(0,hit.x);const top=Math.Imax(0,hit.y);
         const right=Math.Imin(view.width,hit.x+hit.w);const bottom=Math.Imin(view.height,hit.y+hit.h);
@@ -153,6 +154,7 @@ fn Publish(session:gui_dev.Session,view:gui.Ui,state:editor.State,preview:app.Pr
         for k in 0..state.Model.EventKeys.Len(){const event=state.Model.EventKeys[k];if(id=="eventKey:"+event.Id){role="listitem";label=event.Name+" event";selected=state.EventId==event.Id;}}
         for k in 0..state.Model.DrawKeys.Len(){const key=state.Model.DrawKeys[k];if(id==project.DrawKeyIdentity(state.Model,k)){role="listitem";label="Draw order key";selected=state.Clip==key.ClipIndex && state.Time==key.Time;}}
         for k in 0..state.Model.AttachmentKeys.Len(){const key=state.Model.AttachmentKeys[k];if(id==project.AttachmentKeyIdentity(state.Model,k)){role="listitem";label=key.GroupId+" attachment switch";selected=state.Clip==key.ClipIndex && state.Time==key.Time;}}
+        if(id.StartsWith("meshVertex:")){const mesh=state.SelectedMesh();if(mesh>=0){for k in 0..state.Model.Meshes[mesh].Vertices.Len(){if(id=="meshVertex:"+ToString(k)){label="Mesh vertex "+ToString(k+1);selected=state.MeshVertex==k;}}}}
         if(id=="groupActivate"){label="Activate selected attachment";}if(id=="groupHide"){label="Hide logical slot";}
         if(id=="eventDefine"){label="New event type";}if(id=="eventAdd"){label="Add event at cursor";}
         for k in 0..state.Model.Clips.Len(){if(id=="clip:"+ToString(k)){role="listitem";label=state.Model.Clips[k].Name;selected=state.Clip==k;}}
@@ -263,7 +265,7 @@ fn main(){
                     if(!session.Reply(changed,code,Json.Stringify(reply))){failed=true;break;}lastDraw=os.monotonic_ms();continue;
                 }
                 const unsupported=panel.Active||request.Id=="cameraPan" || request.Id.StartsWith("dock") || request.Id=="assetDraft";
-                if(unsupported || gui.has_capture(view) || state.CameraDragging || state.KeyDragging){
+                if(unsupported || gui.has_capture(view) || state.CameraDragging || state.KeyDragging || state.MeshDrag.Active){
                     if(!Publish(session,view,state,preview,panel)){failed=true;break;}
                     if(unsupported){session.Reply(false,"unsupported-interaction",Context(state,preview,panel));}else{session.Reply(false,"busy-ui",Context(state,preview,panel));}
                 }else{
@@ -274,8 +276,8 @@ fn main(){
                 }
             }else if(request.Operation=="set-value"||request.Operation=="set-text"||request.Operation=="toggle"){
                 var changed=false;
-                if(!panel.Active&&!gui.has_capture(view)&&!state.CameraDragging&&!state.KeyDragging&&state.AssetMode==4&&request.Operation=="set-text"&&request.Id=="assetDraft"){changed=state.SetAssetRenameDraft(request.Value);}
-                if(!panel.Active&&!gui.has_capture(view)&&!state.CameraDragging&&!state.KeyDragging&&state.AssetMode==0){
+                if(!panel.Active&&!gui.has_capture(view)&&!state.CameraDragging&&!state.KeyDragging&&!state.MeshDrag.Active&&state.AssetMode==4&&request.Operation=="set-text"&&request.Id=="assetDraft"){changed=state.SetAssetRenameDraft(request.Value);}
+                if(!panel.Active&&!gui.has_capture(view)&&!state.CameraDragging&&!state.KeyDragging&&!state.MeshDrag.Active&&state.AssetMode==0){
                     if(request.Operation=="set-value"&&request.Id=="timeline"){var seconds=request.NumericValue as float64/1000000.0;if(request.NumericValue==Unit(state.Duration())){seconds=state.Duration();}changed=state.Scrub(seconds);}
                     if(request.Operation=="set-text"&&request.Id=="treeSearch"){changed=app.SetHierarchySearch(preview,state,request.Value);}
                     if(request.Operation=="toggle"&&request.Id=="timelineSnap"){state.ToggleTimelineSnap();changed=true;}

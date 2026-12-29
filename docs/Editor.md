@@ -848,3 +848,19 @@ fit. Registered vertex edit changed232 masked pixel positions; exact Undo
 restores the prior mask/texture pixels, registered Save equals CLI output,
 remove/create/Undo returns exact prior model. No original full renderer
 parity or physical pointer claim.
+
+
+### Mesh setup viewport vertex drag
+
+Select the Mesh stage and a mesh. Its visible vertices receive topmost
+selectable handles, with the selected vertex highlighted. With a focused
+native window, a primary pointer capture on a handle starts a screen-to-world
+delta gesture; the camera fit is frozen until explicit Fit/reload, so previews
+and commits do not jump when bounds change. The temporary geometry and UV
+preview are rendered without modifying project or history. Release commits
+the exact weighted inverse-bind move as one Undo; Esc, capture or focus
+loss cancels. Deformation-bearing geometry, stale model and invalid
+coordinates/inverse-bind refuse the move. The Dev registered semantic
+handle action selects only, not remote OS pointer injection. Actual native
+registered handle/coordinate and textured mask acceptance uses synthetic
+geometry; physical focus and mouse movement remain a separate gate.
