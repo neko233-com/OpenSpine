@@ -16,7 +16,7 @@ import TypedEditorDevClient as client
 
 ROOT = Path(__file__).resolve().parent
 GUI = "4db1dab82b0002c307ce73fc48542eb6dc5fd077"
-RIG = "27c8cab671beb798fdf6a8b4e0ab937b9172baa3"
+RIG = "45f9ee3eed8c3e0d6a54dfe72c2f12bb4bc3f014"
 COMPILER = "09803fa81da7b752a2cfe614bfb803eafa09d39b3b8a08ba068ea1d35592686e"
 FONT = "d45f67f0a7c0ca3f256950777ce6a61cc7ce5f9696d02900cbbaac25f8aa7d16"
 FIXTURE = "177585530ef5f614d6a5ca480e85fa88ca18bc7b44eeb744e4a9ec74fe124eb8"

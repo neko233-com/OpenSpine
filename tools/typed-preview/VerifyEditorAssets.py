@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 
 HERE = Path(__file__).resolve().parent
-LOCK = "36f7431eac560e8319da13e3aaf96b4b64d98c401e84d82d2fd89133ec2b11be"
+LOCK = "c81c7e0dd7544ce9a19a59de267902dd5350020b5ccb5a70481e2e042e447ff8"
 COMPILER = "b0b70e536c15cfb93a9718e68f0fd65470ee0edc696f9b744ae5f0246e9d0c5e"
 FONT = "d45f67f0a7c0ca3f256950777ce6a61cc7ce5f9696d02900cbbaac25f8aa7d16"
 PNG = {

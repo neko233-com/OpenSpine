@@ -29,3 +29,8 @@ coherent feature wave. No private source or assets in public commits.
 - Declare every Wang class, struct, enum and other named type at module scope;
   never declare an inner/nested type inside a class or method. Compose types
   through explicit fields and ordinary imported top-level declarations.
+- Treat enormous projects as a first-class storage/identity requirement.
+  Keep preview fixtures small and bounded; do not create huge real test
+  files. Favor checked indexed/page-based transactions and bounded asset
+  streaming over repeated complete source/asset enumeration or copies;
+  distinguish finite preview acceptance from production-scale evidence.

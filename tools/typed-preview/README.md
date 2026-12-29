@@ -655,3 +655,97 @@ sessions authenticated close/reaped; only own temporary fixtures used.
 These are typed offscreen actual controls and CPU pixel verification, not
 physical pointer/IME, visible cross-platform window, arbitrary source
 curves, key insertion/removal or full original editor parity.
+
+### Canonical sampled key insertion and exact occurrence removal
+
+The two typed Editor/Dev locks now reference runtime 1.8.0 exact
+`45f9ee3eed8c3e0d6a54dfe72c2f12bb4bc3f014`, only the rig dependency changed;
+GUI remains `4db1dab82b0002c307ce73fc48542eb6dc5fd077`. Fresh sanctioned
+exact lock SHA Editor
+`c81c7e0dd7544ce9a19a59de267902dd5350020b5ccb5a70481e2e042e447ff8`,
+Dev `0b13ddcc5ed0c79296712d2fe450d771ae7dd6eed4f2d6943e18bc9859d9b536`.
+The earlier independent Preview/GPU profile lock is unchanged.
+
+In explicit compatible Animation scope, select a stable bone GUID and an
+exact microsecond playhead. `keyInsert` adds a **local** sampled transform
+key (not a world inverse) using the exact existing runtime
+`Rig.SampleLocalTransform`: X/Y/rotation and preceding **outgoing step
+mask**, no quantization of sampled values. New key uses the exact clip,
+bone GUID and time identity; different bones may share times. Same-bone
+collision, unknown/missing selected bone, off-grid playhead, >64 keys/clip
+or incompatible tracks refuse; no hidden approximation. The insertion
+control is unavailable at a duplicate/non-exact time. The structural draft
+is green on the exact timeline lane and candidate pose is validated equal
+at the insertion point. `keyRemove` removes only the exact selected key
+row, including last key on a bone (falls back to setup for that unkeyed
+track). Its draft red marker and actual candidate pose precede review;
+Cancel restores original frame. Insert/remove uses existing
+`agent:review-key` + fresh current `agent:apply-key`, one Undo each; no
+implicit retargeting of structural draft through the transform controls.
+Insert selects new occurrence; remove clears selection. Undo/Redo
+rebind previous exact identities where present.
+
+Review plan domains (newline-separated, final field result SHA):
+- `openspine-typed-key-insert/1\n<SOURCE SHA>\n<revision>\n<new key ID>\n<integer playhead µs>\n<RESULT SHA>`
+- `openspine-typed-key-remove/1\n<SOURCE SHA>\n<revision>\n<old key ID>\n<RESULT SHA>`
+
+All four key editing operations now scan one source row at a time with
+checked byte offsets and splice only the target row/range, preserving
+prefix/suffix bytes and original key order, appending insertion within the
+exact clip's key block. Current 1 MiB source snapshot, bounded raw candidate,
+runtime validation and snapshot history remain transitional. We do **not**
+claim TB-scale from this. See the separate [large project indexed/delta
+transaction design](../../docs/TypedProjectStorage.md).
+
+Actual one coherent scoped pair, prior retime/value and structural test:
+
+```sh
+python3 tools/typed-preview/VerifyTypedKeyRetime.py --values --structure \
+  --compiler /absolute/wang --font /absolute/NotoSansSC-Regular.ttf \
+  --gui-tool /absolute/wang-gui/scripts/gui_dev.py
+```
+
+Exact stock0 Mac compiler
+`09803fa81da7b752a2cfe614bfb803eafa09d39b3b8a08ba068ea1d35592686e`,
+Dev strict 32 modules / 1073 functions / 220 structs, ownership clean; native
+`86be7e052f237dc22e39aa603e19e6f8f57aa4878626db41d2521c1eb7e72fb9`,
+object `410b970bcaaebb52191fdbaee4fe62c14cdd443ff562c68ac39b28c56024a7b8`,
+909,764 text bytes / 75,000 relocations. Release strict 30/991/207 owner
+clean/native `90703761222a087cfce996c288d567b626a6e4023ec1508efb4bf99954ed8026`
+inspector absent, actual text 808,132 bytes / 65,800 relocations; historical
+zero-arg Release golden unchanged. Adjacent previous retime and X/Y/R exact
+source/result/plan and actual viewport hashes unchanged with the byte-range
+splice, extra controls change full capture. Initial strict check corrected
+one array return mismatch, and first structural test assumed an exact
+numeric capability at off-grid scrub; corrected to the exact actual
+midpoint hit, reran only structural Dev. Same exact compiled artifact.
+
+Actual real synthetic PNG structural fixture SPX
+`946808451fe79ba84e7bbe9271ef7c2ce13c5c2f6ce2ba0e8c965398e85f3cf9`,
+input manifest
+`6d24cb3e7c790240cf347b6c305f8e6084662b05c883aaa49f5a6694a7bcb168`.
+Root insert at time 0.5 exact local X0/Y0/R10 and inherited step-mask1;
+Hand insert at same time exact local X18/Y0/R15/mask0 despite animated
+parent and no prior Hand track. Both actual green ghost→blue marker at
+their exact lanes; actual viewport unchanged at insertion. Collision
+and off-grid playhead refuse. Removing original root endpoint at playhead
+0.75 changes rotation/viewport, draft red marker and Cancel exact restored.
+Removing only Hand key returns setup unchanged at that sample. Four exact
+reviewed raw row operations (one Undo each):
+
+| Operation | Plan SHA-256 | Exact source result SHA-256 |
+|---|---|---|
+| Root insert | `436401b107bc85dcc12773ba64452091e79dbadde4ae875bb0c65a6c33b57e1e` | `e4add5aa1a0b830e5c376c594666374fa80bbe66a77daf8e9241ec8d160a3e18` |
+| Hand insert | `f738199b16e3e01d688366833f99f978870f22de968013945ea2b01a8c7afb40` | `7702925f536292a64bc8869e12ad63e7f7cec95bccb47ecccf4cdd634f9554c5` |
+| Root end remove | `1d4307ea143d64a9ab95db5eb2ce948fa33c1bd06f748755c46d29db9a9c098b` | `9bde33a025665d2e544df6fbe150db13566c50fd2c9fbc60495f438e2cb0b15b` |
+| Hand remove | `fb5929cd76b91ca8b8c3c3e4302ce77bf1b38d81f338b2c8d7735acffc3e1fe9` | `4bbc980ca89dae79a04c1424d12241a76ed4ee2088e5780dd5183bdb4b647602` |
+
+Final actual verified BMP
+`9a4a3837e34286e70edba1e00f4bba13e006f3c9d0ee84d2a248994493a356c2`,
+RGBA `cefefb33fc14d40f2b94c36ee1d8b5934bf7b57e6282257b56f5d80fd4b7c6dd`,
+viewport `705afa763974b481668d57f8e2d75c47579dbf95863a29b848882dfb794c1202`.
+Save copy new-only exact original row insertion/removal bytes, original
+SPX/manifest/PNGs untouched, four Undo recover original source, four Redo
+exact final source/full frame, authenticated close/reap/cleanup. This is
+not physical OS pointer/IME, general source curve splitting, huge project
+production-scale or original editor full parity.

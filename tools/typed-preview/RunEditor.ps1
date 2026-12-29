@@ -9,7 +9,7 @@ $ErrorActionPreference = 'Stop'
 $Compiler = (Resolve-Path -LiteralPath $Compiler).Path
 $Font = (Resolve-Path -LiteralPath $Font).Path
 $profile = Join-Path $PSScriptRoot 'profiles/Editor'
-$lockSha = '36f7431eac560e8319da13e3aaf96b4b64d98c401e84d82d2fd89133ec2b11be'
+$lockSha = 'c81c7e0dd7544ce9a19a59de267902dd5350020b5ccb5a70481e2e042e447ff8'
 $fontSha = 'd45f67f0a7c0ca3f256950777ce6a61cc7ce5f9696d02900cbbaac25f8aa7d16'
 $fixtureName = 'TypedEditor.spx'
 $fixtureSha = 'aed6044da58cb487dbacd32b3365a2fb94c152289676d70cd685861850e31e96'
@@ -41,7 +41,7 @@ try {
     # Optional first install uses the exact existing graph, never update.
     if ($InstallExact) {
         $g = '4db1dab82b0002c307ce73fc48542eb6dc5fd077'
-        $r = '27c8cab671beb798fdf6a8b4e0ab937b9172baa3'
+        $r = '45f9ee3eed8c3e0d6a54dfe72c2f12bb4bc3f014'
         & $Compiler get . --install rig --commit $r --install paint --commit $g --install input --commit $g --install presentation --commit $g --install font --commit $g --install atlas --commit $g --reachable
         if ($LASTEXITCODE -ne 0 -or (Sha 'wang.lock') -ne $lockSha) { throw 'Exact typed dependency install failed or changed the lock' }
     }

@@ -73,7 +73,10 @@ pub class Session {
     fn CheckedKeyPlan(plan:timeline.Plan,count:int32)->timeline.Plan{
         if(!plan.Ok){return timeline.Bad(plan.Code.AsBytes().AsString());}const before=self.Rig();const next=ReviewedRig(plan.Candidate);if(!next.Ok||!SameGeometry(before.Sample("",0.0,""),next.Sample("",0.0,""),"","")){return timeline.Bad("invalid_retime_setup");}
         const resources=before.Resources();const after=next.Resources();if(resources.Len()!=after.Len()){return timeline.Bad("resource_identity_changed");}for i in 0..resources.Len(){if(resources[i].Key!=after[i].Key||resources[i].Path!=after[i].Path||resources[i].Guid!=after[i].Guid){return timeline.Bad("resource_identity_changed");}}
-        const newKeys=timeline.Read(plan.Candidate,next.Sample("",0.0,""),self.ClipName,self.Duration());if(!newKeys.Ok||newKeys.Keys.Len()!=count){return timeline.Bad("invalid_retime_inventory");}var found=false;for i in 0..newKeys.Keys.Len(){if(newKeys.Keys[i].Id==plan.NewId){found=true;break;}}if(!found){return timeline.Bad("missing_retimed_key");}
+        var expected=count;if(plan.Axis=="insert"){expected+=1;}else if(plan.Axis=="remove"){expected-=1;}
+        const newKeys=timeline.Read(plan.Candidate,next.Sample("",0.0,""),self.ClipName,self.Duration());if(!newKeys.Ok||newKeys.Keys.Len()!=expected){return timeline.Bad("invalid_key_inventory");}var found=false;var oldFound=false;for i in 0..newKeys.Keys.Len(){if(newKeys.Keys[i].Id==plan.NewId){found=true;}if(newKeys.Keys[i].Id==plan.OldId){oldFound=true;}}
+        if((plan.Axis=="remove"&&oldFound)||(plan.Axis!="remove"&&!found)){return timeline.Bad("invalid_key_identity");}
+        if(plan.Axis=="insert"){const at=(plan.NewMicros as float64)/1000000.0;if(!SameGeometry(before.Sample(self.ClipName,at,""),next.Sample(self.ClipName,at,""),"","")){return timeline.Bad("insert_pose_changed");}}
         // Candidate must be evaluable and remain within the current typed
         // viewport coordinate budget at the actual playhead.
         const frame=next.Sample(self.ClipName,self.Time,"");if(!frame.Ok){return timeline.Bad("invalid_candidate_pose");}for i in 0..frame.Surfaces.Len(){const surface=frame.Surfaces[i];for j in 0..surface.Vertices.Len(){const v=surface.Vertices[j];if(!Finite(v.X)||!Finite(v.Y)||Math.Abs(391.0+v.X*3.0)>1000000.0||Math.Abs(205.0-v.Y*3.0)>1000000.0){return timeline.Bad("candidate_coordinate_limit");}}}
@@ -87,17 +90,38 @@ pub class Session {
         if(!self.KeyAuthoring||self.Stage!="Animation"||self.Playing||self.SelectedKey==""){return timeline.Bad("no_selected_key");}
         const inventory=self.Keys();const plan=timeline.SetValue(self.RawValue,self.Sha,self.ProjectRevision,inventory,self.SelectedKey,axis,newMilli);return self.CheckedKeyPlan(plan,inventory.Keys.Len());
     }
+    pub fn CanInsertKey()->bool{
+        if(!self.KeyAuthoring||self.Stage!="Animation"||self.Playing||self.KeyDraft||self.BoneGuid==""){return false;}
+        const micros=Math.Floor(self.Time*1000000.0+0.5) as int64;if((micros as float64)/1000000.0!=self.Time){return false;}
+        const inventory=self.Keys();if(!inventory.Ok||inventory.Keys.Len()>=64){return false;}for i in 0..inventory.Keys.Len(){const k=inventory.Keys[i];if(k.BoneGuid==self.BoneGuid&&k.Time==self.Time){return false;}}return true;
+    }
+    pub fn CanRemoveKey()->bool{
+        if(!self.KeyAuthoring||self.Stage!="Animation"||self.Playing||self.KeyDraft||self.SelectedKey==""){return false;}const inventory=self.Keys();if(!inventory.Ok){return false;}for i in 0..inventory.Keys.Len(){if(inventory.Keys[i].Id==self.SelectedKey){return true;}}return false;
+    }
+    fn Inserting(micros:int64)->timeline.Plan{
+        if(!self.KeyAuthoring||self.Stage!="Animation"||self.Playing||self.BoneGuid==""){return timeline.Bad("no_insert_bone");}
+        const model=self.Rig();const inventory=self.Keys();const local=model.SampleLocalTransform(self.ClipName,(micros as float64)/1000000.0,self.BoneGuid);const plan=timeline.Insert(self.RawValue,self.Sha,self.ProjectRevision,inventory,local,micros,self.Duration());return self.CheckedKeyPlan(plan,inventory.Keys.Len());
+    }
+    fn Removing()->timeline.Plan{
+        if(!self.KeyAuthoring||self.Stage!="Animation"||self.Playing||self.SelectedKey==""){return timeline.Bad("no_remove_key");}const inventory=self.Keys();const plan=timeline.Remove(self.RawValue,self.Sha,self.ProjectRevision,inventory,self.SelectedKey);return self.CheckedKeyPlan(plan,inventory.Keys.Len());
+    }
+    pub fn BeginInsertKey(expectedSha:string,expectedView:int64)->bool{
+        if(!self.Current(expectedSha,expectedView)||!self.CanInsertKey()){return false;}const micros=Math.Floor(self.Time*1000000.0+0.5) as int64;const plan=self.Inserting(micros);if(!plan.Ok){return false;}self.KeyDraft=true;self.KeyDraftMicros=micros;self.KeyDraftAxis="insert";self.KeyDraftValueMilli=0;self.ViewRevision+=1;return true;
+    }
+    pub fn BeginRemoveKey(expectedSha:string,expectedView:int64)->bool{
+        if(!self.Current(expectedSha,expectedView)||!self.CanRemoveKey()){return false;}const plan=self.Removing();if(!plan.Ok){return false;}self.KeyDraft=true;self.KeyDraftMicros=0;self.KeyDraftAxis="remove";self.KeyDraftValueMilli=0;self.ViewRevision+=1;return true;
+    }
     pub fn SetKeyDraft(expectedSha:string,expectedView:int64,newMicros:int64)->bool{
-        if(!self.Current(expectedSha,expectedView)){return false;}const plan=self.Retiming(newMicros);if(!plan.Ok){return false;}self.KeyDraft=true;self.KeyDraftMicros=newMicros;self.KeyDraftAxis="time";self.KeyDraftValueMilli=0;self.ViewRevision+=1;return true;
+        if(!self.Current(expectedSha,expectedView)||(self.KeyDraft&&(self.KeyDraftAxis=="insert"||self.KeyDraftAxis=="remove"))){return false;}const plan=self.Retiming(newMicros);if(!plan.Ok){return false;}self.KeyDraft=true;self.KeyDraftMicros=newMicros;self.KeyDraftAxis="time";self.KeyDraftValueMilli=0;self.ViewRevision+=1;return true;
     }
     pub fn SetKeyValueDraft(expectedSha:string,expectedView:int64,axis:string,newMilli:int64)->bool{
-        if(!self.Current(expectedSha,expectedView)){return false;}const plan=self.Valuing(axis,newMilli);if(!plan.Ok){return false;}self.KeyDraft=true;self.KeyDraftMicros=0;self.KeyDraftAxis=axis.AsBytes().AsString();self.KeyDraftValueMilli=newMilli;self.ViewRevision+=1;return true;
+        if(!self.Current(expectedSha,expectedView)||(self.KeyDraft&&(self.KeyDraftAxis=="insert"||self.KeyDraftAxis=="remove"))){return false;}const plan=self.Valuing(axis,newMilli);if(!plan.Ok){return false;}self.KeyDraft=true;self.KeyDraftMicros=0;self.KeyDraftAxis=axis.AsBytes().AsString();self.KeyDraftValueMilli=newMilli;self.ViewRevision+=1;return true;
     }
     pub fn StepKeyValue(expectedSha:string,expectedView:int64,axis:string,delta:int64)->bool{
         if(delta!=-1000&&delta!=1000){return false;}const inventory=self.Keys();for i in 0..inventory.Keys.Len(){const k=inventory.Keys[i];if(k.Id!=self.SelectedKey){continue;}const fixed=timeline.Fixed(k,axis);if(!fixed.Ok){return false;}var current=fixed.Value;if(self.KeyDraft&&self.KeyDraftAxis==axis){current=self.KeyDraftValueMilli;}return self.SetKeyValueDraft(expectedSha,expectedView,axis,current+delta);}return false;
     }
     pub fn CancelKeyDraft(expectedSha:string,expectedView:int64)->bool{if(!self.Current(expectedSha,expectedView)||!self.KeyDraft){return false;}self.ClearKeyDraft();self.ViewRevision+=1;return true;}
-    pub fn ReviewKey(expectedSha:string,expectedView:int64)->timeline.Plan{if(!self.Current(expectedSha,expectedView)||!self.KeyDraft){return timeline.Bad("no_reviewable_key");}if(self.KeyDraftAxis=="time"){return self.Retiming(self.KeyDraftMicros);}return self.Valuing(self.KeyDraftAxis,self.KeyDraftValueMilli);}
+    pub fn ReviewKey(expectedSha:string,expectedView:int64)->timeline.Plan{if(!self.Current(expectedSha,expectedView)||!self.KeyDraft){return timeline.Bad("no_reviewable_key");}if(self.KeyDraftAxis=="time"){return self.Retiming(self.KeyDraftMicros);}if(self.KeyDraftAxis=="insert"){return self.Inserting(self.KeyDraftMicros);}if(self.KeyDraftAxis=="remove"){return self.Removing();}return self.Valuing(self.KeyDraftAxis,self.KeyDraftValueMilli);}
     pub fn ApplyKey(expectedSha:string,expectedView:int64,planSha:string)->bool{
         const plan=self.ReviewKey(expectedSha,expectedView);if(!plan.Ok||plan.PlanSha!=planSha||self.ProjectRevision==9223372036854775807||self.UndoRows.Len()>=32||self.UndoBytes+self.RawValue.AsBytes().Len()>8388608){return false;}
         self.UndoRows.Push(self.Capture());self.UndoBytes+=self.RawValue.AsBytes().Len();self.RedoRows=[];self.RedoBytes=0;self.RawValue=plan.Candidate;self.Sha=plan.ResultSha;self.SelectedKey=plan.NewId;self.ProjectRevision+=1;self.ViewRevision+=1;self.ClearKeyDraft();return true;
