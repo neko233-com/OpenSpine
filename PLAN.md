@@ -5,6 +5,24 @@ editor's workflow and JSON envelope. This is an independently implemented
 native SPX schema, with original synthetic tests; no proprietary implementation
 or art was copied.
 
+## Frozen macOS comprehensive receipt (baseline 68efc0b)
+
+One bounded, frozen-source `tools/VerifyOpenSpine.py` run exited 0 (45/45
+gates; 232.36 aggregate gate seconds). Compiler SHA-256
+`db1bd29530a6fbe14a5b24826282a0119bd54092045b8b7b81cfcafdb16e5210`;
+GUI `3d10db2464d73973c4363d5021a43ab2bed146d3`, style
+`fd6a530ae1207e884ba22adeaead95f505190073`, supervisor SHA-256
+`8202aa20ee337510b1d9d4405decc585eff88a141c4e61cab0f46ff354e2c43d`.
+Both strict source checks passed; VM 84/84 and native 84/84 (19 test files,
+zero unsupported), seven native CLI adapter/IK/profile verifiers, installed Dev
+supervisor and dual external copies, all 15 CGL native editor probes plus glass
+pixel comparison. Actual glass: 7 sampled panes/1 snapshot/22 masked captions;
+6,873 underlying pixels unchanged. Rigid PNG changed 29,319 mask positions,
+weighted PNG 67,649; source and asset unchanged. No timeouts or failed gates.
+This is a frozen scoped baseline, not original editor parity, macOS physical
+input sign-off, Windows/Linux application proof, or production completion.
+The remaining unchecked feature gates below remain open.
+
 ## Stage 1: core model and CLI
 - [x] Versioned deterministic, bounded SPX/1 codec with strict validation.
 - [x] Parent-first skeletal hierarchy, bind pose and world transform evaluation.
@@ -103,6 +121,6 @@ or art was copied.
 | Editor history | Bounded undo/redo |
 | Resource/author state | SPX/5 bounded source-profile metadata and relative asset prefix plus immutable companion snapshot; live author-state migration open |
 | Import/export | Strict supported single-member/explicit selected-member native conversion; lossless active selection, snapshots; full original format fidelity open |
-| Automation CLI/agent workflow | Native model editing and inspections; full agent integration open |
+| Automation CLI/agent workflow | Native model editing and inspection; packaged isolated Dev inspector/supervisor and Release separation verified on Mac; wider platform/physical workflows open |
 | Performance and large projects | Small scoped validation, no production performance claim |
 | Cross-platform/physical interaction | macOS registered-control probes; physical/other platforms open |
