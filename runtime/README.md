@@ -213,3 +213,30 @@ effective straight RGBA (including attachment tint); crossfade uses sampled
 endpoint colors. Unsupported overshoot, nonmonotone/collapsed sample times,
 mixed RGBA/partial overlap and unknown channel shapes refuse rather than
 silently flatten. SPXRBIN1 framing is unchanged; SPX/28 needs this reader.
+
+### Exact sampled local transform channels (runtime 1.8.0)
+
+`Rig.SampleLocalTransform(clipName, seconds, boneGuid)` returns an independent
+`LocalTransform { Ok, Error, Guid, BoneIndex, X, Y, Rotation, StepMask }`.
+Stable canonical bone GUID, exact known clip and finite in-range time are
+required; empty clip selects setup at precisely time zero. This calls the
+same checked core LocalPose interpolator as FK. X/Y/rotation are the sampled
+local transform channels **before** parent FK, IK and affine composition,
+not values inferred from a world matrix. StepMask reports the raw preceding
+key's outgoing mask (zero at setup/before the first key), including on the
+exact key boundary. It is not permission to blindly split cubic/sampled
+curve intervals. Editor callers must separately admit the compatible track
+subset and validate the candidate.
+
+Actual independent named path-package consumer
+`runtime/examples/LocalTransformProbe.wang`, synthetic public
+`tools/typed-preview/profiles/Editor/fixtures/TypedAnimation.spx`
+SHA `177585530ef5f614d6a5ca480e85fa88ca18bc7b44eeb744e4a9ec74fe124eb8`.
+Explicit stock0 Mac compiler
+`09803fa81da7b752a2cfe614bfb803eafa09d39b3b8a08ba068ea1d35592686e`,
+strict 13 modules / 487 functions / 103 structs owner clean, VM and native
+both passed. Native SHA
+`1041e8e7a39460bc6ec019509b19c296dac639b7196e3ba9addbc315abc99768`.
+Exact root step X/linear rotation, child local vs transformed world,
+setup/endpoint mask, invalid GUID/clip/time, owned result mutation leaves
+rig unchanged. No image or user project I/O in the runtime API.

@@ -8,6 +8,8 @@ import "./Geometry.wang" as geometry;
 
 pub class Resource { Key:string; Guid:string; Path:string; }
 pub class ClipInfo { Name:string; Duration:float64; }
+// Owned sampled local transform channels before FK/IK/affine composition.
+pub class LocalTransform { Ok:bool;Error:string;Guid:string;BoneIndex:int32;X:float64;Y:float64;Rotation:float64;StepMask:int32; }
 pub class SkinInfo { Id:string; Name:string; }
 pub class Vertex { X:float64; Y:float64; U:float64; V:float64; }
 pub class BonePose { Guid:string;Name:string; Parent:int32; X:float64; Y:float64; A:float64; B:float64; C:float64; D:float64; Length:float64; }
@@ -24,6 +26,7 @@ fn Magic()->string{return "SPXRBIN1";}
 fn HeaderBytes()->int32{return 76;}
 fn PayloadLimit()->int32{return 1048576;}
 fn PackFailure(message:string)->PackResult{return new PackResult{Ok:false,Error:message,Data:Bytes.New(0),Manifest:"",PayloadSha256:""};}
+fn LocalFailure(message:string)->LocalTransform{return new LocalTransform{Ok:false,Error:message,Guid:"",BoneIndex:-1,X:0.0,Y:0.0,Rotation:0.0,StepMask:0};}
 fn FrameFailure(message:string)->Frame{return new Frame{Ok:false,Error:message,Bones:[],Surfaces:[]};}
 fn EventFailure(message:string)->Events{return new Events{Ok:false,Error:message,Values:[]};}
 fn ResourceKey(m:core.Model,id:string,path:string)->string{const guid=core.AttachmentAssetGuid(m,id);if(guid!=""){return "g:"+guid;}return "p:"+path;}
@@ -108,6 +111,17 @@ pub class Rig{
     pub fn Skins()->[SkinInfo]{var out:[SkinInfo]=[];if(self.Ok){for i in 0..self.model.Skins.Len(){const s=self.model.Skins[i];out.Push(new SkinInfo{Id:s.Id.AsBytes().AsString(),Name:s.Name.AsBytes().AsString()});}}return out;}
     pub fn Resources()->[Resource]{if(!self.Ok){return [];}return ResourcesOf(self.model);}
     pub fn Manifest()->string{if(!self.Ok){return "";}return ManifestOf(self.model,self.PayloadSha256);}
+    // Exact canonical local transform channels, not a world-matrix inverse,
+    // no post-FK constraint/affine transform. StepMask is the preceding
+    // key's raw outgoing mask (zero at setup/before the first key).
+    pub fn SampleLocalTransform(name:string,time:float64,boneGuid:string)->LocalTransform{
+        if(!self.Ok||!Finite(time)){return LocalFailure("invalid runtime rig or time");}
+        var clip:int32=-1;if(name!=""){clip=ClipIndex(self.model,name);if(clip<0){return LocalFailure("unknown clip");}}
+        if(time<0.0||(clip<0&&time!=0.0)||(clip>=0&&time>self.model.Clips[clip].Duration)){return LocalFailure("sample outside exact clip time bounds");}
+        const bone=core.FindBoneGuid(self.model,boneGuid);if(bone<0){return LocalFailure("unknown bone GUID");}
+        const local=core.LocalPose(self.model,clip,time,bone);var mask:int32=0;if(clip>=0){var prior:float64=0.0;const keys=self.model.Clips[clip].Keys;for i in 0..keys.Len(){const key=keys[i];if(key.BoneIndex==bone&&key.Time<=time&&key.Time>=prior){prior=key.Time;mask=key.StepMask;}}}
+        return new LocalTransform{Ok:true,Error:"",Guid:boneGuid.AsBytes().AsString(),BoneIndex:bone,X:local.X,Y:local.Y,Rotation:local.Rotation,StepMask:mask};
+    }
     pub fn Sample(name:string,time:float64,skinId:string)->Frame{
         if(!self.Ok||!Finite(time)){return FrameFailure("invalid runtime rig or time");}var clip:int32=-1;if(name!=""){clip=ClipIndex(self.model,name);if(clip<0){return FrameFailure("unknown clip");}}
         if(time<0.0||(clip<0&&time!=0.0)||(clip>=0&&time>self.model.Clips[clip].Duration)){return FrameFailure("sample outside exact clip time bounds");}
