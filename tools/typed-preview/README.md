@@ -40,5 +40,38 @@ VM and native exact same real runtime→WGDL packet output:
   `0e5cca784e06c41dea1f259b2ca2af40bf61fbf2220c4f8d932457198c9f61b9`,
   actual pure native SHA `4ae99f3d12cd3b42327b00bb89312c5de3c06736f70b4fb592d119309736ec1e`.
 
-No actual texture upload/GPU/visible editor/physical input claim in this
-stage. Actual native v2 texture provider and synthetic RGBA GPU readback next.
+## Actual typed Metal texture preview (macOS arm64, stock0)
+
+The pure packet test above uses placeholder handles. The separate `GpuMain.wang`
+entry uses **actual provider-issued immutable texture handles** and no raw FFI.
+Run `CWANG=0 pwsh -NoProfile -File RunGpu.ps1 -Compiler /absolute/path/to/wang`.
+The script creates a private temporary package from exact checked-in source,
+lock and existing public fixtures, verifies the lock remains exact, builds the
+native entry and executes it, then deletes its own scratch directory. It does
+not update dependencies; install the exact locked packages first with
+`wang get . --install rig --commit 27c8cab671beb798fdf6a8b4e0ab937b9172baa3 --install paint --commit acc59c534adce5744ac3db8d078e9b91f671b7ae --reachable`
+(explicit `CWANG=0`). No system modal, user project, GUI root or hosted fallback.
+
+Actual compiler core `2687a4bb978ebe3caae5696e5c030978fbe8f467`, executable
+SHA `454d33da279383ff1a10bf77bdf90ec0e17f8f60696655c9139491e3f5e98a4e`.
+Strict check 15 modules/616 functions/120 structs, ownership0. Native probe
+SHA `fff31947fc8f2362cc7a0f78b5512a15d8dc41e0b0b1ed4e14c19985d2ac3b64`,
+source SHA `d88d431626cea1560058f1af6aeb1a1c6681f390c9dcf7f09800ae4e5a9d2f76`.
+Actual small synthetic Metal readback (SHA of the lowercase RGBA hex encoding):
+
+- Rotated, trimmed V23 atlas: 368 independent interior pixel checks exact;
+  surrounding magenta is excluded; transparent mesh does not obscure crop.
+  `2b7fb38c85b571ec2f7584da696a3b91bd6ad784ff1bdc98a5316db745aa0676`.
+- Forged foreign texture metadata can pass pure shape validation, but the
+  native provider rejects the entire packet and preserves the prior RGBA.
+- V17 two distinct GUID resources, region plus half-alpha mesh overlap:
+  exact center RGB 127/0/128 within one channel, alpha255.
+  `05d39ca90bfbf6b9fa5413bdae5b692abdb407a8c0ef8eae31c80036e3e3c0f5`.
+- Public Clockwork Bird Flap t0 and t0.5 distinct actual texture frames
+  `b7e718d513279e339b8de959cbd96b25b5b0925462d528e8dca13d709493de17` /
+  `e4f455291a478534f816dab4482d34bc6a0f25f1eb92adaefd55bc8e1cb56db7`.
+- Explicit texture/surface closure. No actual private assets or OS windows.
+
+This proves only bounded offscreen texture preview on Apple Metal. Visible
+editor/window/input, general image loading/caching, v3 sampled material,
+Windows/Linux provider and physical input remain separate gates.
