@@ -80,7 +80,7 @@ SPX/3 加权网格编辑器预览已落地：真实 CPU 蒙皮坐标投影为 GP
 
 ### JSON 编辑器工程转换
 
-两种不同格式共用 .spx 后缀：本工程 SPX/1–9 与 JSON 编辑器工程 v1
+两种不同格式共用 .spx 后缀：本工程 SPX/1–10 与 JSON 编辑器工程 v1
 不可混用，普通打开/验证会拒绝 JSON。显式 inspect-editor-project 检查
 可转换性，import-editor-project 将受限绑定姿势、刚性挂件与线性平移/旋转轨道转换为新的目标文件，不写源文件。
 `wang run src/Main.wang -- import-editor-project Original.spx NewNative.spx`
@@ -198,4 +198,13 @@ PMA、repeat 或歧义区域拒绝绑定。仅迁移图集矩形，不保留采�
 `inspect-curves INPUT` 查询，`remove-curve` 恢复线性；Graph Inspector
 支持 X/Y/Rotation、精确关键帧点击、Ease/Linear 和控制柄数值微调/Undo。
 M4 实际 Graph 线变化 972 像素，Undo 完全恢复；原编辑器 4.3
-十段 float32 采样曲线为不同语义，尚未迁移。
+十段 float32 采样曲线为不同语义，由 SPX/10 独立保留。
+
+### SPX/10 源编辑器采样曲线
+
+显式迁移 4.3 JSON translate/rotate Bézier 数组子集，保留原始数值控制柄、
+相对关键值、原始时间及绑定偏移；本地帧标识按源 float32 收窄。实际原源
+纯采样函数的合成数据参考 54 个分量，最大绝对误差 3.553e-15（含 0.9
+十进制终点）。Graph 可显示源模式，明确 Ease cubic/Linear 才会替换；
+实际图线变化 2,072 像素，Undo 完全恢复。混合独立关键时刻拆分采样区间、
+float32 时间重合及不支持旋转/字段均拒绝，不覆盖源文件或现有输出。

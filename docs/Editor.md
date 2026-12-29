@@ -527,4 +527,14 @@ control order refuses mutation. Graph displays sampled native exact cubic,
 includes control extrema in display range, and exact selected markers are
 registered controls. Actual native M4 CGL changed 972 cyan graph-line
 pixels and exact graph mask returned after Undo. Free pointer handle drag
-and original sampled curve import remain open.
+and mixed-source interval splitting remain open.
+
+### Source sampled Graph mode
+
+SPX/10 preserves the source 4.3 sampled curve distinctly. Graph shows
+a "4.3 sampled (preserved)" label; numeric native handles are intentionally
+not offered until explicit Ease cubic converts the chosen component, or
+Linear removes it. Actual native CGL conversion from imported source
+sampled X to native cubic changed 2,072 graph-line pixels; Undo restored
+the original sampled curve/graph mask exactly. Other source mode contexts
+remain unchanged; no claim of full original runtime parity.

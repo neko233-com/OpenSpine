@@ -179,7 +179,7 @@ perform GPU skinning or validate physical mouse input.
 ### Explicit JSON editor project conversion
 
 Two different project families currently use the `.spx` extension. Native
-OpenSpine SPX/1–9 is tab-separated; JSON editor-project version 1 is a different
+OpenSpine SPX/1–10 is tab-separated; JSON editor-project version 1 is a different
 format. Ordinary open/validate rejects JSON rather than confusing the formats.
 A separately invoked converter accepts a deliberately narrow bind-pose, rigid region, and linear translation/rotation subset:
 
@@ -449,4 +449,19 @@ Undo is exact. Curves require adjacent exact keys, monotone time handles and
 no conflicting step channel. Actual M4 native Graph line changed 972 pixels,
 then Undo restored its exact mask; CLI midpoint and endpoints within 1e-6.
 Native cubic is mathematical; original 4.3 sampled-runtime semantics are
-distinct and not yet imported.
+distinct; supported 4.3 source curves are kept separately in SPX/10.
+
+### Source 4.3 sampled curve compatibility (SPX/10)
+
+Explicit JSON member/project conversion now supports the bounded 4.3
+translate/rotate Bézier array subset with a distinct sampled mode, not
+native cubic substitution. Raw source numeric handles/endpoints and setup
+offset are retained; native frame identities use source float32 time.
+Inspect-curves labels these preserved curves spine43-sampled. Graph
+displays preserved sampled values; explicit Ease cubic or Linear replaces
+the mode, while handle edits/retiming that would implicitly change it
+refuse. Actual original pure sample-table oracle on synthetic data: 54
+components, maximum absolute error 3.553e-15; native Graph explicit
+conversion changed 2,072 line pixels and Undo restored exact mask.
+Mixed independent key times which split a sampled interval, collapsed
+float32 times, unsupported rotation wrapping and other tracks remain open.

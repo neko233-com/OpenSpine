@@ -241,7 +241,7 @@ the lowest applicable native format byte-for-byte.
 Evaluation is native mathematical cubic: invert monotone time with 36 fixed
 bisection iterations, evaluate Bernstein cubic value, preserving exact
 key endpoints. It is not the original Spine 4.3 runtime's sampled float32
-ten-segment approximation; that requires a distinct explicit import mode.
+ten-segment approximation; that uses the distinct SPX/10 import mode below.
 Moving an endpoint updates exact identity while preserving normalized time
 and absolute value handles if adjacency remains valid. Inserting/removing
 a key that invalidates a curve, or applying a conflicting step mask, fails
@@ -250,3 +250,37 @@ closed; explicitly remove the curve first.
 CLI: `set-curve INPUT OUTPUT CLIP BONE TIME x|y|rotation X1 Y1 X2 Y2`,
 `remove-curve INPUT OUTPUT CLIP BONE TIME x|y|rotation`,
 `inspect-curves INPUT`. Existing atomic edit/destination validation applies.
+
+## SPX version 10: preserved source sampled interpolation
+
+SPX/10 retains every prior optional record and native exact cubic
+`curve` records. At least one `sampled-curve` record is required. Fields
+after tag: clip index, bone index, START, END, channel, raw relative
+start/end component values, raw absolute timeline time handle 1, its
+raw relative value, raw absolute timeline time handle 2, its raw relative
+value, setup/bind component offset, raw source start/end times. Index
+fields canonical decimal; all real fields use binary64 hex. START/END
+match native adjacent keys at the source float32-narrowed frame times.
+The source raw times and numeric controls are stored separately, not
+reconstructed from narrowed values. The original JSON file/lexemes are
+untouched; this is not editable lossless JSON reserialization.
+
+The explicit 4.3 adapter stores nine interior forward-difference sample
+points rounded to float32 and interpolates their ten segments at the
+float32 query time, then adds the frozen relative-to-setup offset. Samples
+are deterministically regenerated from retained raw values. Curved
+translation arrays require eight controls (four each axis), rotation
+four. Source 4.3 metadata is required. Existing independent key unions
+that split a sampled segment refuse conversion rather than silently
+substituting native cubic or approximating a split. Source frame times
+which collapse after float32 narrowing, nonmonotone handles/sample times,
+unsupported rotation-wrap cases and step conflicts are rejected.
+Removing or explicitly replacing a sampled curve with native cubic is
+allowed; implicit retiming/value edits on its endpoints refuse mutation.
+The old SPX/1–9 schema remains byte-exact.
+
+54 synthetic component samples including raw decimal end 0.9 were
+verified against the privately executed original pure sample-table
+algorithm plus its interpolation contract (max absolute error
+3.553e-15). This is a sampled component subset, not whole source playback,
+mixing, pose or original-project parity.

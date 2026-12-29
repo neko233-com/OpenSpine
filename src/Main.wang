@@ -35,6 +35,20 @@ fn Number(text: string) -> float64 {
     return sign*value;
 }
 fn CurveChannel(name:string)->int32{if(name=="x"){return 0;}if(name=="y"){return 1;}if(name=="rotation"){return 2;}return -1;}
+fn SampledCurveTime(model:project.Model,clip:int32,bone:int32,channel:int32,time:float64)->float64{
+    if(project.CurveIndex(model,clip,bone,time,channel)>=0){return time;}
+    const narrowed=(time as float32) as float64;
+    const index=project.CurveIndex(model,clip,bone,narrowed,channel);
+    if(index>=0 && model.Curves[index].Source.Len()>0){return narrowed;}return time;
+}
+fn EvaluationTime(model:project.Model,clip:int32,time:float64)->float64{
+    if(clip<0 || clip>=model.Clips.Len()){return time;}
+    const duration=model.Clips[clip].Duration;
+    if(time>duration && (time as float32) as float64==duration){
+        for i in 0..model.Curves.Len(){const c=model.Curves[i];if(c.ClipIndex==clip && c.End==duration && c.Source.Len()>0){return duration;}}
+    }
+    return time;
+}
 fn CurveName(channel:int32)->string{if(channel==0){return "x";}if(channel==1){return "y";}return "rotation";}
 fn WriteEdit(result: edit.EditResult, path: string) {
     if (!result.Ok) { Fail(result.Error); return; }
@@ -66,7 +80,7 @@ fn Edit(model: project.Model, args: List<string>) {
         if (shift == 0) { WriteEdit(edit.AddBone(model,name,parent,x,y,rotation,length),args.Get(2)); }
         else { WriteEdit(edit.SetBone(model,bone,name,parent,x,y,rotation,length),args.Get(2)); }
     }else if(command=="set-curve" || command=="remove-curve"){
-        const clip=edit.FindClip(model,args.Get(3));const bone=edit.FindBone(model,args.Get(4));const start=Number(args.Get(5));const channel=CurveChannel(args.Get(6));
+        const clip=edit.FindClip(model,args.Get(3));const bone=edit.FindBone(model,args.Get(4));const channel=CurveChannel(args.Get(6));const start=SampledCurveTime(model,clip,bone,channel,Number(args.Get(5)));
         if(clip<0 || bone<0 || channel<0){Fail("unknown clip, bone or curve channel");return;}
         if(command=="set-curve"){WriteEdit(edit.SetCurve(model,clip,bone,start,channel,Number(args.Get(7)),Number(args.Get(8)),Number(args.Get(9)),Number(args.Get(10))),args.Get(2));}
         else{WriteEdit(edit.RemoveCurve(model,clip,bone,start,channel),args.Get(2));}
@@ -243,7 +257,7 @@ fn main() {
     if (editing) { Edit(model,args); return; }
     if (command == "inspect") { Inspect(model); return; }
     if(command=="inspect-curves"){
-        for i in 0..model.Curves.Len(){const c=model.Curves[i];Io.Println(model.Clips[c.ClipIndex].Name+"\t"+model.Bones[c.BoneIndex].Name+"\t"+ToString(c.Start)+"\t"+ToString(c.End)+"\t"+CurveName(c.Channel)+"\t"+ToString(c.X1)+"\t"+ToString(c.Y1)+"\t"+ToString(c.X2)+"\t"+ToString(c.Y2));}return;
+        for i in 0..model.Curves.Len(){const c=model.Curves[i];var row=model.Clips[c.ClipIndex].Name+"\t"+model.Bones[c.BoneIndex].Name+"\t"+ToString(c.Start)+"\t"+ToString(c.End)+"\t"+CurveName(c.Channel)+"\t"+ToString(c.X1)+"\t"+ToString(c.Y1)+"\t"+ToString(c.X2)+"\t"+ToString(c.Y2);if(c.Source.Len()>0){row+="\tspine43-sampled";for j in 0..c.Source.Len(){row+="\t"+ToString(c.Source[j]);}}Io.Println(row);}return;
     }
     if(command=="inspect-atlas-rects"){
         for i in 0..model.Atlas.Len(){const r=model.Atlas[i];Io.Println(r.Id+"\t"+ToString(r.X)+"\t"+ToString(r.Y)+"\t"+ToString(r.Width)+"\t"+ToString(r.Height));}return;
@@ -264,7 +278,7 @@ fn main() {
     if (command == "evaluate-mesh") {
         var mesh = edit.FindMesh(model,args.Get(2));
         var clip = edit.FindClip(model,args.Get(3));
-        var seconds = Number(args.Get(4));
+        var seconds = EvaluationTime(model,clip,Number(args.Get(4)));
         if (mesh < 0 || clip < 0 || seconds < 0.0 || seconds > model.Clips[clip].Duration) { Fail("unknown mesh, clip or out-of-range time"); return; }
         var points = skin.EvaluateMesh(model,mesh,clip,seconds);
         if (!points.Ok) { Fail(points.Error); return; }
@@ -278,7 +292,7 @@ fn main() {
     if (command == "evaluate-region") {
         var slot = edit.FindSlot(model,args.Get(2));
         var clip = edit.FindClip(model,args.Get(3));
-        var seconds = Number(args.Get(4));
+        var seconds = EvaluationTime(model,clip,Number(args.Get(4)));
         if (slot < 0 || clip < 0 || seconds < 0.0 || seconds > model.Clips[clip].Duration) { Fail("unknown slot, clip or out-of-range time"); return; }
         var corners = skin.EvaluateRegion(model,slot,clip,seconds);
         if (!corners.Ok) { Fail(corners.Error); return; }
@@ -289,7 +303,7 @@ fn main() {
         return;
     }
     var clipIndex = edit.FindClip(model,args.Get(2));
-    var time = Number(args.Get(3));
+    var time = EvaluationTime(model,clipIndex,Number(args.Get(3)));
     if (clipIndex < 0 || time < 0.0 || time > model.Clips[clipIndex].Duration) { Fail("unknown clip or out-of-range seconds"); return; }
     var poses = project.Evaluate(model,clipIndex,time);
     Io.Println("bone\tx\ty\trotationDegrees\tlength");

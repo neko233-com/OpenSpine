@@ -381,7 +381,7 @@ fn InspectorContentHeight(state:editor.State)->int64{
     if(state.SelectedMesh()>=0){if(state.SelectedAtlasIndex()>=0){return 405;}return 302;}
     if(state.IkSelected){return 250;}
     if(state.Bone<0 || state.Bone>=state.Model.Bones.Len()){return 60;}
-    if(state.Stage==4){if(state.SelectedCurve()>=0){return 464;}return 354;}
+    if(state.Stage==4){if(state.SelectedCurve()>=0){if(state.Model.Curves[state.SelectedCurve()].Source.Len()>0){return 378;}return 464;}return 354;}
     return 270;
 }
 fn Properties(view:gui.Ui,state:editor.State,height:int64,preview:PreviewSession) {
@@ -405,6 +405,7 @@ fn CurveProperties(view:gui.Ui,state:editor.State,x:int64,y:int64){
     CompactButton(view,"curveLinear",x+132,y+46,112,"Linear",Ink,Surface);
     if(index>=0){
         const c=state.Model.Curves[index];
+        if(c.Source.Len()>0){CompactLabel(view,x+12,y+74,230,"4.3 sampled (preserved)",Muted,Panel);return;}
         CompactLabel(view,x+12,y+74,100,"H1 time",Muted,Panel);CompactLabel(view,x+106,y+74,70,ToString((c.X1*100.0+0.5) as int32)+"%",Ink,Panel);
         CompactButton(view,"curveH0-",x+177,y+72,30,"-",Ink,Selected);CompactButton(view,"curveH0+",x+211,y+72,30,"+",Ink,Selected);
         Property(view,state,x,y+100,"H1 value",c.Y1,"curveH1",true);
@@ -1423,4 +1424,22 @@ pub fn RunCubicGraphSmoke(input:string,beforeCapture:string,easeCapture:string,u
     AssertEq(project.Encode(state.Model),original);Assert(!state.Dirty);
     Draw(view,state,input,preview);view.capture_path=undoCapture;gui.present(view);
     preview.Clear(view);gui.shutdown(view);Io.Println("native cubic Graph exact-key control, sampled change and undo passed");
+}
+
+pub fn RunSampledGraphSmoke(input:string,sourceCapture:string,nativeCapture:string,undoCapture:string){
+    var state=editor.Create();state.Reload(input);const original=project.Encode(state.Model);
+    var view=gui.window("OpenSpine sampled source graph",1280,800);var preview=NewPreview();gui.poll(view);
+    Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"graphStage",preview);
+    Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"graphKey:0",preview);AssertEq(state.Time,0.0);
+    Draw(view,state,input,preview);gui.present(view);state.SetInspectorScroll(InspectorLimit,InspectorLimit);
+    Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"curveChannel:0",preview);
+    AssertEq(state.CurveChannel,0);AssertEq(state.Model.Curves[state.SelectedCurve()].Source.Len(),9);
+    Draw(view,state,input,preview);Assert(!HasHit(view,"curveH1+"));view.capture_path=sourceCapture;gui.present(view);
+    const sourceValue=project.LocalPose(state.Model,0,0.33,0).X;
+    ProbeClick(view,state,input,"curveEase",preview);AssertEq(state.Model.Curves[state.SelectedCurve()].Source.Len(),0);
+    const native=project.LocalPose(state.Model,0,0.33,0).X;Assert(Math.Abs(native-sourceValue)>0.001);
+    Draw(view,state,input,preview);view.capture_path=nativeCapture;gui.present(view);
+    ProbeClick(view,state,input,"undo",preview);AssertEq(project.Encode(state.Model),original);Assert(!state.Dirty);
+    Draw(view,state,input,preview);view.capture_path=undoCapture;gui.present(view);
+    preview.Clear(view);gui.shutdown(view);Io.Println("actual sampled-source graph preserved and explicit native conversion undo passed");
 }

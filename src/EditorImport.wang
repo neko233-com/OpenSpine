@@ -139,11 +139,12 @@ fn ImportRegions(scan: jsonwire.Scan,slots: int32,skins: int32,model: project.Mo
     return new RegionImport{Error:"",Slots:regions};
 }
 // Relative linear timelines can be represented exactly at the union of their
-// key times using the native absolute-local-key format. No curve resampling.
-class TrackKey { Time: float64; X: float64; Y: float64; Stepped:bool; }
-class LinearTrack { Ok: bool; Keys: [TrackKey]; }
+// key times using the native absolute-local-key format. Sampled 4.3 segments
+// require exact adjacent endpoints; no silent split or native cubic substitution.
+class TrackKey { Time: float64; RawTime:float64; X: float64; Y: float64; Stepped:bool; Controls:[float64]; }
+class LinearTrack { Ok: bool; Keys: [TrackKey]; Sampled:bool; }
 fn ReadTrack(scan: jsonwire.Scan,index: int32,rotation: bool) -> LinearTrack {
-    var track = new LinearTrack { Ok: false, Keys: [] };
+    var track = new LinearTrack { Ok: false, Keys: [], Sampled:false };
     if (index < 0) { track.Ok = true; return track; }
     if (Kind(scan,index) != "array_start") { return track; }
     var i = index+1;
@@ -153,7 +154,22 @@ fn ReadTrack(scan: jsonwire.Scan,index: int32,rotation: bool) -> LinearTrack {
         if (rotation) { allowed = "time|value|angle|curve"; }
         const key = Object(scan,i,allowed);
         if (!key.Ok || track.Keys.Len() >= 4096) { return track; }
-        const curve=FieldAt(key,"curve");var step=false;if(curve>=0){if(Text(scan,curve)!="stepped"){return track;}step=true;}
+        const curve=FieldAt(key,"curve");var step=false;var controls:[float64]=[];
+        if(curve>=0){
+            if(Text(scan,curve)=="stepped"){step=true;}
+            else if(Kind(scan,curve)=="array_start"){
+                var count:int32=8;if(rotation){count=4;}
+                var j=curve+1;
+                while(Kind(scan,j)!="array_end"){
+                    const value=Numeric(scan,j,0.0);if(!value.Ok || controls.Len()>=count){return track;}
+                    controls.Push(value.Value);j+=1;
+                    if(Kind(scan,j)=="comma"){j+=1;}else if(Kind(scan,j)!="array_end"){return track;}
+                }
+                if(controls.Len()!=count){return track;}
+                if(rotation && (Math.Abs(controls[1])>180.0 || Math.Abs(controls[3])>180.0)){return track;}
+                track.Sampled=true;
+            }else{return track;}
+        }
         const time = Numeric(scan,FieldAt(key,"time"),0.0);
         var x = Numeric(scan,FieldAt(key,"x"),0.0);
         const y = Numeric(scan,FieldAt(key,"y"),0.0);
@@ -167,49 +183,70 @@ fn ReadTrack(scan: jsonwire.Scan,index: int32,rotation: bool) -> LinearTrack {
             if (Math.Abs(x.Value) > 180.0 || (track.Keys.Len() > 0 && Math.Abs(x.Value-track.Keys[track.Keys.Len()-1].X) >= 180.0)) { return track; }
         }
         if (!time.Ok || !x.Ok || !y.Ok || time.Value <= last || (last < 0.0 && time.Value != 0.0)) { return track; }
-        track.Keys.Push(new TrackKey { Time: time.Value, X: x.Value, Y: y.Value, Stepped:step });
+        track.Keys.Push(new TrackKey { Time: time.Value, RawTime:time.Value, X: x.Value, Y: y.Value, Stepped:step, Controls:controls });
         last = time.Value;
         i = Next(scan,i);
         if (Kind(scan,i) == "comma") { i += 1; }
         else if (Kind(scan,i) != "array_end") { return track; }
     }
-    track.Ok = track.Keys.Len() > 0 && !track.Keys[track.Keys.Len()-1].Stepped;
+    track.Ok = track.Keys.Len() > 0 && !track.Keys[track.Keys.Len()-1].Stepped && track.Keys[track.Keys.Len()-1].Controls.Len()==0;
     return track;
 }
-fn SampleTrack(track: LinearTrack,next: int32,time: float64) -> TrackKey {
-    if (track.Keys.Len() == 0) { return new TrackKey { Time: time, X: 0.0, Y: 0.0, Stepped:false }; }
-    if (next == 0) { const first=track.Keys[0]; return new TrackKey { Time:first.Time,X:first.X,Y:first.Y,Stepped:first.Stepped }; }
-    const left = track.Keys[next-1];
-    if(next==track.Keys.Len()){return new TrackKey{Time:left.Time,X:left.X,Y:left.Y,Stepped:false};}
-    if(left.Time==time || left.Stepped){return new TrackKey{Time:left.Time,X:left.X,Y:left.Y,Stepped:left.Stepped};}
-    const right = track.Keys[next];
-    const t = (time-left.Time)/(right.Time-left.Time);
-    return new TrackKey { Time: time, X: left.X+(right.X-left.X)*t, Y: left.Y+(right.Y-left.Y)*t, Stepped:false };
+fn NormalizeTrack(track:LinearTrack)->LinearTrack{
+    var normalized=new LinearTrack{Ok:false,Keys:[],Sampled:true};var last:float64=-1.0;
+    for i in 0..track.Keys.Len(){
+        const key=track.Keys[i];const time=(key.Time as float32) as float64;if(time<=last){return normalized;}
+        var controls:[float64]=[];for j in 0..key.Controls.Len(){controls.Push(key.Controls[j]);}
+        normalized.Keys.Push(new TrackKey{Time:time,RawTime:key.Time,X:key.X,Y:key.Y,Stepped:key.Stepped,Controls:controls});last=time;
+    }
+    normalized.Ok=true;return normalized;
 }
-class AnimationImport { Error:string; Clips:[project.Clip]; }
-fn ImportAnimations(scan: jsonwire.Scan,index: int32,model: project.Model) -> AnimationImport {
-    var clips:[project.Clip]=[];
-    if (index < 0) { return new AnimationImport{Error:"",Clips:clips}; }
+fn TrackValue(value:float64,sampled:bool)->float64{if(sampled){return (value as float32) as float64;}return value;}
+fn SampleTrack(track: LinearTrack,next: int32,time: float64) -> TrackKey {
+    if (track.Keys.Len() == 0) { return new TrackKey { Time: time, RawTime:time, X: 0.0, Y: 0.0, Stepped:false,Controls:[] }; }
+    if (next == 0) { const first=track.Keys[0]; return new TrackKey { Time:first.Time,RawTime:first.RawTime,X:TrackValue(first.X,track.Sampled),Y:TrackValue(first.Y,track.Sampled),Stepped:first.Stepped,Controls:[] }; }
+    const left = track.Keys[next-1];const lx=TrackValue(left.X,track.Sampled);const ly=TrackValue(left.Y,track.Sampled);
+    if(next==track.Keys.Len()){return new TrackKey{Time:left.Time,RawTime:left.RawTime,X:lx,Y:ly,Stepped:false,Controls:[]};}
+    if(left.Time==time || left.Stepped){return new TrackKey{Time:left.Time,RawTime:left.RawTime,X:lx,Y:ly,Stepped:left.Stepped,Controls:[]};}
+    const right = track.Keys[next];const rx=TrackValue(right.X,track.Sampled);const ry=TrackValue(right.Y,track.Sampled);
+    const t = (time-left.Time)/(right.Time-left.Time);
+    return new TrackKey { Time: time, RawTime:time, X:lx+(rx-lx)*t,Y:ly+(ry-ly)*t,Stepped:false,Controls:[] };
+}
+fn SplitSampled(track:LinearTrack,next:int32,time:float64)->bool{
+    return next>0 && next<track.Keys.Len() && track.Keys[next-1].Controls.Len()>0 && track.Keys[next-1].Time!=time;
+}
+fn OutgoingSampled(track:LinearTrack,next:int32,time:float64)->bool{
+    return next>0 && next<track.Keys.Len() && track.Keys[next-1].Controls.Len()>0 && track.Keys[next-1].Time==time;
+}
+class AnimationImport { Error:string; Clips:[project.Clip]; Curves:[project.Curve]; }
+fn ImportAnimations(scan: jsonwire.Scan,index: int32,model: project.Model,allowSampled:bool) -> AnimationImport {
+    var clips:[project.Clip]=[];var curves:[project.Curve]=[];
+    if (index < 0) { return new AnimationImport{Error:"",Clips:clips,Curves:curves}; }
     const animations = Object(scan,index,"*");
-    if (!animations.Ok || animations.Value.Len() > 32) { return new AnimationImport{Error:"invalid or oversized animations",Clips:[]}; }
+    if (!animations.Ok || animations.Value.Len() > 32) { return new AnimationImport{Error:"invalid or oversized animations",Clips:[],Curves:[]}; }
     var total: int32 = 0;
     for a in 0..animations.Value.Len() {
         const animation = animations.Value[a];
         const fields = Object(scan,animation.Value,"bones");
-        if (!fields.Ok) { return new AnimationImport{Error:"unsupported animation data",Clips:[]}; }
+        if (!fields.Ok) { return new AnimationImport{Error:"unsupported animation data",Clips:[],Curves:[]}; }
         const tracks = Object(scan,FieldAt(fields,"bones"),"*");
-        if (!tracks.Ok || tracks.Value.Len() == 0 || tracks.Value.Len() > 256) { return new AnimationImport{Error:"unsupported empty or oversized animation",Clips:[]}; }
+        if (!tracks.Ok || tracks.Value.Len() == 0 || tracks.Value.Len() > 256) { return new AnimationImport{Error:"unsupported empty or oversized animation",Clips:[],Curves:[]}; }
         var clip = new project.Clip { Name: animation.Name, Duration: 0.0, Keys: [] };
         for b in 0..tracks.Value.Len() {
             const track = tracks.Value[b];
             var bone: int32 = -1;
             for j in 0..model.Bones.Len() { if (model.Bones[j].Name == track.Name) { bone = j; } }
-            if (bone < 0) { return new AnimationImport{Error:"animation names unknown bone",Clips:[]}; }
+            if (bone < 0) { return new AnimationImport{Error:"animation names unknown bone",Clips:[],Curves:[]}; }
             const timelines = Object(scan,track.Value,"translate|rotate");
-            if (!timelines.Ok || timelines.Value.Len() == 0) { return new AnimationImport{Error:"unsupported bone timeline",Clips:[]}; }
-            const translate = ReadTrack(scan,FieldAt(timelines,"translate"),false);
-            const rotate = ReadTrack(scan,FieldAt(timelines,"rotate"),true);
-            if (!translate.Ok || !rotate.Ok) { return new AnimationImport{Error:"unsupported linear keys, angle, order or fields",Clips:[]}; }
+            if (!timelines.Ok || timelines.Value.Len() == 0) { return new AnimationImport{Error:"unsupported bone timeline",Clips:[],Curves:[]}; }
+            var translate = ReadTrack(scan,FieldAt(timelines,"translate"),false);
+            var rotate = ReadTrack(scan,FieldAt(timelines,"rotate"),true);
+            if (!translate.Ok || !rotate.Ok) { return new AnimationImport{Error:"unsupported transform keys, curve, angle, order or fields",Clips:[],Curves:[]}; }
+            if(translate.Sampled || rotate.Sampled){
+                if(!allowSampled){return new AnimationImport{Error:"sampled curves require explicit 4.3 source metadata",Clips:[],Curves:[]};}
+                translate=NormalizeTrack(translate);rotate=NormalizeTrack(rotate);
+                if(!translate.Ok || !rotate.Ok){return new AnimationImport{Error:"source key times collapse in float32",Clips:[],Curves:[]};}
+            }
             var t: int32 = 0;
             var r: int32 = 0;
             const bind = model.Bones[bone];
@@ -219,7 +256,19 @@ fn ImportAnimations(scan: jsonwire.Scan,index: int32,model: project.Model) -> An
                 if (r < rotate.Keys.Len() && rotate.Keys[r].Time < time) { time = rotate.Keys[r].Time; }
                 if (t < translate.Keys.Len() && translate.Keys[t].Time == time) { t += 1; }
                 if (r < rotate.Keys.Len() && rotate.Keys[r].Time == time) { r += 1; }
-                if (total >= 4096) { return new AnimationImport{Error:"merged native key limit",Clips:[]}; }
+                if (total >= 4096) { return new AnimationImport{Error:"merged native key limit",Clips:[],Curves:[]}; }
+                if(SplitSampled(translate,t,time) || SplitSampled(rotate,r,time)){return new AnimationImport{Error:"mixed key union splits sampled source curve",Clips:[],Curves:[]};}
+                if(OutgoingSampled(translate,t,time)){
+                    if(curves.Len()+2>4096){return new AnimationImport{Error:"sampled curve count limit",Clips:[],Curves:[]};}
+                    const left=translate.Keys[t-1];const right=translate.Keys[t];const c=left.Controls;
+                    curves.Push(project.SourceCurve(a,bone,left.Time,right.Time,0,[left.X,right.X,c[0],c[1],c[2],c[3],bind.X,left.RawTime,right.RawTime]));
+                    curves.Push(project.SourceCurve(a,bone,left.Time,right.Time,1,[left.Y,right.Y,c[4],c[5],c[6],c[7],bind.Y,left.RawTime,right.RawTime]));
+                }
+                if(OutgoingSampled(rotate,r,time)){
+                    if(curves.Len()+1>4096){return new AnimationImport{Error:"sampled curve count limit",Clips:[],Curves:[]};}
+                    const left=rotate.Keys[r-1];const right=rotate.Keys[r];const c=left.Controls;
+                    curves.Push(project.SourceCurve(a,bone,left.Time,right.Time,2,[left.X,right.X,c[0],c[1],c[2],c[3],bind.Rotation,left.RawTime,right.RawTime]));
+                }
                 const position = SampleTrack(translate,t,time);
                 const angle = SampleTrack(rotate,r,time);
                 var mask:int32=0;if(position.Stepped){mask+=3;}if(angle.Stepped){mask+=4;}
@@ -228,10 +277,10 @@ fn ImportAnimations(scan: jsonwire.Scan,index: int32,model: project.Model) -> An
                 if (time > clip.Duration) { clip.Duration = time; }
             }
         }
-        if (clip.Duration <= 0.0) { return new AnimationImport{Error:"animation requires a positive duration",Clips:[]}; }
+        if (clip.Duration <= 0.0) { return new AnimationImport{Error:"animation requires a positive duration",Clips:[],Curves:[]}; }
         clips.Push(clip);
     }
-    return new AnimationImport{Error:"",Clips:clips};
+    return new AnimationImport{Error:"",Clips:clips,Curves:curves};
 }
 class SourceProfile { Ok:bool; Root:string; RootLexeme:string; Metadata:string; Prefix:string; }
 fn ProfileError()->SourceProfile{return new SourceProfile{Ok:false,Root:"",RootLexeme:"",Metadata:"",Prefix:""};}
@@ -315,9 +364,10 @@ pub fn ConvertLegacy(text: string) -> ImportResult {
     const regions = ImportRegions(scan,FieldAt(doc,"slots"),FieldAt(doc,"skins"),model,profile.Prefix);
     if (regions.Error != "") { return Error(regions.Error); }
     model.Slots=regions.Slots;
-    const animations = ImportAnimations(scan,FieldAt(doc,"animations"),model);
+    const meta=Object(scan,FieldAt(doc,"skeleton"),"*");const version=Text(scan,FieldAt(meta,"spine"));
+    const animations = ImportAnimations(scan,FieldAt(doc,"animations"),model,version=="4.3" || version.StartsWith("4.3."));
     if (animations.Error != "") { return Error(animations.Error); }
-    model.Clips=animations.Clips;
+    model.Clips=animations.Clips;model.Curves=animations.Curves;
     const validation = project.Validate(model);
     if (validation != "") { return Error(validation); }
     return new ImportResult { Ok: true, Value: model, Error: "" };
