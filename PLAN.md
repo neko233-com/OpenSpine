@@ -5,7 +5,42 @@ editor's workflow and JSON envelope. This is an independently implemented
 native SPX schema, with original synthetic tests; no proprietary implementation
 or art was copied.
 
-## Current frozen macOS comprehensive receipt (SPX/25, source 69907e3)
+## Current frozen macOS comprehensive receipt (SPX/28, source b5519f6)
+
+One frozen end-of-wave `tools/VerifyOpenSpine.py` run exited 0:
+**99/99 gates**, 436.85 aggregate gate seconds, zero failure/timeouts.
+Exact source `b5519f650caf6fb465b455604754c143f6bf9124`, Wang 1.0.10
+compiler SHA-256 `be29526469f4c97b73ea3e7dbdd71bb639321d04e621fac9aeaaed30ddd0a042`,
+GUI/tool commit `bfa53d5a4f32a102d3aa1e491e6d6aba77d59864`, style
+`f7a6d75fa872e8f268e1c39e72179a38bba38964`, tool SHA
+`28ca4981bc116bdea9226c20b351bf820aeb9fe68599f5b1b6fc1fa202002430`,
+root/Dev lock SHA-256
+`b019d8e978c74aefd4b884ab638e5beffce718ea2a7de993f2465fcf9866a07b`,
+`db2ea32a4bd33ae8cd1e8807d60edd11cda2bba4138bdbcc9167c7bce1f96cf5`.
+Strict CLI/editor/ordinary typed Dev passed. All strict VM **176/176**
+(129.56s), all strict native **176/176** across 53 files (216.57s),
+zero skipped/unsupported. Every headless CLI gate and independent
+runtime exporter/consumer passed. One native dispatcher build (8.47s)
+covered all **49** canonical registered UI probes, including exact
+bone GUID migration, target IK, SPX/28 sampled tint, direct graph
+handles, single/multi track retiming and compatible clipboard. Actual
+M4 CGL texture, draw, weight, clip, affine, graph and native Undo pixels
+passed. Actual paired installed app-mode Release/Dev and external
+supervisor (26.42s): Release inspector false, Dev true, supervisor
+generation rejection, dual authenticated independent sessions,
+verified 1280×800 capture, reviewed live Agent batch transaction,
+Undo/Redo/second unchanged, actual offscreen asset GUID/IK target and
+bone GUID workflows. Exact Release executable SHA
+`a74e44b9bdf2a9d785cfd0e252dca63a1addf55e6aca4dbc18b2868f0530e80a`,
+Dev `87c397dae22ba1cc0b187c9994ae34d96427fdb9893acb73c92fcb7fe2ace74c`,
+shared source `5f9ba2aadd0ff192de902efef0030ded7b6ba911924b3659bb19b13ccdc50632`,
+supervisor capture `033991fbadb5ece2c0cb22d16b7a109dfaf9b0e19d3ade0ca7cda93ec948f23f`.
+No source changes during the freeze; owned scratch and processes cleaned.
+This is one actual frozen Mac capability acceptance, not a physical input,
+current Windows/Linux app parity, original full parity or production signoff.
+Do not repeat full tests until another coherent feature cohort is ready.
+
+## Frozen macOS comprehensive receipt (SPX/25, source 69907e3)
 
 One bounded frozen-source `tools/VerifyOpenSpine.py` run exited 0:
 **87/87 gates**, 364.22 aggregate gate seconds, zero timeout or failure.
