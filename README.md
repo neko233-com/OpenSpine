@@ -822,3 +822,9 @@ only after review. The packet can be inspected without opening the editor.
 ### Explicit rigid world-preserving setup reparent
 
 Choose a new parent by enrolled GUID and the expected current parent (`-` means root). The editor's separate **World parent** choice/apply controls or reviewed batch operation `reparent-bone-world` preserve setup world transforms, region and weighted geometry; later-parent selection applies a deterministic parent-first permutation and remaps weighted/deform references. One Undo restores the exact original bytes. The existing local-preserving parent controls remain separate. The world operation fails closed for any affine/IK model or animation transform keys on the moved bone or old/new ancestors; animated descendants remain supported. No general animated reparent, affine decomposition or exact pixel-identical connectors promise.
+
+### Direct setup bone world translation
+
+Select a GUID-enrolled bone in Modeling, then drag its green plus handle. The camera stays fixed so the candidate world delta maps to the selected bone's local parent frame; preview evaluates its descendants, attached regions, and weighted mesh without editing the document. Release commits one Undo; Esc, lost capture/focus, resized window, changed source or selection refuse the edit. Reset Fit restores automatic framing. Rigid, single-owner, unconstrained setup only; transform keys on the moved bone/ancestors, affine transforms and IK are explicitly refused.
+
+`openspine move-bone-world INPUT OUTPUT GUID PARENT_GUID_OR_- X Y` accepts bounded signed decimals or `hex:<16 exact float64 hexadecimal digits>` for each world coordinate. Reviewed batch operation `move-bone-world` uses `guid`, `parentGuid`, `xHex`, and `yHex`. Native Dev publishes this handle as pointer-only; Agent uses reviewed batch rather than pretending an activate is a drag.

@@ -1359,3 +1359,21 @@ pub fn ReparentBoneWorld(model:project.Model,guid:string,expectedParent:string,n
     }
     return checked;
 }
+
+// Exact reviewed setup world translation; rigid unconstrained ancestry only.
+pub fn MoveBoneWorldGuard(m:project.Model,guid:string,expectedParent:string)->string{
+    const bone=project.FindBoneGuid(m,guid);if(bone<0){return "world move requires persistent bone GUID";}
+    if(BoneParentGuid(m,bone)!=expectedParent){return "stale expected parent GUID";}
+    if(project.HasAffine(m)||m.Ik.Len()>0){return "world move currently requires rigid unconstrained setup";}
+    var animated:Map<int32,bool> = Map.New();for i in 0..m.Clips.Len(){for j in 0..m.Clips[i].Keys.Len(){animated.Set(m.Clips[i].Keys[j].BoneIndex,true);}}
+    if(AnimatedAncestry(m,animated,bone)){return "world move refuses animated moved bone or ancestor";}
+    return "";
+}
+pub fn MoveBoneWorld(m:project.Model,guid:string,expectedParent:string,wx:float64,wy:float64)->EditResult{
+    const guard=MoveBoneWorldGuard(m,guid,expectedParent);if(guard!=""){return Failure(guard);}
+    if(!FiniteWorld(wx)||!FiniteWorld(wy)||Math.Abs(wx)>1000000.0||Math.Abs(wy)>1000000.0){return Failure("invalid world position");}
+    const at=project.FindBoneGuid(m,guid);const b=m.Bones[at];const poses=project.Evaluate(m,-1,0.0);if(poses.Len()!=m.Bones.Len()){return Failure("invalid setup pose");}
+    if(wx==poses[at].X&&wy==poses[at].Y){return Failure("unchanged world position");}
+    var x=wx;var y=wy;if(b.Parent>=0){const parent=poses[b.Parent];const a=parent.Rotation*0.017453292519943295;const dx=wx-parent.X;const dy=wy-parent.Y;x=dx*Math.Cos(a)+dy*Math.Sin(a);y=-dx*Math.Sin(a)+dy*Math.Cos(a);}
+    return SetBone(m,at,b.Name,b.Parent,x,y,b.Rotation,b.Length);
+}

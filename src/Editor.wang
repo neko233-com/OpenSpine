@@ -285,7 +285,7 @@ fn Toggle(view:gui.Ui,state:editor.State,path:string){
 // Shared bounded logical search edit, not a keyboard or OS event injector.
 pub fn HierarchySearch(preview:PreviewSession)->string{return preview.Hierarchy.Query;}
 pub fn SetHierarchySearch(preview:PreviewSession,state:editor.State,text:string)->bool{
-    if(state.AssetMode!=0 || state.CameraDragging || state.KeyDragging || state.MeshDrag.Active || state.Paint.Active || state.IkDrag.Active || state.CurveDrag.Active || state.TrackDrag.Active || preview.Dock.Active!=0){return false;}
+    if(state.AssetMode!=0 || state.CameraDragging || state.KeyDragging || state.MeshDrag.Active || state.Paint.Active || state.BoneMove.Active || state.IkDrag.Active || state.CurveDrag.Active || state.TrackDrag.Active || preview.Dock.Active!=0){return false;}
     if(!preview.Hierarchy.Replace(text)){return false;}state.SetTreeScroll(0);return true;
 }
 pub fn NewPreview()->PreviewSession{return new PreviewSession{Texture:gui.blank(),SlotId:"",AssetPath:"",CropIdentity:"",CropX:0,CropY:0,CropWidth:0,CropHeight:0,Dock:NewDock(),Hierarchy:NewHierarchy(),Scene:scene.Create(16,67108864),MeshView:NewMeshViewport()};}
@@ -756,7 +756,7 @@ fn Viewport(view:gui.Ui,state:editor.State,height:int64,preview:PreviewSession) 
     var centerX=x+w/2;
     var centerY=Top+height/2;
     var clip:int32=-1; if(state.Animation){clip=state.Clip;}
-    var poses=project.Evaluate(state.Model,clip,state.Time);if(state.IkDrag.Active&&state.IkDrag.Valid){const p=project.EvaluateIkPreview(state.Model,state.IkDrag.MeshId,state.IkDrag.CandidateX,state.IkDrag.CandidateY);if(p.Len()==poses.Len()){poses=p;}}
+    var poses=project.Evaluate(state.Model,clip,state.Time);if(state.BoneMove.Active){const candidate=state.BoneMovePreview();if(candidate.Len()==poses.Len()){poses=candidate;}}if(state.IkDrag.Active&&state.IkDrag.Valid){const p=project.EvaluateIkPreview(state.Model,state.IkDrag.MeshId,state.IkDrag.CandidateX,state.IkDrag.CandidateY);if(p.Len()==poses.Len()){poses=p;}}
     // Center on the setup pose, preserving a stable camera during scrubbing/play.
     var setup=project.Evaluate(state.Model,-1,0.0);
     var minX:float64=0.0;var maxX:float64=0.0;var minY:float64=0.0;var maxY:float64=0.0;
@@ -928,6 +928,12 @@ fn Viewport(view:gui.Ui,state:editor.State,height:int64,preview:PreviewSession) 
         gui.box(view,startX-4,startY-4,9,9,color);
         gui.box(view,endX-2,endY-2,5,5,color);
         if(startX>=x+8 && startX<x+w-8 && startY>=Top+8 && startY<Top+height-8){gui.hit(view,project.BoneSemanticId(state.Model,i),startX-8,startY-8,17,17);}
+    }
+    if(state.CanMoveBoneWorld()&&state.Bone>=0&&state.Bone<poses.Len()){
+        const p=poses[state.Bone];const px=Pixel(p.X,scale,centerX)+14;const py=Pixel(-p.Y,scale,centerY)-14;
+        if(px>=x+8&&px<x+w-8&&py>=Top+8&&py<Top+height-8){
+            gui.box(view,px-6,py-6,13,13,0x172D24);gui.line(view,px-4,py,px+4,py,0x56E37A);gui.line(view,px,py-4,px,py+4,0x56E37A);gui.hit(view,"boneMove:"+project.BoneGuid(state.Model,state.Bone),px-7,py-7,15,15);
+        }
     }
     var ikSamples:[float64]=[];if(state.Model.IkKeys.Len()>0){ikSamples=project.IkSamples(state.Model,clip,state.Time);}
     for i in 0..state.Model.Ik.Len(){
@@ -1530,6 +1536,16 @@ fn BeginWeightPointer(view:gui.Ui,state:editor.State,preview:PreviewSession)->bo
     if(!state.BeginWeightStroke(view.host.x,view.host.y,preview.MeshView.Scale,preview.MeshView.CenterX,preview.MeshView.CenterY)){gui.release_pointer(view);return false;}
     preview.MeshView.Freeze();return true;
 }
+fn BeginBoneAt(view:gui.Ui,state:editor.State,preview:PreviewSession,id:string,x:int64,y:int64)->bool{
+    if(id!="boneMove:"+project.BoneGuid(state.Model,state.Bone)){return false;}
+    var hit=false;for i in 0..view.hits.Len(){const h=view.hits[i];if(h.id==id&&x>=h.x&&x<h.x+h.w&&y>=h.y&&y<h.y+h.h){hit=true;}}
+    if(!hit||!state.BeginBoneMove(x,y,preview.MeshView.Scale,view.width,view.height)){return false;}preview.MeshView.Freeze();return true;
+}
+fn BeginBonePointer(view:gui.Ui,state:editor.State,preview:PreviewSession)->bool{
+    if(!gui.pointer_focused(view)||gui.has_capture(view)||!state.CanMoveBoneWorld()||view.target!="boneMove:"+project.BoneGuid(state.Model,state.Bone)){return false;}
+    if(!gui.capture_pointer(view)){return false;}
+    if(!BeginBoneAt(view,state,preview,view.target,view.host.x,view.host.y)){gui.release_pointer(view);return false;}return true;
+}
 fn BeginIkPointer(view:gui.Ui,state:editor.State,preview:PreviewSession)->bool{
     if(!gui.pointer_focused(view)||gui.has_capture(view)||!state.CanEditIk()||state.IkBoneTarget()>=0){return false;}
     if(!gui.capture_pointer(view)){return false;}if(!state.BeginIkDrag(view.host.x,view.host.y,preview.MeshView.Scale)){gui.release_pointer(view);return false;}preview.MeshView.Freeze();return true;
@@ -1553,6 +1569,12 @@ pub fn HandleInput(view:gui.Ui,state:editor.State,path:string,preview:PreviewSes
         if(view.key==514){state.UpdateCurveDrag(view.host.x,view.host.y);state.FinishCurveDrag(true);gui.release_pointer(view);return 1;}
         if(!gui.has_capture(view)){state.FinishCurveDrag(false);return 1;}
         if(view.key==512){state.UpdateCurveDrag(view.host.x,view.host.y);return 1;}return 0;
+    }
+    else if(state.BoneMove.Active){
+        if(view.close||view.key==27||!gui.pointer_focused(view)||view.width!=state.BoneMoveWidth||view.height!=state.BoneMoveHeight){state.FinishBoneMove(false);gui.release_pointer(view);if(view.close){return -1;}return 1;}
+        if(view.key==514){state.UpdateBoneMove(view.host.x,view.host.y);state.FinishBoneMove(true);gui.release_pointer(view);return 1;}
+        if(!gui.has_capture(view)){state.FinishBoneMove(false);return 1;}
+        if(view.key==512){state.UpdateBoneMove(view.host.x,view.host.y);return 1;}return 0;
     }
     else if(state.IkDrag.Active){
         if(view.close||view.key==27||!gui.pointer_focused(view)){state.FinishIkDrag(false);gui.release_pointer(view);if(view.close){return -1;}return 1;}
@@ -1601,7 +1623,7 @@ pub fn HandleInput(view:gui.Ui,state:editor.State,path:string,preview:PreviewSes
         state.SetTreeScroll(Math.Imax(0,Math.Imin(preview.Hierarchy.Visible-visible,state.Scroll-view.wheel)) as int32);
         dirty=true;
     }
-    if(preview.Dock.Active==0 && !state.CameraDragging && !state.KeyDragging && (((state.AssetMode!=0 || preview.Hierarchy.Searching) && (view.key!=0 || view.text!="")) || view.key==513 || view.key==32)){Action(view,state,path,view.key,view.target,preview);if(view.key==513 && view.target.StartsWith("curveHandle:")&&state.AssetMode==0){BeginCurvePointer(view,state);}else if(view.key==513&&state.Stage==3&&state.AssetMode==0&&state.MultiMode&&VisibleTrack(state,view.target).Ok){const k=VisibleTrack(state,view.target);if(state.MultiArmed&&state.MultiHas(k.Id)){BeginTrackPointer(view,state);}}else if(view.key==513&&state.Stage==3&&state.AssetMode==0&&!state.MultiMode&&edit.FindTrackKey(state.Model,view.target).Ok){BeginTrackPointer(view,state);}else if(view.key==513 && view.target.StartsWith("timelineKey:") && state.AssetMode==0){BeginKeyPointer(view,state);}else if(view.key==513&&view.target.StartsWith("meshVertex:")&&state.AssetMode==0){BeginMeshPointer(view,state,preview);}else if(view.key==513&&view.target.StartsWith("ikTarget:")&&state.AssetMode==0){BeginIkPointer(view,state,preview);}dirty=true;}
+    if(preview.Dock.Active==0 && !state.CameraDragging && !state.KeyDragging && (((state.AssetMode!=0 || preview.Hierarchy.Searching) && (view.key!=0 || view.text!="")) || view.key==513 || view.key==32)){Action(view,state,path,view.key,view.target,preview);if(view.key==513 && view.target.StartsWith("curveHandle:")&&state.AssetMode==0){BeginCurvePointer(view,state);}else if(view.key==513&&state.Stage==3&&state.AssetMode==0&&state.MultiMode&&VisibleTrack(state,view.target).Ok){const k=VisibleTrack(state,view.target);if(state.MultiArmed&&state.MultiHas(k.Id)){BeginTrackPointer(view,state);}}else if(view.key==513&&state.Stage==3&&state.AssetMode==0&&!state.MultiMode&&edit.FindTrackKey(state.Model,view.target).Ok){BeginTrackPointer(view,state);}else if(view.key==513 && view.target.StartsWith("timelineKey:") && state.AssetMode==0){BeginKeyPointer(view,state);}else if(view.key==513&&view.target.StartsWith("meshVertex:")&&state.AssetMode==0){BeginMeshPointer(view,state,preview);}else if(view.key==513&&view.target.StartsWith("boneMove:")&&state.AssetMode==0){BeginBonePointer(view,state,preview);}else if(view.key==513&&view.target.StartsWith("ikTarget:")&&state.AssetMode==0){BeginIkPointer(view,state,preview);}dirty=true;}
     if(dirty){return 1;}return 0;
 }
 pub fn Run(initialPath:string,newFile:bool) {
@@ -2735,4 +2757,21 @@ pub fn RunWorldReparentSmoke(input:string,output:string,beforeCapture:string,aft
     Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"undo",preview);AssertEq(project.Encode(state.Model),initial);AssertEq(state.SelectedBoneGuid,guid);AssertEq(state.Bone,1);
     Draw(view,state,input,preview);view.capture_path=undoCapture;gui.present(view);preview.Clear(view);gui.shutdown(view);
     Io.Println("registered explicit world parent choice later GUID, stable selection, one Undo and byte-exact Save");
+}
+
+pub fn RunBoneMoveSmoke(input:string,output:string,beforeCapture:string,previewCapture:string,commitCapture:string,undoCapture:string){
+    var state=editor.Create();state.Reload(input);const initial=project.Encode(state.Model);const guid=project.BoneGuid(state.Model,1);const old=project.BoneGuid(state.Model,0);
+    var view=gui.window("OpenSpine stable GUID bone move",1280,800);var preview=NewPreview();gui.poll(view);
+    Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"boneGuid:"+guid,preview);
+    Draw(view,state,input,preview);view.capture_path=beforeCapture;gui.present(view);const id="boneMove:"+guid;Assert(HasHit(view,id));
+    var x:int64=-1;var y:int64=-1;for i in 0..view.hits.Len(){const hit=view.hits[i];if(hit.id==id){x=hit.x+hit.w/2;y=hit.y+hit.h/2;}}
+    Assert(x>=0&&y>=0);Assert(!BeginBoneAt(view,state,preview,id,x-100,y));if(!gui.pointer_focused(view)){Assert(!BeginBonePointer(view,state,preview));}
+    Assert(BeginBoneAt(view,state,preview,id,x,y));Assert(state.UpdateBoneMove(x+40,y-24));Assert(state.BoneMove.Moved);AssertEq(project.Encode(state.Model),initial);Assert(!state.CanUndo());
+    const hx=project.FloatHex(state.BoneMove.CandidateX);const hy=project.FloatHex(state.BoneMove.CandidateY);
+    Draw(view,state,input,preview);view.capture_path=previewCapture;gui.present(view);AssertEq(project.Encode(state.Model),initial);Assert(!state.FinishBoneMove(false));
+    Draw(view,state,input,preview);gui.present(view);Assert(BeginBoneAt(view,state,preview,id,x,y));Assert(state.UpdateBoneMove(x+40,y-24));Assert(state.FinishBoneMove(true));AssertEq(state.SelectedBoneGuid,guid);AssertEq(state.History.Snapshots.Len(),2);
+    Draw(view,state,input,preview);view.capture_path=commitCapture;gui.present(view);const changed=project.Encode(state.Model);ProbeClick(view,state,output,"save",preview);AssertEq(project.Encode(project.Load(output).Value),changed);
+    Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"undo",preview);AssertEq(project.Encode(state.Model),initial);AssertEq(state.SelectedBoneGuid,guid);
+    Draw(view,state,input,preview);view.capture_path=undoCapture;gui.present(view);preview.Clear(view);gui.shutdown(view);
+    Io.Println("world-move-hex "+guid+" "+old+" "+hx+" "+hy);Io.Println("registered stable bone handle, read-only candidate, cancel, one Undo and byte-exact Save");
 }

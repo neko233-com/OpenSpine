@@ -51,3 +51,26 @@ fn InspectorWorldProposalAndExactUndoSelection(){
     Assert(s.ApplyWorldParent());AssertEq(s.SelectedBoneGuid,guid);AssertEq(s.Bone,2);AssertEq(edit.BoneParentGuid(s.Model,s.Bone),target);AssertEq(s.History.Snapshots.Len(),2);
     const changed=project.Encode(s.Model);Assert(s.Undo());AssertEq(s.SelectedBoneGuid,guid);AssertEq(s.Bone,1);AssertEq(project.Encode(s.Model),exact);Assert(s.Redo());AssertEq(project.Encode(s.Model),changed);AssertEq(s.SelectedBoneGuid,guid);
 }
+@Test
+fn WorldMoveRigidParentWeightedRegionAndAnimatedDescendant(){
+    const m=Base();const exact=project.Encode(m);const guid=project.BoneGuid(m,1);const parent=project.BoneGuid(m,0);const pose=project.Evaluate(m,-1,0.0);
+    const dx=12.0;const dy=-9.0;const moved=Good(edit.MoveBoneWorld(m,guid,parent,pose[1].X+dx,pose[1].Y+dy));
+    const local=moved.Bones[1];Near(local.X,m.Bones[1].X+dx*Math.Cos(0.5235987755982988)+dy*Math.Sin(0.5235987755982988));
+    Near(local.Y,m.Bones[1].Y-dx*Math.Sin(0.5235987755982988)+dy*Math.Cos(0.5235987755982988));
+    for time in [0.0,0.37,1.0]{
+        const a=project.Evaluate(m,0,time);const b=project.Evaluate(moved,0,time);
+        for i in 0..a.Len(){const affected=i==1||i==2;var x=0.0;var y=0.0;if(affected){x=dx;y=dy;}Near(b[i].X-a[i].X,x);Near(b[i].Y-a[i].Y,y);Near(b[i].Rotation,a[i].Rotation);}
+        const ra=skin.EvaluateRegion(m,0,0,time);const rb=skin.EvaluateRegion(moved,0,0,time);Assert(ra.Ok&&rb.Ok);for i in 0..ra.Points.Len(){Near(rb.Points[i].X-ra.Points[i].X,dx);Near(rb.Points[i].Y-ra.Points[i].Y,dy);}
+        const ma=skin.EvaluateMesh(m,0,0,time);const mb=skin.EvaluateMesh(moved,0,0,time);Assert(ma.Ok&&mb.Ok);Near(mb.Points[0].X-ma.Points[0].X,dx*0.6);Near(mb.Points[0].Y-ma.Points[0].Y,dy*0.6);Near(mb.Points[1].X-ma.Points[1].X,dx);Near(mb.Points[2].Y-ma.Points[2].Y,dy);
+    }
+    AssertEq(project.Encode(m),exact);Assert(!edit.MoveBoneWorld(m,guid,"-",12.0,9.0).Ok);Assert(!edit.MoveBoneWorld(m,guid,parent,1000001.0,9.0).Ok);Assert(!edit.MoveBoneWorld(m,guid,parent,pose[1].X,pose[1].Y).Ok);
+    Assert(!edit.MoveBoneWorld(Good(edit.SetBoneScale(m,0,1.5,1.0)),guid,parent,12.0,9.0).Ok);Assert(!edit.MoveBoneWorld(Good(edit.SetKey(m,0,0,0.5,20.0,10.0,40.0)),guid,parent,12.0,9.0).Ok);
+}
+@Test
+fn NativeBoneMoveCandidateCancelAndUndo(){
+    var s=editor.Create();s.Model=Base();s.ResetHistory();Assert(s.SelectBone(1));const exact=project.Encode(s.Model);const guid=s.SelectedBoneGuid;
+    Assert(s.BeginBoneMove(100,100,4.0,1280,800));Assert(s.UpdateBoneMove(140,76));const preview=s.BoneMovePreview();AssertEq(preview.Len(),s.Model.Bones.Len());AssertEq(project.Encode(s.Model),exact);Assert(!s.CanAgentBatch()&&!s.CanUndo());Assert(!s.FinishBoneMove(false));AssertEq(project.Encode(s.Model),exact);
+    Assert(s.BeginBoneMove(100,100,4.0,1280,800));Assert(s.UpdateBoneMove(140,76));Assert(s.FinishBoneMove(true));AssertEq(s.History.Snapshots.Len(),2);const committed=project.Evaluate(s.Model,-1,0.0);for i in 0..committed.Len(){Near(preview[i].X,committed[i].X);Near(preview[i].Y,committed[i].Y);}
+    AssertEq(s.SelectedBoneGuid,guid);Assert(s.Undo());AssertEq(project.Encode(s.Model),exact);Assert(s.Redo());AssertEq(s.SelectedBoneGuid,guid);
+    Assert(s.BeginBoneMove(100,100,4.0,1280,800));Assert(s.UpdateBoneMove(140,76));Assert(s.SelectBone(3));const prior=project.Encode(s.Model);Assert(!s.FinishBoneMove(true));AssertEq(project.Encode(s.Model),prior);
+}

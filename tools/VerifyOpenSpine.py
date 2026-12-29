@@ -157,6 +157,9 @@ class Verifier:
         if binary is not None and core.is_file():
             self.run("UI:AtlasRect", [sys.executable, "tools/VerifyAtlasRect.py", str(core), "--ui", str(binary)], timeout=60, probe="EditorAtlasRectWindowProbe")
             self.run("UI:ImportedAtlasRect", [sys.executable, "tools/VerifyAtlasImport.py", str(core), "--ui", str(binary)], timeout=60, probe="EditorAtlasRectWindowProbe")
+        binary = select("EditorBoneMoveWindowProbe")
+        if binary is not None and core.is_file():
+            self.run("UI:BoneMove", [sys.executable, "tools/VerifyBoneMove.py", str(core), "--ui", str(binary)], timeout=60, probe="EditorBoneMoveWindowProbe")
         binary = select("EditorWorldReparentWindowProbe")
         if binary is not None and core.is_file():
             self.run("UI:WorldReparent", [sys.executable, "tools/VerifyWorldReparent.py", str(core), "--ui", str(binary)], timeout=60, probe="EditorWorldReparentWindowProbe")
