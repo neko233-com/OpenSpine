@@ -80,7 +80,7 @@ SPX/3 加权网格编辑器预览已落地：真实 CPU 蒙皮坐标投影为 GP
 
 ### JSON 编辑器工程转换
 
-两种不同格式共用 .spx 后缀：本工程 SPX/1–7 与 JSON 编辑器工程 v1
+两种不同格式共用 .spx 后缀：本工程 SPX/1–8 与 JSON 编辑器工程 v1
 不可混用，普通打开/验证会拒绝 JSON。显式 inspect-editor-project 检查
 可转换性，import-editor-project 将受限绑定姿势、刚性挂件与线性平移/旋转轨道转换为新的目标文件，不写源文件。
 `wang run src/Main.wang -- import-editor-project Original.spx NewNative.spx`
@@ -168,3 +168,12 @@ SPX/6 出向分量阶跃 mask：X=1、Y=2、旋转=4，0–7。CLI `set-step` �
 交换相邻层，`reset-draw-order INPUT OUTPUT` 恢复旧隐式顺序。建模 Inspector
 Back/Front 操作可撤销，刚性区域与加权网格可混排。Mac M4 CGL 实际重叠
 24,788 像素改变，Undo 全部恢复，原始工程不变。动态绘制顺序、图集仍待实现。
+
+### SPX/8 PNG 图集子矩形
+
+支持多个附件引用同一相对 PNG，根据稳定 ID 指定左上角 X/Y/宽/高。
+`set-atlas-rect INPUT OUTPUT ID X Y WIDTH HEIGHT` 检查输出工程的 PNG 尺寸；
+`inspect-atlas-rects INPUT` / `remove-atlas-rect INPUT OUTPUT ID` 查询和移除。
+Inspector 预览后可启用裁剪、逐像素微调、清除以及 Undo，刚性区域与加权
+网格共用真实 GPU 子矩形。M4 CGL 实测刚性 25,200、网格 25,021 个精确
+像素，无错误区颜色。自动打包、旋转/裁边和多纹理缓存仍未完成。

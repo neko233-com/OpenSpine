@@ -502,3 +502,16 @@ is chosen. The actual M4 CGL synthetic registered-control probe
 `tools/VerifyDrawOrder.py` verified 24,788 overlapping mesh→region pixels
 and exact Undo restoration, with source bytes unchanged. It is not physical
 pointer or atlas/animated-order acceptance.
+
+
+### Selected shared-PNG atlas cropping
+
+With a selected region or mesh and an explicitly loaded PNG, Use crop sets
+the full image subrectangle; the Inspector Atlas X/Y/width/height controls
+make one-pixel transactional edits, Clear crop restores whole-image mapping.
+Retained actual GPU image is reused on valid crop changes and Undo; a
+different selected asset releases it. Out-of-bounds persisted crops refuse
+preview and retain model/asset bytes. Actual M4 CGL synthetic 32×16 atlas:
+25,200 rigid and 25,021 weighted exact-color pixels, zero colors from the
+other half. Invalid CLI candidates leave source, output and asset intact.
+This is selected preview, not multi-attachment texture caching or packing.

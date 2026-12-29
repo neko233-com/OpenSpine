@@ -3,6 +3,7 @@ import "./Edit.wang" as edit;
 import "./Skinning.wang" as skin;
 import "./EditorImport.wang" as legacy;
 import os;
+import "./PngPreview.wang" as png;
 fn Fail(message: string) {
     os.stdio_write("stderr","error: "+message+"\n");
     os.exit(1);
@@ -61,6 +62,16 @@ fn Edit(model: project.Model, args: List<string>) {
         var length = Number(args.Get(8+shift));
         if (shift == 0) { WriteEdit(edit.AddBone(model,name,parent,x,y,rotation,length),args.Get(2)); }
         else { WriteEdit(edit.SetBone(model,bone,name,parent,x,y,rotation,length),args.Get(2)); }
+    } else if(command=="set-atlas-rect"){
+        var numbers:[int32]=[];for i in 4..8{const n=Number(args.Get(i));const integer=n as int32;if(n!=(integer as float64) || args.Get(i)!=ToString(integer)){Fail("atlas rectangle needs canonical integer arguments");return;}numbers.Push(integer);}
+        const id=args.Get(3);const region=edit.FindSlot(model,id);const mesh=edit.FindMesh(model,id);
+        var asset="";if(region>=0){asset=model.Slots[region].AssetPath;}else if(mesh>=0){asset=model.Meshes[mesh].AssetPath;}else{Fail("unknown atlas attachment");return;}
+        const candidate=png.Read(args.Get(2),asset);
+        if(!candidate.Ok){Fail(candidate.Error);return;}
+        if(!project.ValidAtlasDimensions(numbers[0],numbers[1],numbers[2],numbers[3]) || (numbers[0]+numbers[2]) as int64>candidate.Width || (numbers[1]+numbers[3]) as int64>candidate.Height){Fail("atlas rectangle outside output project's PNG dimensions");return;}
+        WriteEdit(edit.SetAtlasRect(model,id,numbers[0],numbers[1],numbers[2],numbers[3]),args.Get(2));
+    } else if(command=="remove-atlas-rect"){
+        WriteEdit(edit.RemoveAtlasRect(model,args.Get(3)),args.Get(2));
     } else if(command=="set-draw-order"){
         var ids:[string]=[];for i in 3..args.Len(){ids.Push(args.Get(i));}
         WriteEdit(edit.SetDrawOrder(model,ids),args.Get(2));
@@ -150,7 +161,7 @@ fn Inspect(model: project.Model) {
 fn main() {
     var args = os.args();
     if (args.Len() == 0 || args.Get(0) == "help") {
-        Io.Println("OpenSpine CLI\ncreate PATH.spx\nnew PATH.spx PROJECT ROOT LENGTH\nvalidate PATH.spx\ninspect PATH.spx\nevaluate PATH.spx CLIP SECONDS\nroundtrip INPUT.spx OUTPUT.spx\nadd-bone INPUT OUTPUT NAME PARENT_OR_- X Y ROT LENGTH\nset-bone INPUT OUTPUT OLD_NAME NAME PARENT_OR_- X Y ROT LENGTH\nadd-clip INPUT OUTPUT NAME DURATION\nset-key INPUT OUTPUT CLIP BONE TIME X Y ROT\nremove-key INPUT OUTPUT CLIP BONE TIME\nset-step INPUT OUTPUT CLIP BONE TIME MASK\nremove-bone INPUT OUTPUT BONE\nset-clip INPUT OUTPUT OLD_NAME NAME DURATION\nremove-clip INPUT OUTPUT CLIP\nset-region INPUT OUTPUT ID NAME BONE RELATIVE_ASSET X Y ROT WIDTH HEIGHT\nremove-region INPUT OUTPUT ID\nevaluate-region INPUT ID CLIP SECONDS\nset-mesh-sample INPUT OUTPUT ID NAME RELATIVE_ASSET FIRST_BONE SECOND_BONE\nremove-mesh INPUT OUTPUT ID\ninspect-draw-order INPUT\nset-draw-order INPUT OUTPUT ID...\nreset-draw-order INPUT OUTPUT\nmove-draw-order INPUT OUTPUT ID earlier|later\nset-ik INPUT OUTPUT ID ROOT CHILD TARGET_X TARGET_Y BEND\nremove-ik INPUT OUTPUT ID\nevaluate-mesh INPUT ID CLIP SECONDS\ninventory-editor-project INPUT\nsnapshot-editor-project INPUT NEW_OUTPUT.spx.snapshot.json\ninspect-editor-snapshot INPUT\nextract-editor-snapshot INPUT NEW_OUTPUT.payload PART\nselect-editor-skeleton INPUT NEW_OUTPUT MEMBER\nimport-editor-member INPUT NEW_OUTPUT MEMBER\ninspect-editor-project INPUT\nimport-editor-project INPUT NEW_OUTPUT.spx");
+        Io.Println("OpenSpine CLI\ncreate PATH.spx\nnew PATH.spx PROJECT ROOT LENGTH\nvalidate PATH.spx\ninspect PATH.spx\nevaluate PATH.spx CLIP SECONDS\nroundtrip INPUT.spx OUTPUT.spx\nadd-bone INPUT OUTPUT NAME PARENT_OR_- X Y ROT LENGTH\nset-bone INPUT OUTPUT OLD_NAME NAME PARENT_OR_- X Y ROT LENGTH\nadd-clip INPUT OUTPUT NAME DURATION\nset-key INPUT OUTPUT CLIP BONE TIME X Y ROT\nremove-key INPUT OUTPUT CLIP BONE TIME\nset-step INPUT OUTPUT CLIP BONE TIME MASK\nremove-bone INPUT OUTPUT BONE\nset-clip INPUT OUTPUT OLD_NAME NAME DURATION\nremove-clip INPUT OUTPUT CLIP\nset-region INPUT OUTPUT ID NAME BONE RELATIVE_ASSET X Y ROT WIDTH HEIGHT\nremove-region INPUT OUTPUT ID\nevaluate-region INPUT ID CLIP SECONDS\nset-mesh-sample INPUT OUTPUT ID NAME RELATIVE_ASSET FIRST_BONE SECOND_BONE\nremove-mesh INPUT OUTPUT ID\ninspect-draw-order INPUT\nset-draw-order INPUT OUTPUT ID...\nreset-draw-order INPUT OUTPUT\ninspect-atlas-rects INPUT\nset-atlas-rect INPUT OUTPUT ID X Y WIDTH HEIGHT\nremove-atlas-rect INPUT OUTPUT ID\nmove-draw-order INPUT OUTPUT ID earlier|later\nset-ik INPUT OUTPUT ID ROOT CHILD TARGET_X TARGET_Y BEND\nremove-ik INPUT OUTPUT ID\nevaluate-mesh INPUT ID CLIP SECONDS\ninventory-editor-project INPUT\nsnapshot-editor-project INPUT NEW_OUTPUT.spx.snapshot.json\ninspect-editor-snapshot INPUT\nextract-editor-snapshot INPUT NEW_OUTPUT.payload PART\nselect-editor-skeleton INPUT NEW_OUTPUT MEMBER\nimport-editor-member INPUT NEW_OUTPUT MEMBER\ninspect-editor-project INPUT\nimport-editor-project INPUT NEW_OUTPUT.spx");
         return;
     }
     var command = args.Get(0);
@@ -192,7 +203,7 @@ fn main() {
         if (error != "") { Fail(error); return; }
         Io.Println("created "+args.Get(1)); return;
     }
-    var editing = (command=="set-draw-order" && args.Len()>=4 && args.Len()<=291) ||
+    var editing = (command=="set-atlas-rect" && args.Len()==8) || (command=="remove-atlas-rect" && args.Len()==4) || (command=="set-draw-order" && args.Len()>=4 && args.Len()<=291) ||
         (command=="reset-draw-order" && args.Len()==3) || (command=="move-draw-order" && args.Len()==5) ||
         (command == "add-bone" && args.Len() == 9) ||
         (command == "set-bone" && args.Len() == 10) ||
@@ -207,7 +218,7 @@ fn main() {
         (command == "set-mesh-sample" && args.Len() == 8) ||
         (command == "remove-mesh" && args.Len() == 4) ||
         (command == "set-step" && args.Len() == 7) || (command == "set-ik" && args.Len() == 9) || (command == "remove-ik" && args.Len() == 4);
-    if (!(((command == "validate" || command == "inspect" || command == "inspect-draw-order") && args.Len() == 2) || (command == "roundtrip" && args.Len() == 3) || (command == "evaluate" && args.Len() == 4) || ((command == "evaluate-region" || command == "evaluate-mesh") && args.Len() == 5) || editing)) {
+    if (!(((command == "validate" || command == "inspect" || command == "inspect-draw-order" || command=="inspect-atlas-rects") && args.Len() == 2) || (command == "roundtrip" && args.Len() == 3) || (command == "evaluate" && args.Len() == 4) || ((command == "evaluate-region" || command == "evaluate-mesh") && args.Len() == 5) || editing)) {
         Fail("invalid command or argument count; use help"); return;
     }
     var read = project.Load(args.Get(1));
@@ -215,6 +226,9 @@ fn main() {
     var model = read.Value;
     if (editing) { Edit(model,args); return; }
     if (command == "inspect") { Inspect(model); return; }
+    if(command=="inspect-atlas-rects"){
+        for i in 0..model.Atlas.Len(){const r=model.Atlas[i];Io.Println(r.Id+"\t"+ToString(r.X)+"\t"+ToString(r.Y)+"\t"+ToString(r.Width)+"\t"+ToString(r.Height));}return;
+    }
     if(command=="inspect-draw-order"){
         const order=project.AttachmentOrder(model);
         for i in 0..order.Len(){Io.Println(ToString(i)+"\t"+order[i].Id);}

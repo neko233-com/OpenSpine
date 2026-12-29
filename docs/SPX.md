@@ -183,3 +183,25 @@ older schema. Order is static setup state, not an animation track.
 not replace the destination. Native editor Inspector Back/Front controls
 perform one undoable transaction. No atlas, animated draw-order conversion
 or original JSON export is implied.
+
+## SPX version 8: PNG atlas subrectangles
+
+SPX/8 retains SPX/7 key masks and optional explicit draw-order, IK and source
+profile. One or more records `atlas-rect<TAB>ID<TAB>X<TAB>Y<TAB>WIDTH<TAB>HEIGHT`
+follow all other records. Each ID identifies an existing region or mesh whose
+relative AssetPath is a PNG. At most one record per attachment; pixels are
+top-left based canonical decimal integers. X/Y nonnegative, width/height
+positive, right/bottom ≤1024. At least one rect required. Total record cap
+8,600; unchanged 1 MiB file cap. The actual image is not loaded by the model
+codec; CLI setting checks the bounded PNG candidate relative to OUTPUT, and
+native preview checks the complete decoded texture dimensions before
+publication. Invalid rectangles fail closed. The texture uses only the
+specified subrect with existing rigid geometry/mesh normalized UVs.
+
+Use `set-atlas-rect INPUT OUTPUT ID X Y WIDTH HEIGHT`,
+`inspect-atlas-rects INPUT`, or `remove-atlas-rect INPUT OUTPUT ID`.
+Removing the last rect selects the lowest applicable older schema. When a
+rect exists, changing its PNG path requires explicit removal first, rather
+than silently applying a stale crop. Region-to-mesh conversion preserves the
+same ID and crop, deletion removes it. Static crops are not rotated/trimmed
+atlas imports, animation tracks, or an atlas packing/cache system.

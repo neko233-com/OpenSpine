@@ -12,10 +12,12 @@ pub class Model {
     Meshes: [MeshSlot];
     Ik: [IkConstraint];
     DrawOrder: [string];
+    Atlas: [AtlasRect];
     SourceRoot:string;
     SourceRootLexeme:string;
     SourceMetadata:string;
 }
+pub class AtlasRect { Id:string; X:int32; Y:int32; Width:int32; Height:int32; }
 pub class IkConstraint { Id:string; Root:int32; Child:int32; TargetX:float64; TargetY:float64; Bend:int32; }
 pub class MeshSlot {
     Id: string;
@@ -79,7 +81,7 @@ pub class DecodeResult {
     Error: string;
 }
 pub fn NewEmpty(name: string) -> Model {
-    return new Model { Name: name, Bones: [], Clips: [], Slots: [], Meshes: [], Ik: [], DrawOrder: [], SourceRoot:"", SourceRootLexeme:"", SourceMetadata:"" };
+    return new Model { Name: name, Bones: [], Clips: [], Slots: [], Meshes: [], Ik: [], DrawOrder: [], Atlas: [], SourceRoot:"", SourceRootLexeme:"", SourceMetadata:"" };
 }
 pub fn NewSample() -> Model {
     var m = NewEmpty("Clockwork Bird");
@@ -143,6 +145,12 @@ pub fn AttachmentOrder(m:Model)->[AttachmentRef] {
     }
     return result;
 }
+pub fn AtlasIndex(m:Model,id:string)->int32 {
+    for i in 0..m.Atlas.Len(){if(m.Atlas[i].Id==id){return i;}}return -1;
+}
+pub fn ValidAtlasDimensions(x:int32,y:int32,w:int32,h:int32)->bool{
+    return x>=0 && y>=0 && w>0 && h>0 && x<=1024 && y<=1024 && w<=1024 && h<=1024 && x+w<=1024 && y+h<=1024;
+}
 pub fn Validate(m: Model) -> string {
     if (!ValidName(m.Name)) { return "invalid project name"; }
     if (m.Bones.Len() == 0 || m.Bones.Len() > 256 || m.Clips.Len() > 32 || m.Slots.Len() > 256 || m.Meshes.Len() > 32) { return "project count limit"; }
@@ -205,6 +213,18 @@ pub fn Validate(m: Model) -> string {
         if(AttachmentOrder(m).Len()!=m.DrawOrder.Len()){return "unknown draw order attachment ID";}
         var seen:Map<string,bool> = Map.New();
         for i in 0..m.DrawOrder.Len(){const id=m.DrawOrder[i];if(seen.Has(id)){return "duplicate draw order attachment ID";}seen.Set(id,true);}
+    }
+    if(m.Atlas.Len()>m.Slots.Len()+m.Meshes.Len()){return "atlas rect count limit";}
+    if(m.Atlas.Len()>0){
+        var assets:Map<string,string> = Map.New();
+        for i in 0..m.Slots.Len(){assets.Set(m.Slots[i].Id,m.Slots[i].AssetPath);}
+        for i in 0..m.Meshes.Len(){assets.Set(m.Meshes[i].Id,m.Meshes[i].AssetPath);}
+        var seen:Map<string,bool> = Map.New();
+        for i in 0..m.Atlas.Len(){
+            const rect=m.Atlas[i];
+            if(!assets.Has(rect.Id) || !assets.Get(rect.Id).EndsWith(".png") || seen.Has(rect.Id) || !ValidAtlasDimensions(rect.X,rect.Y,rect.Width,rect.Height)){return "invalid atlas rectangle or attachment PNG";}
+            seen.Set(rect.Id,true);
+        }
     }
     if(m.SourceRoot!="" || m.SourceRootLexeme!="" || m.SourceMetadata!=""){
         if(m.SourceRoot=="" || m.SourceRoot.AsBytes().Len()>512 || m.SourceMetadata.AsBytes().Len()>8192 || m.SourceMetadata==""){return "invalid source profile size";}
@@ -345,7 +365,7 @@ pub fn Encode(m: Model) -> string {
     if (Validate(m) != "") { return ""; }
     var lines: List<string> = List.New();
     var stepped=false;for i in 0..m.Clips.Len(){for j in 0..m.Clips[i].Keys.Len(){if(m.Clips[i].Keys[j].StepMask!=0){stepped=true;}}}
-    if(m.DrawOrder.Len()>0){lines.Push("SPX\t7");}else if(stepped){lines.Push("SPX\t6");} else if(m.SourceRoot!=""){lines.Push("SPX\t5");} else if (m.Ik.Len()>0){lines.Push("SPX\t4");} else if (m.Meshes.Len() > 0) { lines.Push("SPX\t3"); } else if (m.Slots.Len() > 0) { lines.Push("SPX\t2"); } else { lines.Push("SPX\t1"); }
+    if(m.Atlas.Len()>0){lines.Push("SPX\t8");}else if(m.DrawOrder.Len()>0){lines.Push("SPX\t7");}else if(stepped){lines.Push("SPX\t6");} else if(m.SourceRoot!=""){lines.Push("SPX\t5");} else if (m.Ik.Len()>0){lines.Push("SPX\t4");} else if (m.Meshes.Len() > 0) { lines.Push("SPX\t3"); } else if (m.Slots.Len() > 0) { lines.Push("SPX\t2"); } else { lines.Push("SPX\t1"); }
     lines.Push("project\t"+m.Name);
     for i in 0..m.Bones.Len() {
         var b = m.Bones[i];
@@ -356,7 +376,7 @@ pub fn Encode(m: Model) -> string {
         lines.Push("clip\t"+c.Name+"\t"+FloatHex(c.Duration));
         for j in 0..c.Keys.Len() {
             var k = c.Keys[j];
-            var row="key\t"+ToString(k.BoneIndex)+"\t"+FloatHex(k.Time)+"\t"+FloatHex(k.X)+"\t"+FloatHex(k.Y)+"\t"+FloatHex(k.Rotation);if(stepped || m.DrawOrder.Len()>0){row+="\t"+ToString(k.StepMask);}
+            var row="key\t"+ToString(k.BoneIndex)+"\t"+FloatHex(k.Time)+"\t"+FloatHex(k.X)+"\t"+FloatHex(k.Y)+"\t"+FloatHex(k.Rotation);if(stepped || m.DrawOrder.Len()>0 || m.Atlas.Len()>0){row+="\t"+ToString(k.StepMask);}
             lines.Push(row);
         }
     }
@@ -383,6 +403,7 @@ pub fn Encode(m: Model) -> string {
     for i in 0..m.Ik.Len(){const chain=m.Ik[i];lines.Push("ik\t"+chain.Id+"\t"+ToString(chain.Root)+"\t"+ToString(chain.Child)+"\t"+FloatHex(chain.TargetX)+"\t"+FloatHex(chain.TargetY)+"\t"+ToString(chain.Bend));}
     if(m.SourceRoot!=""){const codec=baseenc.base64(true);lines.Push("source-profile\t"+codec.encode(m.SourceRoot.AsBytes())+"\t"+codec.encode(m.SourceRootLexeme.AsBytes())+"\t"+codec.encode(m.SourceMetadata.AsBytes()));}
     for i in 0..m.DrawOrder.Len(){lines.Push("draw-order\t"+m.DrawOrder[i]);}
+    for i in 0..m.Atlas.Len(){const rect=m.Atlas[i];lines.Push("atlas-rect\t"+rect.Id+"\t"+ToString(rect.X)+"\t"+ToString(rect.Y)+"\t"+ToString(rect.Width)+"\t"+ToString(rect.Height));}
     lines.Push("end");
     var result = lines.Join("\n")+"\n";
     if (result.AsBytes().Len() > 1048576) { return ""; }
@@ -398,7 +419,7 @@ pub fn Decode(text: string) -> DecodeResult {
     while (at < raw.Len() && (raw[at] == 32 || raw[at] == 9 || raw[at] == 10 || raw[at] == 13)) { at += 1; }
     if (at < raw.Len() && raw[at] == 123) { return Failure("JSON editor project is not native SPX; use inspect-editor-project or explicit import-editor-project"); }
     var lines = text.Split("\n");
-    if (lines.Len() < 5 || lines.Len() > 8300 || (lines.Len()>8000 && lines.Get(0)!="SPX\t7") || (lines.Get(0) != "SPX\t1" && lines.Get(0) != "SPX\t2" && lines.Get(0) != "SPX\t3" && lines.Get(0) != "SPX\t4" && lines.Get(0) != "SPX\t5" && lines.Get(0) != "SPX\t6" && lines.Get(0) != "SPX\t7") || lines.Get(lines.Len()-1) != "" || lines.Get(lines.Len()-2) != "end") { return Failure("invalid SPX version or termination"); }
+    if (lines.Len() < 5 || lines.Len() > 8600 || (lines.Len()>8300 && lines.Get(0)!="SPX\t8") || (lines.Len()>8000 && lines.Get(0)!="SPX\t7" && lines.Get(0)!="SPX\t8") || (lines.Get(0) != "SPX\t1" && lines.Get(0) != "SPX\t2" && lines.Get(0) != "SPX\t3" && lines.Get(0) != "SPX\t4" && lines.Get(0) != "SPX\t5" && lines.Get(0) != "SPX\t6" && lines.Get(0) != "SPX\t7" && lines.Get(0) != "SPX\t8") || lines.Get(lines.Len()-1) != "" || lines.Get(lines.Len()-2) != "end") { return Failure("invalid SPX version or termination"); }
     var head = lines.Get(1).Split("\t");
     if (head.Len() != 2 || head.Get(0) != "project") { return Failure("missing project"); }
     var m = NewEmpty(head.Get(1));
@@ -408,7 +429,8 @@ pub fn Decode(text: string) -> DecodeResult {
     var versionFive = lines.Get(0) == "SPX\t5";
     var versionSix = lines.Get(0) == "SPX\t6";
     const versionSeven=lines.Get(0)=="SPX\t7";
-    const maskFormat=versionSix || versionSeven;
+    const versionEight=lines.Get(0)=="SPX\t8";
+    const maskFormat=versionSix || versionSeven || versionEight;
     var hasStep=false;
     var profileStarted=false;
     var constraintsStarted=false;
@@ -421,7 +443,13 @@ pub fn Decode(text: string) -> DecodeResult {
     var total: int32 = 0;
     for i in 2..lines.Len()-2 {
         var fields = lines.Get(i).Split("\t");
-        if(fields.Get(0)=="draw-order" && fields.Len()==2 && versionSeven && m.DrawOrder.Len()<288){
+        if(fields.Get(0)=="atlas-rect" && fields.Len()==6 && versionEight && m.Atlas.Len()<288){
+            const x=ParseIndex(fields.Get(2));const y=ParseIndex(fields.Get(3));const w=ParseIndex(fields.Get(4));const h=ParseIndex(fields.Get(5));
+            if(!ValidAtlasDimensions(x,y,w,h) || ToString(x)!=fields.Get(2) || ToString(y)!=fields.Get(3) || ToString(w)!=fields.Get(4) || ToString(h)!=fields.Get(5)){return Failure("invalid canonical atlas rect");}
+            m.Atlas.Push(new AtlasRect{Id:fields.Get(1),X:x,Y:y,Width:w,Height:h});continue;
+        }
+        if(m.Atlas.Len()>0){return Failure("atlas-rect records must be last");}
+        if(fields.Get(0)=="draw-order" && fields.Len()==2 && (versionSeven || versionEight) && m.DrawOrder.Len()<288){
             m.DrawOrder.Push(fields.Get(1));continue;
         }
         if(m.DrawOrder.Len()>0){return Failure("draw-order records must be last");}
@@ -434,10 +462,10 @@ pub fn Decode(text: string) -> DecodeResult {
             var mask:int32=0;if(maskFormat){mask=ParseIndex(fields.Get(6));if(mask!=0){hasStep=true;}}
             m.Clips[clipIndex].Keys.Push(new Key { BoneIndex: ParseIndex(fields.Get(1)), Time: ParseFloatHex(fields.Get(2)), X: ParseFloatHex(fields.Get(3)), Y: ParseFloatHex(fields.Get(4)), Rotation: ParseFloatHex(fields.Get(5)), StepMask:mask });
             total += 1;
-        } else if (fields.Get(0) == "region" && fields.Len() == 10 && (versionTwo || versionThree || versionFour || versionFive || versionSix || versionSeven) && !constraintsStarted && meshIndex < 0 && m.Slots.Len() < 256) {
+        } else if (fields.Get(0) == "region" && fields.Len() == 10 && (versionTwo || versionThree || versionFour || versionFive || versionSix || versionSeven || versionEight) && !constraintsStarted && meshIndex < 0 && m.Slots.Len() < 256) {
             slotsStarted = true;
             m.Slots.Push(new RegionSlot { Id: fields.Get(1), Name: fields.Get(2), BoneIndex: ParseIndex(fields.Get(3)), AssetPath: fields.Get(4), X: ParseFloatHex(fields.Get(5)), Y: ParseFloatHex(fields.Get(6)), Rotation: ParseFloatHex(fields.Get(7)), Width: ParseFloatHex(fields.Get(8)), Height: ParseFloatHex(fields.Get(9)) });
-        } else if (fields.Get(0) == "mesh" && fields.Len() == 4 && (versionThree || versionFour || versionFive || versionSix || versionSeven) && !constraintsStarted && m.Meshes.Len() < 32) {
+        } else if (fields.Get(0) == "mesh" && fields.Len() == 4 && (versionThree || versionFour || versionFive || versionSix || versionSeven || versionEight) && !constraintsStarted && m.Meshes.Len() < 32) {
             slotsStarted = true; meshIndex += 1; trianglesStarted = false;
             m.Meshes.Push(new MeshSlot { Id: fields.Get(1), Name: fields.Get(2), AssetPath: fields.Get(3), Vertices: [], Indices: [] });
         } else if (fields.Get(0) == "vertex" && fields.Len() >= 7 && fields.Len() <= 19 && (fields.Len()-3)%4 == 0 && meshIndex >= 0 && !constraintsStarted && !trianglesStarted && meshVertices < 1024) {
@@ -451,11 +479,11 @@ pub fn Decode(text: string) -> DecodeResult {
             trianglesStarted = true;
             for k in 1..4 { m.Meshes[meshIndex].Indices.Push(ParseIndex(fields.Get(k))); }
             meshIndices += 3;
-        } else if(fields.Get(0)=="ik" && fields.Len()==7 && (versionFour || versionFive || versionSix || versionSeven) && !constraintsStarted){
+        } else if(fields.Get(0)=="ik" && fields.Len()==7 && (versionFour || versionFive || versionSix || versionSeven || versionEight) && !constraintsStarted){
             constraintsStarted=true;slotsStarted=true;
             if(fields.Get(6)!="1" && fields.Get(6)!="-1"){return Failure("invalid IK bend");}
             m.Ik.Push(new IkConstraint{Id:fields.Get(1),Root:ParseIndex(fields.Get(2)),Child:ParseIndex(fields.Get(3)),TargetX:ParseFloatHex(fields.Get(4)),TargetY:ParseFloatHex(fields.Get(5)),Bend:ParseIndex(fields.Get(6))});
-        } else if(fields.Get(0)=="source-profile" && fields.Len()==4 && (versionFive || versionSix || versionSeven) && !profileStarted){
+        } else if(fields.Get(0)=="source-profile" && fields.Len()==4 && (versionFive || versionSix || versionSeven || versionEight) && !profileStarted){
             profileStarted=true;constraintsStarted=true;slotsStarted=true;
             const codec=baseenc.base64(true);const root=codec.decode_limited(fields.Get(1),512);const lexeme=codec.decode_limited(fields.Get(2),2048);const metadata=codec.decode_limited(fields.Get(3),8192);
             if(!root.ok || !lexeme.ok || !metadata.ok || utf8.first_error(root.data)>=0 || utf8.first_error(lexeme.data)>=0 || utf8.first_error(metadata.data)>=0){return Failure("invalid encoded source profile");}
@@ -467,6 +495,7 @@ pub fn Decode(text: string) -> DecodeResult {
     if(versionFour && m.Ik.Len()!=1){return Failure("SPX/4 requires one IK constraint");}
     if((versionFive || profileStarted) && (!profileStarted || m.SourceRoot=="" || m.SourceMetadata=="")){return Failure("SPX/5 requires one source profile");}
     if(versionSix && !hasStep){return Failure("SPX/6 requires a stepped component");}
+    if(versionEight && m.Atlas.Len()==0){return Failure("SPX/8 requires atlas rectangle");}
     if(versionSeven && m.DrawOrder.Len()==0){return Failure("SPX/7 requires explicit draw order");}
     var error = Validate(m);
     if (error != "") { return Failure(error); }

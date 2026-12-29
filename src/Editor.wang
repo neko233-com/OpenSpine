@@ -166,17 +166,30 @@ class HierarchySession{
 }
 fn NewHierarchy()->HierarchySession{return new HierarchySession{Trees:[gui.tree_control(),gui.tree_control(),gui.tree_control(),gui.tree_control(),gui.tree_control()],Revision:[-1,-1,-1,-1,-1],Query:"",Searching:false,Visible:0};}
 
-pub class PreviewSession { Texture:gui.Texture; SlotId:string; AssetPath:string; Dock:DockLayout; Hierarchy:HierarchySession;
+pub class PreviewSession { Texture:gui.Texture; SlotId:string; AssetPath:string; CropIdentity:string; CropX:int64; CropY:int64; CropWidth:int64; CropHeight:int64; Dock:DockLayout; Hierarchy:HierarchySession;
 pub fn Clear(view:gui.Ui){
     if(self.Texture.width>0){gui.release_texture_for(view,self.Texture);}
-    self.Texture=gui.blank();self.SlotId="";self.AssetPath="";
+    self.Texture=gui.blank();self.SlotId="";self.AssetPath="";self.CropIdentity="";self.CropX=0;self.CropY=0;self.CropWidth=0;self.CropHeight=0;
 }
-fn Matches(state:editor.State)->bool {
+fn CropKey(model:project.Model,id:string)->string{
+    const i=project.AtlasIndex(model,id);if(i<0){return "full";}
+    const r=model.Atlas[i];return ToString(r.X)+":"+ToString(r.Y)+":"+ToString(r.Width)+":"+ToString(r.Height);
+}
+fn AssetMatches(state:editor.State)->bool {
     const region=state.SelectedSlot();
     if(region>=0){return self.SlotId==state.Model.Slots[region].Id && self.AssetPath==state.Model.Slots[region].AssetPath;}
     const mesh=state.SelectedMesh();
     if(mesh>=0){return self.SlotId==state.Model.Meshes[mesh].Id && self.AssetPath==state.Model.Meshes[mesh].AssetPath;}
     return false;
+}
+fn Matches(state:editor.State)->bool{return self.AssetMatches(state) && self.CropIdentity==self.CropKey(state.Model,self.SlotId);}
+fn RefreshCrop(state:editor.State)->bool{
+    if(!self.AssetMatches(state) || self.Texture.width<1){return false;}
+    const i=project.AtlasIndex(state.Model,self.SlotId);
+    var x:int64=0;var y:int64=0;var w=self.Texture.width;var h=self.Texture.height;
+    if(i>=0){const r=state.Model.Atlas[i];x=r.X as int64;y=r.Y as int64;w=r.Width as int64;h=r.Height as int64;}
+    if(x+w>self.Texture.width || y+h>self.Texture.height){return false;}
+    self.CropX=x;self.CropY=y;self.CropWidth=w;self.CropHeight=h;self.CropIdentity=self.CropKey(state.Model,self.SlotId);return true;
 }
 fn Toggle(view:gui.Ui,state:editor.State,path:string){
     const selected=state.SelectedSlot();const meshIndex=state.SelectedMesh();if(selected<0 && meshIndex<0){return;}
@@ -188,6 +201,12 @@ fn Toggle(view:gui.Ui,state:editor.State,path:string){
     self.Clear(view);
     const candidate=png.Read(path,assetPath);
     if(!candidate.Ok){state.ReportStatus(candidate.Error);return;}
+    var cropX:int64=0;var cropY:int64=0;var cropWidth=candidate.Width;var cropHeight=candidate.Height;
+    const at=project.AtlasIndex(state.Model,id);
+    if(at>=0){
+        const r=state.Model.Atlas[at];cropX=r.X as int64;cropY=r.Y as int64;cropWidth=r.Width as int64;cropHeight=r.Height as int64;
+        if(cropX+cropWidth>candidate.Width || cropY+cropHeight>candidate.Height){state.ReportStatus("Atlas rectangle outside PNG dimensions");return;}
+    }
     // Upload only a private owned snapshot of the sandbox-checked bytes.
     const scratch=fs.temp_dir("openspine-png-preview");
     const file=fs.join(scratch,"Preview.png");
@@ -202,10 +221,10 @@ fn Toggle(view:gui.Ui,state:editor.State,path:string){
         if(loaded.width>0){gui.release_texture_for(view,loaded);}
         state.ReportStatus("PNG preview decode failed");return;
     }
-    self.Texture=loaded;self.SlotId=id;self.AssetPath=assetPath;state.ReportStatus("Texture preview on");
+    self.Texture=loaded;self.SlotId=id;self.AssetPath=assetPath;self.CropIdentity=self.CropKey(state.Model,id);self.CropX=cropX;self.CropY=cropY;self.CropWidth=cropWidth;self.CropHeight=cropHeight;state.ReportStatus("Texture preview on");
 }
 }
-pub fn NewPreview()->PreviewSession{return new PreviewSession{Texture:gui.blank(),SlotId:"",AssetPath:"",Dock:NewDock(),Hierarchy:NewHierarchy()};}
+pub fn NewPreview()->PreviewSession{return new PreviewSession{Texture:gui.blank(),SlotId:"",AssetPath:"",CropIdentity:"",CropX:0,CropY:0,CropWidth:0,CropHeight:0,Dock:NewDock(),Hierarchy:NewHierarchy()};}
 
 
 fn Format(value:float64)->string { var n=(value*10.0) as int64; var prefix=""; if(n<0){prefix="-";n=-n;} return prefix+ToString(n/10)+"."+ToString(n%10); }
@@ -273,6 +292,21 @@ fn DrawOrderProperties(view:gui.Ui,state:editor.State,x:int64,y:int64){
         if(at+1<count){CompactButton(view,"orderLater",x+187,y,55,"Front",Ink,Selected);}
     }
 }
+fn AtlasProperties(view:gui.Ui,state:editor.State,x:int64,y:int64,preview:PreviewSession){
+    const i=state.SelectedAtlasIndex();const loaded=preview.Texture.width>0 && preview.Matches(state);
+    const enabled=!state.Animation && !state.Playing && state.AssetMode==0;
+    if(i<0){
+        CompactLabel(view,x+12,y,140,"Atlas: full PNG",Muted,Panel);
+        if(enabled && loaded){CompactButton(view,"atlasCreate",x+137,y,105,"Use crop",Ink,Selected);}return;
+    }
+    const rect=state.Model.Atlas[i];
+    CompactLabel(view,x+12,y,140,"Atlas rectangle",Muted,Panel);
+    if(enabled){CompactButton(view,"atlasClear",x+137,y,105,"Clear crop",Ink,Selected);}
+    Property(view,state,x,y+26,"Atlas X",rect.X as float64,"atlasX",enabled && loaded);
+    Property(view,state,x,y+52,"Atlas Y",rect.Y as float64,"atlasY",enabled && loaded);
+    Property(view,state,x,y+78,"Atlas width",rect.Width as float64,"atlasWidth",enabled && loaded);
+    Property(view,state,x,y+104,"Atlas height",rect.Height as float64,"atlasHeight",enabled && loaded);
+}
 fn RegionProperties(view:gui.Ui,state:editor.State,x:int64,index:int32,preview:PreviewSession) {
     const slot=state.Model.Slots[index];
     CompactLabel(view,x+12,Top+34,120,slot.Name,Accent,Panel);
@@ -289,9 +323,10 @@ fn RegionProperties(view:gui.Ui,state:editor.State,x:int64,index:int32,preview:P
     CompactLabel(view,x+12,Top+242,230,"ID: "+slot.Id,Muted,Panel);
     CompactLabel(view,x+12,Top+259,230,slot.AssetPath,Ink,Panel);
     DrawOrderProperties(view,state,x,Top+281);
+    AtlasProperties(view,state,x,Top+308,preview);
     if(enabled){CompactButton(view,"regionToMesh",x+12,Top+201,230,"Convert to rigid mesh",Ink,Selected);}
 
-    var text="Preview PNG";if(preview.SlotId==slot.Id && preview.AssetPath==slot.AssetPath){text="Hide PNG";}
+    var text="Preview PNG";if(preview.Matches(state)){text="Hide PNG";}
     CompactButton(view,"previewTexture",x+136,Top+32,106,text,Ink,Selected);
 }
 fn MeshProperties(view:gui.Ui,state:editor.State,x:int64,index:int32,preview:PreviewSession) {
@@ -328,6 +363,7 @@ fn MeshProperties(view:gui.Ui,state:editor.State,x:int64,index:int32,preview:Pre
     CompactLabel(view,x+12,Top+210,230,"ID: "+mesh.Id,Muted,Panel);
     CompactLabel(view,x+12,Top+227,230,mesh.AssetPath,Ink,Panel);
     DrawOrderProperties(view,state,x,Top+249);
+    AtlasProperties(view,state,x,Top+276,preview);
 }
 fn IkProperties(view:gui.Ui,state:editor.State,x:int64){
     const chain=state.Model.Ik[0];const enabled=state.CanEditIk();
@@ -341,8 +377,8 @@ fn IkProperties(view:gui.Ui,state:editor.State,x:int64){
     if(enabled){CompactButton(view,"ikBend",x+152,Top+164,90,"Flip",Ink,Selected);CompactButton(view,"ikDelete",x+12,Top+190,230,"Remove IK",Ink,Selected);}
 }
 fn InspectorContentHeight(state:editor.State)->int64{
-    if(state.SelectedSlot()>=0){return 306;}
-    if(state.SelectedMesh()>=0){return 274;}
+    if(state.SelectedSlot()>=0){if(state.SelectedAtlasIndex()>=0){return 437;}return 334;}
+    if(state.SelectedMesh()>=0){if(state.SelectedAtlasIndex()>=0){return 405;}return 302;}
     if(state.IkSelected){return 250;}
     if(state.Bone<0 || state.Bone>=state.Model.Bones.Len()){return 60;}
     return 270;
@@ -454,7 +490,7 @@ fn Viewport(view:gui.Ui,state:editor.State,height:int64,preview:PreviewSession) 
             var textured=false;
             if(preview.SlotId==slot.Id && preview.AssetPath==slot.AssetPath && preview.Texture.width>0){
                 gui.regions_begin(view,preview.Texture,true);
-                textured=gui.projective_region(view,preview.Texture,0,0,preview.Texture.width,preview.Texture.height,dx as float64,dy as float64,1.0,cx as float64,cy as float64,1.0,bx as float64,by as float64,1.0,ax as float64,ay as float64,1.0,0xFFFFFF,255);
+                textured=gui.projective_region(view,preview.Texture,preview.CropX,preview.CropY,preview.CropWidth,preview.CropHeight,dx as float64,dy as float64,1.0,cx as float64,cy as float64,1.0,bx as float64,by as float64,1.0,ax as float64,ay as float64,1.0,0xFFFFFF,255);
                 gui.regions_end(view);
             }
             if(!textured){gui.tri(view,ax,ay,bx,by,cx,cy,fill);gui.tri(view,ax,ay,cx,cy,dx,dy,fill);}
@@ -481,7 +517,7 @@ fn Viewport(view:gui.Ui,state:editor.State,height:int64,preview:PreviewSession) 
                 if(ia>=0 && ib>=0 && ic>=0 && ia<result.Points.Len() && ib<result.Points.Len() && ic<result.Points.Len()){
                     const a=result.Points[ia];const b=result.Points[ib];const c=result.Points[ic];
                     const ua=mesh.Vertices[ia];const ub=mesh.Vertices[ib];const uc=mesh.Vertices[ic];
-                    ok=gui.projective_triangle(view,preview.Texture,0,0,preview.Texture.width,preview.Texture.height,
+                    ok=gui.projective_triangle(view,preview.Texture,preview.CropX,preview.CropY,preview.CropWidth,preview.CropHeight,
                         a.X*scale+(centerX as float64),-a.Y*scale+(centerY as float64),1.0,ua.U,ua.V,
                         b.X*scale+(centerX as float64),-b.Y*scale+(centerY as float64),1.0,ub.U,ub.V,
                         c.X*scale+(centerX as float64),-c.Y*scale+(centerY as float64),1.0,uc.U,uc.V,0xFFFFFF,255);
@@ -646,7 +682,7 @@ fn Timeline(view:gui.Ui,state:editor.State) {
     var status=state.Status;if(state.KeyDragging && state.KeyDragMoved){status="Key preview: "+TimeLabel(TimeUnit(state.KeyDragFrom))+" → "+TimeLabel(TimeUnit(state.KeyDragCandidate))+" s";}CompactLabel(view,8,view.height-18,view.width-16,status,Muted,Frame);
 }
 pub fn Draw(view:gui.Ui,state:editor.State,path:string,preview:PreviewSession){
-    if(preview.Texture.width>0 && !preview.Matches(state)){preview.Clear(view);}
+    if(preview.Texture.width>0 && !preview.Matches(state)){if(!preview.RefreshCrop(state)){preview.Clear(view);}}
     ApplyStyle(state.LightTheme);GlassSampleCount=0;GlassFallbackCount=0;GlassErrorCount=0;GlassMaskedCaptionCount=0;GlassOpaqueCaptionCount=0;gui.begin(view);
     gui.box(view,0,0,view.width,view.height,Background);
     if(view.width<840 || view.height<580){gui.label(view,20,30,view.width-40,"Resize window to at least 840 x 580",Ink,Background);return;}
@@ -751,6 +787,21 @@ pub fn Action(view:gui.Ui,state:editor.State,path:string,key:int64,target:string
     if(target=="previewTexture"){preview.Toggle(view,state,path);return;}
     if(target=="assetEdit"){state.BeginAssetEdit();return;}
     if(target=="regionAdd"){state.BeginRegion();return;}
+    if(target=="atlasClear"){state.ClearSelectedAtlas();return;}
+    if(target=="atlasCreate" && preview.Texture.width>0 && preview.Matches(state)){
+        state.SetSelectedAtlas(0,0,preview.Texture.width as int32,preview.Texture.height as int32,preview.Texture.width as int32,preview.Texture.height as int32);return;
+    }
+    if(target.StartsWith("atlas") && preview.Texture.width>0 && preview.Matches(state)){
+        const index=state.SelectedAtlasIndex();if(index<0){return;}
+        const r=state.Model.Atlas[index];var x=r.X;var y=r.Y;var w=r.Width;var h=r.Height;
+        var delta:int32=1;if(target.EndsWith("-")){delta=-1;}
+        if(target=="atlasX+" || target=="atlasX-"){x+=delta;}
+        else if(target=="atlasY+" || target=="atlasY-"){y+=delta;}
+        else if(target=="atlasWidth+" || target=="atlasWidth-"){w+=delta;}
+        else if(target=="atlasHeight+" || target=="atlasHeight-"){h+=delta;}
+        else{return;}
+        state.SetSelectedAtlas(x,y,w,h,preview.Texture.width as int32,preview.Texture.height as int32);return;
+    }
     if(target=="orderEarlier"){state.AdjustDrawOrder(-1);return;}
     if(target=="orderLater"){state.AdjustDrawOrder(1);return;}
     if(target=="regionDelete"){state.DeleteSelectedRegion();return;}
@@ -1286,4 +1337,29 @@ pub fn RunDrawOrderSmoke(input:string,beforeCapture:string,afterCapture:string,u
     AssertEq(project.Encode(state.Model),original);Assert(!state.Dirty);AssertEq(state.SelectedDrawPosition(),0);
     Draw(view,state,input,preview);view.capture_path=undoCapture;gui.present(view);
     preview.Clear(view);gui.shutdown(view);Io.Println("actual registered draw order and exact undo passed");
+}
+
+pub fn RunAtlasRectSmoke(input:string,invalid:string,regionCapture:string,meshCapture:string){
+    var state=editor.Create();state.Reload(input);const original=project.Encode(state.Model);
+    AssertEq(state.Model.Atlas.Len(),2);
+    var view=gui.window("OpenSpine atlas crop",1280,800);var preview=NewPreview();gui.poll(view);
+    Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"slot:0",preview);
+    Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"previewTexture",preview);
+    AssertEq(preview.Texture.width,32);AssertEq(preview.CropX,0);AssertEq(preview.CropWidth,16);
+    Draw(view,state,input,preview);view.capture_path=regionCapture;gui.present(view);
+    state.SetInspectorScroll(InspectorLimit,InspectorLimit);Draw(view,state,input,preview);gui.present(view);
+    // Bounds checked on the same actual registered controls.
+    Assert(HasHit(view,"atlasX-"));ProbeClick(view,state,input,"atlasX-",preview);AssertEq(project.Encode(state.Model),original);
+    Assert(HasHit(view,"atlasWidth-"));ProbeClick(view,state,input,"atlasWidth-",preview);Assert(state.Dirty);
+    Draw(view,state,input,preview);gui.present(view);AssertEq(preview.CropWidth,15);AssertEq(preview.Texture.width,32);
+    ProbeClick(view,state,input,"undo",preview);Draw(view,state,input,preview);gui.present(view);AssertEq(project.Encode(state.Model),original);AssertEq(preview.CropWidth,16);
+    ProbeClick(view,state,input,"mesh:0",preview);Draw(view,state,input,preview);gui.present(view);
+    ProbeClick(view,state,input,"previewTexture",preview);AssertEq(preview.CropX,16);AssertEq(preview.CropWidth,16);
+    Draw(view,state,input,preview);view.capture_path=meshCapture;gui.present(view);AssertEq(project.Encode(state.Model),original);
+    preview.Clear(view);
+    state.Reload(invalid);const bad=project.Encode(state.Model);Assert(bad!=original);
+    Draw(view,state,invalid,preview);gui.present(view);ProbeClick(view,state,invalid,"slot:0",preview);Draw(view,state,invalid,preview);gui.present(view);
+    ProbeClick(view,state,invalid,"previewTexture",preview);
+    AssertEq(preview.Texture.width,0);Assert(state.Status.Contains("outside PNG"));AssertEq(project.Encode(state.Model),bad);
+    preview.Clear(view);gui.shutdown(view);Io.Println("actual native atlas crop registered edit, undo and bounds rejection passed");
 }

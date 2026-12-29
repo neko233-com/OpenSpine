@@ -244,7 +244,7 @@ pub fn SetRegion(model: project.Model, id: string, name: string, bone: int32, as
     var index = FindSlot(m,id);
     var region = new project.RegionSlot { Id: id, Name: name, BoneIndex: bone, AssetPath: asset, X: x, Y: y, Rotation: rotation, Width: width, Height: height };
     if (index < 0) { m.Slots.Push(region); if(m.DrawOrder.Len()>0){m.DrawOrder.Push(id);} }
-    else { m.Slots[index] = region; }
+    else { if(project.AtlasIndex(m,id)>=0 && m.Slots[index].AssetPath!=asset){return Failure("remove atlas rectangle before changing PNG path");} m.Slots[index] = region; }
     return Checked(m);
 }
 pub fn RemoveRegion(model: project.Model, id: string) -> EditResult {
@@ -257,6 +257,7 @@ pub fn RemoveRegion(model: project.Model, id: string) -> EditResult {
     for i in 0..m.Slots.Len() { if (i != index) { slots.Push(m.Slots[i]); } }
     m.Slots = slots;
     m.DrawOrder=WithoutAttachment(m,id);
+    m.Atlas=WithoutAtlas(m,id);
     return Checked(m);
 }
 
@@ -285,7 +286,7 @@ pub fn SetMesh(model: project.Model, mesh: project.MeshSlot) -> EditResult {
     for i in 0..mesh.Indices.Len() { indices.Push(mesh.Indices[i]); }
     var owned = new project.MeshSlot { Id: mesh.Id, Name: mesh.Name, AssetPath: mesh.AssetPath, Vertices: vertices, Indices: indices };
     var index = FindMesh(m,mesh.Id);
-    if (index < 0) { m.Meshes.Push(owned); if(m.DrawOrder.Len()>0){m.DrawOrder.Push(mesh.Id);} } else { m.Meshes[index] = owned; }
+    if (index < 0) { m.Meshes.Push(owned); if(m.DrawOrder.Len()>0){m.DrawOrder.Push(mesh.Id);} } else {if(project.AtlasIndex(m,mesh.Id)>=0 && m.Meshes[index].AssetPath!=mesh.AssetPath){return Failure("remove atlas rectangle before changing PNG path");} m.Meshes[index] = owned; }
     return Checked(m);
 }
 pub fn RemoveMesh(model: project.Model, id: string) -> EditResult {
@@ -298,7 +299,26 @@ pub fn RemoveMesh(model: project.Model, id: string) -> EditResult {
     for i in 0..m.Meshes.Len() { if (i != index) { meshes.Push(m.Meshes[i]); } }
     m.Meshes = meshes;
     m.DrawOrder=WithoutAttachment(m,id);
+    m.Atlas=WithoutAtlas(m,id);
     return Checked(m);
+}
+fn WithoutAtlas(m:project.Model,id:string)->[project.AtlasRect]{
+    var rows:[project.AtlasRect]=[];
+    for i in 0..m.Atlas.Len(){const r=m.Atlas[i];if(r.Id!=id){rows.Push(new project.AtlasRect{Id:r.Id,X:r.X,Y:r.Y,Width:r.Width,Height:r.Height});}}
+    return rows;
+}
+pub fn SetAtlasRect(model:project.Model,id:string,x:int32,y:int32,w:int32,h:int32)->EditResult{
+    if(!project.ValidAtlasDimensions(x,y,w,h)){return Failure("invalid atlas rectangle dimensions");}
+    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
+    const rect=new project.AtlasRect{Id:id,X:x,Y:y,Width:w,Height:h};
+    const index=project.AtlasIndex(m,id);
+    if(index<0){m.Atlas.Push(rect);}else{m.Atlas[index]=rect;}
+    return Checked(m);
+}
+pub fn RemoveAtlasRect(model:project.Model,id:string)->EditResult{
+    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
+    if(project.AtlasIndex(m,id)<0){return Failure("unknown atlas rectangle");}
+    m.Atlas=WithoutAtlas(m,id);return Checked(m);
 }
 fn WithoutAttachment(m:project.Model,id:string)->[string]{
     var ids:[string]=[];for i in 0..m.DrawOrder.Len(){if(m.DrawOrder[i]!=id){ids.Push(m.DrawOrder[i]);}}return ids;
@@ -336,8 +356,12 @@ pub fn ConvertRegionToMesh(model:project.Model,id:string)->EditResult {
     }
     const removed=RemoveRegion(model,id);if(!removed.Ok){return removed;}
     const converted=SetMesh(removed.Value,new project.MeshSlot{Id:id,Name:region.Name,AssetPath:region.AssetPath,Vertices:vertices,Indices:[0,1,2,0,2,3]});
-    if(!converted.Ok || model.DrawOrder.Len()==0){return converted;}
-    return SetDrawOrder(converted.Value,model.DrawOrder);
+    if(!converted.Ok){return converted;}
+    var result=converted;
+    if(model.DrawOrder.Len()>0){result=SetDrawOrder(result.Value,model.DrawOrder);if(!result.Ok){return result;}}
+    const at=project.AtlasIndex(model,id);
+    if(at>=0){const rect=model.Atlas[at];result=SetAtlasRect(result.Value,id,rect.X,rect.Y,rect.Width,rect.Height);}
+    return result;
 }
 pub fn SetIk(model:project.Model,id:string,root:int32,child:int32,targetX:float64,targetY:float64,bend:int32)->EditResult {
     var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;

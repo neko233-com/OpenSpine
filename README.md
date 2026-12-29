@@ -179,7 +179,7 @@ perform GPU skinning or validate physical mouse input.
 ### Explicit JSON editor project conversion
 
 Two different project families currently use the `.spx` extension. Native
-OpenSpine SPX/1–7 is tab-separated; JSON editor-project version 1 is a different
+OpenSpine SPX/1–8 is tab-separated; JSON editor-project version 1 is a different
 format. Ordinary open/validate rejects JSON rather than confusing the formats.
 A separately invoked converter accepts a deliberately narrow bind-pose, rigid region, and linear translation/rotation subset:
 
@@ -395,3 +395,19 @@ the setup Inspector Back/Front buttons. Preserves rigid/weighted geometry,
 metadata and outgoing step channels. Legacy SPX/1–6 implicit ordering stays
 byte-exact. Actual native macOS overlapping fill gate and Undo verify 24,788
 pixels; animated draw-order and atlas are separate open features.
+
+### PNG atlas cropping (SPX/8)
+
+```sh
+openspine set-atlas-rect Model.spx Cropped.spx Wing 0 0 16 16
+openspine inspect-atlas-rects Cropped.spx
+openspine remove-atlas-rect Cropped.spx Whole.spx Wing
+```
+
+Point each attachment's existing relative AssetPath at a shared PNG; assign
+a nonrotated top-left pixel rectangle. CLI verifies output project's PNG
+candidate dimensions, while the selected native PNG preview verifies decode
+and actual size. The Modeling Inspector supports Use crop/Clear crop and
+one-pixel edits with Undo. Native M4 CGL verified 25,200 rigid and 25,021
+weighted exact-color pixels, zero wrong-half colors. Packing, trimmed/rotated
+regions, and multi-texture caches remain open.

@@ -64,7 +64,8 @@ The remaining unchecked feature gates below remain open.
 - [x] Region VM/native 4/4 each; actual native CLI byte-identical roundtrip, traversal rejection, and SPX/1 restoration.
 - [x] SPX/2 region editor selection, metadata, transactional property changes, undo/redo and animated solid-color GPU preview; state VM/native 6/6 and registered native window probe.
 - [x] SPX/7 explicit unified back-to-front stable-ID attachment order, CLI permutation/reset/neighbor move; setup region/mesh Inspector Back/Front editing and Undo. VM/native 3/3, native CLI atomic validation/source unchanged, M4 CGL 24,788 overlapping fill pixels change and exact Undo. Older implicit ordering preserved.
-- [ ] Project-wide asset GUIDs, animated draw-order timelines and texture/atlas pipeline.
+- [x] SPX/8 bounded non-rotated PNG subrects by stable region/mesh ID; CLI image-bound checking, Inspector crop authoring, GPU rect/UV mapping, clear/remove/conversion/history and byte-identical implicit reset. VM/native3/3 each, actual M4 CGL crop 25,200 rigid and 25,021 weighted exact-color pixels, zero wrong-half colors, invalid rect/asset/project unchanged.
+- [ ] Project-wide asset GUIDs, animated draw-order timelines and general atlas packing/rotation/trim/texture cache pipeline.
 - [x] Bounded CPU rigid attachments and weighted mesh world positions, VM/native 7/7 each.
 - [x] Bounded analytic rigid two-bone IK solver, VM/native 8/8 each.
 - [x] SPX/3 bounded weighted mesh slots with canonical normalized weights, UV, topology, stable IDs and native CLI creation/inspect/evaluation.
@@ -109,11 +110,11 @@ The remaining unchecked feature gates below remain open.
 
 | Workflow | Current local evidence |
 |---|---|
-| Project lifecycle and format | Native SPX/1–7 save/load; strict selected-member migration, original inventory and immutable source snapshot |
+| Project lifecycle and format | Native SPX/1–8 save/load; strict selected-member migration, original inventory and immutable source snapshot |
 | Skeleton setup | Core/CLI and native viewport |
 | Slots and regions | Rigid regions, preview/edit controls, explicit static SPX/7 unified region/mesh ordering |
 | Skin and mesh | Weighted mesh persistence, rigid-region conversion, limited two-bone weight editing and textured preview; full topology/skins open |
-| Images and atlas | Selected sandboxed PNG preview for rigid and weighted geometry; atlas tooling open |
+| Images and atlas | Selected sandboxed PNG preview for rigid and weighted geometry; SPX/8 shared PNG nonrotated subrect authoring; atlas packing/rotation/trim and multi-texture cache open |
 | Constraint evaluation | Bounded persisted analytic two-bone IK and evaluated pose |
 | Constraint editing/persistence | SPX/4 persisted IK, native editor target controls, undo/redo; richer constraints open |
 | Animation transform tracks | Native transform keys; conservative relative translate/rotate import, mixed outgoing linear/step SPX/6 |
