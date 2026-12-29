@@ -700,6 +700,7 @@ openspine inspect-bone-guids Guided.spx
 openspine resolve-bone-guid Guided.spx GUID
 openspine rename-bone-guid Guided.spx Renamed.spx GUID OldName NewName
 openspine reorder-bones Guided.spx Reordered.spx GUID1 GUID2 ...
+openspine reparent-bone-world Guided.spx Reparented.spx GUID OLD_PARENT_GUID_OR_- NEW_PARENT_GUID_OR_-
 ```
 
 Explicit migration creates canonical project-scoped lowercase 128-bit
@@ -817,3 +818,7 @@ batch can inline the exact packet string in
 `{"op":"paste-track-keys","clip":"Target","anchor":0.5,"packet":"<exact packet JSON text>"}`
 (or exact `anchorHex`). Input is unchanged; final checked model is published
 only after review. The packet can be inspected without opening the editor.
+
+### Explicit rigid world-preserving setup reparent
+
+Choose a new parent by enrolled GUID and the expected current parent (`-` means root). The editor's separate **World parent** choice/apply controls or reviewed batch operation `reparent-bone-world` preserve setup world transforms, region and weighted geometry; later-parent selection applies a deterministic parent-first permutation and remaps weighted/deform references. One Undo restores the exact original bytes. The existing local-preserving parent controls remain separate. The world operation fails closed for any affine/IK model or animation transform keys on the moved bone or old/new ancestors; animated descendants remain supported. No general animated reparent, affine decomposition or exact pixel-identical connectors promise.

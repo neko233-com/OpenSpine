@@ -82,7 +82,7 @@ class Verifier:
         for script in (
             "VerifyEditorImport.py", "VerifyEditorInventory.py", "VerifyEditorMember.py",
             "VerifyEditorSelection.py", "VerifyEditorSnapshot.py", "VerifyPersistedIk.py",
-            "VerifySourceProfile.py", "VerifyDrawOrder.py", "VerifyAtlasRect.py", "VerifyAtlasImport.py", "VerifyLargeAtlas.py", "VerifyCubicCurve.py", "VerifySampledCurve.py", "VerifyEventTimeline.py", "VerifyAnimatedOrder.py", "VerifyTrackRetime.py", "VerifyMultiRetime.py", "VerifyClipboard.py", "VerifySlotGroup.py", "VerifySourceSlotGroup.py", "VerifyMeshAuthor.py", "VerifySourceMesh.py", "VerifyMeshMetadata.py", "VerifyDeform.py", "VerifySampledDeform.py", "VerifyAssetCatalog.py", "VerifyMultiSkin.py", "VerifySkinAuthor.py", "VerifyTint.py", "VerifySampledTint.py", "VerifyAffineScale.py", "VerifySceneTextures.py", "VerifyAffineShear.py", "VerifyClipping.py", "VerifyBatch.py", "VerifyVersionFixtures.py",
+            "VerifySourceProfile.py", "VerifyDrawOrder.py", "VerifyAtlasRect.py", "VerifyAtlasImport.py", "VerifyLargeAtlas.py", "VerifyCubicCurve.py", "VerifySampledCurve.py", "VerifyEventTimeline.py", "VerifyAnimatedOrder.py", "VerifyTrackRetime.py", "VerifyMultiRetime.py", "VerifyClipboard.py", "VerifyWorldReparent.py", "VerifySlotGroup.py", "VerifySourceSlotGroup.py", "VerifyMeshAuthor.py", "VerifySourceMesh.py", "VerifyMeshMetadata.py", "VerifyDeform.py", "VerifySampledDeform.py", "VerifyAssetCatalog.py", "VerifyMultiSkin.py", "VerifySkinAuthor.py", "VerifyTint.py", "VerifySampledTint.py", "VerifyAffineScale.py", "VerifySceneTextures.py", "VerifyAffineShear.py", "VerifyClipping.py", "VerifyBatch.py", "VerifyVersionFixtures.py",
         ):
             self.run("CLI:" + script, [sys.executable, f"tools/{script}", str(binary)])
 
@@ -157,6 +157,9 @@ class Verifier:
         if binary is not None and core.is_file():
             self.run("UI:AtlasRect", [sys.executable, "tools/VerifyAtlasRect.py", str(core), "--ui", str(binary)], timeout=60, probe="EditorAtlasRectWindowProbe")
             self.run("UI:ImportedAtlasRect", [sys.executable, "tools/VerifyAtlasImport.py", str(core), "--ui", str(binary)], timeout=60, probe="EditorAtlasRectWindowProbe")
+        binary = select("EditorWorldReparentWindowProbe")
+        if binary is not None and core.is_file():
+            self.run("UI:WorldReparent", [sys.executable, "tools/VerifyWorldReparent.py", str(core), "--ui", str(binary)], timeout=60, probe="EditorWorldReparentWindowProbe")
         binary = select("EditorBoneGuidWindowProbe")
         if binary is not None and core.is_file():
             self.run("UI:BoneGuids", [sys.executable, "tools/VerifyBoneGuids.py", str(core), "--ui", str(binary)], timeout=60, probe="EditorBoneGuidWindowProbe")

@@ -587,7 +587,7 @@ fn InspectorContentHeight(state:editor.State)->int64{
     if(state.SelectedClipping()>=0){return 280;}if(state.IkSelected){return 355;}
     if(state.Bone<0 || state.Bone>=state.Model.Bones.Len()){return 60;}
     if(state.Stage==4){if(state.SelectedCurve()>=0){if(state.Model.Curves[state.SelectedCurve()].Source.Len()>0){return 378;}return 464;}return 354;}
-    if(state.ScalePanel||state.ShearPanel){return 400;}if(state.CanEditSelectedBone()){if(state.Model.BoneGuidSeed!=""){return 350;}return 306;}return 270;
+    if(state.ScalePanel||state.ShearPanel){return 400;}if(state.CanEditSelectedBone()){if(state.Model.BoneGuidSeed!=""){if(state.CanWorldParent()){return 410;}return 350;}return 306;}return 270;
 }
 fn Properties(view:gui.Ui,state:editor.State,height:int64,preview:PreviewSession) {
     const x=view.width-Inspector;const saved=Top;InspectorTop=saved;InspectorHeight=height;
@@ -672,7 +672,7 @@ fn PropertyBody(view:gui.Ui,state:editor.State,height:int64,preview:PreviewSessi
     if(state.Animation && !state.Playing){CompactButton(view,"key",x+12,Top+186,230,"Set key at cursor",Ink,Selected);}
     if(state.CanEditSelectedBone()){
         var parentName="Root";if(bone.Parent>=0){parentName=state.Model.Bones[bone.Parent].Name;}
-        CompactLabel(view,x+12,Top+190,156,"Parent: "+parentName,Muted,Panel);
+        CompactLabel(view,x+12,Top+190,156,"Local parent: "+parentName,Muted,Panel);
         if(bone.Parent>=0){CompactButton(view,"parentPrevious",x+177,Top+189,30,"-",Ink,Selected);}
         if(bone.Parent+1<state.Bone){CompactButton(view,"parentNext",x+211,Top+189,30,"+",Ink,Selected);}
         CompactButton(view,"regionAdd",x+12,Top+218,112,"Add region",Ink,Selected);
@@ -700,6 +700,13 @@ fn PropertyBody(view:gui.Ui,state:editor.State,height:int64,preview:PreviewSessi
         else{const guid=project.BoneGuid(state.Model,state.Bone);CompactLabel(view,x+12,Top+272,230,"GUID "+guid.Substr(0,16),Muted,Panel);CompactLabel(view,x+12,Top+294,230,guid.Substr(16,16),Muted,Panel);
             CompactButton(view,"boneRename",x+12,Top+316,96,"Rename",Ink,Selected);
             if(state.CanMoveBoneSibling(-1)){CompactButton(view,"boneSiblingEarlier",x+112,Top+316,62,"Earlier",Ink,Surface);}if(state.CanMoveBoneSibling(1)){CompactButton(view,"boneSiblingLater",x+178,Top+316,62,"Later",Ink,Surface);}
+            if(state.CanWorldParent()){
+                CompactLabel(view,x+12,Top+348,156,state.WorldParentName(),Ink,Panel);
+                CompactButton(view,"worldParentPrev",x+177,Top+346,30,"<",Ink,Surface);CompactButton(view,"worldParentNext",x+211,Top+346,30,">",Ink,Surface);
+                if(state.CanApplyWorldParent()){CompactButton(view,"worldParentApply",x+12,Top+374,230,"Reparent / keep world",Ink,Selected);}
+                else{CompactLabel(view,x+12,Top+374,230,"Keep world: choose target",Muted,Panel);}
+            }
+
         }
     }
     if(state.Stage==4){CurveProperties(view,state,x,Top+271);}
@@ -1365,6 +1372,7 @@ pub fn Action(view:gui.Ui,state:editor.State,path:string,key:int64,target:string
     if(target=="boneSiblingEarlier"){state.MoveBoneSibling(-1);return;}if(target=="boneSiblingLater"){state.MoveBoneSibling(1);return;}
     if(target=="boneAddChild"){state.AddChildBone();return;}
     if(target=="boneDelete"){state.DeleteSelectedBone();return;}
+    if(target=="worldParentPrev"){state.CycleWorldParent(-1);return;}if(target=="worldParentNext"){state.CycleWorldParent(1);return;}if(target=="worldParentApply"){state.ApplyWorldParent();return;}
     if(target=="parentPrevious"){state.AdjustParent(-1);return;}
     if(target=="parentNext"){state.AdjustParent(1);return;}
     if(target=="timeline"){
@@ -2712,4 +2720,19 @@ pub fn RunClipboardSmoke(input:string,output:string,beforeCapture:string,afterCa
     ProbeClick(view,state,input,"undo",preview);AssertEq(project.Encode(state.Model),initial);Assert(state.ClipboardPacket!="");Assert(state.Scrub(0.375));
     Draw(view,state,input,preview);view.capture_path=undoCapture;gui.present(view);preview.Clear(view);gui.shutdown(view);
     Io.Println("native Multi Copy/Paste compatible clip, five keys including cubic/event, no overwrite, one Undo and Save");
+}
+
+pub fn RunWorldReparentSmoke(input:string,output:string,beforeCapture:string,afterCapture:string,undoCapture:string){
+    var state=editor.Create();state.Reload(input);const initial=project.Encode(state.Model);AssertEq(state.Model.Bones.Len(),5);const guid=project.BoneGuid(state.Model,1);const parent=project.BoneGuid(state.Model,3);const old=project.BoneGuid(state.Model,0);
+    var view=gui.window("OpenSpine world-preserving GUID reparent",1280,800);var preview=NewPreview();gui.poll(view);
+    Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"boneGuid:"+guid,preview);AssertEq(state.SelectedBoneGuid,guid);
+    Draw(view,state,input,preview);gui.present(view);if(!HasHit(view,"worldParentNext")){state.SetInspectorScroll(InspectorLimit,InspectorLimit);Draw(view,state,input,preview);gui.present(view);}
+    Assert(HasHit(view,"worldParentNext"));Draw(view,state,input,preview);view.capture_path=beforeCapture;gui.present(view);
+    ProbeClick(view,state,input,"worldParentNext",preview);AssertEq(state.WorldParentCandidate,parent);AssertEq(state.WorldExpectedParent,old);AssertEq(project.Encode(state.Model),initial);
+    Draw(view,state,input,preview);gui.present(view);if(!HasHit(view,"worldParentApply")){state.SetInspectorScroll(InspectorLimit,InspectorLimit);Draw(view,state,input,preview);gui.present(view);}Assert(HasHit(view,"worldParentApply"));ProbeClick(view,state,input,"worldParentApply",preview);
+    AssertEq(state.SelectedBoneGuid,guid);AssertEq(state.Bone,2);AssertEq(edit.BoneParentGuid(state.Model,state.Bone),parent);AssertEq(state.History.Snapshots.Len(),2);
+    Draw(view,state,input,preview);view.capture_path=afterCapture;gui.present(view);const changed=project.Encode(state.Model);ProbeClick(view,state,output,"save",preview);AssertEq(project.Encode(project.Load(output).Value),changed);
+    Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"undo",preview);AssertEq(project.Encode(state.Model),initial);AssertEq(state.SelectedBoneGuid,guid);AssertEq(state.Bone,1);
+    Draw(view,state,input,preview);view.capture_path=undoCapture;gui.present(view);preview.Clear(view);gui.shutdown(view);
+    Io.Println("registered explicit world parent choice later GUID, stable selection, one Undo and byte-exact Save");
 }

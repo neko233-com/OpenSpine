@@ -1289,3 +1289,73 @@ pub fn TranslatedSelection(before:project.Model,after:project.Model,ids:[string]
         if(!found){return [];}
     }return result;
 }
+
+// Explicit world-preserving setup reparent. Stable parent-first permutation
+// moves the logical GUID subtree when a later parent is selected. Only rigid
+// hierarchies with static affected ancestry are accepted: no silently
+// retargeted animation, affine decomposition or constrained solver changes.
+pub fn BoneParentGuid(m:project.Model,bone:int32)->string{
+    if(bone<0||bone>=m.Bones.Len()||m.BoneGuidSeed==""){return "";}const parent=m.Bones[bone].Parent;if(parent<0){return "-";}return project.BoneGuid(m,parent);
+}
+fn AncestorOrSelf(m:project.Model,ancestor:int32,bone:int32)->bool{
+    var at=bone;for i in 0..m.Bones.Len()+1{if(at<0||at>=m.Bones.Len()){return false;}if(at==ancestor){return true;}at=m.Bones[at].Parent;}return false;
+}
+fn AnimatedAncestry(m:project.Model,animated:Map<int32,bool>,bone:int32)->bool{
+    var at=bone;for i in 0..m.Bones.Len()+1{if(at<0||at>=m.Bones.Len()){return false;}if(animated.Has(at)){return true;}at=m.Bones[at].Parent;}return true;
+}
+pub fn ReparentWorldGuard(m:project.Model,guid:string,expectedParent:string,newParent:string)->string{
+    const bone=project.FindBoneGuid(m,guid);if(bone<0){return "world reparent requires an existing persistent bone GUID";}
+    if(BoneParentGuid(m,bone)!=expectedParent){return "stale expected parent GUID";}
+    var parent:int32=-1;if(newParent!="-"){parent=project.FindBoneGuid(m,newParent);if(parent<0){return "unknown target parent GUID";}}
+    if(parent==m.Bones[bone].Parent){return "unchanged parent";}
+    if(parent>=0&&AncestorOrSelf(m,bone,parent)){return "cannot parent a bone to itself or its subtree";}
+    if(project.HasAffine(m)){return "world reparent currently requires a rigid setup and animation model";}
+    if(m.Ik.Len()>0){return "world reparent currently refuses IK-constrained models";}
+    var animated:Map<int32,bool> = Map.New();
+    for i in 0..m.Clips.Len(){for j in 0..m.Clips[i].Keys.Len(){animated.Set(m.Clips[i].Keys[j].BoneIndex,true);}}
+    if(AnimatedAncestry(m,animated,bone)||(parent>=0&&AnimatedAncestry(m,animated,parent))){return "world reparent refuses animated moved bone or old/new ancestor";}
+    return "";
+}
+fn NearWorldReparent(a:float64,b:float64)->bool{
+    if(!FiniteWorld(a)||!FiniteWorld(b)){return false;}return Math.Abs(a-b)<=0.00000001+Math.Max(Math.Abs(a),Math.Abs(b))*0.000000000001;
+}
+fn SameReparentPoints(a:skin.PositionsResult,b:skin.PositionsResult)->bool{
+    if(!a.Ok||!b.Ok||a.Points.Len()!=b.Points.Len()){return false;}
+    for i in 0..a.Points.Len(){if(!NearWorldReparent(a.Points[i].X,b.Points[i].X)||!NearWorldReparent(a.Points[i].Y,b.Points[i].Y)){return false;}}return true;
+}
+pub fn ReparentBoneWorld(model:project.Model,guid:string,expectedParent:string,newParent:string)->EditResult{
+    const guard=ReparentWorldGuard(model,guid,expectedParent,newParent);if(guard!=""){return Failure(guard);}
+    const bone=project.FindBoneGuid(model,guid);var parent:int32=-1;if(newParent!="-"){parent=project.FindBoneGuid(model,newParent);}
+    const before=project.Evaluate(model,-1,0.0);if(before.Len()!=model.Bones.Len()){return Failure("invalid original world pose");}
+    const pose=before[bone];var x=pose.X;var y=pose.Y;var rotation=pose.Rotation;
+    if(parent>=0){const p=before[parent];const angle=p.Rotation*0.017453292519943295;const cosine=Math.Cos(angle);const sine=Math.Sin(angle);const dx=pose.X-p.X;const dy=pose.Y-p.Y;x=dx*cosine+dy*sine;y=-dx*sine+dy*cosine;rotation=pose.Rotation-p.Rotation;}
+    var candidate=new EditResult{Ok:true,Value:project.NewEmpty("Invalid"),Error:""};
+    if(parent>=bone){
+        // Keep existing parent edges while imposing the new parent-before-
+        // child ordering. Stable old-index choice makes the permutation
+        // deterministic. No old parent or descendant temporarily detached.
+        var done:[bool]=[];for i in 0..model.Bones.Len(){done.Push(false);}var order:[string]=[];
+        for step in 0..model.Bones.Len(){var next:int32=-1;
+            for i in 0..model.Bones.Len(){const old=model.Bones[i].Parent;if(!done[i]&&(old<0||done[old])&&(i!=bone||done[parent])){next=i;break;}}
+            if(next<0){return Failure("parent-first reorder cycle");}done[next]=true;order.Push(project.BoneGuid(model,next));
+        }
+        candidate=ReorderBones(model,order);if(!candidate.Ok){return candidate;}
+    }else{candidate=Copy(model);if(!candidate.Ok){return candidate;}}
+    var ordered=candidate.Value;const index=project.FindBoneGuid(ordered,guid);var target:int32=-1;if(newParent!="-"){target=project.FindBoneGuid(ordered,newParent);}
+    if(index<0||target>=index){return Failure("invalid reparent GUID permutation");}
+    ordered.Bones[index].Parent=target;ordered.Bones[index].X=x;ordered.Bones[index].Y=y;ordered.Bones[index].Rotation=rotation;
+    const checked=Checked(ordered);if(!checked.Ok){return checked;}const after=project.Evaluate(checked.Value,-1,0.0);if(after.Len()!=before.Len()){return Failure("invalid candidate world pose");}
+    // Check the complete logical pose and setup geometry, not just the moved
+    // joint. Weighted local points and descendant transforms must survive.
+    for i in 0..before.Len(){const at=project.FindBoneGuid(checked.Value,project.BoneGuid(model,i));if(at<0){return Failure("bone identity lost during reparent");}
+        const a=before[i];const b=after[at];
+        if(!NearWorldReparent(a.X,b.X)||!NearWorldReparent(a.Y,b.Y)||!NearWorldReparent(a.Rotation,b.Rotation)||!NearWorldReparent(project.PoseA(a),project.PoseA(b))||!NearWorldReparent(project.PoseB(a),project.PoseB(b))||!NearWorldReparent(project.PoseC(a),project.PoseC(b))||!NearWorldReparent(project.PoseD(a),project.PoseD(b))||a.Length!=b.Length){return Failure("world reparent precision or pose invariant failed");}
+    }
+    for i in 0..model.Slots.Len(){const a=model.Slots[i];const find=FindSlot(checked.Value,a.Id);if(find<0){return Failure("region identity lost");}const b=checked.Value.Slots[find];
+        if(!SameReparentPoints(skin.TransformRegion(before,a.BoneIndex,a.X,a.Y,a.Width,a.Height,a.Rotation),skin.TransformRegion(after,b.BoneIndex,b.X,b.Y,b.Width,b.Height,b.Rotation))){return Failure("world reparent region invariant failed");}
+    }
+    for i in 0..model.Meshes.Len(){const a=model.Meshes[i];const find=FindMesh(checked.Value,a.Id);if(find<0){return Failure("mesh identity lost");}
+        if(!SameReparentPoints(skin.TransformMesh(before,a),skin.TransformMesh(after,checked.Value.Meshes[find]))){return Failure("world reparent weighted mesh invariant failed");}
+    }
+    return checked;
+}

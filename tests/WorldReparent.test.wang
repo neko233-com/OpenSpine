@@ -1,0 +1,53 @@
+import "../runtime/src/Project.wang" as project;
+import "../runtime/src/Skinning.wang" as skin;
+import "../runtime/src/Runtime.wang" as runtime;
+import "../src/Edit.wang" as edit;
+import "../src/Batch.wang" as batch;
+import "../src/EditorState.wang" as editor;
+fn Good(r:edit.EditResult)->project.Model{Assert(r.Ok);return r.Value;}
+fn Near(a:float64,b:float64){Assert(Math.Abs(a-b)<0.000001);}
+fn Base()->project.Model{
+    var m=project.NewEmpty("World reparent");
+    m.Bones.Push(new project.Bone{Name:"Root",Parent:-1,X:20.0,Y:10.0,Rotation:30.0,Length:10.0});m.Bones.Push(new project.Bone{Name:"Moving",Parent:0,X:40.0,Y:-10.0,Rotation:20.0,Length:30.0});m.Bones.Push(new project.Bone{Name:"Leaf",Parent:1,X:30.0,Y:0.0,Rotation:-15.0,Length:10.0});m.Bones.Push(new project.Bone{Name:"Other",Parent:0,X:-25.0,Y:35.0,Rotation:-45.0,Length:25.0});m.Bones.Push(new project.Bone{Name:"OtherLeaf",Parent:3,X:25.0,Y:0.0,Rotation:0.0,Length:5.0});
+    m=Good(edit.AddClip(m,"Move",1.0));m=Good(edit.SetKey(m,0,2,0.0,30.0,0.0,-15.0));m=Good(edit.SetKey(m,0,2,1.0,35.0,5.0,45.0));m=Good(edit.SetCurve(m,0,2,0.0,2,0.2,-15.0,0.8,45.0));
+    m=Good(edit.SetRegion(m,"Body","Body",1,"Art/A.png",0.0,5.0,10.0,40.0,30.0));m=Good(edit.NewMeshTriangle(m,"Mesh","Mesh","Art/B.png",1,[10.0,20.0,65.0,30.0,35.0,70.0]));
+    m=Good(edit.SetVertexWeights(m,"Mesh",0,[1,3],[600000,400000]));m=Good(edit.SetDeformKey(m,0,"Mesh",0.0,2,false,[1.0,2.0,3.0,4.0,0.0,0.0,0.0,0.0]));m=Good(edit.SetDeformKey(m,0,"Mesh",0.75,2,false,[5.0,6.0,7.0,8.0,0.0,0.0,0.0,0.0]));
+    m=Good(edit.SetDeformCurve(m,0,"Mesh",0.0,0.75,0.2,0.0,0.6,1.0));return Good(edit.EnableBoneGuids(m));
+}
+fn Check(m:project.Model,n:project.Model,clip:int32,time:float64){
+    const a=project.Evaluate(m,clip,time);const b=project.Evaluate(n,clip,time);
+    for i in 0..a.Len(){const j=project.FindBoneGuid(n,project.BoneGuid(m,i));Assert(j>=0);Near(a[i].X,b[j].X);Near(a[i].Y,b[j].Y);Near(a[i].Rotation,b[j].Rotation);Near(project.PoseA(a[i]),project.PoseA(b[j]));}
+    const regionA=skin.EvaluateRegion(m,0,clip,time);const regionB=skin.EvaluateRegion(n,0,clip,time);Assert(regionA.Ok&&regionB.Ok);
+    for i in 0..regionA.Points.Len(){Near(regionA.Points[i].X,regionB.Points[i].X);Near(regionA.Points[i].Y,regionB.Points[i].Y);}
+    const meshA=skin.EvaluateMesh(m,0,clip,time);const meshB=skin.EvaluateMesh(n,0,clip,time);Assert(meshA.Ok&&meshB.Ok);for i in 0..meshA.Points.Len(){Near(meshA.Points[i].X,meshB.Points[i].X);Near(meshA.Points[i].Y,meshB.Points[i].Y);}
+}
+@Test
+fn RigidWorldReparentLaterParentStableGuidAnimatedDescendantAndWeightedDeform(){
+    const m=Base();const exact=project.Encode(m);const guid=project.BoneGuid(m,1);const old=project.BoneGuid(m,0);const parent=project.BoneGuid(m,3);
+    const result=edit.ReparentBoneWorld(m,guid,old,parent);Assert(result.Ok);const n=result.Value;const index=project.FindBoneGuid(n,guid);AssertEq(index,2);AssertEq(edit.BoneParentGuid(n,index),parent);AssertEq(project.BoneGuid(n,1),parent);AssertEq(project.BoneGuid(n,3),project.BoneGuid(m,2));
+    AssertEq(n.Meshes[0].Vertices[0].Influences[0].WeightUnits,400000);AssertEq(n.Meshes[0].Vertices[0].Influences[1].WeightUnits,600000);AssertEq(n.DeformKeys[0].Values[0],3.0);AssertEq(n.DeformKeys[0].Values[2],1.0);
+    Check(m,n,-1,0.0);for time in [0.0,0.125,0.37,0.75,1.0]{Check(m,n,0,time);}
+    const oldRig=runtime.Parse(runtime.PackProject(exact).Data);const newRig=runtime.Parse(runtime.PackProject(project.Encode(n)).Data);Assert(oldRig.Ok&&newRig.Ok);
+    const a=oldRig.Sample("Move",0.37,"");const b=newRig.Sample("Move",0.37,"");Assert(a.Ok&&b.Ok);AssertEq(b.Bones[index].Guid,guid);AssertEq(b.Bones[b.Bones[index].Parent].Guid,parent);
+    for i in 0..a.Surfaces.Len(){AssertEq(a.Surfaces[i].Id,b.Surfaces[i].Id);AssertEq(a.Surfaces[i].Vertices.Len(),b.Surfaces[i].Vertices.Len());for j in 0..a.Surfaces[i].Vertices.Len(){Near(a.Surfaces[i].Vertices[j].X,b.Surfaces[i].Vertices[j].X);Near(a.Surfaces[i].Vertices[j].Y,b.Surfaces[i].Vertices[j].Y);}}
+    AssertEq(project.Encode(m),exact);
+    const detached=edit.ReparentBoneWorld(n,guid,parent,"-");Assert(detached.Ok);Check(m,detached.Value,-1,0.0);Check(m,detached.Value,0,0.37);AssertEq(edit.BoneParentGuid(detached.Value,project.FindBoneGuid(detached.Value,guid)),"-");
+}
+@Test
+fn ExplicitGuardAndReviewedBatchWithoutSilentFlattening(){
+    const m=Base();const exact=project.Encode(m);const guid=project.BoneGuid(m,1);const old=project.BoneGuid(m,0);const parent=project.BoneGuid(m,3);const leaf=project.BoneGuid(m,2);
+    Assert(!edit.ReparentBoneWorld(m,guid,parent,old).Ok);Assert(!edit.ReparentBoneWorld(m,guid,old,guid).Ok);Assert(!edit.ReparentBoneWorld(m,guid,old,leaf).Ok);Assert(!edit.ReparentBoneWorld(m,guid,old,old).Ok);
+    const animated=Good(edit.SetKey(m,0,3,0.5,-20.0,30.0,0.0));Assert(edit.ReparentWorldGuard(animated,guid,old,parent).Contains("animated"));
+    const animatedOld=Good(edit.SetKey(m,0,0,0.5,20.0,10.0,40.0));Assert(!edit.ReparentBoneWorld(animatedOld,guid,old,parent).Ok);
+    const affine=Good(edit.SetBoneScale(m,0,1.5,1.0));Assert(edit.ReparentWorldGuard(affine,guid,old,parent).Contains("rigid"));
+    var chain=project.NewEmpty("IK");chain.Bones.Push(new project.Bone{Name:"Root",Parent:-1,X:0.0,Y:0.0,Rotation:0.0,Length:10.0});chain.Bones.Push(new project.Bone{Name:"Child",Parent:0,X:10.0,Y:0.0,Rotation:0.0,Length:10.0});chain=Good(edit.SetIk(chain,"Aim",0,1,10.0,10.0,1));chain=Good(edit.EnableBoneGuids(chain));Assert(edit.ReparentWorldGuard(chain,project.BoneGuid(chain,1),project.BoneGuid(chain,0),"-").Contains("IK"));
+    const request=r#"{"schema":"openspine-agent-batch/v1","expectedSourceSha256":""#+Crypto.Sha256(exact)+r#"","operations":[{"op":"reparent-bone-world","guid":""#+guid+r#"","oldParentGuid":""#+old+r#"","newParentGuid":""#+parent+r#""}]}"#;
+    const plan=batch.Plan(exact,request);Assert(plan.Ok);AssertEq(plan.ModelText,project.Encode(Good(edit.ReparentBoneWorld(m,guid,old,parent))));AssertEq(project.Encode(m),exact);
+}
+@Test
+fn InspectorWorldProposalAndExactUndoSelection(){
+    var s=editor.Create();s.Model=Base();s.Clip=0;s.ResetHistory();Assert(s.SelectBone(1));const guid=s.SelectedBoneGuid;const exact=project.Encode(s.Model);const target=project.BoneGuid(s.Model,3);
+    Assert(s.CanWorldParent());Assert(!s.CanApplyWorldParent());Assert(s.CycleWorldParent(1));AssertEq(s.WorldParentCandidate,target);AssertEq(project.Encode(s.Model),exact);
+    Assert(s.ApplyWorldParent());AssertEq(s.SelectedBoneGuid,guid);AssertEq(s.Bone,2);AssertEq(edit.BoneParentGuid(s.Model,s.Bone),target);AssertEq(s.History.Snapshots.Len(),2);
+    const changed=project.Encode(s.Model);Assert(s.Undo());AssertEq(s.SelectedBoneGuid,guid);AssertEq(s.Bone,1);AssertEq(project.Encode(s.Model),exact);Assert(s.Redo());AssertEq(project.Encode(s.Model),changed);AssertEq(s.SelectedBoneGuid,guid);
+}
