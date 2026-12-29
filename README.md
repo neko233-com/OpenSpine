@@ -177,7 +177,7 @@ perform GPU skinning or validate physical mouse input.
 Two different project families currently use the `.spx` extension. Native
 OpenSpine SPX/1–3 is tab-separated; JSON editor-project version 1 is a different
 format. Ordinary open/validate rejects JSON rather than confusing the formats.
-A separately invoked converter accepts a deliberately narrow bind-pose and linear translation subset:
+A separately invoked converter accepts a deliberately narrow bind-pose, rigid region, and linear translation subset:
 
 ```sh
 wang run src/Main.wang -- inspect-editor-project Original.spx
@@ -193,10 +193,14 @@ path. No overwrite/roundtrip compatibility is claimed.
 
 Supported input: one JSON skeleton, parent-first named bones, finite bounded
 plain decimal local X/Y/rotation/length (up to six fractional digits); no
-nonempty images, slots, skins, unsupported animations, resource or author state, unknown
+unsupported images, slots, skins, animations, resource or author state, unknown
 fields, duplicate names/keys, alternate versions, scale/shear, exponent
 numbers, or multi-skeleton projects. Empty supported optional collections
-are allowed, resource root absent or current directory only. Animation support is
+are allowed, resource root absent or current directory only. Rigid region support
+requires one default skin, one attachment per slot with the same identity,
+explicit relative image references and dimensions. Texture bytes, alternative
+attachments, blending and other skin data are not imported. Keep the output
+in the source directory to preserve relative asset references. Animation support is
 limited to relative linear translate tracks beginning at time zero, with strictly
 increasing key times and positive clip duration. Nonlinear curves, rotation,
 scale, events, and all other tracks reject the conversion. Numeric values

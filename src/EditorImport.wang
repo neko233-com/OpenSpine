@@ -96,6 +96,44 @@ fn Numeric(scan: jsonwire.Scan,index: int32,defaultValue: float64) -> NumberResu
     if (negative) { value = -value; }
     return new NumberResult { Ok: true, Value: value };
 }
+// One default skin, one region per slot. Slot and attachment identities must
+// agree because the current native model cannot represent separate names.
+fn ImportRegions(scan: jsonwire.Scan,slots: int32,skins: int32,model: project.Model) -> string {
+    if (EmptyOrAbsent(scan,slots,"array") && EmptyOrAbsent(scan,skins,"array")) { return ""; }
+    if (Kind(scan,slots) != "array_start" || Kind(scan,skins) != "array_start" || Kind(scan,skins+1) != "object_start" || Kind(scan,Next(scan,skins+1)) != "array_end") { return "exactly one default region skin required"; }
+    const skin = Object(scan,skins+1,"name|attachments");
+    const attachments = Object(scan,FieldAt(skin,"attachments"),"*");
+    if (!skin.Ok || Text(scan,FieldAt(skin,"name")) != "default" || !attachments.Ok) { return "unsupported skin fields or name"; }
+    var i = slots+1;
+    while (Kind(scan,i) != "array_end") {
+        const slot = Object(scan,i,"name|bone|attachment");
+        const name = Text(scan,FieldAt(slot,"name"));
+        const reference = Text(scan,FieldAt(slot,"attachment"));
+        const boneName = Text(scan,FieldAt(slot,"bone"));
+        if (!slot.Ok || name == "" || name != reference || model.Slots.Len() >= 256) { return "unsupported slot identity or fields"; }
+        var bone: int32 = -1;
+        for b in 0..model.Bones.Len() { if (model.Bones[b].Name == boneName) { bone = b; } }
+        if (bone < 0) { return "unknown slot bone"; }
+        const row = Object(scan,FieldAt(attachments,name),"*");
+        if (!row.Ok || row.Value.Len() != 1 || row.Value[0].Name != name) { return "unsupported alternate attachment"; }
+        const region = Object(scan,row.Value[0].Value,"type|path|x|y|rotation|width|height");
+        const kind = FieldAt(region,"type");
+        if (!region.Ok || (kind >= 0 && Text(scan,kind) != "region")) { return "unsupported region fields or attachment type"; }
+        const path = Text(scan,FieldAt(region,"path"));
+        const x = Numeric(scan,FieldAt(region,"x"),0.0);
+        const y = Numeric(scan,FieldAt(region,"y"),0.0);
+        const rotation = Numeric(scan,FieldAt(region,"rotation"),0.0);
+        const width = Numeric(scan,FieldAt(region,"width"),0.0);
+        const height = Numeric(scan,FieldAt(region,"height"),0.0);
+        if (path == "" || !x.Ok || !y.Ok || !rotation.Ok || !width.Ok || !height.Ok) { return "region requires explicit relative image path and valid geometry"; }
+        model.Slots.Push(new project.RegionSlot { Id: name, Name: name, BoneIndex: bone, AssetPath: path, X: x.Value, Y: y.Value, Rotation: rotation.Value, Width: width.Value, Height: height.Value });
+        i = Next(scan,i);
+        if (Kind(scan,i) == "comma") { i += 1; }
+        else if (Kind(scan,i) != "array_end") { return "invalid slot array"; }
+    }
+    if (model.Slots.Len() == 0 || model.Slots.Len() != attachments.Value.Len()) { return "unreferenced skin attachments"; }
+    return "";
+}
 // The native absolute local-key representation can safely model a restricted
 // linear translate track. Relative values are added to the original bind pose.
 // Other track combinations (including curves or rotations) are rejected.
@@ -162,7 +200,7 @@ pub fn ConvertLegacy(text: string) -> ImportResult {
     const asset = FieldAt(member,"assetRoot");
     if (asset >= 0 && Text(scan,asset) != ".") { return Error("unsupported resource root"); }
     const doc = Object(scan,FieldAt(member,"document"),"bones|slots|skins|animations|skeleton");
-    if (!doc.Ok || !EmptyOrAbsent(scan,FieldAt(doc,"slots"),"array") || !EmptyOrAbsent(scan,FieldAt(doc,"skins"),"array") || !EmptyOrAbsent(scan,FieldAt(doc,"skeleton"),"object")) { return Error("unsupported non-bone document data"); }
+    if (!doc.Ok || !EmptyOrAbsent(scan,FieldAt(doc,"skeleton"),"object")) { return Error("unsupported non-bone document data"); }
     const bones = FieldAt(doc,"bones");
     if (Kind(scan,bones) != "array_start") { return Error("missing bones"); }
     var model = project.NewEmpty(name);
@@ -189,6 +227,8 @@ pub fn ConvertLegacy(text: string) -> ImportResult {
         if (Kind(scan,i) == "comma") { i += 1; }
         else if (Kind(scan,i) != "array_end") { return Error("invalid bone array"); }
     }
+    const regionError = ImportRegions(scan,FieldAt(doc,"slots"),FieldAt(doc,"skins"),model);
+    if (regionError != "") { return Error(regionError); }
     const animationError = ImportAnimations(scan,FieldAt(doc,"animations"),model);
     if (animationError != "") { return Error(animationError); }
     const validation = project.Validate(model);
