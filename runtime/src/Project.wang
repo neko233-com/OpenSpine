@@ -1055,7 +1055,20 @@ pub fn LocalPose(m: Model, clipIndex: int32, time: float64, boneIndex: int32) ->
     }
     return p;
 }
+fn MixAngle(a:float64,b:float64,weight:float64)->float64{
+    const difference=b-a;
+    // Deterministic shortest arc in [-180,180), with a -180 tie.
+    return a+(difference-360.0*Math.Floor((difference+180.0)/360.0))*weight;
+}
 pub fn Evaluate(m: Model, clipIndex: int32, time: float64) -> [Pose] {
+    return EvaluateMixed(m,clipIndex,time,-1,0.0,0.0);
+}
+// Sample each local pose and affine axis before parent composition. The
+// ordinary path keeps exact arithmetic and avoids the second track pass.
+pub fn EvaluateMixed(m:Model,clipIndex:int32,time:float64,otherClip:int32,otherTime:float64,weight:float64)->[Pose]{
+    if(!IsFinite(weight)||weight<0.0||weight>1.0){return [];}
+    if(weight==1.0){return Evaluate(m,otherClip,otherTime);}
+
     var result: [Pose] = [];
     var constrainedRoot:int32=-1;var constrainedChild:int32=-1;var jointX:float64=0.0;var jointY:float64=0.0;var childRotation:float64=0.0;
     if(m.Ik.Len()>1||(m.Ik.Len()>0&&HasAffine(m))){return [];}
@@ -1064,12 +1077,21 @@ pub fn Evaluate(m: Model, clipIndex: int32, time: float64) -> [Pose] {
     if (m.Bones.Len() > 256) { return result; }
     var scales:[float64]=[];if(HasScale(m)){scales=EvaluateScales(m,clipIndex,time);if(scales.Len()!=m.Bones.Len()*2){return [];}}
     var shears:[float64]=[];if(HasShear(m)){shears=EvaluateShears(m,clipIndex,time);if(shears.Len()!=m.Bones.Len()*2){return [];}}
+    var otherScales:[float64]=[];var otherShears:[float64]=[];
+    if(weight>0.0){
+        if(HasScale(m)){otherScales=EvaluateScales(m,otherClip,otherTime);if(otherScales.Len()!=scales.Len()){return [];}}
+        if(HasShear(m)){otherShears=EvaluateShears(m,otherClip,otherTime);if(otherShears.Len()!=shears.Len()){return [];}}
+    }
     for i in 0..m.Bones.Len() {
         var b = m.Bones[i];
         if (b.Parent >= i || b.Parent < -1) { return []; }
         var p = LocalPose(m, clipIndex, time, i);
+        if(weight>0.0){const q=LocalPose(m,otherClip,otherTime,i);p.X+=(q.X-p.X)*weight;p.Y+=(q.Y-p.Y)*weight;p.Rotation=MixAngle(p.Rotation,q.Rotation,weight);}
+
         var sx:float64=1.0;var sy:float64=1.0;if(scales.Len()>0){sx=scales[i*2];sy=scales[i*2+1];}
         var shx:float64=0.0;var shy:float64=0.0;if(shears.Len()>0){shx=shears[i*2];shy=shears[i*2+1];}
+        if(otherScales.Len()>0){sx+=(otherScales[i*2]-sx)*weight;sy+=(otherScales[i*2+1]-sy)*weight;}
+        if(otherShears.Len()>0){shx+=(otherShears[i*2]-shx)*weight;shy+=(otherShears[i*2+1]-shy)*weight;}
         var affine=sx!=1.0||sy!=1.0||shx!=0.0||shy!=0.0;if(b.Parent>=0&&result[b.Parent].Affine){affine=true;}
         if(affine){
             if(!ValidScale(sx)||!ValidScale(sy)||!ValidShear(shx)||!ValidShear(shy)){return [];}

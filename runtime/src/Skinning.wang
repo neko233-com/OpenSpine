@@ -216,6 +216,16 @@ pub fn TransformMesh(poses: [project.Pose], mesh: project.MeshSlot) -> Positions
     return TransformMeshDeformed(poses,mesh,new project.DeformValue{Mode:0,Values:[]});
 }
 pub fn TransformMeshDeformed(poses:[project.Pose],mesh:project.MeshSlot,deform:project.DeformValue)->PositionsResult{
+    return TransformMeshMixed(poses,mesh,deform,deform,0.0);
+}
+// Blend source-sampled per-influence local positions, not final world mesh
+// coordinates. Source float32 addition is retained before continuous blend.
+pub fn TransformMeshMixed(poses:[project.Pose],mesh:project.MeshSlot,deform:project.DeformValue,other:project.DeformValue,weight:float64)->PositionsResult{
+    if(!LocalNumber(weight)||weight<0.0||weight>1.0){return Fail("invalid blend weight");}
+    if(weight==1.0){return TransformMeshDeformed(poses,mesh,other);}
+    if(weight>0.0&&(other.Mode<0||other.Mode>2||(other.Values.Len()>0&&other.Values.Len()!=project.DeformSize(mesh)))){return Fail("invalid second deform shape");}
+    var otherCursor:int32=0;
+
     if(deform.Mode<0 || deform.Mode>2 || (deform.Values.Len()>0 && deform.Values.Len()!=project.DeformSize(mesh))){return Fail("invalid deform shape");}
     var cursor:int32=0;
     if (mesh.Vertices.Len() < 3 || mesh.Vertices.Len() > 1024 || mesh.Indices.Len() < 3 || mesh.Indices.Len() > 6144 || mesh.Indices.Len() % 3 != 0) { return Fail("invalid mesh bounds"); }
@@ -239,6 +249,13 @@ pub fn TransformMeshDeformed(poses:[project.Pose],mesh:project.MeshSlot,deform:p
                 if(deform.Mode==1){x=dx;y=dy;}
                 else if(deform.Mode==2){x=((x as float32)+(dx as float32)) as float64;y=((y as float32)+(dy as float32)) as float64;}
                 else{x+=dx;y+=dy;}
+            }
+            if(weight>0.0){
+                var bx=input.X;var by=input.Y;
+                if(other.Values.Len()>0){const dx=other.Values[otherCursor];const dy=other.Values[otherCursor+1];otherCursor+=2;
+                    if(other.Mode==1){bx=dx;by=dy;}else if(other.Mode==2){bx=((bx as float32)+(dx as float32)) as float64;by=((by as float32)+(dy as float32)) as float64;}else{bx+=dx;by+=dy;}}
+                if(!LocalNumber(bx)||!LocalNumber(by)||!LocalNumber(x)||!LocalNumber(y)){return Fail("invalid blended local geometry");}
+                x+=(bx-x)*weight;y+=(by-y)*weight;
             }
             if(!LocalNumber(x)||!LocalNumber(y)){return Fail("invalid deformed local geometry");}
             influences.Push(new Influence { BoneIndex: input.BoneIndex, X: x, Y: y, Weight: input.WeightUnits as float64 });

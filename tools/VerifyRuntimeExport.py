@@ -77,6 +77,17 @@ def main():
         binary=out/("runtime_consumer.exe" if os.name=="nt" else "runtime_consumer")
         print(run([binary,*args]).strip())
         print(f"SPXRBIN1 {len(data)} bytes, manifest {len(resources)} bytes, SHA256 {digest}, source unchanged, concurrent exclusive new output")
+        blend_source=d/"BlendOriginal.spx";blend_source.write_bytes((ROOT/"tests/fixtures/RuntimeBlendOriginal.spx").read_bytes())
+        blend_original=blend_source.read_bytes();blend_native=d/"Blend.spx";blend_wire=d/"Blend.spxr"
+        run([core,"import-editor-project",blend_source,blend_native])
+        run([core,"export-runtime",blend_native,blend_wire])
+        (consumer/"src/Main.wang").write_bytes((ROOT/"runtime/examples/BlendConsumer.wang").read_bytes())
+        run([wang,"check",consumer])
+        print(run([wang,"run",consumer,"--",blend_wire]).strip())
+        blend_out=d/"OwnedBlend";run([wang,"build",consumer,"-o",blend_out])
+        blend_binary=blend_out/("runtime_consumer.exe" if os.name=="nt" else "runtime_consumer")
+        print(run([blend_binary,blend_wire]).strip())
+        assert blend_source.read_bytes()==blend_original
         if a.runtime_commit:
             print(f"Exact public Git package consumer {a.runtime_commit} verified")
 

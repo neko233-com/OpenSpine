@@ -74,10 +74,31 @@ fn TriangleList(faces:[clipping.Vertex],masked:bool,mask:clipping.Polygon)->Fan{
             if(result.Vertices.Len()+3>196608){return new Fan{Ok:false,Vertices:[]};}result.Vertices.Push(CopyVertex(a));result.Vertices.Push(CopyVertex(b));result.Vertices.Push(CopyVertex(c));}
     }return result;
 }
-fn SurfaceOf(m:core.Model,id:string,path:string,clip:int32,time:float64,vertices:[Vertex])->Surface{
-    const color=core.EffectiveTint(m,id,clip,time);const index=core.AtlasIndex(m,id);var x:int32=0;var y:int32=0;var w:int32=0;var h:int32=0;if(index>=0){const c=m.Atlas[index];x=c.X;y=c.Y;w=c.Width;h=c.Height;}
+fn SurfaceOf(m:core.Model,id:string,path:string,color:core.TintColor,vertices:[Vertex])->Surface{
+    const index=core.AtlasIndex(m,id);var x:int32=0;var y:int32=0;var w:int32=0;var h:int32=0;if(index>=0){const c=m.Atlas[index];x=c.X;y=c.Y;w=c.Width;h=c.Height;}
     var owned:[Vertex]=[];for i in 0..vertices.Len(){const v=vertices[i];owned.Push(new Vertex{X:v.X,Y:v.Y,U:v.U,V:v.V});}
     return new Surface{Id:id.AsBytes().AsString(),Key:ResourceKey(m,id,path),Path:path.AsBytes().AsString(),Crop:index>=0,CropX:x,CropY:y,CropWidth:w,CropHeight:h,R:color.R,G:color.G,B:color.B,A:color.A,RGB:core.TintRGB(color),Opacity:core.TintByte(color.A),Vertices:owned};
+}
+fn MeshAt(m:core.Model,poses:[core.Pose],mesh:core.MeshSlot,clip:int32,time:float64,otherClip:int32,otherTime:float64,weight:float64)->skin.PositionsResult{
+    const deform=core.SampleDeform(m,mesh.Id,clip,time);
+    if(weight<=0.0){return skin.TransformMeshDeformed(poses,mesh,deform);}
+    return skin.TransformMeshMixed(poses,mesh,deform,core.SampleDeform(m,mesh.Id,otherClip,otherTime),weight);
+}
+// One common runtime frame assembly path. Discrete playback changes to the
+// destination at weight 0.5; continuous pose, deform and tint interpolate.
+fn FrameFrom(m:core.Model,poses:[core.Pose],selected:string,clip:int32,time:float64,otherClip:int32,otherTime:float64,weight:float64)->Frame{
+        if(poses.Len()!=m.Bones.Len()){return FrameFailure("invalid evaluated world pose");}
+        var out=new Frame{Ok:true,Error:"",Bones:[],Surfaces:[]};for i in 0..poses.Len(){const p=poses[i];const bone=m.Bones[i];out.Bones.Push(new BonePose{Name:bone.Name.AsBytes().AsString(),Parent:bone.Parent,X:p.X,Y:p.Y,A:core.PoseA(p),B:core.PoseB(p),C:core.PoseC(p),D:core.PoseD(p),Length:p.Length});}
+        var discreteClip=clip;var discreteTime=time;if(weight>=0.5){discreteClip=otherClip;discreteTime=otherTime;}
+        var order=core.VisibleAttachmentOrderAtSkin(m,selected,discreteClip,discreteTime);var active:Map<string,bool> = Map.New();if(m.Clippings.Len()>0){for i in 0..order.Len(){active.Set(order[i].Id,true);}order=core.AttachmentOrderAt(m,discreteClip,discreteTime);}
+        var masked=false;var mask=clipping.Empty();var total:int32=0;
+        for i in 0..order.Len(){const item=order[i];if(item.Mask){masked=true;mask=geometry.MaskWorld(poses,m.Clippings[item.Index]);continue;}
+            const clipped=masked;if(masked&&core.ClippingEndsAt(m,m.Clippings[0],order,i)){masked=false;}if(m.Clippings.Len()>0&&!active.Has(item.Id)){continue;}
+            var faces:[clipping.Vertex]=[];var path="";if(item.Mesh){const mesh=m.Meshes[item.Index];path=mesh.AssetPath.AsBytes().AsString();const p=MeshAt(m,poses,mesh,clip,time,otherClip,otherTime,weight);if(!p.Ok){return FrameFailure(p.Error);}faces=geometry.MeshFaces(mesh,p);}
+            else{const region=m.Slots[item.Index];path=region.AssetPath.AsBytes().AsString();const p=skin.TransformRegionPose(poses[region.BoneIndex],region.X,region.Y,region.Width,region.Height,region.Rotation);if(!p.Ok){return FrameFailure(p.Error);}faces=geometry.RegionFaces(p);}
+            const fan=TriangleList(faces,clipped,mask);if(!fan.Ok){return FrameFailure("invalid or oversized clipped fan");}total+=fan.Vertices.Len();if(total>196608){return FrameFailure("runtime frame triangle budget exceeded");}
+            if(fan.Vertices.Len()>0){var tint=core.EffectiveTint(m,item.Id,clip,time);if(weight>0.0){const b=core.EffectiveTint(m,item.Id,otherClip,otherTime);tint=new core.TintColor{R:tint.R+(b.R-tint.R)*weight,G:tint.G+(b.G-tint.G)*weight,B:tint.B+(b.B-tint.B)*weight,A:tint.A+(b.A-tint.A)*weight};}out.Surfaces.Push(SurfaceOf(m,item.Id,path,tint,fan.Vertices));}
+        }return out;
 }
 pub class Rig{
     readonly Ok:bool; readonly Error:string; readonly model:core.Model; readonly PayloadSha256:string;
@@ -90,17 +111,21 @@ pub class Rig{
         if(!self.Ok||!Finite(time)){return FrameFailure("invalid runtime rig or time");}var clip:int32=-1;if(name!=""){clip=ClipIndex(self.model,name);if(clip<0){return FrameFailure("unknown clip");}}
         if(time<0.0||(clip<0&&time!=0.0)||(clip>=0&&time>self.model.Clips[clip].Duration)){return FrameFailure("sample outside exact clip time bounds");}
         var selected=skinId;if(selected==""){selected=self.model.ActiveSkin.AsBytes().AsString();}if(self.model.Skins.Len()>0&&core.FindSkin(self.model,selected)<0){return FrameFailure("unknown skin");}if(self.model.Skins.Len()==0&&selected!=""&&selected!="default"){return FrameFailure("unknown implicit skin");}
-        const poses=core.Evaluate(self.model,clip,time);if(poses.Len()!=self.model.Bones.Len()){return FrameFailure("invalid evaluated world pose");}
-        var out=new Frame{Ok:true,Error:"",Bones:[],Surfaces:[]};for i in 0..poses.Len(){const p=poses[i];const bone=self.model.Bones[i];out.Bones.Push(new BonePose{Name:bone.Name.AsBytes().AsString(),Parent:bone.Parent,X:p.X,Y:p.Y,A:core.PoseA(p),B:core.PoseB(p),C:core.PoseC(p),D:core.PoseD(p),Length:p.Length});}
-        var order=core.VisibleAttachmentOrderAtSkin(self.model,selected,clip,time);var active:Map<string,bool> = Map.New();if(self.model.Clippings.Len()>0){for i in 0..order.Len(){active.Set(order[i].Id,true);}order=core.AttachmentOrderAt(self.model,clip,time);}
-        var masked=false;var mask=clipping.Empty();var total:int32=0;
-        for i in 0..order.Len(){const item=order[i];if(item.Mask){masked=true;mask=geometry.MaskWorld(poses,self.model.Clippings[item.Index]);continue;}
-            const clipped=masked;if(masked&&core.ClippingEndsAt(self.model,self.model.Clippings[0],order,i)){masked=false;}if(self.model.Clippings.Len()>0&&!active.Has(item.Id)){continue;}
-            var faces:[clipping.Vertex]=[];var path="";if(item.Mesh){const mesh=self.model.Meshes[item.Index];path=mesh.AssetPath.AsBytes().AsString();const p=skin.TransformMeshDeformed(poses,mesh,core.SampleDeform(self.model,mesh.Id,clip,time));if(!p.Ok){return FrameFailure(p.Error);}faces=geometry.MeshFaces(mesh,p);}
-            else{const region=self.model.Slots[item.Index];path=region.AssetPath.AsBytes().AsString();const p=skin.TransformRegionPose(poses[region.BoneIndex],region.X,region.Y,region.Width,region.Height,region.Rotation);if(!p.Ok){return FrameFailure(p.Error);}faces=geometry.RegionFaces(p);}
-            const fan=TriangleList(faces,clipped,mask);if(!fan.Ok){return FrameFailure("invalid or oversized clipped fan");}total+=fan.Vertices.Len();if(total>196608){return FrameFailure("runtime frame triangle budget exceeded");}
-            if(fan.Vertices.Len()>0){out.Surfaces.Push(SurfaceOf(self.model,item.Id,path,clip,time,fan.Vertices));}
-        }return out;
+        return FrameFrom(self.model,core.Evaluate(self.model,clip,time),selected,clip,time,-1,0.0,0.0);
+    }
+    // Absolute sample times. Both endpoints must be legal even at weight 0/1.
+    // No event dispatch occurs; gameplay explicitly owns event boundaries.
+    pub fn Blend(fromName:string,fromTime:float64,toName:string,toTime:float64,weight:float64,skinId:string)->Frame{
+        if(!self.Ok||!Finite(weight)||weight<0.0||weight>1.0||!Finite(fromTime)||!Finite(toTime)){return FrameFailure("invalid runtime blend");}
+        var from:int32=-1;var to:int32=-1;
+        if(fromName!=""){from=ClipIndex(self.model,fromName);if(from<0){return FrameFailure("unknown source clip");}}
+        if(toName!=""){to=ClipIndex(self.model,toName);if(to<0){return FrameFailure("unknown destination clip");}}
+        if(fromTime<0.0||toTime<0.0||(from<0&&fromTime!=0.0)||(to<0&&toTime!=0.0)||(from>=0&&fromTime>self.model.Clips[from].Duration)||(to>=0&&toTime>self.model.Clips[to].Duration)){return FrameFailure("blend time outside clip bounds");}
+        if(weight==0.0){return self.Sample(fromName,fromTime,skinId);}
+        if(weight==1.0){return self.Sample(toName,toTime,skinId);}
+        var selected=skinId;if(selected==""){selected=self.model.ActiveSkin.AsBytes().AsString();}if(self.model.Skins.Len()>0&&core.FindSkin(self.model,selected)<0){return FrameFailure("unknown skin");}if(self.model.Skins.Len()==0&&selected!=""&&selected!="default"){return FrameFailure("unknown implicit skin");}
+        const poses=core.EvaluateMixed(self.model,from,fromTime,to,toTime,weight);
+        return FrameFrom(self.model,poses,selected,from,fromTime,to,toTime,weight);
     }
     pub fn EventsBetween(name:string,from:float64,to:float64,wraps:int32)->Events{
         if(!self.Ok){return EventFailure("invalid runtime rig");}const clip=ClipIndex(self.model,name);if(clip<0){return EventFailure("unknown event clip");}const batch=core.CollectEvents(self.model,clip,from,to,wraps);if(!batch.Ok){return EventFailure(batch.Error);}var out=new Events{Ok:true,Error:"",Values:[]};

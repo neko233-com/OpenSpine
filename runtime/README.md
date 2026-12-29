@@ -60,6 +60,27 @@ The internal model field is implementation-only and not a stable mutation or
 reflection API; callers must not construct/fabricate or mutate the private
 logical state of a parsed rig.
 
+### Two-clip crossfade (runtime 1.1)
+
+`rig.Blend(fromName, fromTime, toName, toTime, weight, skinId)` accepts
+two independently valid absolute clip times (setup is empty name/time zero)
+and finite weight 0..1. At exactly 0/1, the matching ordinary `Sample`
+is returned bit-for-bit. Intermediate samples evaluate each local translation,
+signed scale and shear linearly and use the shortest rotation arc (exact
+180-degree tie follows -180). Compose parent-first **after** local interpolation;
+the supported static rigid two-bone IK solves after the blended root pose.
+Each persisted mesh influence samples its source deformation (including the
+source float32 addition/absolute mode) before interpolating local positions
+and performing weighted skinning. Effective straight RGBA tint interpolates
+once. The selected skin is shared by both clips. Attachment visibility/selection,
+logical draw order and clipping end use the source time at weight <0.5 and
+destination at >=0.5; clipping polygons use blended world geometry. This is
+a discrete switch, not a visual dissolve for different attachments. No events
+are emitted implicitly during blend: query `EventsBetween` on the
+gameplay-authoritative track and manage event ownership, normalized transition
+progress, clocks, interruptions and loops in the host. Blending is an explicit
+runtime-native policy, not an assertion of original editor mixing behavior.
+
 ## Export and wire v1
 
 ```sh
@@ -109,7 +130,7 @@ exact public Git subpackage installation rather than local source.
 This is a bounded CPU runtime for the implemented source subset (normal affine
 scale/shear, region and weighted meshes/deform, logical order/skin, one convex
 mask, RGBA and forward events). The app's supported SPX subset is authoritative;
-unsupported source constraints, clipping variants, mixed animations, broader
+unsupported source constraints, clipping variants, multi-track/additive mixing, broader
 texture formats, compact zero-copy packed data, GPU skinning, multithreaded
 renderer integration, web/mobile/native performance and external engine
 integration remain separate gates.

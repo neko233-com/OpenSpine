@@ -7,7 +7,7 @@ dependency; consult `runtime/README.md` and `runtime/src/Runtime.wang` for exact
 Load only an SPXRBIN1 byte envelope (76-byte header, <=1 MiB canonical payload)
 via the host's bounded binary read. Call `Parse`, check `Ok/Error`, compare
 `PayloadSha256` to a matching resource manifest, then use `Sample` and
-`EventsBetween` with explicit clip/time/skin. Never fabricate a rig or mutate
+`EventsBetween` with explicit clip/time/skin. `Blend` accepts two checked absolute times and 0..1 factor; local pose/deform/tint blend, discrete slot/order switch at 0.5. Host owns event routing and clocks. Never fabricate a rig or mutate
 its internal model. Resolve only validated relative paths inside the intended
 resource root, validate image contents/dimensions and each crop, then submit
 ordered triangle-list XY/UV and straight RGBA tint exactly once. No GUI, GPU,
