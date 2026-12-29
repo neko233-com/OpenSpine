@@ -68,7 +68,7 @@ fn TranslateRelativeLinearTimeline() {
     Assert(!legacy.ConvertLegacy(source.Replace(r#""x":1"#,r#""x":1,"curve":"stepped"#)).Ok);
     Assert(!legacy.ConvertLegacy(source.Replace(r#""x":1"#,r#""time":1,"x":1"#)).Ok);
     Assert(!legacy.ConvertLegacy(source.Replace(r#""time":2"#,r#""time":0"#)).Ok);
-    Assert(!legacy.ConvertLegacy(source.Replace(r#""translate"#,r#""rotate"#)).Ok);
+    Assert(!legacy.ConvertLegacy(source.Replace(r#""translate"#,r#""scale"#)).Ok);
 }
 
 @Test
@@ -110,4 +110,24 @@ fn PublishOnlyNewValidatedDestination() {
     AssertEq(fs.read_text(input+".spineeditorx.json"),r#"{}"#);
     AssertEq(fs.read_text(output),native);
     fs.grant("delete"); fs.remove_all(folder); fs.revoke("delete");
+}
+
+@Test
+fn CombinedIndependentTranslationAndRotationTimes() {
+    const source = Fixture().Replace(r#""animations":{}"#,r#""animations":{"Swing":{"bones":{"Hand":{"translate":[{"x":0},{"time":2,"x":8}],"rotate":[{"value":10},{"time":1,"value":30},{"time":3,"angle":70}]}}}}"#);
+    const imported = legacy.ConvertLegacy(source);
+    Assert(imported.Ok);
+    const clip = imported.Value.Clips[0];
+    AssertEq(clip.Duration,3.0);
+    AssertEq(clip.Keys.Len(),4);
+    AssertEq(clip.Keys[1].Time,1.0); AssertEq(clip.Keys[1].X,8.0); AssertEq(clip.Keys[1].Rotation,30.0);
+    AssertEq(clip.Keys[2].Time,2.0); AssertEq(clip.Keys[2].X,12.0); AssertEq(clip.Keys[2].Rotation,50.0);
+    AssertEq(clip.Keys[3].X,12.0); AssertEq(clip.Keys[3].Rotation,70.0);
+    const pose = project.Evaluate(imported.Value,0,2.5);
+    Assert(Math.Abs(pose[1].X-3.75)<0.000001); Assert(Math.Abs(pose[1].Y-12.0)<0.000001); AssertEq(pose[1].Rotation,150.0);
+    Assert(project.Decode(project.Encode(imported.Value)).Ok);
+    Assert(!legacy.ConvertLegacy(source.Replace(r#""value":30"#,r#""value":30,"angle":30"#)).Ok);
+    Assert(!legacy.ConvertLegacy(source.Replace(r#""value":30"#,r#""value":-170"#)).Ok);
+    Assert(!legacy.ConvertLegacy(source.Replace(r#""value":30"#,r#""value":30,"curve":[0.1,0.2,0.3,0.4]"#)).Ok);
+    Assert(!legacy.ConvertLegacy(source.Replace(r#""value":10"#,r#""time":0.5,"value":10"#)).Ok);
 }

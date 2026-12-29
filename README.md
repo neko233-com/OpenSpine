@@ -177,7 +177,7 @@ perform GPU skinning or validate physical mouse input.
 Two different project families currently use the `.spx` extension. Native
 OpenSpine SPX/1–3 is tab-separated; JSON editor-project version 1 is a different
 format. Ordinary open/validate rejects JSON rather than confusing the formats.
-A separately invoked converter accepts a deliberately narrow bind-pose, rigid region, and linear translation subset:
+A separately invoked converter accepts a deliberately narrow bind-pose, rigid region, and linear translation/rotation subset:
 
 ```sh
 wang run src/Main.wang -- inspect-editor-project Original.spx
@@ -204,9 +204,13 @@ requires one default skin, one attachment per slot with the same identity,
 explicit relative image references and dimensions. Texture bytes, alternative
 attachments, blending and other skin data are not imported. Keep the output
 in the source directory to preserve relative asset references. Animation support is
-limited to relative linear translate tracks beginning at time zero, with strictly
-increasing key times and positive clip duration. Nonlinear curves, rotation,
-scale, events, and all other tracks reject the conversion. Numeric values
+limited to relative linear translate and rotate tracks beginning at time zero,
+with strictly increasing key times and positive clip duration. Independently
+timed tracks are merged at the union of their key times; shorter tracks hold
+their final value. Rotation accepts angle or value (not both), only bounded
+angles within ±180° and consecutive changes strictly below 180° to avoid
+wrap/mixing ambiguity. Nonlinear curves, scale, events, mixing, and all other
+tracks reject the conversion. Numeric values
 are converted to native binary64, not original JSON lexical preservation.
 A companion author-state file, or inability to verify its absence, rejects
 conversion. The 1 MiB tool input and 256-bone native-model limits are local
@@ -221,7 +225,7 @@ changing either file. Full source JSON preservation, resource remapping,
 multi-member projects, richer animations, constraints, authoring state, and
 import/export interoperability remain work items.
 
-The explicit destination migration additionally passes six focused VM and
+The explicit destination migration additionally passes seven focused VM and
 native tests per lane; the actual macOS VM-run and native CLI acceptance verifies reopening,
 unchanged source/companion/existing destination, one concurrent publication
 winner, hard-link and symlink rejection (including dangling aliases), and no

@@ -134,9 +134,52 @@ fn ImportRegions(scan: jsonwire.Scan,slots: int32,skins: int32,model: project.Mo
     if (model.Slots.Len() == 0 || model.Slots.Len() != attachments.Value.Len()) { return "unreferenced skin attachments"; }
     return "";
 }
-// The native absolute local-key representation can safely model a restricted
-// linear translate track. Relative values are added to the original bind pose.
-// Other track combinations (including curves or rotations) are rejected.
+// Relative linear timelines can be represented exactly at the union of their
+// key times using the native absolute-local-key format. No curve resampling.
+class TrackKey { Time: float64; X: float64; Y: float64; }
+class LinearTrack { Ok: bool; Keys: [TrackKey]; }
+fn ReadTrack(scan: jsonwire.Scan,index: int32,rotation: bool) -> LinearTrack {
+    var track = new LinearTrack { Ok: false, Keys: [] };
+    if (index < 0) { track.Ok = true; return track; }
+    if (Kind(scan,index) != "array_start") { return track; }
+    var i = index+1;
+    var last: float64 = -1.0;
+    while (Kind(scan,i) != "array_end") {
+        var allowed = "time|x|y";
+        if (rotation) { allowed = "time|value|angle"; }
+        const key = Object(scan,i,allowed);
+        if (!key.Ok || track.Keys.Len() >= 4096) { return track; }
+        const time = Numeric(scan,FieldAt(key,"time"),0.0);
+        var x = Numeric(scan,FieldAt(key,"x"),0.0);
+        const y = Numeric(scan,FieldAt(key,"y"),0.0);
+        if (rotation) {
+            const value = FieldAt(key,"value");
+            const angle = FieldAt(key,"angle");
+            if (value >= 0 && angle >= 0) { return track; }
+            if (value >= 0) { x = Numeric(scan,value,0.0); }
+            else { x = Numeric(scan,angle,0.0); }
+            // Only angles without a possible wrapped or shortest-path choice.
+            if (Math.Abs(x.Value) > 180.0 || (track.Keys.Len() > 0 && Math.Abs(x.Value-track.Keys[track.Keys.Len()-1].X) >= 180.0)) { return track; }
+        }
+        if (!time.Ok || !x.Ok || !y.Ok || time.Value <= last || (last < 0.0 && time.Value != 0.0)) { return track; }
+        track.Keys.Push(new TrackKey { Time: time.Value, X: x.Value, Y: y.Value });
+        last = time.Value;
+        i = Next(scan,i);
+        if (Kind(scan,i) == "comma") { i += 1; }
+        else if (Kind(scan,i) != "array_end") { return track; }
+    }
+    track.Ok = track.Keys.Len() > 0;
+    return track;
+}
+fn SampleTrack(track: LinearTrack,next: int32,time: float64) -> TrackKey {
+    if (track.Keys.Len() == 0) { return new TrackKey { Time: time, X: 0.0, Y: 0.0 }; }
+    if (next == 0) { return track.Keys[0]; }
+    const left = track.Keys[next-1];
+    if (next == track.Keys.Len() || left.Time == time) { return left; }
+    const right = track.Keys[next];
+    const t = (time-left.Time)/(right.Time-left.Time);
+    return new TrackKey { Time: time, X: left.X+(right.X-left.X)*t, Y: left.Y+(right.Y-left.Y)*t };
+}
 fn ImportAnimations(scan: jsonwire.Scan,index: int32,model: project.Model) -> string {
     if (index < 0) { return ""; }
     const animations = Object(scan,index,"*");
@@ -154,28 +197,27 @@ fn ImportAnimations(scan: jsonwire.Scan,index: int32,model: project.Model) -> st
             var bone: int32 = -1;
             for j in 0..model.Bones.Len() { if (model.Bones[j].Name == track.Name) { bone = j; } }
             if (bone < 0) { return "animation names unknown bone"; }
-            const timelines = Object(scan,track.Value,"translate");
-            const translation = FieldAt(timelines,"translate");
-            if (!timelines.Ok || Kind(scan,translation) != "array_start") { return "unsupported bone timeline"; }
-            var i = translation+1;
-            var last: float64 = -1.0;
-            while (Kind(scan,i) != "array_end") {
-                const key = Object(scan,i,"time|x|y");
-                if (!key.Ok) { return "unsupported translation key fields"; }
-                const time = Numeric(scan,FieldAt(key,"time"),0.0);
-                const x = Numeric(scan,FieldAt(key,"x"),0.0);
-                const y = Numeric(scan,FieldAt(key,"y"),0.0);
-                if (!time.Ok || !x.Ok || !y.Ok || time.Value <= last || (last < 0.0 && time.Value != 0.0) || total >= 4096) { return "unsupported translation key order or value"; }
-                const bind = model.Bones[bone];
-                clip.Keys.Push(new project.Key { BoneIndex: bone, Time: time.Value, X: bind.X+x.Value, Y: bind.Y+y.Value, Rotation: bind.Rotation });
+            const timelines = Object(scan,track.Value,"translate|rotate");
+            if (!timelines.Ok || timelines.Value.Len() == 0) { return "unsupported bone timeline"; }
+            const translate = ReadTrack(scan,FieldAt(timelines,"translate"),false);
+            const rotate = ReadTrack(scan,FieldAt(timelines,"rotate"),true);
+            if (!translate.Ok || !rotate.Ok) { return "unsupported linear keys, angle, order or fields"; }
+            var t: int32 = 0;
+            var r: int32 = 0;
+            const bind = model.Bones[bone];
+            while (t < translate.Keys.Len() || r < rotate.Keys.Len()) {
+                var time: float64 = 1000001.0;
+                if (t < translate.Keys.Len()) { time = translate.Keys[t].Time; }
+                if (r < rotate.Keys.Len() && rotate.Keys[r].Time < time) { time = rotate.Keys[r].Time; }
+                if (t < translate.Keys.Len() && translate.Keys[t].Time == time) { t += 1; }
+                if (r < rotate.Keys.Len() && rotate.Keys[r].Time == time) { r += 1; }
+                if (total >= 4096) { return "merged native key limit"; }
+                const position = SampleTrack(translate,t,time);
+                const angle = SampleTrack(rotate,r,time);
+                clip.Keys.Push(new project.Key { BoneIndex: bone, Time: time, X: bind.X+position.X, Y: bind.Y+position.Y, Rotation: bind.Rotation+angle.X });
                 total += 1;
-                last = time.Value;
-                if (last > clip.Duration) { clip.Duration = last; }
-                i = Next(scan,i);
-                if (Kind(scan,i) == "comma") { i += 1; }
-                else if (Kind(scan,i) != "array_end") { return "invalid translation array"; }
+                if (time > clip.Duration) { clip.Duration = time; }
             }
-            if (last < 0.0) { return "empty translation track"; }
         }
         if (clip.Duration <= 0.0) { return "animation requires a positive duration"; }
         model.Clips.Push(clip);

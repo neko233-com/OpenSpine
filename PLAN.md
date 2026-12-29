@@ -52,6 +52,7 @@ or art was copied.
 - [ ] Authoring sidecar preservation, revision/digest validation and transactional save/recovery.
 - [x] Bounded relative linear translation timeline import, native absolute key and midpoint pose validation; diagnostics on stderr.
 - [x] Default skin rigid region conversion with explicit relative asset references, unchanged slot identity, dimensions and geometry; reject alternate attachments and unsupported skin fields.
+- [x] Independent relative translate/rotate linear tracks merged at union key times, with hold-last and strict non-wrap angular subset. VM/native 7/7 and combined CLI pose verification; richer curves/mixing open.
 - [x] Safe explicit no-overwrite destination using Wang atomic new-only publication; VM/native 6/6 and VM-run/native CLI competing writers, hard/symbolic link rejection, source/sidecar preservation and reopen. macOS only; other platforms open.
 - [ ] Full runtime/animation/skin/constraint/mesh compatibility, richer graph/dopesheet and headless workflows.
 - [ ] Independent representative project corpus and source-editor workflow parity acceptance.

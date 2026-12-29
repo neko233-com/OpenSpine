@@ -36,7 +36,8 @@ def main():
                         "skins": [{"name": "default", "attachments": {"Dial": {"Dial": {
                             "type": "region", "path": "Images/Dial.png", "width": 12, "height": 8}}}}],
                         "animations": {"Slide": {"bones": {"Hub": {"translate": [
-                            {"x": 1}, {"time": 1, "x": 3}]}}}}}}]}
+                            {"x": 1}, {"time": 1, "x": 3}], "rotate": [
+                            {"value": 0}, {"time": 0.5, "value": 30}, {"time": 2, "angle": 60}]}}}}}}]}
         raw = json.dumps(envelope).encode()
         source.write_bytes(raw)
         created = run("import-editor-project", source, output)
@@ -46,7 +47,11 @@ def main():
         inspected = run("inspect", output)
         assert inspected.returncode == 0, inspected
         assert b"region\tDial\tDial\tHub\tImages/Dial.png" in inspected.stdout
-        assert b"clip\tSlide\t1.0" in inspected.stdout
+        assert b"clip\tSlide\t2.0" in inspected.stdout
+        assert b"key\tSlide\tHub\t0.5\t2.0\t0.0\t30.0" in inspected.stdout
+        assert b"key\tSlide\tHub\t1.0\t3.0\t0.0\t40.0" in inspected.stdout
+        pose = run("evaluate", output, "Slide", "1.5")
+        assert pose.returncode == 0 and b"Hub\t3.0\t0.0\t50.0" in pose.stdout, pose
         rejected("import-editor-project", source)  # retired stdout-only command
         rejected("import-editor-project", source, source)
         rejected("import-editor-project", source, output)
