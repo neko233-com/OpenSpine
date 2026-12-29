@@ -175,7 +175,7 @@ perform GPU skinning or validate physical mouse input.
 ### Explicit JSON editor project conversion
 
 Two different project families currently use the `.spx` extension. Native
-OpenSpine SPX/1–4 is tab-separated; JSON editor-project version 1 is a different
+OpenSpine SPX/1–5 is tab-separated; JSON editor-project version 1 is a different
 format. Ordinary open/validate rejects JSON rather than confusing the formats.
 A separately invoked converter accepts a deliberately narrow bind-pose, rigid region, and linear translation/rotation subset:
 
@@ -199,7 +199,8 @@ plain decimal local X/Y/rotation/length (up to six fractional digits); no
 unsupported images, slots, skins, animations, resource or author state, unknown
 fields, duplicate names/keys, alternate versions, scale/shear, exponent
 numbers, or multi-skeleton projects. Empty supported optional collections
-are allowed, resource root absent or current directory only. Rigid region support
+are allowed, canonical relative resource roots and image prefixes are supported
+for known 4.3 source metadata (see source profile below). Rigid region support
 requires one default skin, one attachment per slot with the same identity,
 explicit relative image references and dimensions. Texture bytes, alternative
 attachments, blending and other skin data are not imported. Keep the output
@@ -349,3 +350,22 @@ Extraction verifies the complete archive and writes new `.payload` files only
 copy or paired restore. VM/native 2/2; actual CLI independent Base64, SHA-256,
 unknown companion exact bytes, competing output one winner and tamper/active
 path refusal. Reproduce: `python3 tools/VerifyEditorSnapshot.py build/cli/openspine`.
+
+### Known source metadata and relative resources
+
+Native SPX/5 optionally stores a frozen original source profile: decoded
+canonical `assetRoot`, its exact original JSON string token when present,
+and exact raw `document.skeleton` object token (including number lexemes and
+whitespace). Supported metadata fields are `spine` (4.3 or 4.3.patch),
+`images`, `hash`, `x`, `y`, `width`, `height`, and `fps`; metadata is historical
+provenance, not authoritative current edited-model settings. Relative
+`assetRoot` and images prefix map explicit relative region asset paths into
+native project-relative references; no files are loaded/copied/moved during
+conversion. Absolute, traversal, noncanonical roots/paths, unknown metadata
+and other runtime versions reject. Output stays in the source directory.
+Affected import VM/native 8/8, codec/IK 4/4; final targeted provenance tests
+again 1/1 each lane. Actual native CLI independently decoded exact escaped
+root token and opaque numeric metadata, verified `Art/Images/Dial.png` path,
+byte-exact SPX/5 roundtrip, absent-root case and unsupported-input rejection.
+[Format](docs/SPX.md#spx-version-5-frozen-source-profile),
+`python3 tools/VerifySourceProfile.py build/cli/openspine`.

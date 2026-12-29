@@ -60,7 +60,8 @@ or art was copied.
 - [x] Explicit activeSkeleton edit to a new same-directory original JSON project: byte-splice only selected token/insertion, preserve all other bytes incl unknown metadata/lexemes/CRLF, refuse source/destination companion and replacement; VM/native 2/2, real native CLI concurrent race acceptance.
 - [x] Explicit standalone native member extraction by exact identity from multi-skeleton source, strict supported subset only, no root extensions/sidecar, same directory and atomic new destination. VM/native 2/2, actual CLI rich selected member and competing writers.
 - [ ] Other lossless editable JSON envelope/unknown fields/numeric lexemes and multiple-skeleton mutation support; metadata operation and selected extraction do not imply full roundtrip.
-- [ ] Resource-relative images/audio/atlas, portable packages, import/export fidelity.
+- [x] Known 4.3 source skeleton metadata and canonical relative assetRoot/images prefix mapping; SPX/5 frozen exact metadata/root-token provenance, byte-exact old native formats and new roundtrip, unsupported metadata/path rejection. Affected VM/native import8/8, persisted IK4/4 and native CLI independent Base64 proof.
+- [ ] General resource-relative audio/atlas, portable packages, import/export fidelity, broader runtime versions and metadata semantics.
 - [x] Opt-in single-file immutable migration snapshot preserving exact bounded UTF-8 source and optional opaque companion bytes with Base64 + independent SHA-256; verify and extract new inactive payloads only. VM/native 2/2 and actual native CLI independent digest/race/tamper check.
 - [ ] Authoring sidecar editable semantics, coherent paired transaction/restore, revision/digest validation and recovery in actual editor sessions.
 - [x] Bounded relative linear translation timeline import, native absolute key and midpoint pose validation; diagnostics on stderr.

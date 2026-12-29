@@ -80,7 +80,7 @@ SPX/3 加权网格编辑器预览已落地：真实 CPU 蒙皮坐标投影为 GP
 
 ### JSON 编辑器工程转换
 
-两种不同格式共用 .spx 后缀：本工程 SPX/1–4 与 JSON 编辑器工程 v1
+两种不同格式共用 .spx 后缀：本工程 SPX/1–5 与 JSON 编辑器工程 v1
 不可混用，普通打开/验证会拒绝 JSON。显式 inspect-editor-project 检查
 可转换性，import-editor-project 将受限绑定姿势、刚性挂件与线性平移/旋转轨道转换为新的目标文件，不写源文件。
 `wang run src/Main.wang -- import-editor-project Original.spx NewNative.spx`
@@ -152,3 +152,8 @@ VM/native 各 2/2，实际原生 CLI 非活动 Unicode 成员挂件＋动画、�
 `inspect-editor-snapshot` 验摘要；`extract-editor-snapshot INPUT NEW_OUTPUT.payload project|companion` 仅新非活动 payload，
 暂不进行双文件恢复或资源复制。总输入局部上限 512 KiB，快照 1MiB；VM/native 各 2/2，
 实际原生独立摘要与 Base64、并发一份成功、篡改/活动路径拒绝，源文件不变。
+
+SPX/5 可选保存源元数据快照：原 assetRoot 解码路径及精确字符串 token、原 skeleton 对象 token（数字字面量保留），
+支持 4.3/4.3.patch、images、hash、bounds/FPS；仅冻结来源，不是编辑后当前语义。规范相对资源根＋images 前缀
+映射显式相对挂件路径，不加载、移动或复制资源，绝对/遍历/未知元数据拒绝，同目录新输出。VM/native 导入各 8/8、
+持久化 IK 各 4/4，针对 profile 各 1/1；实际 CLI 独立解码原始 token、路径与字节精确 SPX/5。

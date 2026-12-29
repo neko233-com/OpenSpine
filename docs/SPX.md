@@ -128,3 +128,23 @@ local animation data. Out-of-reach target is clamped by the analytic solver.
 No animation of targets, mix, arbitrary hierarchy geometry, extra constraints,
 original editor IK import or scale/shear. Existing SPX/1–3 examples roundtrip
 byte-exactly.
+
+## SPX version 5: frozen source profile
+
+Version 5 requires one `source-profile` final record, after optional SPX/4
+IK and all other supported records. The payload has three canonical Base64
+fields: decoded canonical source `assetRoot` (maximum 512 bytes, `.` for
+absent), its original exact JSON string token (maximum 2048 bytes, empty
+when absent), and exact raw source `document.skeleton` JSON object token
+(maximum 8192 bytes). The codec validates UTF-8, object syntax and matching
+root lexeme without interpreting the frozen metadata. Older project formats
+are emitted unchanged when the profile is absent. IK and profile can coexist.
+
+The original conversion adapter supports only known 4.3 source settings:
+`spine`, `images`, `hash`, bounding metadata and `fps`. Unknown fields or
+other versions reject rather than lose data. Relative asset root and image
+prefix are mapped to canonical project-relative region asset paths, with
+explicit new output in the original directory; no absolute path, traversal,
+implicit resource lookup, asset moving or copying. This profile is historical
+source provenance, not a live source mirror; native edits do not rewrite it
+or imply source-format export/reconstruction.
