@@ -113,8 +113,8 @@ fn SourceAnimatedSlots(scan:jsonwire.Scan,index:int32)->AnimatedSlots{
     return new AnimatedSlots{Ok:true,Names:names};
 }
 class SourceMeshLayout{Id:string;Weighted:bool;Map:[int32];}
-class RegionImport { Error:string; Slots:[project.RegionSlot]; Meshes:[project.MeshSlot]; Metadata:[project.MeshMetadata]; Layouts:[SourceMeshLayout]; Groups:[project.SlotGroup]; Order:[string]; }
-fn RegionFailure(message:string)->RegionImport{return new RegionImport{Error:message,Slots:[],Meshes:[],Metadata:[],Layouts:[],Groups:[],Order:[]};}
+class RegionImport { Error:string; Slots:[project.RegionSlot]; Meshes:[project.MeshSlot]; Metadata:[project.MeshMetadata]; Layouts:[SourceMeshLayout]; Groups:[project.SlotGroup]; Order:[string]; Skins:[project.SkinRecord]; SkinSlots:[project.SkinSlot]; Placeholders:[project.SkinPlaceholder]; Variants:[project.SkinVariant]; }
+fn RegionFailure(message:string)->RegionImport{return new RegionImport{Error:message,Slots:[],Meshes:[],Metadata:[],Layouts:[],Groups:[],Order:[],Skins:[],SkinSlots:[],Placeholders:[],Variants:[]};}
 fn AlternateId(slot:string,attachment:string,salt:int32)->string{
     const hash=Crypto.Sha256(ToString(slot.AsBytes().Len())+":"+slot+":"+attachment+":"+ToString(salt));
     return "A"+hash.AsBytes().Slice(0,63).AsString();
@@ -201,9 +201,82 @@ fn ImportMesh(scan:jsonwire.Scan,entry:Field,id:string,bone:int32,boneCount:int3
     const metadata=ReadMeshMeta(scan,fields,id,count);if(!metadata.Ok){return MeshFailure();}
     return new MeshImport{Ok:true,Value:new project.MeshSlot{Id:id,Name:entry.Name,AssetPath:prefix+path,Vertices:vertices,Indices:indices},Metadata:metadata.Value,Layout:new SourceMeshLayout{Id:id,Weighted:weighted,Map:mapping}};
 }
+class SourceSkin { Record:project.SkinRecord; Attachments:Fields; }
+fn SourceSkinId(name:string)->string{if(name=="default"){return "default";}return "S"+Crypto.Sha256(name).AsBytes().Slice(0,63).AsString();}
+fn SourcePlaceholderId(group:string,name:string)->string{return "P"+Crypto.Sha256(ToString(group.AsBytes().Len())+":"+group+":"+name).AsBytes().Slice(0,63).AsString();}
+fn MultiGeometryId(skin:string,slot:string,name:string)->string{
+    if(skin=="default"){if(slot==name){return slot;}return AlternateId(slot,name,0);}
+    return "A"+Crypto.Sha256(ToString(skin.AsBytes().Len())+":"+skin+ToString(slot.AsBytes().Len())+":"+slot+":"+name).AsBytes().Slice(0,63).AsString();
+}
+fn EmptySkinArray(scan:jsonwire.Scan,index:int32)->bool{return index<0 || Kind(scan,index)=="null" || EmptyOrAbsent(scan,index,"array");}
+fn ImportMultiSkins(scan:jsonwire.Scan,slots:int32,skins:int32,model:project.Model,prefix:string)->RegionImport{
+    var result=new RegionImport{Error:"",Slots:[],Meshes:[],Metadata:[],Layouts:[],Groups:[],Order:[],Skins:[],SkinSlots:[],Placeholders:[],Variants:[]};
+    if(Kind(scan,slots)!="array_start" || Kind(scan,skins)!="array_start"){return RegionFailure("missing source skin slots");}
+    var reserved:Map<string,bool> = Map.New();var i=slots+1;
+    while(Kind(scan,i)!="array_end"){
+        const slot=Object(scan,i,"name|bone|attachment");const name=Text(scan,FieldAt(slot,"name"));
+        if(!slot.Ok || name=="" || reserved.Has(name) || reserved.Len()>=256){return RegionFailure("invalid source skin slot");}reserved.Set(name,true);
+        i=Next(scan,i);if(Kind(scan,i)=="comma"){i+=1;}else if(Kind(scan,i)!="array_end"){return RegionFailure("invalid source slot array");}
+    }
+    var sourceSkins:[SourceSkin]=[];var skinNames:Map<string,bool> = Map.New();i=skins+1;
+    while(Kind(scan,i)!="array_end"){
+        const skin=Object(scan,i,"name|attachments|bones|ik|transform|path|physics|slider|spxConstraintOrder");const name=Text(scan,FieldAt(skin,"name"));
+        if(!skin.Ok || name=="" || skinNames.Has(name) || sourceSkins.Len()>=32){return RegionFailure("invalid source skin identity");}
+        const restrictions:[string]=["bones","ik","transform","path","physics","slider","spxConstraintOrder"];
+        for j in 0..restrictions.Len(){if(!EmptySkinArray(scan,FieldAt(skin,restrictions[j]))){return RegionFailure("skin required bones or constraints unsupported");}}
+        const at=FieldAt(skin,"attachments");var attachments=new Fields{Ok:true,Value:[]};
+        if(at>=0 && Kind(scan,at)!="null"){attachments=Object(scan,at,"*");}
+        if(!attachments.Ok){return RegionFailure("invalid source skin attachments");}
+        for j in 0..attachments.Value.Len(){if(!reserved.Has(attachments.Value[j].Name)){return RegionFailure("skin names unknown slot");}}
+        const record=new project.SkinRecord{Id:SourceSkinId(name),Name:name};skinNames.Set(name,true);result.Skins.Push(record);
+        sourceSkins.Push(new SourceSkin{Record:new project.SkinRecord{Id:record.Id.AsBytes().AsString(),Name:record.Name.AsBytes().AsString()},Attachments:attachments});
+        i=Next(scan,i);if(Kind(scan,i)=="comma"){i+=1;}else if(Kind(scan,i)!="array_end"){return RegionFailure("invalid source skin array");}
+    }
+    if(sourceSkins.Len()<2 || !skinNames.Has("default")){return RegionFailure("multi-skin conversion requires default fallback");}
+    var used:Map<string,bool> = Map.New();i=slots+1;
+    while(Kind(scan,i)!="array_end"){
+        const slot=Object(scan,i,"name|bone|attachment");const name=Text(scan,FieldAt(slot,"name"));const at=FieldAt(slot,"attachment");var reference="";
+        if(at>=0 && Kind(scan,at)!="null"){if(Kind(scan,at)!="string"){return RegionFailure("invalid setup placeholder");}reference=Text(scan,at);}
+        const boneName=Text(scan,FieldAt(slot,"bone"));var bone:int32=-1;
+        for b in 0..model.Bones.Len(){if(model.Bones[b].Name==boneName){bone=b;}}
+        if(bone<0){return RegionFailure("unknown skin slot bone");}
+        var members:[string]=[];var placeholderNames:Map<string,string> = Map.New();var setup="";
+        for s in 0..sourceSkins.Len(){
+            const source=sourceSkins[s];const rowAt=FieldAt(source.Attachments,name);if(rowAt<0){continue;}
+            const row=Object(scan,rowAt,"*");if(!row.Ok){return RegionFailure("invalid source per-slot skin row");}
+            for j in 0..row.Value.Len(){
+                const entry=row.Value[j];if(result.Slots.Len()+result.Meshes.Len()>=288){return RegionFailure("native attachment limit");}
+                var placeholder="";if(placeholderNames.Has(entry.Name)){placeholder=placeholderNames.Get(entry.Name);}
+                else{placeholder=SourcePlaceholderId(name,entry.Name);placeholderNames.Set(entry.Name,placeholder);
+                    result.Placeholders.Push(new project.SkinPlaceholder{Id:placeholder,GroupId:name,Name:entry.Name});}
+                if(entry.Name==reference){setup=placeholder;}
+                const id=MultiGeometryId(source.Record.Name,name,entry.Name);
+                if(used.Has(id) || (id!=name && reserved.Has(id))){return RegionFailure("skin geometry identity collision");}used.Set(id,true);
+                const general=Object(scan,entry.Value,"*");if(!general.Ok){return RegionFailure("invalid skin attachment");}
+                if(Text(scan,FieldAt(general,"type"))=="mesh"){
+                    const mesh=ImportMesh(scan,entry,id,bone,model.Bones.Len(),prefix);if(!mesh.Ok || result.Meshes.Len()>=32){return RegionFailure("unsupported skin mesh");}
+                    result.Meshes.Push(mesh.Value);result.Layouts.Push(mesh.Layout);if(mesh.Metadata.Mask>0){result.Metadata.Push(mesh.Metadata);}
+                }else{
+                    const region=Object(scan,entry.Value,"type|path|x|y|rotation|width|height");const kind=FieldAt(region,"type");
+                    if(!region.Ok || (kind>=0 && Text(scan,kind)!="region") || result.Slots.Len()>=256){return RegionFailure("unsupported skin attachment type");}
+                    const path=Text(scan,FieldAt(region,"path"));const local=fs.virtual_path(path);if(path=="" || !local.ok || local.value!=path){return RegionFailure("invalid skin relative asset path");}
+                    const x=Numeric(scan,FieldAt(region,"x"),0.0);const y=Numeric(scan,FieldAt(region,"y"),0.0);const rot=Numeric(scan,FieldAt(region,"rotation"),0.0);
+                    const w=Numeric(scan,FieldAt(region,"width"),0.0);const h=Numeric(scan,FieldAt(region,"height"),0.0);
+                    if(!x.Ok || !y.Ok || !rot.Ok || !w.Ok || !h.Ok){return RegionFailure("invalid skin region geometry");}
+                    result.Slots.Push(new project.RegionSlot{Id:id,Name:entry.Name,BoneIndex:bone,AssetPath:prefix+path,X:x.Value,Y:y.Value,Rotation:rot.Value,Width:w.Value,Height:h.Value});
+                }
+                members.Push(id);result.Order.Push(id);result.Variants.Push(new project.SkinVariant{SkinId:source.Record.Id,PlaceholderId:placeholder,GeometryId:id});
+            }
+        }
+        if(members.Len()==0 || (reference!="" && setup=="")){return RegionFailure("source skin slot has no supported variants or setup placeholder");}
+        result.Groups.Push(new project.SlotGroup{Id:name,Setup:"",Members:members});result.SkinSlots.Push(new project.SkinSlot{GroupId:name,SetupPlaceholder:setup});
+        i=Next(scan,i);if(Kind(scan,i)=="comma"){i+=1;}else if(Kind(scan,i)!="array_end"){return RegionFailure("invalid source slot array");}
+    }return result;
+}
 fn ImportRegions(scan:jsonwire.Scan,slots:int32,skins:int32,model:project.Model,prefix:string,animated:[string])->RegionImport{
     var regions:[project.RegionSlot]=[];var groups:[project.SlotGroup]=[];var meshes:[project.MeshSlot]=[];var metadata:[project.MeshMetadata]=[];var layouts:[SourceMeshLayout]=[];var order:[string]=[];
-    if(EmptyOrAbsent(scan,slots,"array") && EmptyOrAbsent(scan,skins,"array")){return new RegionImport{Error:"",Slots:regions,Meshes:meshes,Metadata:metadata,Layouts:layouts,Groups:groups,Order:order};}
+    if(EmptyOrAbsent(scan,slots,"array") && EmptyOrAbsent(scan,skins,"array")){return new RegionImport{Error:"",Slots:regions,Meshes:meshes,Metadata:metadata,Layouts:layouts,Groups:groups,Order:order,Skins:[],SkinSlots:[],Placeholders:[],Variants:[]};}
+    if(Kind(scan,skins)=="array_start" && Kind(scan,skins+1)=="object_start" && Kind(scan,Next(scan,skins+1))=="comma"){return ImportMultiSkins(scan,slots,skins,model,prefix);}
     if(Kind(scan,slots)!="array_start" || Kind(scan,skins)!="array_start" || Kind(scan,skins+1)!="object_start" || Kind(scan,Next(scan,skins+1))!="array_end"){return RegionFailure("exactly one default skin required");}
     const skin=Object(scan,skins+1,"name|attachments");
     const attachments=Object(scan,FieldAt(skin,"attachments"),"*");
@@ -261,7 +334,7 @@ fn ImportRegions(scan:jsonwire.Scan,slots:int32,skins:int32,model:project.Model,
         if(groupNeeded){groups.Push(new project.SlotGroup{Id:name,Setup:setup,Members:members});}
         i=Next(scan,i);if(Kind(scan,i)=="comma"){i+=1;}else if(Kind(scan,i)!="array_end"){return RegionFailure("invalid slot array");}
     }
-    return new RegionImport{Error:"",Slots:regions,Meshes:meshes,Metadata:metadata,Layouts:layouts,Groups:groups,Order:order};
+    return new RegionImport{Error:"",Slots:regions,Meshes:meshes,Metadata:metadata,Layouts:layouts,Groups:groups,Order:order,Skins:[],SkinSlots:[],Placeholders:[],Variants:[]};
 }
 // Relative linear timelines can be represented exactly at the union of their
 // key times using the native absolute-local-key format. Sampled 4.3 segments
@@ -420,7 +493,14 @@ fn SourceAttachmentId(model:project.Model,group:project.SlotGroup,name:string)->
     return "";
 }
 class SourceDeformImport {Ok:bool;Keys:[project.DeformKey];Curves:[project.DeformCurve];Durations:[float64];}
-fn SourceMeshTarget(model:project.Model,slot:string,name:string)->int32{
+fn SourceMeshTarget(model:project.Model,skin:string,slot:string,name:string)->int32{
+    if(model.Skins.Len()>0){
+        var skinId="";for i in 0..model.Skins.Len(){if(model.Skins[i].Name==skin){skinId=model.Skins[i].Id;}}
+        if(skinId==""){return -1;}const placeholder=SourcePlaceholderId(slot,name);
+        for i in 0..model.SkinVariants.Len(){const v=model.SkinVariants[i];if(v.SkinId==skinId && v.PlaceholderId==placeholder){for j in 0..model.Meshes.Len(){if(model.Meshes[j].Id==v.GeometryId){return j;}}}}
+        return -1;
+    }
+    if(skin!="default"){return -1;}
     const logical=LogicalSlots(model);
     for i in 0..logical.Len(){if(logical[i].Name!=slot){continue;}
         for j in 0..logical[i].Members.Len(){const id=logical[i].Members[j];for k in 0..model.Meshes.Len(){if(model.Meshes[k].Id==id && model.Meshes[k].Name==name){return k;}}}
@@ -433,13 +513,15 @@ fn SourceDeforms(scan:jsonwire.Scan,index:int32,model:project.Model,layouts:[Sou
     for a in 0..animations.Value.Len(){
         var duration:float64=0.0;const fields=Object(scan,animations.Value[a].Value,"*");if(!fields.Ok){return failed;}
         const at=FieldAt(fields,"attachments");if(at<0){result.Durations.Push(duration);continue;}
-        const skins=Object(scan,at,"default");if(!skins.Ok){return failed;}
-        const defaultAt=FieldAt(skins,"default");if(defaultAt<0){result.Durations.Push(duration);continue;}
-        const slots=Object(scan,defaultAt,"*");if(!slots.Ok || slots.Value.Len()>256){return failed;}
+        const skins=Object(scan,at,"*");if(!skins.Ok || skins.Value.Len()>32){return failed;}
+        for sk in 0..skins.Value.Len(){const skin=skins.Value[sk];
+        if(model.Skins.Len()==0 && skin.Name!="default"){return failed;}
+        if(model.Skins.Len()>0 && project.FindSkin(model,SourceSkinId(skin.Name))<0){return failed;}
+        const slots=Object(scan,skin.Value,"*");if(!slots.Ok || slots.Value.Len()>256){return failed;}
         for s in 0..slots.Value.Len(){
             const slot=slots.Value[s];const attachments=Object(scan,slot.Value,"*");if(!attachments.Ok){return failed;}
             for b in 0..attachments.Value.Len(){
-                const attachment=attachments.Value[b];const target=SourceMeshTarget(model,slot.Name,attachment.Name);if(target<0){return failed;}
+                const attachment=attachments.Value[b];const target=SourceMeshTarget(model,skin.Name,slot.Name,attachment.Name);if(target<0){return failed;}
                 const mesh=model.Meshes[target];var layoutIndex:int32=-1;
                 for j in 0..layouts.Len(){if(layouts[j].Id==mesh.Id){layoutIndex=j;}}
                 if(layoutIndex<0){return failed;}const layout=layouts[layoutIndex];const size=project.DeformSize(mesh);
@@ -481,10 +563,39 @@ fn SourceDeforms(scan:jsonwire.Scan,index:int32,model:project.Model,layouts:[Sou
                 if(previous<0.0 || pending.Len()!=0){return failed;}
             }
         }
+        }
         result.Durations.Push(duration);
     }return result;
 }
-fn ImportAnimations(scan: jsonwire.Scan,index: int32,model: project.Model,allowSampled:bool,deformDurations:[float64]) -> AnimationImport {
+class SourceSkinAnimation {Ok:bool;Keys:[project.SkinKey];Durations:[float64];}
+fn SourceSkinTracks(scan:jsonwire.Scan,index:int32,model:project.Model)->SourceSkinAnimation{
+    var result=new SourceSkinAnimation{Ok:true,Keys:[],Durations:[]};const failure=new SourceSkinAnimation{Ok:false,Keys:[],Durations:[]};
+    if(index<0){return result;}const animations=Object(scan,index,"*");if(!animations.Ok){return failure;}
+    for a in 0..animations.Value.Len(){
+        var duration:float64=0.0;const fields=Object(scan,animations.Value[a].Value,"*");if(!fields.Ok){return failure;}
+        const at=FieldAt(fields,"slots");if(at<0 || model.Skins.Len()==0){result.Durations.Push(duration);continue;}
+        const tracks=Object(scan,at,"*");if(!tracks.Ok || tracks.Value.Len()>256){return failure;}
+        for j in 0..tracks.Value.Len(){
+            const track=tracks.Value[j];if(project.SkinSlotIndex(model,track.Name)<0){return failure;}
+            const section=Object(scan,track.Value,"attachment");const keys=FieldAt(section,"attachment");if(!section.Ok || Kind(scan,keys)!="array_start"){return failure;}
+            var i=keys+1;var previous:float64=-1.0;
+            while(Kind(scan,i)!="array_end"){
+                if(result.Keys.Len()>=4096){return failure;}
+                const key=Object(scan,i,"name|time");const raw=Numeric(scan,FieldAt(key,"time"),0.0);const frame=(raw.Value as float32) as float64;
+                if(!key.Ok || !raw.Ok || raw.Value<0.0 || frame<=previous){return failure;}
+                var active="";const nameAt=FieldAt(key,"name");
+                if(nameAt>=0 && Kind(scan,nameAt)!="null"){
+                    if(Kind(scan,nameAt)!="string" || Text(scan,nameAt)==""){return failure;}
+                    active=SourcePlaceholderId(track.Name,Text(scan,nameAt));if(project.PlaceholderIndex(model,active)<0){return failure;}
+                }
+                result.Keys.Push(new project.SkinKey{ClipIndex:a,Time:frame,GroupId:track.Name,PlaceholderId:active});
+                previous=frame;if(frame>duration){duration=frame;}
+                i=Next(scan,i);if(Kind(scan,i)=="comma"){i+=1;}else if(Kind(scan,i)!="array_end"){return failure;}
+            }
+        }result.Durations.Push(duration);
+    }return result;
+}
+fn ImportAnimations(scan: jsonwire.Scan,index: int32,model: project.Model,allowSampled:bool,deformDurations:[float64],skinDurations:[float64]) -> AnimationImport {
     var clips:[project.Clip]=[];var curves:[project.Curve]=[];var eventKeys:[project.EventKey]=[];var drawKeys:[project.DrawKey]=[];var drawRefs:int32=0;var attachmentKeys:List<project.AttachmentKey> = List.New();
     if (index < 0) { return new AnimationImport{Error:"",Clips:clips,Curves:curves,EventKeys:eventKeys,DrawKeys:drawKeys,AttachmentKeys:OwnedAttachmentKeys(attachmentKeys)}; }
     const animations = Object(scan,index,"*");
@@ -497,7 +608,7 @@ fn ImportAnimations(scan: jsonwire.Scan,index: int32,model: project.Model,allowS
         var tracks=new Fields{Ok:true,Value:[]};
         const boneAt=FieldAt(fields,"bones");if(boneAt>=0){tracks=Object(scan,boneAt,"*");}
         if (!tracks.Ok || tracks.Value.Len() > 256) { return new AnimationImport{Error:"unsupported oversized animation",Clips:[],Curves:[],EventKeys:[],DrawKeys:[],AttachmentKeys:[]}; }
-        var clip = new project.Clip { Name: animation.Name, Duration: deformDurations[a], Keys: [] };
+        var clip = new project.Clip { Name: animation.Name, Duration: Math.Max(deformDurations[a],skinDurations[a]), Keys: [] };
         for b in 0..tracks.Value.Len() {
             const track = tracks.Value[b];
             var bone: int32 = -1;
@@ -561,7 +672,7 @@ fn ImportAnimations(scan: jsonwire.Scan,index: int32,model: project.Model,allowS
             }
         }
         const attachments=FieldAt(fields,"slots");
-        if(attachments>=0){
+        if(attachments>=0 && model.Skins.Len()==0){
             const tracks=Object(scan,attachments,"*");if(!tracks.Ok || tracks.Value.Len()>256){return new AnimationImport{Error:"invalid source attachment timelines",Clips:[],Curves:[],EventKeys:[],DrawKeys:[],AttachmentKeys:[]};}
             for j in 0..tracks.Value.Len(){
                 const track=tracks.Value[j];const groupIndex=project.FindSlotGroup(model,track.Name);const fields=Object(scan,track.Value,"attachment");
@@ -687,7 +798,7 @@ pub fn ConvertLegacy(text: string) -> ImportResult {
     const animated=SourceAnimatedSlots(scan,FieldAt(doc,"animations"));if(!animated.Ok){return Error("invalid source animation slot list");}
     const regions = ImportRegions(scan,FieldAt(doc,"slots"),FieldAt(doc,"skins"),model,profile.Prefix,animated.Names);
     if (regions.Error != "") { return Error(regions.Error); }
-    model.Slots=regions.Slots;model.Meshes=regions.Meshes;model.MeshMetadata=regions.Metadata;model.SlotGroups=regions.Groups;
+    model.Slots=regions.Slots;model.Meshes=regions.Meshes;model.MeshMetadata=regions.Metadata;model.SlotGroups=regions.Groups;model.Skins=regions.Skins;model.SkinSlots=regions.SkinSlots;model.SkinPlaceholders=regions.Placeholders;model.SkinVariants=regions.Variants;if(model.Skins.Len()>0){model.ActiveSkin="default";}
     // Only record an explicit order when source order differs from native
     // implicit region-then-mesh storage, keeping old import bytes unchanged.
     const implicit=project.AttachmentOrder(model);var explicit=false;
@@ -698,9 +809,10 @@ pub fn ConvertLegacy(text: string) -> ImportResult {
     const meta=Object(scan,FieldAt(doc,"skeleton"),"*");const version=Text(scan,FieldAt(meta,"spine"));
     const deforms=SourceDeforms(scan,FieldAt(doc,"animations"),model,regions.Layouts);
     if(!deforms.Ok || (deforms.Keys.Len()>0 && version!="4.3" && !version.StartsWith("4.3."))){return Error("unsupported source deform timeline, target, curve or shape");}
-    const animations = ImportAnimations(scan,FieldAt(doc,"animations"),model,version=="4.3" || version.StartsWith("4.3."),deforms.Durations);
+    const skinTracks=SourceSkinTracks(scan,FieldAt(doc,"animations"),model);if(!skinTracks.Ok){return Error("unsupported source skin attachment timeline");}
+    const animations = ImportAnimations(scan,FieldAt(doc,"animations"),model,version=="4.3" || version.StartsWith("4.3."),deforms.Durations,skinTracks.Durations);
     if (animations.Error != "") { return Error(animations.Error); }
-    model.Clips=animations.Clips;model.Curves=animations.Curves;model.EventKeys=animations.EventKeys;model.DrawKeys=animations.DrawKeys;model.AttachmentKeys=animations.AttachmentKeys;model.DeformKeys=deforms.Keys;model.DeformCurves=deforms.Curves;
+    model.Clips=animations.Clips;model.Curves=animations.Curves;model.EventKeys=animations.EventKeys;model.DrawKeys=animations.DrawKeys;model.AttachmentKeys=animations.AttachmentKeys;model.DeformKeys=deforms.Keys;model.DeformCurves=deforms.Curves;model.SkinKeys=skinTracks.Keys;
     const validation = project.Validate(model);
     if (validation != "") { return Error(validation); }
     return new ImportResult { Ok: true, Value: model, Error: "" };

@@ -99,6 +99,7 @@ fn NewDock()->DockLayout{
 
 fn BoneTreeId(state:editor.State,index:int32)->string{return "B:"+state.Model.Bones[index].Name;}
 fn SelectedTreeId(state:editor.State)->string{
+    if(state.TreeTab==2 && state.Model.Skins.Len()>0){return "S:"+state.Model.ActiveSkin;}
     if(state.IkSelected && state.Model.Ik.Len()==1){return "I:"+state.Model.Ik[0].Id;}
     const slot=state.SelectedSlot();if(slot>=0){return "R:"+state.Model.Slots[slot].Id;}
     const mesh=state.SelectedMesh();if(mesh>=0){return "M:"+state.Model.Meshes[mesh].Id;}
@@ -113,6 +114,7 @@ pub fn GroupTreeParentBone(state:editor.State,group:int32)->int32{
     }return bone;
 }
 fn TreeTarget(state:editor.State,id:string)->string{
+    for i in 0..state.Model.Skins.Len(){if("S:"+state.Model.Skins[i].Id==id){return "skin:"+state.Model.Skins[i].Id;}}
     for i in 0..state.Model.SlotGroups.Len(){if("G:"+state.Model.SlotGroups[i].Id==id){return "groupSelect:"+state.Model.SlotGroups[i].Id;}}
     for i in 0..state.Model.Bones.Len(){if(BoneTreeId(state,i)==id){return "bone:"+ToString(i);}}
     for i in 0..state.Model.Slots.Len(){if("R:"+state.Model.Slots[i].Id==id){return "slot:"+ToString(i);}}
@@ -182,13 +184,16 @@ class HierarchySession{
                 }
             }
             if(tab==0 || tab==1 || tab==3){
-                for i in 0..state.Model.Slots.Len(){const slot=state.Model.Slots[i];var label=slot.Name;var icon="slot";var parent="";
+                for i in 0..state.Model.Slots.Len(){const slot=state.Model.Slots[i];var label=slot.Name;const variant=project.SkinVariantNameForGeometry(state.Model,slot.Id);if(variant!=""){label+=" ["+variant+"]";}var icon="slot";var parent="";
                     if(tab==0){parent=BoneTreeId(state,slot.BoneIndex);}const group=project.AttachmentGroupIndex(state.Model,slot.Id);if(tab!=3 && group>=0){parent="G:"+state.Model.SlotGroups[group].Id;}if(tab==3){label=slot.AssetPath;icon="image";if(label==""){label=slot.Name;}}
                     if(!gui.tree_add(tree,"R:"+slot.Id,parent,label,icon,true)){self.Visible=0;return false;}}
-                for i in 0..state.Model.Meshes.Len(){const mesh=state.Model.Meshes[i];var label=mesh.Name;var icon="slot";var parent="";const group=project.AttachmentGroupIndex(state.Model,mesh.Id);if(tab!=3 && group>=0){parent="G:"+state.Model.SlotGroups[group].Id;}if(tab==3){label=mesh.AssetPath;icon="image";if(label==""){label=mesh.Name;}}
+                for i in 0..state.Model.Meshes.Len(){const mesh=state.Model.Meshes[i];var label=mesh.Name;const variant=project.SkinVariantNameForGeometry(state.Model,mesh.Id);if(variant!=""){label+=" ["+variant+"]";}var icon="slot";var parent="";const group=project.AttachmentGroupIndex(state.Model,mesh.Id);if(tab!=3 && group>=0){parent="G:"+state.Model.SlotGroups[group].Id;}if(tab==3){label=mesh.AssetPath;icon="image";if(label==""){label=mesh.Name;}}
                     if(!gui.tree_add(tree,"M:"+mesh.Id,parent,label,icon,true)){self.Visible=0;return false;}}
             }
-            if(tab==2){if(!gui.tree_add(tree,"S:default","","Default (native attachments)","skin",true)){self.Visible=0;return false;}}
+            if(tab==2){
+                if(state.Model.Skins.Len()==0){if(!gui.tree_add(tree,"S:default","","Default (native attachments)","skin",true)){self.Visible=0;return false;}}
+                else{for i in 0..state.Model.Skins.Len(){const skin=state.Model.Skins[i];if(!gui.tree_add(tree,"S:"+skin.Id,"",skin.Name,"skin",true)){self.Visible=0;return false;}}}
+            }
             if((tab==0 || tab==4) && state.Model.Ik.Len()==1){if(!gui.tree_add(tree,"I:"+state.Model.Ik[0].Id,"",state.Model.Ik[0].Id,"constraint",true)){self.Visible=0;return false;}}
             self.Revision[tab]=state.TreeRevision;
         }
@@ -376,11 +381,11 @@ fn AtlasProperties(view:gui.Ui,state:editor.State,x:int64,y:int64,preview:Previe
 }
 fn GroupProperties(view:gui.Ui,state:editor.State,x:int64,y:int64){
     const index=state.SelectedGroup();if(index<0){return;}
-    const group=state.Model.SlotGroups[index];var member=state.GroupActive();if(member==""){member="(hidden)";}else{const region=edit.FindSlot(state.Model,member);const mesh=edit.FindMesh(state.Model,member);if(region>=0){member=state.Model.Slots[region].Name;}else if(mesh>=0){member=state.Model.Meshes[mesh].Name;}}
+    const group=state.Model.SlotGroups[index];var member=state.GroupActive();const variant=project.SkinVariantNameForGeometry(state.Model,member);if(member==""){member="(hidden)";}else{const region=edit.FindSlot(state.Model,member);const mesh=edit.FindMesh(state.Model,member);if(region>=0){member=state.Model.Slots[region].Name;}else if(mesh>=0){member=state.Model.Meshes[mesh].Name;}}if(variant!=""){member+=" ["+variant+"]";}
     CompactLabel(view,x+12,y,230,"Slot: "+group.Id,Accent,Panel);
     CompactLabel(view,x+12,y+20,230,"Active: "+member,Muted,Panel);
     if(!state.Playing && state.AssetMode==0){
-        var label="Activate";if(state.Animation){label="Key active";}
+        var label="Activate";if(state.Animation){label="Key active";}if(project.SkinSlotIndex(state.Model,group.Id)>=0){label="Use name";if(state.Animation){label="Key name";}}
         CompactButton(view,"groupActivate",x+12,y+41,112,label,Ink,Selected);CompactButton(view,"groupHide",x+132,y+41,112,"Hide",Ink,Surface);
         if(state.HasCurrentAttachmentKey()){CompactButton(view,"groupRemoveKey",x+12,y+65,232,"Remove switch key",Ink,Surface);}
     }
@@ -527,6 +532,7 @@ fn EventProperties(view:gui.Ui,state:editor.State,x:int64,index:int32){
     CompactLabel(view,x+12,Top+257,230,"Text payload: exact CLI edit",Muted,Panel);
 }
 fn InspectorContentHeight(state:editor.State)->int64{
+    if(state.TreeTab==2 && state.Model.Skins.Len()>0){return 170;}
     if(state.TreeTab==3 && state.SelectedAsset()>=0){var count:int64=0;for i in 0..state.Model.AssetBindings.Len(){if(state.Model.AssetBindings[i].Guid==state.AssetGuid){count+=1;}}return 164+count*24;}
 
     if(state.SelectedEvent()>=0){return 283;}
@@ -583,6 +589,14 @@ fn AssetProperties(view:gui.Ui,state:editor.State,x:int64,index:int32){
 }
 fn PropertyBody(view:gui.Ui,state:editor.State,height:int64,preview:PreviewSession) {
     const x=view.width-Inspector;
+    if(state.TreeTab==2 && state.Model.Skins.Len()>0){
+        const index=project.FindSkin(state.Model,state.Model.ActiveSkin);const skin=state.Model.Skins[index];
+        CompactLabel(view,x+12,Top+34,230,skin.Name,Accent,Panel);
+        CompactLabel(view,x+12,Top+56,230,"ACTIVE SKIN / "+skin.Id,Muted,Panel);
+        var count:int32=0;for i in 0..state.Model.SkinVariants.Len(){if(state.Model.SkinVariants[i].SkinId==skin.Id){count+=1;}}
+        CompactLabel(view,x+12,Top+82,230,"Variants: "+ToString(count),Ink,Panel);
+        CompactLabel(view,x+12,Top+106,230,"Missing names fall back to default",Muted,Panel);return;
+    }
     if(state.TreeTab==3 && state.SelectedAsset()>=0){AssetProperties(view,state,x,state.SelectedAsset());return;}
     const event=state.SelectedEvent();if(event>=0){EventProperties(view,state,x,event);return;}
     if(state.IkSelected && state.Model.Ik.Len()==1){IkProperties(view,state,x);return;}
@@ -901,11 +915,14 @@ fn Timeline(view:gui.Ui,state:editor.State) {
                     gui.draw_icon(view,x-5,yy+6,10,"diamond",color);const hx=Math.Imax(left,x-6);gui.hit(view,project.DrawKeyIdentity(state.Model,i),hx,yy,Math.Imin(13,left+width-hx),22);
                 }row+=1;
             }
-            if(row<rows && state.Model.AttachmentKeys.Len()>0){
+            if(row<rows && (state.Model.AttachmentKeys.Len()>0 || state.Model.SkinKeys.Len()>0)){
                 const yy=plotTop+row*22;gui.box(view,0,yy,left-2,22,Panel);CompactLabel(view,8,yy+1,left-16,"Attachments",Muted,Panel);gui.line(view,left,yy+21,left+width,yy+21,Rule);
                 for i in 0..state.Model.AttachmentKeys.Len(){const k=state.Model.AttachmentKeys[i];if(k.ClipIndex!=state.Clip){continue;}const at=gui.timeline_pixel(axis,TimeUnit(k.Time));if(at<0){continue;}
                     const x=left+at;var color:int64=0xB6A0F2;if(k.Time==state.Time){color=0xFFA052;}gui.draw_icon(view,x-5,yy+6,10,"diamond",color);
                     const hx=Math.Imax(left,x-6);gui.hit(view,project.AttachmentKeyIdentity(state.Model,i),hx,yy,Math.Imin(13,left+width-hx),22);
+                }
+                for i in 0..state.Model.SkinKeys.Len(){const k=state.Model.SkinKeys[i];if(k.ClipIndex!=state.Clip){continue;}const at=gui.timeline_pixel(axis,TimeUnit(k.Time));if(at<0){continue;}
+                    const x=left+at;var color:int64=0xB6A0F2;if(k.Time==state.Time){color=0xFFA052;}gui.draw_icon(view,x-5,yy+6,10,"diamond",color);const hx=Math.Imax(left,x-6);gui.hit(view,project.SkinKeyIdentity(state.Model,i),hx,yy,Math.Imin(13,left+width-hx),22);
                 }row+=1;
             }
             if(row<rows && state.SelectedMesh()>=0 && project.DeformMode(state.Model,state.Clip,state.MeshId)>=0){
@@ -1004,6 +1021,8 @@ pub fn Action(view:gui.Ui,state:editor.State,path:string,key:int64,target:string
     if(target=="groupActivate"){state.ActivateSelectedGroup(false);return;}
     if(target=="groupHide"){state.ActivateSelectedGroup(true);return;}
     if(target=="groupRemoveKey"){state.RemoveSelectedAttachmentKey();return;}
+    if(target.StartsWith("skinKey:")){for i in 0..state.Model.SkinKeys.Len(){if(target==project.SkinKeyIdentity(state.Model,i)){state.SelectSkinKey(i);return;}}}
+    if(target.StartsWith("skin:")){for i in 0..state.Model.Skins.Len(){const id=state.Model.Skins[i].Id;if(target=="skin:"+id){state.SelectSkin(id);return;}}}
     if(target.StartsWith("attachmentKey:")){for i in 0..state.Model.AttachmentKeys.Len(){if(target==project.AttachmentKeyIdentity(state.Model,i)){state.SelectAttachmentKey(i);return;}}}
     if(target=="orderKeyAdd"){state.KeyDrawOrder();return;}
     if(target=="orderKeyRemove"){state.RemoveCurrentDrawKey();return;}
@@ -1938,4 +1957,22 @@ pub fn RunAssetCatalogSmoke(input:string,guid:string,browserCapture:string,regio
     ProbeClick(view,state,input,"assetRef:Mesh",preview);AssertEq(state.MeshId,"Mesh");
     Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"previewTexture",preview);Assert(preview.Matches(state));Draw(view,state,input,preview);view.capture_path=meshCapture;gui.present(view);
     preview.Clear(view);gui.shutdown(view);Io.Println("asset GUID stable filter/reveal/refactor Undo, distinct bound references used same moved atlas passed");
+}
+
+pub fn RunMultiSkinSmoke(input:string,baseCapture:string,altCapture:string,fallbackCapture:string,exclusiveCapture:string,hiddenCapture:string,undoCapture:string){
+    var state=editor.Create();state.Reload(input);const initial=project.Encode(state.Model);AssertEq(state.Model.ActiveSkin,"default");
+    var alt="";for i in 0..state.Model.Skins.Len(){if(state.Model.Skins[i].Name=="Alternate"){alt=state.Model.Skins[i].Id.AsBytes().AsString();}}Assert(alt!="");Io.Println("skin gate loaded");
+    var view=gui.window("OpenSpine layered skins",1280,800);var preview=NewPreview();gui.poll(view);
+    Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"treeTab:2",preview);Draw(view,state,input,preview);view.capture_path=baseCapture;gui.present(view);Io.Println("base captured");
+    Io.Println("skin target registered "+ToString(HasHit(view,"skin:"+alt)));ProbeClick(view,state,input,"skin:"+alt,preview);Io.Println("skin action returned");AssertEq(state.Model.ActiveSkin,alt);Draw(view,state,input,preview);view.capture_path=altCapture;gui.present(view);Io.Println("alt captured");
+    Assert(state.Scrub(0.25));Draw(view,state,input,preview);view.capture_path=fallbackCapture;gui.present(view);Io.Println("fallback captured");
+    const first=project.VisibleAttachmentOrderAt(state.Model,0,0.25);AssertEq(state.Model.Slots[first[0].Index].AssetPath,"Art/Attack.png");
+    Io.Println("skin key hit "+ToString(HasHit(view,project.SkinKeyIdentity(state.Model,1))));Assert(HasHit(view,project.SkinKeyIdentity(state.Model,1)));ProbeClick(view,state,input,project.SkinKeyIdentity(state.Model,1),preview);AssertEq(state.Time,0.5);
+    state.SelectBone(0);Draw(view,state,input,preview);view.capture_path=exclusiveCapture;gui.present(view);Io.Println("exclusive captured");
+    const exclusive=project.VisibleAttachmentOrderAt(state.Model,0,0.5);AssertEq(state.Model.Slots[exclusive[1].Index].AssetPath,"Art/Exclusive.png");
+    Assert(state.Scrub(0.75));Draw(view,state,input,preview);view.capture_path=hiddenCapture;gui.present(view);AssertEq(project.VisibleAttachmentOrderAt(state.Model,0,0.75).Len(),1);
+    ProbeClick(view,state,input,"undo",preview);AssertEq(project.Encode(state.Model),initial);Io.Println("undo encoded");
+    Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"setup",preview);Draw(view,state,input,preview);gui.present(view);
+    ProbeClick(view,state,input,"treeTab:2",preview);Draw(view,state,input,preview);view.capture_path=undoCapture;gui.present(view);
+    preview.Clear(view);gui.shutdown(view);Io.Println("registered named skin override, default fallback, skin key and hide, Undo exact passed");
 }

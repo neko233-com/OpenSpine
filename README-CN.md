@@ -80,7 +80,7 @@ SPX/3 加权网格编辑器预览已落地：真实 CPU 蒙皮坐标投影为 GP
 
 ### JSON 编辑器工程转换
 
-两种不同格式共用 .spx 后缀：本工程 SPX/1–17 与 JSON 编辑器工程 v1
+两种不同格式共用 .spx 后缀：本工程 SPX/1–18 与 JSON 编辑器工程 v1
 不可混用，普通打开/验证会拒绝 JSON。显式 inspect-editor-project 检查
 可转换性，import-editor-project 将受限绑定姿势、刚性挂件与线性平移/旋转轨道转换为新的目标文件，不写源文件。
 `wang run src/Main.wang -- import-editor-project Original.spx NewNative.spx`
@@ -277,3 +277,6 @@ SPX/17 支持显式启用持久化资产 GUID，同一图集由不同附件共�
 Images 资产浏览器已使用稳定 GUID 行和独立附件引用，支持按路径/GUID 检索、
 过滤隐藏后保留选择、Reveal、受保护的引用路径重构和 Undo。Dev Agent 支持实测的语义操作，
 不会移动实际资源。
+
+SPX/18 支持受限原版多皮肤区域/网格变体，独立稳定皮肤、挂件占位名、几何 ID，
+缺失覆盖时回退默认皮肤，动画切换依赖占位名而非具体几何；支持 Skins 选择和 Undo。

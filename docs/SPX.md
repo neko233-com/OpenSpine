@@ -567,3 +567,43 @@ Undo restores the previous exact snapshot and revision; revision is a
 persisted snapshot guard, not an external monotonic clock. External agents
 must use their current document/frame identity where simultaneous writers
 matter.
+
+## SPX version 18: named skin variants and stable placeholders
+
+Skin identity (stable ID and display name), logical slot group identity,
+placeholder identity (stable ID, group, display name), and actual geometry
+identity are distinct. A skin variant maps one skin + placeholder to one
+geometry member of that slot group. Every managed geometry is mapped once,
+every placeholder has a variant, and groups remain contiguous in setup and
+all draw orders. `default` is mandatory; selected active skin overrides
+the named placeholder, falling back to the default skin if absent, hiding
+when neither binds it. Source skins with restrictions requiring bones or
+constraints are not implemented: absent/null/empty lists are accepted,
+nonempty lists refuse. Skin-managed slots have separate setup placeholder
+and exact held clip/time placeholder keys, not legacy geometry switch keys.
+Empty placeholder hides. Existing legacy groups continue independently.
+
+Records follow earlier records, in order:
+`active-skin SKIN_ID`, `skin ID NAME`, `skin-slot GROUP SETUP_PLACEHOLDER`,
+`skin-placeholder ID GROUP NAME`, `skin-variant SKIN_ID PLACEHOLDER_ID GEOMETRY_ID`,
+`skin-key CLIP_INDEX TIME_HEX GROUP PLACEHOLDER_ID`. Limits: 32 skins,
+288 slots/placeholders/variants, 4,096 skin keys; same 1 MiB file budget.
+Names and IDs validated, unique per declared scope. Original multi-skin
+4.3 regions and bounded mesh variants use deterministic IDs derived from
+skin/slot/attachment names (not declaration order). Original slot attachment
+timelines resolve name to shared placeholder, and original deform tracks
+resolve exact explicit skin geometry, never fallback to another skin's
+deform. Skin-specific clipping, linked/shared meshes, sequence, tint, required
+bones/constraints, multi-track/mixing and unsupported fields fail closed.
+Default-only original conversion stays in its prior native format.
+
+CLI `inspect-skins INPUT`, `inspect-skin-keys INPUT`,
+`set-active-skin INPUT OUTPUT SKIN_ID`,
+`set-skin-setup INPUT OUTPUT GROUP PLACEHOLDER_OR_EMPTY`,
+`set-skin-key INPUT OUTPUT CLIP TIME GROUP PLACEHOLDER_OR_EMPTY`,
+`remove-skin-key INPUT OUTPUT CLIP TIME GROUP`,
+`inspect-visible-skin INPUT SKIN_ID [CLIP SECONDS]` (read-only explicit
+runtime skin choice). Native model does not implicitly remap or split managed
+groups. Creation/rebinding of entirely new skin variant tables is not yet
+offered as a native author command; source conversion builds the complete
+validated model.

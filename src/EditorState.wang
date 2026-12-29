@@ -219,17 +219,30 @@ pub fn SelectGroup(id:string)->bool{
     const region=edit.FindSlot(self.Model,member);if(region>=0){return self.SelectSlot(region);}
     return self.SelectMesh(edit.FindMesh(self.Model,member));
 }
+pub fn SelectSkin(id:string)->bool{
+    if(self.Playing || self.AssetMode!=0 || project.FindSkin(self.Model,id)<0){return false;}
+    if(self.Model.ActiveSkin==id){return true;}
+    const group=self.SelectedGroup();var groupId="";if(group>=0){groupId=self.Model.SlotGroups[group].Id.AsBytes().AsString();}
+    const result=edit.SetActiveSkin(self.Model,id);if(!result.Ok){self.Status=result.Error;return false;}
+    const error=edit.Record(self.History,result.Value);if(error!=""){self.Status=error;return false;}
+    self.Model=result.Value;if(groupId!=""){self.SelectGroup(groupId);}self.UpdateDirty();self.Status="Changed active skin";return true;
+}
 pub fn GroupActive()->string{
     const group=self.SelectedGroup();var clip:int32=-1;if(self.Animation){clip=self.Clip;}return project.ActiveAttachment(self.Model,group,clip,self.Time);
 }
 pub fn HasCurrentAttachmentKey()->bool{
-    const group=self.SelectedGroup();return self.Animation && !self.Playing && group>=0 && project.AttachmentKeyIndex(self.Model,self.Clip,self.Time,self.Model.SlotGroups[group].Id)>=0;
+    const group=self.SelectedGroup();if(!self.Animation || self.Playing || group<0){return false;}
+    const id=self.Model.SlotGroups[group].Id;if(project.SkinSlotIndex(self.Model,id)>=0){return project.SkinKeyIndex(self.Model,self.Clip,self.Time,id)>=0;}
+    return project.AttachmentKeyIndex(self.Model,self.Clip,self.Time,id)>=0;
 }
 pub fn ActivateSelectedGroup(hide:bool)->bool{
     const index=self.SelectedGroup();if(index<0 || self.Playing || self.AssetMode!=0){return false;}
     const group=self.Model.SlotGroups[index];var active=self.SlotId;if(active==""){active=self.MeshId;}if(hide){active="";}
     var result=new edit.EditResult{Ok:false,Value:project.NewEmpty("Invalid"),Error:"invalid logical slot"};
-    if(self.Animation){result=edit.SetAttachmentKey(self.Model,self.Clip,self.Time,group.Id,active);}
+    if(project.SkinSlotIndex(self.Model,group.Id)>=0){
+        var placeholder="";if(active!=""){placeholder=project.SkinPlaceholderForGeometry(self.Model,active);if(placeholder==""){return false;}}
+        if(self.Animation){result=edit.SetSkinKey(self.Model,self.Clip,self.Time,group.Id,placeholder);}else{result=edit.SetSkinSetup(self.Model,group.Id,placeholder);}
+    }else if(self.Animation){result=edit.SetAttachmentKey(self.Model,self.Clip,self.Time,group.Id,active);}
     else{result=edit.SetSlotGroup(self.Model,group.Id,active,group.Members);}
     if(!result.Ok){self.Status=result.Error;return false;}
     const error=edit.Record(self.History,result.Value);if(error!=""){self.Status=error;return false;}
@@ -237,10 +250,16 @@ pub fn ActivateSelectedGroup(hide:bool)->bool{
 }
 pub fn RemoveSelectedAttachmentKey()->bool{
     const group=self.SelectedGroup();if(group<0 || !self.HasCurrentAttachmentKey() || self.AssetMode!=0){return false;}
-    const result=edit.RemoveAttachmentKey(self.Model,self.Clip,self.Time,self.Model.SlotGroups[group].Id);
+    const id=self.Model.SlotGroups[group].Id;var result=new edit.EditResult{Ok:false,Value:project.NewEmpty("Invalid"),Error:"invalid switch key"};
+    if(project.SkinSlotIndex(self.Model,id)>=0){result=edit.RemoveSkinKey(self.Model,self.Clip,self.Time,id);}else{result=edit.RemoveAttachmentKey(self.Model,self.Clip,self.Time,id);}
     if(!result.Ok){self.Status=result.Error;return false;}
     const error=edit.Record(self.History,result.Value);if(error!=""){self.Status=error;return false;}
     self.Model=result.Value;self.UpdateDirty();self.Status="Removed attachment switch key";return true;
+}
+pub fn SelectSkinKey(index:int32)->bool{
+    if(self.Playing || index<0 || index>=self.Model.SkinKeys.Len()){return false;}
+    const k=self.Model.SkinKeys[index];if(k.ClipIndex!=self.Clip || !self.Scrub(k.Time)){return false;}
+    return self.SelectGroup(k.GroupId);
 }
 pub fn SelectAttachmentKey(index:int32)->bool{
     if(index<0 || index>=self.Model.AttachmentKeys.Len() || self.Playing){return false;}

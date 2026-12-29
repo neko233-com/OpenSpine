@@ -246,6 +246,7 @@ pub fn RemoveClip(model: project.Model, index: int32) -> EditResult {
     var clips: [project.Clip] = [];
     for i in 0..m.Clips.Len() { if (i != index) { clips.Push(m.Clips[i]); } }
     m.Clips = clips;
+    var skinKeys:[project.SkinKey]=[];for i in 0..m.SkinKeys.Len(){var k=m.SkinKeys[i];if(k.ClipIndex!=index){if(k.ClipIndex>index){k.ClipIndex-=1;}skinKeys.Push(k);}}m.SkinKeys=skinKeys;
     var deform:[project.DeformKey]=[];for i in 0..m.DeformKeys.Len(){var k=m.DeformKeys[i];if(k.ClipIndex!=index){if(k.ClipIndex>index){k.ClipIndex-=1;}deform.Push(k);}}m.DeformKeys=deform;
     var deformCurves:[project.DeformCurve]=[];for i in 0..m.DeformCurves.Len(){var c=m.DeformCurves[i];if(c.ClipIndex!=index){if(c.ClipIndex>index){c.ClipIndex-=1;}deformCurves.Push(c);}}m.DeformCurves=deformCurves;
     var curves:[project.Curve]=[];for i in 0..m.Curves.Len(){var c=m.Curves[i];if(c.ClipIndex!=index){if(c.ClipIndex>index){c.ClipIndex-=1;}curves.Push(c);}}m.Curves=curves;
@@ -255,6 +256,29 @@ pub fn RemoveClip(model: project.Model, index: int32) -> EditResult {
     return Checked(m);
 }
 
+pub fn SetActiveSkin(model:project.Model,id:string)->EditResult{
+    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;if(project.FindSkin(m,id)<0){return Failure("unknown skin ID");}
+    m.ActiveSkin=id.AsBytes().AsString();return Checked(m);
+}
+pub fn SetSkinSetup(model:project.Model,group:string,placeholder:string)->EditResult{
+    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;const i=project.SkinSlotIndex(m,group);if(i<0){return Failure("unknown skin-managed slot");}
+    m.SkinSlots[i].SetupPlaceholder=placeholder.AsBytes().AsString();return Checked(m);
+}
+pub fn SetSkinKey(model:project.Model,clip:int32,time:float64,group:string,placeholder:string)->EditResult{
+    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
+    if(project.SkinSlotIndex(m,group)<0){return Failure("unknown skin-managed slot");}
+    const key=new project.SkinKey{ClipIndex:clip,Time:time,GroupId:group.AsBytes().AsString(),PlaceholderId:placeholder.AsBytes().AsString()};
+    const index=project.SkinKeyIndex(m,clip,time,group);
+    if(index>=0){m.SkinKeys[index]=key;return Checked(m);}
+    var out:[project.SkinKey]=[];var inserted=false;
+    for i in 0..m.SkinKeys.Len(){const k=m.SkinKeys[i];if(!inserted && (k.ClipIndex>clip || (k.ClipIndex==clip && k.GroupId==group && k.Time>time))){out.Push(key);inserted=true;}out.Push(k);}
+    if(!inserted){out.Push(key);}m.SkinKeys=out;return Checked(m);
+}
+pub fn RemoveSkinKey(model:project.Model,clip:int32,time:float64,group:string)->EditResult{
+    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
+    const index=project.SkinKeyIndex(m,clip,time,group);if(index<0){return Failure("unknown skin attachment key");}
+    var out:[project.SkinKey]=[];for i in 0..m.SkinKeys.Len(){if(i!=index){out.Push(m.SkinKeys[i]);}}m.SkinKeys=out;return Checked(m);
+}
 pub fn SetDeformKey(model:project.Model,clip:int32,id:string,time:float64,mode:int32,step:bool,values:[float64])->EditResult{
     var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
     const mesh=FindMesh(m,id);if(mesh<0 || clip<0 || clip>=m.Clips.Len() || values.Len()!=project.DeformSize(m.Meshes[mesh])){return Failure("invalid mesh deform target/shape");}
@@ -476,6 +500,7 @@ fn CopyAttachmentKeys(model:project.Model)->[project.AttachmentKey]{
     var keys:[project.AttachmentKey]=[];for i in 0..model.AttachmentKeys.Len(){const k=model.AttachmentKeys[i];keys.Push(new project.AttachmentKey{ClipIndex:k.ClipIndex,Time:k.Time,GroupId:k.GroupId,Active:k.Active});}return keys;
 }
 pub fn SetSlotGroup(model:project.Model,id:string,setup:string,members:[string])->EditResult{
+    if(project.SkinSlotIndex(model,id)>=0){return Failure("use skin placeholder edits for managed slot");}
     if(members.Len()==0 || members.Len()>288){return Failure("slot group membership limit");}
     var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
     var owned:[string]=[];for i in 0..members.Len(){owned.Push(members[i]);}
@@ -483,12 +508,14 @@ pub fn SetSlotGroup(model:project.Model,id:string,setup:string,members:[string])
     if(index<0){m.SlotGroups.Push(g);}else{m.SlotGroups[index]=g;}return Checked(m);
 }
 pub fn RemoveSlotGroup(model:project.Model,id:string)->EditResult{
+    if(project.SkinSlotIndex(model,id)>=0){return Failure("use skin placeholder edits for managed slot");}
     var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
     const index=project.FindSlotGroup(m,id);if(index<0){return Failure("unknown slot group");}
     for i in 0..m.AttachmentKeys.Len(){if(m.AttachmentKeys[i].GroupId==id){return Failure("remove attachment switch keys before ungrouping");}}
     var groups:[project.SlotGroup]=[];for i in 0..m.SlotGroups.Len(){if(i!=index){groups.Push(m.SlotGroups[i]);}}m.SlotGroups=groups;return Checked(m);
 }
 pub fn SetAttachmentKey(model:project.Model,clip:int32,time:float64,group:string,active:string)->EditResult{
+    if(project.SkinSlotIndex(model,group)>=0){return Failure("use skin placeholder edits for managed slot");}
     var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
     const key=new project.AttachmentKey{ClipIndex:clip,Time:time,GroupId:group,Active:active};const index=project.AttachmentKeyIndex(m,clip,time,group);
     if(index>=0){m.AttachmentKeys[index]=key;return Checked(m);}
@@ -497,6 +524,7 @@ pub fn SetAttachmentKey(model:project.Model,clip:int32,time:float64,group:string
     if(!inserted){keys.Push(key);}m.AttachmentKeys=keys;return Checked(m);
 }
 pub fn RemoveAttachmentKey(model:project.Model,clip:int32,time:float64,group:string)->EditResult{
+    if(project.SkinSlotIndex(model,group)>=0){return Failure("use skin placeholder edits for managed slot");}
     var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
     const index=project.AttachmentKeyIndex(m,clip,time,group);if(index<0){return Failure("unknown attachment switch key");}
     var keys:[project.AttachmentKey]=[];for i in 0..m.AttachmentKeys.Len(){if(i!=index){keys.Push(m.AttachmentKeys[i]);}}m.AttachmentKeys=keys;return Checked(m);
@@ -569,6 +597,7 @@ pub fn MoveDrawOrder(model:project.Model,id:string,direction:int32)->EditResult{
 // Preserve ID/name/path, binding bone and exact local shape; retain explicit
 // draw position, or follow the legacy implicit region-then-mesh convention.
 pub fn ConvertRegionToMesh(model:project.Model,id:string)->EditResult {
+    const managed=project.AttachmentGroupIndex(model,id);if(managed>=0 && project.SkinSlotIndex(model,model.SlotGroups[managed].Id)>=0){return Failure("skin-managed region conversion requires explicit variant migration");}
     const index=FindSlot(model,id);if(index<0){return Failure("unknown region");}
     const region=model.Slots[index];
     const radians=region.Rotation*0.017453292519943295;

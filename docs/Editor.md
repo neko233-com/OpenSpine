@@ -702,3 +702,24 @@ dual isolated offscreen Metal Dev application independently verified semantic
 treeitem query, stable ID, typed guarded refactor field (traversal refused),
 Undo, verified capture, and unchanged second instance. No physical pointer,
 Windows current profile, or production-scale asset corpus claim.
+
+## Multi-skin selection and placeholder timelines
+
+The Skins tab shows distinct native skin IDs/names and current active variant
+set. Selecting a skin overrides shared logical attachment placeholders with
+that skin's geometry and default fallback, preserving the sole selected
+skin as an Undo-able model edit. Slot tree labels append the variant skin
+name to disambiguate identical attachment display names. Managed slot
+Inspector's Use name/Key name selects a placeholder (not a skin-specific
+geometry ID), Hide clears it, and stable skin placeholder timeline keys
+support exact time selection. Source-specific deformation remains bound to
+its explicit skin's geometry. No new native arbitrary skin table authoring,
+linked mesh, skin-required constraints or physical input claim.
+
+Actual M4 CGL original-shaped synthetic project: registered skin selection
+changed 57,265 region→mesh pixels, 52,685 default fallback pixels, and
+17,677 alternate-only attachment pixels disappeared on explicit hide.
+Selected skin Undo restored the exact encoded model and setup mask;
+attachment/draw order and source skin-specific deform CPU results were
+checked independently. The existing SPX/1–17 format remains unchanged
+without skin variant tables.

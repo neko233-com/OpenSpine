@@ -179,7 +179,7 @@ perform GPU skinning or validate physical mouse input.
 ### Explicit JSON editor project conversion
 
 Two different project families currently use the `.spx` extension. Native
-OpenSpine SPX/1–17 is tab-separated; JSON editor-project version 1 is a different
+OpenSpine SPX/1–18 is tab-separated; JSON editor-project version 1 is a different
 format. Ordinary open/validate rejects JSON rather than confusing the formats.
 A separately invoked converter accepts a deliberately narrow bind-pose, rigid region, and linear translation/rotation subset:
 
@@ -572,3 +572,8 @@ metadata-only refactor guards independent of attachment IDs and paths.
 Images now browses persisted GUIDs using stable Agent semantic rows and
 references; filtering/reveal and metadata-only path refactor preserve
 selection, with Undo. [Native/Agent evidence](docs/Editor.md#persistent-asset-guid-browser).
+
+SPX/18 supports bounded original multi-skin region/mesh variants with separate
+stable skin, placeholder and geometry identities, default fallback and exact
+animation placeholder keys. Skins selection and placeholder editing support
+Undo. [Native/source skin contract](docs/SPX.md#spx-version-18-named-skin-variants-and-stable-placeholders).
