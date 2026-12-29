@@ -679,8 +679,7 @@ are transactional.
   `scaley` are supported but overlapping combined/independent tracks refuse.
 - Normal inheritance composes local R×diag(scale) matrices and transformed
   translation parent-first. Nonuniform parent scale and child rotation may
-  produce shear in the world matrix even though authored local shear is not
-  supported. Rigid old evaluations retain the original rotation-only path,
+  produce shear in the world matrix. Local shear is added separately by SPX/21. Rigid old evaluations retain the original rotation-only path,
   and old files encode the same bytes. For affine, `evaluate` reports the
   angle of the actual world X axis, while `evaluate-matrix` is authoritative.
 - Region local corners, weighted local influence points, source deform offsets
@@ -688,6 +687,28 @@ are transactional.
   maximum matrix path norm ≤1,000,000 and center bound ≤990,000,000, cumulative
   across all clip endpoints/curve handles. Setup scale/keys prevent silent bone
   removal; index changes remap remaining records, clip removal removes its keys.
-  Original explicit 4.3, normal inheritance, zero shear required. Source
+  SPX/20 original explicit 4.3, normal inheritance, zero shear required. Source
   sampled cubic scale, region-local scale fields, nonnormal inheritance and
   any rigid IK plus affine record explicitly refuse.
+
+### SPX version 21: normal local shear
+
+- `set-bone-shear INPUT OUTPUT BONE X Y` (signed degrees ±3600; setup zero/zero
+  clears the record), `set-shear-key INPUT OUTPUT CLIP BONE x|y TIME
+  linear|stepped native|source VALUE`, `remove-shear-key INPUT OUTPUT CLIP
+  BONE x|y TIME`, `inspect-bone-shears INPUT`, `inspect-shear-keys INPUT`.
+  `evaluate-matrix` is the same authoritative world matrix inspection.
+- Native shear keys are absolute, source 4.3 keys retain float32 endpoint
+  values/time and sample setup-relative additive angles, before-first setup,
+  outgoing linear/step and held final. Combined `shear` or independent
+  `shearx`/`sheary`; overlapping forms, unsupported cubic, invalid axis/order
+  and mixed source modes refuse. Independent scale and shear tracks coexist.
+- Normal local columns use angle rotation+shearX (signed ScaleX),
+  rotation+90+shearY (signed ScaleY), parent-first composition. Region corners,
+  weighted local influence points, deform offsets and inverse bind use the
+  same full matrix. A singular/ill-conditioned inverse refuses; rendering
+  zero-area geometry is valid. Conservative path norm includes both column
+  magnitudes when any nonzero authored shear is possible. Legacy zero-shear
+  and rotation-only paths retain exact original wire and evaluation.
+- Non-normal inheritance, source sampled cubic shear, original region-local
+  scale fields and affine + rigid IK remain unsupported, not silently dropped.

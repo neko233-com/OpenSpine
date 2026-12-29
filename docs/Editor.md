@@ -810,3 +810,22 @@ refresh. Missing file recovers, forced refresh rereads unchanged stamp,
 refusal without busy retry, wrong-host release retains 12 bytes and correct
 owner clears to zero. The tiny fixture project bytes, other PNGs and replacement
 source are unchanged; only a synthetic test asset is intentionally replaced.
+
+### Normal local shear
+
+The bone Inspector has an independent Shear panel beside Scale. X/Y angle
+controls edit setup degrees or insert/update the selected axis at the current
+Animation cursor; source-relative keys retain source mode, exact marker IDs,
+outgoing step and Remove/Reset with Undo. Native scale and source shear may
+coexist; the viewport evaluates full affine columns and draws the same solid
+mesh/texture geometry. No approximation to a rotation-only pose.
+
+Independent frozen Wang 1.0.9 native CGL smoke: 7,462 red, 7,880 green and
+3,199 weighted mesh mask pixels, 8,896/11,067/1,534 mask positions changed
+by a registered source shear X key edit, Save byte-identical CLI, exact Undo.
+All fixtures synthetic; source/PNG and original older files unchanged.
+
+The exact merged Wang 1.0.10 compiler SHA-256
+`35f2e625b11b2976bb646ea1b2ea1d656bec898b7ce970b9dbd0c335d49573df`
+repeated the focused source/native CGL gate with identical counts, Save/Undo;
+VM/native 2/2 each, strict ordinary and typed Dev ownership clean.

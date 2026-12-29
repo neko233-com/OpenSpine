@@ -561,7 +561,7 @@ fn InspectorContentHeight(state:editor.State)->int64{
     if(state.IkSelected){return 250;}
     if(state.Bone<0 || state.Bone>=state.Model.Bones.Len()){return 60;}
     if(state.Stage==4){if(state.SelectedCurve()>=0){if(state.Model.Curves[state.SelectedCurve()].Source.Len()>0){return 378;}return 464;}return 354;}
-    if(state.ScalePanel){return 400;}return 270;
+    if(state.ScalePanel||state.ShearPanel){return 400;}return 270;
 }
 fn Properties(view:gui.Ui,state:editor.State,height:int64,preview:PreviewSession) {
     const x=view.width-Inspector;const saved=Top;InspectorTop=saved;InspectorHeight=height;
@@ -643,7 +643,7 @@ fn PropertyBody(view:gui.Ui,state:editor.State,height:int64,preview:PreviewSessi
         CompactButton(view,"regionAdd",x+12,Top+218,112,"Add region",Ink,Selected);
         if(state.CanAddIk()){CompactButton(view,"ikAdd",x+132,Top+218,112,"Add IK",Ink,Selected);}
     }else if(height>=240){CompactLabel(view,x+12,Top+218,230,"Parent: "+ToString(bone.Parent),Muted,Panel);}
-    if(height>=270){CompactLabel(view,x+12,Top+246,132,"Move 5 | rotate 5°",Muted,Panel);if(state.CanEditScale()&&state.Stage!=4){CompactButton(view,"scaleOpen",x+152,Top+244,90,"Scale",Ink,Surface);}}
+    if(height>=270){CompactLabel(view,x+12,Top+246,70,"Affine",Muted,Panel);if(state.CanEditScale()&&state.Stage!=4){CompactButton(view,"scaleOpen",x+84,Top+244,76,"Scale",Ink,Surface);CompactButton(view,"shearOpen",x+166,Top+244,76,"Shear",Ink,Surface);}}
     if(state.ScalePanel&&state.CanEditScale()&&state.Stage!=4){
         CompactLabel(view,x+12,Top+272,230,"NORMAL INHERIT / signed scale",Accent,Panel);
         Property(view,state,x,Top+298,"Scale X",state.CurrentScale(0),"scaleX",true);Property(view,state,x,Top+324,"Scale Y",state.CurrentScale(1),"scaleY",true);
@@ -651,6 +651,14 @@ fn PropertyBody(view:gui.Ui,state:editor.State,height:int64,preview:PreviewSessi
             CompactButton(view,"scaleStep",x+12,Top+350,112,label,Ink,Selected);CompactButton(view,"scaleReset",x+132,Top+350,112,"Remove key",Ink,Surface);
         }else{CompactLabel(view,x+12,Top+350,230,"Edit to key at cursor",Muted,Panel);}}
         else{CompactButton(view,"scaleReset",x+12,Top+350,230,"Reset setup scale",Ink,Surface);}
+    }
+    if(state.ShearPanel&&state.CanEditScale()&&state.Stage!=4){
+        CompactLabel(view,x+12,Top+272,230,"NORMAL INHERIT / local shear",Accent,Panel);
+        Property(view,state,x,Top+298,"Shear X",state.CurrentShear(0),"shearX",true);Property(view,state,x,Top+324,"Shear Y",state.CurrentShear(1),"shearY",true);
+        if(state.Animation){const active=state.CurrentShearKey();if(active>=0){var label="Linear";if(state.Model.ShearKeys[active].Step){label="Stepped";}
+            CompactButton(view,"shearStep",x+12,Top+350,112,label,Ink,Selected);CompactButton(view,"shearReset",x+132,Top+350,112,"Remove key",Ink,Surface);
+        }else{CompactLabel(view,x+12,Top+350,230,"Edit to key at cursor",Muted,Panel);}}
+        else{CompactButton(view,"shearReset",x+12,Top+350,230,"Reset setup shear",Ink,Surface);}
     }
     if(state.Stage==4){CurveProperties(view,state,x,Top+271);}
 }
@@ -987,6 +995,13 @@ fn Timeline(view:gui.Ui,state:editor.State) {
                     row+=1;
                 }
             }
+            if(state.SlotId==""&&state.MeshId==""&&!state.IkSelected){
+                const labels:[string]=["Shear X","Shear Y"];for channel in 0..2{if(row>=rows||project.ShearTrackMode(state.Model,state.Clip,state.Bone,channel)<0){continue;}
+                    const yy=plotTop+row*22;gui.box(view,0,yy,left-2,22,Panel);CompactLabel(view,8,yy+1,left-16,labels[channel],Muted,Panel);gui.line(view,left,yy+21,left+width,yy+21,Rule);
+                    for i in 0..state.Model.ShearKeys.Len(){const k=state.Model.ShearKeys[i];if(k.ClipIndex!=state.Clip||k.BoneIndex!=state.Bone||k.Axis!=channel){continue;}const pixel=gui.timeline_pixel(axis,TimeUnit(k.Time));if(pixel<0){continue;}const px=left+pixel;var color:int64=0xDCB5F1;if(k.Time==state.Time){color=0xFFA052;}gui.draw_icon(view,px-5,yy+6,10,"diamond",color);const hx=Math.Imax(left,px-6);gui.hit(view,project.ShearKeyIdentity(state.Model,i),hx,yy,Math.Imin(13,left+width-hx),22);}
+                    row+=1;
+                }
+            }
             for bone in 0..state.Model.Bones.Len(){if(row>=rows){break;}var keyed=false;for i in 0..clip.Keys.Len(){if(clip.Keys[i].BoneIndex==bone){keyed=true;}}
                 if(!keyed && bone!=state.Bone){continue;}
                 const yy=plotTop+row*22;var bg=Panel;if(bone==state.Bone){bg=Selected;}gui.box(view,0,yy,left-2,22,bg);gui.draw_icon(view,6,yy+5,12,"bone",Muted);CompactLabel(view,23,yy+1,left-26,state.Model.Bones[bone].Name,Ink,bg);gui.hit(view,"timelineBone:"+ToString(bone),0,yy,left-2,22);
@@ -1082,6 +1097,11 @@ pub fn Action(view:gui.Ui,state:editor.State,path:string,key:int64,target:string
     if(target=="scaleY-"){state.AdjustScale(1,-0.1);return;}if(target=="scaleY+"){state.AdjustScale(1,0.1);return;}
     if(target=="scaleStep"){state.ToggleScaleStep();return;}if(target=="scaleReset"){state.RemoveScale();return;}
     if(target.StartsWith("scaleKey:")){for i in 0..state.Model.ScaleKeys.Len(){if(target==project.ScaleKeyIdentity(state.Model,i)){state.SelectScaleKey(i);return;}}}
+    if(target=="shearOpen"){state.ToggleShearPanel();return;}
+    if(target=="shearX-"){state.AdjustShear(0,-5.0);return;}if(target=="shearX+"){state.AdjustShear(0,5.0);return;}
+    if(target=="shearY-"){state.AdjustShear(1,-5.0);return;}if(target=="shearY+"){state.AdjustShear(1,5.0);return;}
+    if(target=="shearStep"){state.ToggleShearStep();return;}if(target=="shearReset"){state.RemoveShear();return;}
+    if(target.StartsWith("shearKey:")){for i in 0..state.Model.ShearKeys.Len(){if(target==project.ShearKeyIdentity(state.Model,i)){state.SelectShearKey(i);return;}}}
     if(target=="tintOpen"){state.ToggleTintPanel();return;}
     if(target=="tintTarget"){state.ToggleTintTarget();return;}
     if(target=="tintR-"){state.ChangeTint(0,-0.1);return;}if(target=="tintR+"){state.ChangeTint(0,0.1);return;}
@@ -2158,4 +2178,18 @@ pub fn RunSceneTextureSmoke(input:string,replacement:string,backgroundCapture:st
     var wrong=gui.offscreen(64,64,"metal");cap.Disable(wrong);Assert(cap.Fault);Assert(!cap.Enabled);AssertEq(cap.Bytes,12);gui.shutdown(wrong);cap.Disable(view);Assert(!cap.Fault);AssertEq(cap.Bytes,0);
     var tiny=scene.Create(3,8);Assert(tiny.Enable(view,input));tiny.Prepare(view,m,input,-1,0.0);AssertEq(tiny.ReadyCount(),1);AssertEq(tiny.Bytes,4);const missing=tiny.Index("p:Art/Atlas.png");Assert(missing>=0);AssertEq(tiny.Items[missing].State,"budget");tiny.Prepare(view,m,input,-1,0.0);AssertEq(tiny.Loads,1);tiny.Disable(view);AssertEq(tiny.Bytes,0);
     preview.Clear(view);gui.shutdown(view);Io.Println("shared GUID PNG cache, file metadata invalidation/refresh, movement, exact byte budget/LRU/clear passed");
+}
+
+pub fn RunShearSmoke(input:string,output:string,beforeCapture:string,editedCapture:string,undoCapture:string){
+    var state=editor.Create();state.Reload(input);const exact=project.Encode(state.Model);AssertEq(state.Model.BoneShears.Len(),2);AssertEq(state.Model.ShearKeys.Len(),4);
+    var view=gui.window("OpenSpine normal local shear",1280,800);var preview=NewPreview();gui.poll(view);
+    Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"sceneTextures",preview);SettleScene(view,state,input,preview);AssertEq(preview.Scene.ReadyCount(),1);
+    ProbeClick(view,state,input,"animate",preview);Assert(state.Scrub(0.5));Draw(view,state,input,preview);gui.present(view);
+    if(!HasHit(view,"shearOpen")){state.SetInspectorScroll(InspectorLimit,InspectorLimit);Draw(view,state,input,preview);gui.present(view);}ProbeClick(view,state,input,"shearOpen",preview);
+    Draw(view,state,input,preview);gui.present(view);state.SetInspectorScroll(InspectorLimit,InspectorLimit);Draw(view,state,input,preview);view.capture_path=beforeCapture;gui.present(view);
+    Assert(Math.Abs(state.CurrentShear(0)-45.0)<0.000001);ProbeClick(view,state,input,"shearX+",preview);AssertEq(state.Model.ShearKeys.Len(),5);Assert(Math.Abs(state.CurrentShear(0)-50.0)<0.000001);
+    Draw(view,state,input,preview);view.capture_path=editedCapture;gui.present(view);const key=state.CurrentShearKey();Assert(key>=0);Assert(HasHit(view,project.ShearKeyIdentity(state.Model,key)));
+    ProbeClick(view,state,output,"save",preview);Assert(!state.Dirty);const read=project.Load(output);Assert(read.Ok);AssertEq(project.Encode(read.Value),project.Encode(state.Model));
+    Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"undo",preview);AssertEq(project.Encode(state.Model),exact);
+    Draw(view,state,input,preview);view.capture_path=undoCapture;gui.present(view);preview.Clear(view);gui.shutdown(view);Io.Println("native shear source relative key, textured/weighted scene, exact Save/Undo passed");
 }

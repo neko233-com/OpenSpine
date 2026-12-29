@@ -666,7 +666,7 @@ fn SourceScales(scan:jsonwire.Scan,animations:int32,m:project.Model)->SourceScal
     for a in 0..all.Value.Len(){var duration:float64=0.0;const anim=Object(scan,all.Value[a].Value,"*");const at=FieldAt(anim,"bones");
         if(at<0){result.Durations.Push(duration);continue;}const tracks=Object(scan,at,"*");if(!tracks.Ok){return failure;}
         for j in 0..tracks.Value.Len(){const row=tracks.Value[j];var bone:int32=-1;for k in 0..m.Bones.Len(){if(m.Bones[k].Name==row.Name){bone=k;}}
-            const fields=Object(scan,row.Value,"translate|rotate|scale|scalex|scaley");if(bone<0||!fields.Ok){return failure;}
+            const fields=Object(scan,row.Value,"translate|rotate|scale|scalex|scaley|shear|shearx|sheary");if(bone<0||!fields.Ok){return failure;}
             const both=FieldAt(fields,"scale");const onlyX=FieldAt(fields,"scalex");const onlyY=FieldAt(fields,"scaley");if(both>=0&&(onlyX>=0||onlyY>=0)){return failure;}
             const timelines:[int32]=[both,onlyX,onlyY];for k in 0..3{const track=timelines[k];if(track<0){continue;}if(Kind(scan,track)!="array_start"){return failure;}
                 var i=track+1;var previous:float64=-1.0;while(Kind(scan,i)!="array_end"){
@@ -682,7 +682,30 @@ fn SourceScales(scan:jsonwire.Scan,animations:int32,m:project.Model)->SourceScal
         }result.Durations.Push(duration);
     }return result;
 }
-fn ImportAnimations(scan: jsonwire.Scan,index: int32,model: project.Model,allowSampled:bool,deformDurations:[float64],skinDurations:[float64],tintDurations:[float64],scaleDurations:[float64]) -> AnimationImport {
+class SourceShearImport { Ok:bool; Keys:[project.ShearKey]; Durations:[float64]; }
+fn SourceShears(scan:jsonwire.Scan,animations:int32,m:project.Model)->SourceShearImport{
+    var result=new SourceShearImport{Ok:true,Keys:[],Durations:[]};const failure=new SourceShearImport{Ok:false,Keys:[],Durations:[]};
+    if(animations<0){return result;}const all=Object(scan,animations,"*");if(!all.Ok){return failure;}
+    for a in 0..all.Value.Len(){var duration:float64=0.0;const anim=Object(scan,all.Value[a].Value,"*");const at=FieldAt(anim,"bones");
+        if(at<0){result.Durations.Push(duration);continue;}const tracks=Object(scan,at,"*");if(!tracks.Ok){return failure;}
+        for j in 0..tracks.Value.Len(){const row=tracks.Value[j];var bone:int32=-1;for k in 0..m.Bones.Len(){if(m.Bones[k].Name==row.Name){bone=k;}}
+            const fields=Object(scan,row.Value,"translate|rotate|scale|scalex|scaley|shear|shearx|sheary");if(bone<0||!fields.Ok){return failure;}
+            const both=FieldAt(fields,"shear");const onlyX=FieldAt(fields,"shearx");const onlyY=FieldAt(fields,"sheary");if(both>=0&&(onlyX>=0||onlyY>=0)){return failure;}
+            const timelines:[int32]=[both,onlyX,onlyY];for k in 0..3{const track=timelines[k];if(track<0){continue;}if(Kind(scan,track)!="array_start"){return failure;}
+                var i=track+1;var previous:float64=-1.0;while(Kind(scan,i)!="array_end"){
+                    if(result.Keys.Len()>=4095){return failure;}var allowed="time|value|curve";if(k==0){allowed="time|x|y|curve";}const key=Object(scan,i,allowed);
+                    const raw=Numeric(scan,FieldAt(key,"time"),0.0);const time=(raw.Value as float32) as float64;if(!key.Ok||!raw.Ok||raw.Value<0.0||time<=previous){return failure;}previous=time;duration=Math.Max(duration,time);
+                    const curve=FieldAt(key,"curve");var step=false;if(curve>=0&&Kind(scan,curve)!="null"){if(Text(scan,curve)!="stepped"){return failure;}step=true;}
+                    if(k==0){const x=Numeric(scan,FieldAt(key,"x"),0.0);const y=Numeric(scan,FieldAt(key,"y"),0.0);if(!x.Ok||!y.Ok||!project.ValidShear(x.Value)||!project.ValidShear(y.Value)){return failure;}
+                        result.Keys.Push(new project.ShearKey{ClipIndex:a,BoneIndex:bone,Axis:0,Time:time,Value:(x.Value as float32) as float64,Source:true,Step:step});result.Keys.Push(new project.ShearKey{ClipIndex:a,BoneIndex:bone,Axis:1,Time:time,Value:(y.Value as float32) as float64,Source:true,Step:step});}
+                    else{const value=Numeric(scan,FieldAt(key,"value"),0.0);if(!value.Ok||!project.ValidShear(value.Value)){return failure;}result.Keys.Push(new project.ShearKey{ClipIndex:a,BoneIndex:bone,Axis:k-1,Time:time,Value:(value.Value as float32) as float64,Source:true,Step:step});}
+                    i=Next(scan,i);if(Kind(scan,i)=="comma"){i+=1;}else if(Kind(scan,i)!="array_end"){return failure;}
+                }
+            }
+        }result.Durations.Push(duration);
+    }return result;
+}
+fn ImportAnimations(scan: jsonwire.Scan,index: int32,model: project.Model,allowSampled:bool,deformDurations:[float64],skinDurations:[float64],tintDurations:[float64],scaleDurations:[float64],shearDurations:[float64]) -> AnimationImport {
     var clips:[project.Clip]=[];var curves:[project.Curve]=[];var eventKeys:[project.EventKey]=[];var drawKeys:[project.DrawKey]=[];var drawRefs:int32=0;var attachmentKeys:List<project.AttachmentKey> = List.New();
     if (index < 0) { return new AnimationImport{Error:"",Clips:clips,Curves:curves,EventKeys:eventKeys,DrawKeys:drawKeys,AttachmentKeys:OwnedAttachmentKeys(attachmentKeys)}; }
     const animations = Object(scan,index,"*");
@@ -695,13 +718,13 @@ fn ImportAnimations(scan: jsonwire.Scan,index: int32,model: project.Model,allowS
         var tracks=new Fields{Ok:true,Value:[]};
         const boneAt=FieldAt(fields,"bones");if(boneAt>=0){tracks=Object(scan,boneAt,"*");}
         if (!tracks.Ok || tracks.Value.Len() > 256) { return new AnimationImport{Error:"unsupported oversized animation",Clips:[],Curves:[],EventKeys:[],DrawKeys:[],AttachmentKeys:[]}; }
-        var clip = new project.Clip { Name: animation.Name, Duration: Math.Max(Math.Max(Math.Max(deformDurations[a],skinDurations[a]),tintDurations[a]),scaleDurations[a]), Keys: [] };
+        var clip = new project.Clip { Name: animation.Name, Duration: Math.Max(Math.Max(Math.Max(Math.Max(deformDurations[a],skinDurations[a]),tintDurations[a]),scaleDurations[a]),shearDurations[a]), Keys: [] };
         for b in 0..tracks.Value.Len() {
             const track = tracks.Value[b];
             var bone: int32 = -1;
             for j in 0..model.Bones.Len() { if (model.Bones[j].Name == track.Name) { bone = j; } }
             if (bone < 0) { return new AnimationImport{Error:"animation names unknown bone",Clips:[],Curves:[],EventKeys:[],DrawKeys:[],AttachmentKeys:[]}; }
-            const timelines = Object(scan,track.Value,"translate|rotate|scale|scalex|scaley");
+            const timelines = Object(scan,track.Value,"translate|rotate|scale|scalex|scaley|shear|shearx|sheary");
             if (!timelines.Ok || timelines.Value.Len() == 0) { return new AnimationImport{Error:"unsupported bone timeline",Clips:[],Curves:[],EventKeys:[],DrawKeys:[],AttachmentKeys:[]}; }
             var translate = ReadTrack(scan,FieldAt(timelines,"translate"),false);
             var rotate = ReadTrack(scan,FieldAt(timelines,"rotate"),true);
@@ -879,7 +902,8 @@ pub fn ConvertLegacy(text: string) -> ImportResult {
         if (!x.Ok || !y.Ok || !r.Ok || !length.Ok) { return Error("unsupported transform number"); }
         const sx=Numeric(scan,FieldAt(fields,"scaleX"),1.0);const sy=Numeric(scan,FieldAt(fields,"scaleY"),1.0);
         const shx=Numeric(scan,FieldAt(fields,"shearX"),0.0);const shy=Numeric(scan,FieldAt(fields,"shearY"),0.0);const inherit=FieldAt(fields,"inherit");
-        if(!sx.Ok||!sy.Ok||!shx.Ok||!shy.Ok||shx.Value!=0.0||shy.Value!=0.0||!project.ValidScale(sx.Value)||!project.ValidScale(sy.Value)||(inherit>=0&&Text(scan,inherit)!="normal")){return Error("unsupported bone scale/shear/inheritance");}
+        if(!sx.Ok||!sy.Ok||!shx.Ok||!shy.Ok||!project.ValidShear(shx.Value)||!project.ValidShear(shy.Value)||!project.ValidScale(sx.Value)||!project.ValidScale(sy.Value)||(inherit>=0&&Text(scan,inherit)!="normal")){return Error("unsupported bone scale/shear/inheritance");}
+        if(shx.Value!=0.0||shy.Value!=0.0){model.BoneShears.Push(new project.BoneShear{BoneIndex:model.Bones.Len(),X:shx.Value,Y:shy.Value});}
         if(sx.Value!=1.0||sy.Value!=1.0){model.BoneScales.Push(new project.BoneScale{BoneIndex:model.Bones.Len(),X:sx.Value,Y:sy.Value});}
         model.Bones.Push(new project.Bone { Name: boneName, Parent: parent, X: x.Value, Y: y.Value, Rotation: r.Value, Length: length.Value });
         i = Next(scan,i);
@@ -904,9 +928,11 @@ pub fn ConvertLegacy(text: string) -> ImportResult {
     const tints=SourceTints(scan,FieldAt(doc,"slots"),FieldAt(doc,"skins"),FieldAt(doc,"animations"),model);if(!tints.Ok){return Error("unsupported source slot/attachment tint or color timeline");}
     const scales=SourceScales(scan,FieldAt(doc,"animations"),model);
     if(!scales.Ok||((model.BoneScales.Len()>0||scales.Keys.Len()>0)&&version!="4.3"&&!version.StartsWith("4.3."))){return Error("unsupported source affine scale timeline or version");}
-    const animations = ImportAnimations(scan,FieldAt(doc,"animations"),model,version=="4.3" || version.StartsWith("4.3."),deforms.Durations,skinTracks.Durations,tints.Durations,scales.Durations);
+    const shears=SourceShears(scan,FieldAt(doc,"animations"),model);
+    if(!shears.Ok||((model.BoneShears.Len()>0||shears.Keys.Len()>0)&&version!="4.3"&&!version.StartsWith("4.3."))){return Error("unsupported source affine shear timeline or version");}
+    const animations = ImportAnimations(scan,FieldAt(doc,"animations"),model,version=="4.3" || version.StartsWith("4.3."),deforms.Durations,skinTracks.Durations,tints.Durations,scales.Durations,shears.Durations);
     if (animations.Error != "") { return Error(animations.Error); }
-    model.Clips=animations.Clips;model.Curves=animations.Curves;model.EventKeys=animations.EventKeys;model.DrawKeys=animations.DrawKeys;model.AttachmentKeys=animations.AttachmentKeys;model.DeformKeys=deforms.Keys;model.DeformCurves=deforms.Curves;model.SkinKeys=skinTracks.Keys;model.Tints=tints.Tints;model.TintKeys=tints.Keys;model.ScaleKeys=scales.Keys;
+    model.Clips=animations.Clips;model.Curves=animations.Curves;model.EventKeys=animations.EventKeys;model.DrawKeys=animations.DrawKeys;model.AttachmentKeys=animations.AttachmentKeys;model.DeformKeys=deforms.Keys;model.DeformCurves=deforms.Curves;model.SkinKeys=skinTracks.Keys;model.Tints=tints.Tints;model.TintKeys=tints.Keys;model.ScaleKeys=scales.Keys;model.ShearKeys=shears.Keys;
     const validation = project.Validate(model);
     if (validation != "") { return Error(validation); }
     return new ImportResult { Ok: true, Value: model, Error: "" };

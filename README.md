@@ -179,7 +179,7 @@ perform GPU skinning or validate physical mouse input.
 ### Explicit JSON editor project conversion
 
 Two different project families currently use the `.spx` extension. Native
-OpenSpine SPX/1–20 is tab-separated; JSON editor-project version 1 is a different
+OpenSpine SPX/1–21 is tab-separated; JSON editor-project version 1 is a different
 format. Ordinary open/validate rejects JSON rather than confusing the formats.
 A separately invoked converter accepts a deliberately narrow bind-pose, rigid region, and linear translation/rotation subset:
 
@@ -589,8 +589,9 @@ support Undo. [Tint contract](docs/SPX.md#spx-version-19-slot-and-attachment-tin
 
 SPX/20 supports signed nonuniform bone scale with normal affine inheritance,
 independent native absolute or original 4.3 relative scale keys (linear/step),
-weighted geometry, reflected textures, exact matrix inspection and Undo. Shear,
-other inheritance modes and scaled IK are explicitly unsupported.
+weighted geometry, reflected textures, exact matrix inspection and Undo. Other
+inheritance modes and scaled IK are explicitly unsupported; local shear follows
+in SPX/21.
 [Affine scale contract](docs/SPX.md#spx-version-20-affine-bone-scale).
 
 Opt in to **Textures** to render visible region and mesh PNG attachments
@@ -598,3 +599,8 @@ together. A shared GUID/path atlas is decoded once, per-attachment crops and
 tints remain independent, and **Preview** presents a clean scene. The bounded
 cache handles metadata changes, explicit refresh, eviction and solid fallback.
 [Scene PNG cache contract](docs/Editor.md#scene-png-texture-cache).
+
+SPX/21 adds normal-inheritance local shear X/Y in degrees, independent native
+absolute or original 4.3 setup-relative linear/stepped animation and matrix
+composition with signed nonuniform scale, weighted geometry and exact Undo.
+[Local shear contract](docs/SPX.md#spx-version-21-normal-local-shear).

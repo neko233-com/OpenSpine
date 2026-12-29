@@ -1,0 +1,34 @@
+import "../src/Project.wang" as project;
+import "../src/EditorImport.wang" as legacy;
+import "../src/Edit.wang" as edit;
+import "../src/Skinning.wang" as skin;
+fn Fixture()->string{
+    return r#"{"format":"spine-editor-x-project","version":1,"skeletons":[{"name":"Shear","document":{"skeleton":{"spine":"4.3"},"bones":[{"name":"Root","x":10,"y":20,"length":40,"scaleX":2,"scaleY":3,"shearX":30,"shearY":-30},{"name":"Child","parent":"Root","x":40,"y":20,"length":40,"rotation":90,"scaleX":-1,"scaleY":0.5,"shearX":-30,"shearY":30}],"slots":[{"name":"Region","bone":"Root","attachment":"Picture"},{"name":"Mesh","bone":"Child","attachment":"Weighted"}],"skins":[{"name":"default","attachments":{"Region":{"Picture":{"type":"region","path":"Art/Atlas.png","x":60,"width":80,"height":50}},"Mesh":{"Weighted":{"type":"mesh","path":"Art/Mesh.png","uvs":[0,0,1,0,0,1],"triangles":[0,1,2],"vertices":[2,0,10,20,0.25,1,20,40,0.75,1,1,40,-40,1,1,0,-40,60,1]}}}}],"animations":{"Move":{"bones":{"Root":{"shearx":[{"time":0.25},{"time":0.75,"value":30}],"sheary":[{"curve":"stepped"},{"time":0.75,"value":15}]}},"attachments":{"default":{"Mesh":{"Weighted":{"deform":[{"time":0.25},{"time":0.75,"offset":2,"vertices":[0,20]}]}}}}}}}}]}"#;
+}
+fn Near(a:float64,b:float64){Assert(Math.Abs(a-b)<0.000001);}
+@Test
+fn OriginalShearNormalSignedScaleWeightedDeform(){
+    const read=legacy.ConvertLegacy(Fixture());Assert(read.Ok);const m=read.Value;AssertEq(m.BoneShears.Len(),2);AssertEq(m.ShearKeys.Len(),4);AssertEq(m.BoneScales.Len(),2);
+    const p=project.Evaluate(m,-1,0.0);Assert(p[0].Affine&&p[1].Affine);Near(p[0].A,1.7320508075688774);Near(p[0].B,1.5);Near(p[0].C,1.0);Near(p[0].D,2.598076211353316);
+    Near(p[1].X,109.28203230275511);Near(p[1].Y,111.96152422706632);Near(p[1].A,-2.1650635094610973);Near(p[1].B,-1.125);Near(p[1].C,-2.75);Near(p[1].D,-1.0825317547305484);
+    const setup=skin.EvaluateMesh(m,0,-1,0.0);Assert(setup.Ok);Near(setup.Points[0].X,30.06569860407206);Near(setup.Points[0].Y,30.735571585149867);
+    Near(project.SampleShear(m,0,0,0,0.125),30.0);Near(project.SampleShear(m,0,0,0,0.5),45.0);Near(project.SampleShear(m,0,0,1,0.5),-30.0);Near(project.SampleShear(m,0,0,1,0.75),-15.0);
+    const middle=skin.EvaluateMesh(m,0,0,0.5);Assert(middle.Ok);Near(middle.Points[0].X,18.8433011355852);Near(middle.Points[0].Y,26.245932466364057);
+    const end=skin.EvaluateMesh(m,0,0,0.75);Assert(end.Ok);Near(end.Points[0].X,12.221954286900699);Near(end.Points[0].Y,17.2635894611086);
+    const region=skin.EvaluateRegion(m,0,-1,0.0);Assert(region.Ok);Near(region.Points[0].X,10.0+20.0*1.7320508075688774-25.0*1.5);Near(region.Points[0].Y,20.0+20.0-25.0*2.598076211353316);
+    const exact=project.Encode(m);Assert(exact.StartsWith("SPX\t21\n"));const decoded=project.Decode(exact);Assert(decoded.Ok);AssertEq(project.Encode(decoded.Value),exact);
+    const combined=legacy.ConvertLegacy(Fixture().Replace(r#""shearx":[{"time":0.25},{"time":0.75,"value":30}],"sheary":[{"curve":"stepped"},{"time":0.75,"value":15}]"#,r#""shear":[{"time":0.25},{"time":0.75,"x":30,"y":15}]"#));Assert(combined.Ok);Near(project.SampleShear(combined.Value,0,0,1,0.5),-22.5);
+    Assert(!legacy.ConvertLegacy(Fixture().Replace(r#""shearx"#,r#""shear"#)).Ok);Assert(!legacy.ConvertLegacy(Fixture().Replace(r#""stepped"#,r#"[0,0,1,1]"#)).Ok);Assert(!legacy.ConvertLegacy(Fixture().Replace(r#""shearX":30"#,r#""shearX":3601"#)).Ok);
+    Assert(!project.Decode(exact.Replace("SPX\t21","SPX\t20")).Ok);
+    const mixed=legacy.ConvertLegacy(Fixture().Replace(r#""Root":{"shearx"#,r#""Root":{"scalex":[{"value":1},{"time":0.75,"value":0.5}],"shearx"#));Assert(mixed.Ok);AssertEq(mixed.Value.ScaleKeys.Len(),2);Near(project.SampleScale(mixed.Value,0,0,0,0.375),1.5);Near(project.SampleShear(mixed.Value,0,0,0,0.375),37.5);const wire=project.Encode(mixed.Value);AssertEq(project.Encode(project.Decode(wire).Value),wire);
+}
+@Test
+fn NativeShearInverseBindAndOlderWire(){
+    const base=project.NewSample();const scaled=edit.SetBoneScale(base,0,2.0,3.0);Assert(scaled.Ok);const exact=project.Encode(scaled.Value);
+    const setup=edit.SetBoneShear(scaled.Value,0,30.0,-30.0);Assert(setup.Ok);const pose=project.Evaluate(setup.Value,-1,0.0);const world=skin.TransformAttachment(pose,0,12.0,34.0);Assert(world.Ok);const inverse=skin.InversePoint(pose[0],world.Points[0].X,world.Points[0].Y);Assert(inverse.Ok);Near(inverse.Points[0].X,12.0);Near(inverse.Points[0].Y,34.0);
+    const singular=edit.SetBoneShear(scaled.Value,0,0.0,-90.0);Assert(singular.Ok);const collapsed=project.Evaluate(singular.Value,-1,0.0);Assert(!skin.InversePoint(collapsed[0],1.0,2.0).Ok);
+    const reset=edit.SetBoneShear(setup.Value,0,0.0,0.0);Assert(reset.Ok);AssertEq(project.Encode(reset.Value),exact);
+    const key=edit.SetShearKey(setup.Value,0,0,0,0.5,10.0,false,true);Assert(key.Ok);Near(project.SampleShear(key.Value,0,0,0,0.25),30.0);Near(project.SampleShear(key.Value,0,0,0,0.5),10.0);
+    const removed=edit.RemoveShearKey(key.Value,0,0,0,0.5);Assert(removed.Ok);AssertEq(project.Encode(removed.Value),project.Encode(setup.Value));
+    const sheared=edit.SetBoneShear(base,0,10.0,0.0);Assert(sheared.Ok);Assert(!edit.SetIk(sheared.Value,"Ik",1,2,0.0,0.0,1).Ok);
+}

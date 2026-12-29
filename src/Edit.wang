@@ -180,6 +180,8 @@ pub fn RemoveBone(model: project.Model, index: int32) -> EditResult {
     if (!copy.Ok) { return copy; }
     var m = copy.Value;
     if (index < 0 || index >= m.Bones.Len() || m.Bones.Len() <= 1) { return Failure("unknown or last bone"); }
+    if(project.ShearIndex(m,index)>=0){return Failure("clear setup bone shear first");}
+    for i in 0..m.ShearKeys.Len(){if(m.ShearKeys[i].BoneIndex==index){return Failure("remove shear keys first");}}
     if(project.ScaleIndex(m,index)>=0){return Failure("clear setup bone scale first");}
     for i in 0..m.ScaleKeys.Len(){if(m.ScaleKeys[i].BoneIndex==index){return Failure("remove scale keys first");}}
     for i in 0..m.Ik.Len(){if(m.Ik[i].Root==index || m.Ik[i].Child==index){return Failure("bone has IK constraint; remove it first");}}
@@ -211,6 +213,7 @@ pub fn RemoveBone(model: project.Model, index: int32) -> EditResult {
         }
     }
     m.Bones = bones;
+    for i in 0..m.BoneShears.Len(){if(m.BoneShears[i].BoneIndex>index){m.BoneShears[i].BoneIndex-=1;}}for i in 0..m.ShearKeys.Len(){if(m.ShearKeys[i].BoneIndex>index){m.ShearKeys[i].BoneIndex-=1;}}
     for i in 0..m.BoneScales.Len(){if(m.BoneScales[i].BoneIndex>index){m.BoneScales[i].BoneIndex-=1;}}for i in 0..m.ScaleKeys.Len(){if(m.ScaleKeys[i].BoneIndex>index){m.ScaleKeys[i].BoneIndex-=1;}}
     for i in 0..m.Curves.Len(){if(m.Curves[i].BoneIndex>index){m.Curves[i].BoneIndex-=1;}}
     for i in 0..m.Ik.Len(){if(m.Ik[i].Root>index){m.Ik[i].Root-=1;}if(m.Ik[i].Child>index){m.Ik[i].Child-=1;}}
@@ -249,6 +252,7 @@ pub fn RemoveClip(model: project.Model, index: int32) -> EditResult {
     var clips: [project.Clip] = [];
     for i in 0..m.Clips.Len() { if (i != index) { clips.Push(m.Clips[i]); } }
     m.Clips = clips;
+    var shearKeys:[project.ShearKey]=[];for i in 0..m.ShearKeys.Len(){var k=m.ShearKeys[i];if(k.ClipIndex!=index){if(k.ClipIndex>index){k.ClipIndex-=1;}shearKeys.Push(k);}}m.ShearKeys=shearKeys;
     var scaleKeys:[project.ScaleKey]=[];for i in 0..m.ScaleKeys.Len(){var k=m.ScaleKeys[i];if(k.ClipIndex!=index){if(k.ClipIndex>index){k.ClipIndex-=1;}scaleKeys.Push(k);}}m.ScaleKeys=scaleKeys;
     var tintKeys:[project.TintKey]=[];for i in 0..m.TintKeys.Len(){var k=m.TintKeys[i];if(k.ClipIndex!=index){if(k.ClipIndex>index){k.ClipIndex-=1;}tintKeys.Push(k);}}m.TintKeys=tintKeys;
     var skinKeys:[project.SkinKey]=[];for i in 0..m.SkinKeys.Len(){var k=m.SkinKeys[i];if(k.ClipIndex!=index){if(k.ClipIndex>index){k.ClipIndex-=1;}skinKeys.Push(k);}}m.SkinKeys=skinKeys;
@@ -390,6 +394,22 @@ pub fn SetScaleKey(model:project.Model,clip:int32,bone:int32,axis:int32,time:flo
 pub fn RemoveScaleKey(model:project.Model,clip:int32,bone:int32,axis:int32,time:float64)->EditResult{
     var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;if(project.ScaleKeyIndex(m,clip,bone,axis,time)<0){return Failure("unknown scale key");}
     var out:[project.ScaleKey]=[];for i in 0..m.ScaleKeys.Len(){const k=m.ScaleKeys[i];if(k.ClipIndex!=clip||k.BoneIndex!=bone||k.Axis!=axis||k.Time!=time){out.Push(k);}}m.ScaleKeys=out;return Checked(m);
+}
+pub fn SetBoneShear(model:project.Model,bone:int32,x:float64,y:float64)->EditResult{
+    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
+    if(bone<0||bone>=m.Bones.Len()||!project.ValidShear(x)||!project.ValidShear(y)){return Failure("invalid bone setup shear");}
+    var out:[project.BoneShear]=[];var found=false;for i in 0..m.BoneShears.Len(){const s=m.BoneShears[i];if(s.BoneIndex==bone){found=true;if(x!=0.0||y!=0.0){out.Push(new project.BoneShear{BoneIndex:bone,X:x,Y:y});}}else{out.Push(s);}}
+    if(!found&&(x!=0.0||y!=0.0)){out.Push(new project.BoneShear{BoneIndex:bone,X:x,Y:y});}m.BoneShears=out;return Checked(m);
+}
+pub fn SetShearKey(model:project.Model,clip:int32,bone:int32,axis:int32,time:float64,value:float64,source:bool,step:bool)->EditResult{
+    if((Math.Float64ToBits(time)/4503599627370496)%2048==2047||!project.ValidShear(value)||clip<0||clip>=model.Clips.Len()||bone<0||bone>=model.Bones.Len()||axis<0||axis>1||time<0.0||time>model.Clips[clip].Duration){return Failure("invalid shear key");}
+    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;var out:[project.ShearKey]=[];var inserted=false;
+    for i in 0..m.ShearKeys.Len(){const k=m.ShearKeys[i];if(k.ClipIndex==clip&&k.BoneIndex==bone&&k.Axis==axis){if(k.Time>=time&&!inserted){out.Push(new project.ShearKey{ClipIndex:clip,BoneIndex:bone,Axis:axis,Time:time,Value:value,Source:source,Step:step});inserted=true;}if(k.Time==time){continue;}}out.Push(k);}
+    if(!inserted){out.Push(new project.ShearKey{ClipIndex:clip,BoneIndex:bone,Axis:axis,Time:time,Value:value,Source:source,Step:step});}m.ShearKeys=out;return Checked(m);
+}
+pub fn RemoveShearKey(model:project.Model,clip:int32,bone:int32,axis:int32,time:float64)->EditResult{
+    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;if(project.ShearKeyIndex(m,clip,bone,axis,time)<0){return Failure("unknown shear key");}
+    var out:[project.ShearKey]=[];for i in 0..m.ShearKeys.Len(){const k=m.ShearKeys[i];if(k.ClipIndex!=clip||k.BoneIndex!=bone||k.Axis!=axis||k.Time!=time){out.Push(k);}}m.ShearKeys=out;return Checked(m);
 }
 pub fn SetTint(model:project.Model,kind:int32,id:string,color:project.TintColor)->EditResult{
     var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;

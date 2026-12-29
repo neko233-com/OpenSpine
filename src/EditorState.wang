@@ -36,6 +36,8 @@ pub class State {
     TintChannel:int32;
     ScalePanel:bool;
     ScaleAxis:int32;
+    ShearPanel:bool;
+    ShearAxis:int32;
     WeightBone:int32;
     WeightCandidate:int32;
     BlendPrimary:int32;
@@ -412,7 +414,7 @@ pub fn DeleteSelectedRegion()->bool {
     self.Model=result.Value;self.SelectBone(self.Bone);self.UpdateDirty();self.Status="Removed region";return true;
 }
 pub fn SelectBone(index:int32)->bool {
-    if(index>=0 && index<self.Model.Bones.Len() && (self.Bone!=index || self.SlotId!="" || self.MeshId!="" || self.IkSelected)){self.InspectorScroll=0;self.ScalePanel=false;}
+    if(index>=0 && index<self.Model.Bones.Len() && (self.Bone!=index || self.SlotId!="" || self.MeshId!="" || self.IkSelected)){self.InspectorScroll=0;self.ScalePanel=false;self.ShearPanel=false;}
     if(index<0 || index>=self.Model.Bones.Len()){return false;}
     if(self.EventId!=""){self.InspectorScroll=0;}self.AssetGuid="";self.EventId="";self.Bone=index;self.SlotId="";self.MeshId="";self.IkSelected=false;self.MeshVertex=-1;self.BlendPrimary=-1;self.BlendSecondary=-1;return true;
 }
@@ -729,7 +731,7 @@ pub fn SelectIk()->bool {
     self.SelectBone(self.Model.Ik[0].Root);self.IkSelected=true;return true;
 }
 pub fn CanAddIk()->bool {
-    if(!self.CanEditSelectedBone() || self.Model.Ik.Len()!=0||project.HasScale(self.Model)){return false;}
+    if(!self.CanEditSelectedBone() || self.Model.Ik.Len()!=0||project.HasAffine(self.Model)){return false;}
     const child=self.Model.Bones[self.Bone];
     if(child.Parent<0){return false;}
     const root=self.Model.Bones[child.Parent];
@@ -765,7 +767,7 @@ pub fn DeleteIk()->bool {
     self.Model=result.Value;self.IkSelected=false;self.UpdateDirty();self.Status="Removed static IK";return true;
 }
 pub fn CanEditScale()->bool{return !self.Playing&&!self.IkSelected&&self.AssetMode==0&&self.EventId==""&&self.SlotId==""&&self.MeshId==""&&self.Bone>=0&&self.Bone<self.Model.Bones.Len()&&self.Model.Ik.Len()==0&&(!self.Animation||self.Clip>=0);}
-pub fn ToggleScalePanel()->bool{if(!self.CanEditScale()){return false;}self.ScalePanel=!self.ScalePanel;return true;}
+pub fn ToggleScalePanel()->bool{if(!self.CanEditScale()){return false;}self.ScalePanel=!self.ScalePanel;if(self.ScalePanel){self.ShearPanel=false;}return true;}
 pub fn CurrentScale(axis:int32)->float64{var clip:int32=-1;if(self.Animation){clip=self.Clip;}return project.SampleScale(self.Model,clip,self.Bone,axis,self.Time);}
 fn ScaleTime(axis:int32)->float64{if(project.ScaleTrackMode(self.Model,self.Clip,self.Bone,axis)>0){return (self.Time as float32) as float64;}return self.Time;}
 pub fn CurrentScaleKey()->int32{if(!self.Animation||!self.CanEditScale()){return -1;}return project.ScaleKeyIndex(self.Model,self.Clip,self.Bone,self.ScaleAxis,self.ScaleTime(self.ScaleAxis));}
@@ -790,7 +792,34 @@ pub fn RemoveScale()->bool{
 }
 pub fn SelectScaleKey(index:int32)->bool{
     if(self.Playing||index<0||index>=self.Model.ScaleKeys.Len()){return false;}const k=self.Model.ScaleKeys[index];if(k.ClipIndex!=self.Clip){return false;}
-    if(!self.SelectBone(k.BoneIndex)){return false;}self.ScalePanel=true;self.ScaleAxis=k.Axis;return self.Scrub(k.Time);
+    if(!self.SelectBone(k.BoneIndex)){return false;}self.ScalePanel=true;self.ShearPanel=false;self.ScaleAxis=k.Axis;return self.Scrub(k.Time);
+}
+pub fn ToggleShearPanel()->bool{if(!self.CanEditScale()){return false;}self.ShearPanel=!self.ShearPanel;if(self.ShearPanel){self.ScalePanel=false;}return true;}
+pub fn CurrentShear(axis:int32)->float64{var clip:int32=-1;if(self.Animation){clip=self.Clip;}return project.SampleShear(self.Model,clip,self.Bone,axis,self.Time);}
+fn ShearTime(axis:int32)->float64{if(project.ShearTrackMode(self.Model,self.Clip,self.Bone,axis)>0){return (self.Time as float32) as float64;}return self.Time;}
+pub fn CurrentShearKey()->int32{if(!self.Animation||!self.CanEditScale()){return -1;}return project.ShearKeyIndex(self.Model,self.Clip,self.Bone,self.ShearAxis,self.ShearTime(self.ShearAxis));}
+pub fn AdjustShear(axis:int32,delta:float64)->bool{
+    if(!self.CanEditScale()||axis<0||axis>1){return false;}const value=self.CurrentShear(axis)+delta;
+    var result=new edit.EditResult{Ok:false,Value:project.NewEmpty("Invalid"),Error:"invalid shear"};
+    if(self.Animation){const time=self.ShearTime(axis);const source=project.ShearTrackMode(self.Model,self.Clip,self.Bone,axis)>0;var v=value;
+        if(source){const setup=project.SetupShear(self.Model,self.Bone,axis);v=((value-setup) as float32) as float64;}
+        var step=false;var previous:float64=-1.0;for i in 0..self.Model.ShearKeys.Len(){const k=self.Model.ShearKeys[i];if(k.ClipIndex==self.Clip&&k.BoneIndex==self.Bone&&k.Axis==axis&&k.Time<=time&&k.Time>previous){previous=k.Time;step=k.Step;}}
+        result=edit.SetShearKey(self.Model,self.Clip,self.Bone,axis,time,v,source,step);
+    }else{var x=project.SetupShear(self.Model,self.Bone,0);var y=project.SetupShear(self.Model,self.Bone,1);if(axis==0){x=value;}else{y=value;}result=edit.SetBoneShear(self.Model,self.Bone,x,y);}
+    if(!result.Ok){self.Status=result.Error;return false;}const error=edit.Record(self.History,result.Value);if(error!=""){self.Status=error;return false;}self.Model=result.Value;self.UpdateDirty();self.ShearAxis=axis;self.Status="Updated affine shear";return true;
+}
+pub fn ToggleShearStep()->bool{
+    const i=self.CurrentShearKey();if(i<0){return false;}const k=self.Model.ShearKeys[i];const result=edit.SetShearKey(self.Model,k.ClipIndex,k.BoneIndex,k.Axis,k.Time,k.Value,k.Source,!k.Step);
+    if(!result.Ok){self.Status=result.Error;return false;}const error=edit.Record(self.History,result.Value);if(error!=""){self.Status=error;return false;}self.Model=result.Value;self.UpdateDirty();return true;
+}
+pub fn RemoveShear()->bool{
+    if(!self.CanEditScale()){return false;}var result=new edit.EditResult{Ok:false,Value:project.NewEmpty("Invalid"),Error:"unknown shear key"};
+    if(self.Animation){result=edit.RemoveShearKey(self.Model,self.Clip,self.Bone,self.ShearAxis,self.ShearTime(self.ShearAxis));}else{result=edit.SetBoneShear(self.Model,self.Bone,0.0,0.0);}
+    if(!result.Ok){self.Status=result.Error;return false;}const error=edit.Record(self.History,result.Value);if(error!=""){self.Status=error;return false;}self.Model=result.Value;self.UpdateDirty();return true;
+}
+pub fn SelectShearKey(index:int32)->bool{
+    if(self.Playing||index<0||index>=self.Model.ShearKeys.Len()){return false;}const k=self.Model.ShearKeys[index];if(k.ClipIndex!=self.Clip){return false;}
+    if(!self.SelectBone(k.BoneIndex)){return false;}self.ShearPanel=true;self.ScalePanel=false;self.ShearAxis=k.Axis;return self.Scrub(k.Time);
 }
 pub fn CanEditSelectedBone()->bool {
     return !self.IkSelected && !(self.TreeTab==3 && self.SelectedAsset()>=0) && self.AssetMode==0 && !self.Animation && !self.Playing && self.Bone>=0 && self.Bone<self.Model.Bones.Len() && self.SlotId=="" && self.MeshId=="";
@@ -1022,5 +1051,5 @@ pub fn Create()->State {
     var selected:int32=-1; if(model.Bones.Len()>0){selected=0;}
     var clip:int32=-1; if(model.Clips.Len()>0){clip=0;}
     var history=edit.BeginHistory(model);var saved=project.Encode(model);
-    return new State{Model:model,Bone:selected,SlotId:"",MeshId:"",Clip:clip,Time:0.0,Playing:false,Animation:false,Dirty:false,Scroll:0,InspectorScroll:0,TreeRevision:0,LightTheme:false,ReduceTransparency:false,Status:"Ready",History:history,SavedSnapshot:saved,AssetMode:0,AssetGuid:"",AssetExpectedRevision:0,AssetExpectedPath:"",AssetDraft:"",AssetTarget:"",AssetBone:-1,MeshVertex:-1,TintPanel:false,TintAttachment:false,TintChannel:0,ScalePanel:false,ScaleAxis:0,WeightBone:-1,WeightCandidate:-1,BlendPrimary:-1,BlendSecondary:-1,IkSelected:false,Stage:0,TreeTab:0,TimelineStart:0,TimelineSpan:0,TimelineSnap:false,CameraX:0,CameraY:0,CameraZoom:1.0,CameraDragging:false,CameraDownX:0,CameraDownY:0,CameraBeforeX:0,CameraBeforeY:0,CurveChannel:2,EventId:"",EventDefinitionIndex:0,EventStartPending:true,FiredEvents:0,LastEvent:"",KeyDragging:false,KeyDragMoved:false,KeyDragStart:0,KeyDragFrom:0.0,KeyDragCandidate:0.0};
+    return new State{Model:model,Bone:selected,SlotId:"",MeshId:"",Clip:clip,Time:0.0,Playing:false,Animation:false,Dirty:false,Scroll:0,InspectorScroll:0,TreeRevision:0,LightTheme:false,ReduceTransparency:false,Status:"Ready",History:history,SavedSnapshot:saved,AssetMode:0,AssetGuid:"",AssetExpectedRevision:0,AssetExpectedPath:"",AssetDraft:"",AssetTarget:"",AssetBone:-1,MeshVertex:-1,TintPanel:false,TintAttachment:false,TintChannel:0,ScalePanel:false,ScaleAxis:0,ShearPanel:false,ShearAxis:0,WeightBone:-1,WeightCandidate:-1,BlendPrimary:-1,BlendSecondary:-1,IkSelected:false,Stage:0,TreeTab:0,TimelineStart:0,TimelineSpan:0,TimelineSnap:false,CameraX:0,CameraY:0,CameraZoom:1.0,CameraDragging:false,CameraDownX:0,CameraDownY:0,CameraBeforeX:0,CameraBeforeY:0,CurveChannel:2,EventId:"",EventDefinitionIndex:0,EventStartPending:true,FiredEvents:0,LastEvent:"",KeyDragging:false,KeyDragMoved:false,KeyDragStart:0,KeyDragFrom:0.0,KeyDragCandidate:0.0};
 }
