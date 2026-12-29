@@ -61,7 +61,7 @@ wang build-bin tests/EditorWindowProbe.wang --backend native --no-plugins -o bui
 ./build/editor-probe/openspine build/probe-new.spx build/probe-frame.bmp
 ```
 
-A separate wang-gui migration verified package/source tests VM 4/4 and native 4/4, plus a 760×500 GPU window readback. Direct strict checking of the entire underlying wang-gui source remains incomplete (563 inherited diagnostics observed). Linux/Windows native editor, physical input, sustained playback memory, constraints/IK UI, texture/image loading, mesh/weight authoring, deform and atlas editing, drag/key deletion and proprietary Spine interoperability are not claimed by this first release.
+A separate wang-gui migration verified package/source tests VM 4/4 and native 4/4, plus a 760×500 GPU window readback. Direct strict checking of the entire underlying wang-gui source remains incomplete (563 inherited diagnostics observed). Linux/Windows native editor, physical input, sustained playback memory, constraints/IK UI, texture/image loading, mesh/weight authoring, deform and atlas editing, key dragging and proprietary Spine interoperability are not claimed by this first release.
 
 # 中文使用说明
 
@@ -72,3 +72,21 @@ SPX/2 刚性区域预览：打开原创 `examples/ClockworkBirdRegions.spx`，�
 SPX/3 加权网格预览：原创四顶点、双三角形网格与两刚性区域一起展示。选择网格行或紫色中心标记，检查稳定 ID、顶点/三角形/混合顶点/影响数。CPU 使用已验证骨骼姿势计算加权点，GPU 仅原生实色三角形与边线，不声称 GPU 蒙皮、纹理或网格权重编辑。真实 M4 窗口回读绑定及 249 ms 动画两帧，选中网格实色像素分别 25,238/27,109，11,951 个填充位置变化；状态测试 VM/native 各 7 项，受影响的 SPX/2 原生探针复验通过。
 
 图为 macOS M4 硬件原生窗口真实回读：选择 Wing，修改姿势和动画并在 249 ms 插入关键帧，保存后重新加载。初版状态测试 VM/native 各 3 项；当前事务编辑及撤销/重做扩展后 VM/native 各 5 项，编辑器及探针严格检查通过。第二次原生探针验证绑定姿势和关键帧撤销/重做、精确序列化恢复、新分支、保存状态标记及重新加载。探针触发真实注册控件的业务逻辑，但没有声称实际鼠标/键盘硬件验收。上述其他平台、资源/网格蒙皮、约束、完整编辑操作、长时间播放和 Spine 兼容性仍待实现或验证。
+
+## Selected-key workflow
+
+The timeline now exposes previous/next key for the selected bone, snapping to
+its exact stored time rather than a rounded pixel. Delete is enabled only
+when a key exists at that exact cursor, and it records one undoable snapshot.
+Navigation leaves the project clean; playback prevents navigation or deletion.
+The focused editor state suite passed VM/native 8/8. Actual macOS M4 native
+1120×760 OpenGL probe selected the next key, deleted it, undid and restored
+exact serialized bytes, then selected the previous key and completed the
+existing save/reload workflow. Frame SHA-256:
+`8975dd5a848775643c2cb5b6658d96212268df135d02c717c28ac77490453298`.
+Registered native controls were invoked programmatically; physical mouse
+interaction and key dragging remain unverified.
+
+时间轴新增选中骨骼上一个/下一个关键帧及精确删除，删除进入撤销历史，
+播放期间禁止删除与跳帧，导航不改变文件。macOS 实际原生窗口注册控件
+验证删除/撤销、跳转、保存重载；VM/native 各 8/8，尚未验证物理鼠标操作。

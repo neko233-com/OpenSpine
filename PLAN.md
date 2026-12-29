@@ -22,6 +22,7 @@ or art was copied.
 - [x] Setup/animation modes, selection, transform editing, playback, timeline and key insertion/update (registered controls invoked programmatically).
 - [x] Explicit save/reload and change tracking (native registered-control probe).
 - [x] Editor bounded snapshot undo/redo, state VM/native 5/5 and actual native registered control probe including branched edits, save, reload.
+- [x] Selected-bone exact previous/next key navigation and transactional one-key deletion with undo/redo; VM/native 8/8, actual native registered-control probe.
 - [ ] Physical input acceptance.
 - [ ] Mouse-driven bone/handle creation, deletion, reparent, direct manipulation.
 

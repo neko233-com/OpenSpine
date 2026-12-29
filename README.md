@@ -234,3 +234,7 @@ build/cli/openspine` after building the CLI into `build/cli`. This requires a
 Wang compiler providing `Sys.FsWriteTextNewAtomic` (public Wang core commit
 `f01a2e3831a0dc51ea2b4bb965885cabc49b4324` or later); older compilers cannot
 build the new command. Windows/Linux OpenSpine acceptance remains open.
+
+The native timeline supports exact selected-bone previous/next key navigation
+and undoable deletion; see [Editor](docs/Editor.md#selected-key-workflow) for
+focused VM/native and actual registered-control probe evidence.

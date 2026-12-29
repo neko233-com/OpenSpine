@@ -99,3 +99,6 @@ SPX/3 加权网格编辑器预览已落地：真实 CPU 蒙皮坐标投影为 GP
 显式目标迁移 VM/native 各 7/7；macOS 实际 VM/native CLI 验证重开、并发两次仅一份成功、
 拒绝已有文件/硬链接/符号链接（含悬空链接），源文件及伴随状态不变、无暂存残留。
 需要支持 `Sys.FsWriteTextNewAtomic` 的 Wang 编译器（公开核心提交 `f01a2e3831a0dc51ea2b4bb965885cabc49b4324` 或更新）；其他平台尚未验收。
+
+时间轴支持选中骨骼精确上一个/下一个关键帧与可撤销删除；参见
+[编辑器验收](docs/Editor.md#selected-key-workflow)，VM/native 各 8/8。
