@@ -80,7 +80,7 @@ SPX/3 加权网格编辑器预览已落地：真实 CPU 蒙皮坐标投影为 GP
 
 ### JSON 编辑器工程转换
 
-两种不同格式共用 .spx 后缀：本工程 SPX/1–11 与 JSON 编辑器工程 v1
+两种不同格式共用 .spx 后缀：本工程 SPX/1–12 与 JSON 编辑器工程 v1
 不可混用，普通打开/验证会拒绝 JSON。显式 inspect-editor-project 检查
 可转换性，import-editor-project 将受限绑定姿势、刚性挂件与线性平移/旋转轨道转换为新的目标文件，不写源文件。
 `wang run src/Main.wang -- import-editor-project Original.spx NewNative.spx`
@@ -224,3 +224,13 @@ Dopesheet 可新建事件类型、添加和选择事件，Inspector 调节时间
 清除覆盖、删除与 Undo；文本使用精确 CLI。Mac M4 CGL 事件区变化
 9,295 像素，Undo 完全恢复。支持源事件独立动画与默认/覆盖值，音频、
 逆向、多轨混合仍待完成。
+
+### SPX/12 动画绘制顺序
+
+`set-draw-key INPUT OUTPUT CLIP TIME ID...` 精确帧完整 ID 排列；
+`move-draw-key` 邻层交换，`inspect-draw-at` 查询，`remove-draw-key`
+移除。动画 Inspector Back/Front 自动记录当前帧；时间轴 Key order /
+Remove order 与稳定标记便于精确编辑。第一帧前 setup、之后保持最近帧、
+循环恢复起点。支持源 4.3 drawOrder 插槽偏移子集，冲突/越界/重复帧拒绝。
+实际 M4 CGL 重叠 24,788 像素切换，循环与 Undo 全部恢复，真实 Save
+与 CLI 精确一致；drawOrderFolder/混合及动画挂件切换仍待实现。

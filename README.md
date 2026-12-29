@@ -179,7 +179,7 @@ perform GPU skinning or validate physical mouse input.
 ### Explicit JSON editor project conversion
 
 Two different project families currently use the `.spx` extension. Native
-OpenSpine SPX/1–11 is tab-separated; JSON editor-project version 1 is a different
+OpenSpine SPX/1–12 is tab-separated; JSON editor-project version 1 is a different
 format. Ordinary open/validate rejects JSON rather than confusing the formats.
 A separately invoked converter accepts a deliberately narrow bind-pose, rigid region, and linear translation/rotation subset:
 
@@ -492,3 +492,20 @@ events once; seeking does not fire. Actual M4 CGL event lane changed 9,295
 pixels, Undo restored original lane fully. Supported source event-only
 timeline migration retains default/override and float32 frame semantics;
 audio/reverse/multi-track dispatch remain open.
+
+### Held animated draw ordering (SPX/12)
+
+```sh
+openspine set-draw-key Model.spx Keyed.spx Flap 0.5 BackId FrontId
+openspine move-draw-key Keyed.spx Edited.spx Flap 0.5 BackId later
+openspine inspect-draw-at Edited.spx Flap 0.5
+openspine remove-draw-key Edited.spx ModelAgain.spx Flap 0.5
+```
+
+Animation Inspector Back/Front keys the exact cursor order; the Dopesheet
+Key order/Remove order and exact markers edit complete stable-ID permutations.
+Before first key use setup; after key hold, wrap restores start. Source 4.3
+drawOrder offset subset recognized, invalid collisions/unknown slots rejected.
+Actual macOS native overlap 24,788 pixels switched, exact wrap and Undo
+restored all; registered Save matches CLI bytes. Folder/mixing and animated
+attachment switching remain open.

@@ -562,3 +562,16 @@ does not dispatch. Actual M4 CGL registered controls, value edit,
 one-wrap playback and exact model Undo changed 9,295 lane pixels and
 restored all of them. The Dev semantic marker IDs remain real registered
 controls; no invented OS input.
+
+
+### Animated draw order authoring
+
+Animation attachment Inspector Back/Front creates or edits a full key at the
+exact cursor. Dopesheet Key order records current held order, Remove order
+removes an exact key; the dedicated lane's key ID combines clip and exact
+binary64 frame identity. Renderer evaluates held order independent of
+region/mesh storage, and playback wrap naturally restores start. Actual
+native overlap gate switched 24,788 pixels at exact time, with all pixels
+restored on wrap and Undo; real registered Save and reopened bytes match
+native CLI output. Source 4.3 offset import is bounded to current supported
+one-region-per-slot subset.

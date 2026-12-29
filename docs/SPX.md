@@ -324,3 +324,33 @@ removed. Source 4.3 event-only clips/defaults/overrides and narrow float32
 event frame time are imported explicitly; raw source bytes unchanged.
 No source audio, reverse playhead, multi-track mixing or arbitrary event
 callback execution is asserted.
+
+
+## SPX version 12: animated attachment draw order
+
+After all prior records (including optional event records), append one or
+more `draw-key<TAB>CLIP_INDEX<TAB>TIME_HEX<TAB>ID...` records. Each key
+contains a complete back-to-front stable-ID permutation of every existing
+attachment, exact clip/time, no duplicates or missing/unknown IDs. Keys
+chronological with unique time per clip; ≤1,024 keys and ≤16,384 total ID
+references; line cap 18,200, 1 MiB byte cap unchanged. Evaluation holds the
+latest key at/before the clip time; before first key use static setup order,
+and wrap to start naturally restores setup or time-zero key. Attachment add
+appends its ID to every existing key, remove deletes it from all, explicit
+region-to-mesh conversion preserves its position; removing the final
+attachment removes now-empty keys. Last key removal selects prior schema.
+
+CLI set-draw-key INPUT OUTPUT CLIP TIME ID..., remove-draw-key INPUT OUTPUT
+CLIP TIME, move-draw-key INPUT OUTPUT CLIP TIME ID earlier|later,
+inspect-draw-keys INPUT, inspect-draw-at INPUT CLIP SECONDS (clamped).
+The native animation Inspector Back/Front swaps neighbors in a full key
+at the exact cursor; timeline Key order, Remove order and exact key marker
+enable explicit editing. No interpolated blending of ordering.
+
+The explicit source 4.3 drawOrder adapter supports the current one-default-
+attachment-per-slot region subset. Source offset records must refer to
+ascending unique source slots and distinct in-bounds target positions;
+unmoved slots fill remaining positions in setup order. Missing/empty/null
+offsets restore setup; source frame time f32-narrowed and duplicate/collapsed
+times rejected. Source drawOrderFolder, mixed skin/attachment switching,
+per-track draw-order mixing and other unsupported fields remain separate.

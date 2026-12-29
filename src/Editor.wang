@@ -297,8 +297,8 @@ fn Property(view:gui.Ui,state:editor.State,x:int64,y:int64,name:string,value:flo
 fn DrawOrderProperties(view:gui.Ui,state:editor.State,x:int64,y:int64){
     const at=state.SelectedDrawPosition();const count=state.Model.Slots.Len()+state.Model.Meshes.Len();
     if(at<0){return;}
-    CompactLabel(view,x+12,y,112,"Draw: "+ToString(at+1)+"/"+ToString(count),Ink,Panel);
-    if(!state.Animation && !state.Playing && state.AssetMode==0){
+    var label="Draw: ";if(state.Animation){label="Key draw: ";}CompactLabel(view,x+12,y,112,label+ToString(at+1)+"/"+ToString(count),Ink,Panel);
+    if(!state.Playing && state.AssetMode==0){
         if(at>0){CompactButton(view,"orderEarlier",x+128,y,55,"Back",Ink,Selected);}
         if(at+1<count){CompactButton(view,"orderLater",x+187,y,55,"Front",Ink,Selected);}
     }
@@ -529,7 +529,7 @@ fn Viewport(view:gui.Ui,state:editor.State,height:int64,preview:PreviewSession) 
     gui.line(view,centerX,Top,centerX,Top+height,Rule);
     // Native filled quads; explicit selected PNG preview maps TL/TR/BR/BL
     // using the checked orthographic world corner positions.
-    const order=project.AttachmentOrder(state.Model);
+    const order=project.AttachmentOrderAt(state.Model,clip,state.Time);
     for entry in 0..order.Len(){
         const i=order[entry].Index;
         if(!order[entry].Mesh){
@@ -702,7 +702,10 @@ fn Timeline(view:gui.Ui,state:editor.State) {
     CompactButton(view,"animate",6,y+1,106,"Dopesheet",Ink,dopeBg);CompactButton(view,"graphStage",114,y+1,80,"Graph",Ink,graphBg);
     var name="No animation";if(state.Clip>=0 && state.Clip<state.Model.Clips.Len()){name=state.Model.Clips[state.Clip].Name;}
     CompactLabel(view,205,y+2,220,name,Muted,Panel);
-    if(state.Stage!=4 && !state.Playing && state.Duration()>0.0){CompactButton(view,"eventDefine",430,y+1,132,"New event type",Ink,Surface);}
+    if(state.Stage!=4 && !state.Playing && state.Duration()>0.0){
+        CompactButton(view,"eventDefine",430,y+1,132,"New event type",Ink,Surface);
+        if(view.width>=810 && state.Model.Slots.Len()+state.Model.Meshes.Len()>0){CompactButton(view,"orderKeyAdd",566,y+1,104,"Key order",Ink,Surface);if(state.HasCurrentDrawKey()){CompactButton(view,"orderKeyRemove",674,y+1,130,"Remove order",Ink,Surface);}}
+    }
     CompactButton(view,"play",6,y+26,42,"Play",Ink,Surface);CompactButton(view,"clipPrev",52,y+26,52,"< Clip",Ink,Surface);CompactButton(view,"clipNext",108,y+26,52,"Clip >",Ink,Surface);
     if(!state.Playing && state.Duration()>0.0){CompactButton(view,"keyPrevious",164,y+26,52,"< Key",Ink,Surface);CompactButton(view,"keyNext",220,y+26,52,"Key >",Ink,Surface);if(state.HasCurrentKey()){CompactButton(view,"keyDelete",276,y+26,60,"Delete",Ink,Surface);if(view.width>=980){CompactButton(view,"keyTimeEarlier",777,y+26,82,"Key -10ms",Ink,Surface);CompactButton(view,"keyTimeLater",862,y+26,82,"Key +10ms",Ink,Surface);}}else{CompactLabel(view,279,y+27,56,"Delete",Muted,HeaderColor);}}
     CompactLabel(view,350,y+27,170,"Time "+TimeLabel(TimeUnit(state.Time))+" / "+TimeLabel(TimeUnit(state.Duration()))+" s",Ink,HeaderColor);
@@ -741,6 +744,15 @@ fn Timeline(view:gui.Ui,state:editor.State) {
                     var color:int64=0xF2BD63;if(state.EventId==e.Id){color=0xFFA052;}
                     gui.draw_icon(view,x-5,yy+6,10,"diamond",color);
                     const hx=Math.Imax(left,x-6);gui.hit(view,"eventKey:"+e.Id,hx,yy,Math.Imin(13,left+width-hx),22);
+                }row+=1;
+            }
+            if(row<rows && state.Model.DrawKeys.Len()>0){
+                const yy=plotTop+row*22;gui.box(view,0,yy,left-2,22,Panel);CompactLabel(view,8,yy+1,left-16,"Draw order",Muted,Panel);
+                gui.line(view,left,yy+21,left+width,yy+21,Rule);
+                for i in 0..state.Model.DrawKeys.Len(){
+                    const k=state.Model.DrawKeys[i];if(k.ClipIndex!=state.Clip){continue;}const at=gui.timeline_pixel(axis,TimeUnit(k.Time));if(at<0){continue;}
+                    const x=left+at;var color:int64=0x77CCB8;if(k.Time==state.Time){color=0xFFA052;}
+                    gui.draw_icon(view,x-5,yy+6,10,"diamond",color);const hx=Math.Imax(left,x-6);gui.hit(view,project.DrawKeyIdentity(state.Model,i),hx,yy,Math.Imin(13,left+width-hx),22);
                 }row+=1;
             }
             for bone in 0..state.Model.Bones.Len(){if(row>=rows){break;}var keyed=false;for i in 0..clip.Keys.Len(){if(clip.Keys[i].BoneIndex==bone){keyed=true;}}
@@ -816,6 +828,9 @@ pub fn Action(view:gui.Ui,state:editor.State,path:string,key:int64,target:string
     if(target=="setup"){state.SetWorkspace(0);return;}
     if(target=="meshStage"){state.SetWorkspace(1);return;}
     if(target=="constraintsStage"){state.SetWorkspace(2);return;}
+    if(target=="orderKeyAdd"){state.KeyDrawOrder();return;}
+    if(target=="orderKeyRemove"){state.RemoveCurrentDrawKey();return;}
+    if(target.StartsWith("drawKey:")){for i in 0..state.Model.DrawKeys.Len(){if(target==project.DrawKeyIdentity(state.Model,i)){state.SelectDrawKey(i);return;}}}
     if(target=="eventDefine"){state.AddEventDefinition();return;}
     if(target=="eventDefPrev"){state.CycleEventDefinition(-1);return;}
     if(target=="eventDefNext"){state.CycleEventDefinition(1);return;}
@@ -1533,4 +1548,25 @@ pub fn RunEventWorkspaceSmoke(input:string,beforeCapture:string,eventCapture:str
     AssertEq(project.Encode(state.Model),original);Assert(!state.Dirty);AssertEq(state.Model.EventDefinitions.Len(),0);
     Assert(state.Scrub(0.0));Draw(view,state,input,preview);view.capture_path=undoCapture;gui.present(view);
     preview.Clear(view);gui.shutdown(view);Io.Println("native event definition/marker/override, forward playback+wrap and exact undo passed");
+}
+
+pub fn RunAnimatedDrawOrderSmoke(input:string,output:string,beforeCapture:string,keyCapture:string,wrapCapture:string,undoCapture:string){
+    var state=editor.Create();state.Reload(input);const original=project.Encode(state.Model);
+    var view=gui.window("OpenSpine animated draw order",1280,800);var preview=NewPreview();gui.poll(view);
+    Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"slot:0",preview);
+    Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"animate",preview);Assert(state.Scrub(0.5));
+    Draw(view,state,input,preview);gui.present(view);state.SetInspectorScroll(InspectorLimit,InspectorLimit);
+    Draw(view,state,input,preview);Assert(HasHit(view,"orderLater"));AssertEq(state.SelectedDrawPosition(),0);view.capture_path=beforeCapture;gui.present(view);
+    ProbeClick(view,state,input,"orderLater",preview);AssertEq(state.Model.DrawKeys.Len(),1);AssertEq(state.SelectedDrawPosition(),1);Assert(state.Dirty);
+    const keyed=project.Encode(state.Model);
+    Assert(state.Scrub(0.499));AssertEq(state.SelectedDrawPosition(),0);
+    Assert(state.Scrub(0.5));AssertEq(state.SelectedDrawPosition(),1);
+    Draw(view,state,input,preview);gui.present(view);const marker=project.DrawKeyIdentity(state.Model,0);Assert(HasHit(view,marker));ProbeClick(view,state,input,marker,preview);
+    Draw(view,state,input,preview);view.capture_path=keyCapture;gui.present(view);
+    ProbeClick(view,state,output,"save",preview);Assert(!state.Dirty);const loaded=project.Load(output);Assert(loaded.Ok);AssertEq(project.Encode(loaded.Value),keyed);
+    Assert(state.Scrub(0.9));AssertEq(state.SelectedDrawPosition(),1);Assert(state.TogglePlay());state.Tick(0.2);Assert(state.Time>0.09 && state.Time<0.11);AssertEq(state.SelectedDrawPosition(),0);
+    Draw(view,state,input,preview);view.capture_path=wrapCapture;gui.present(view);Assert(state.TogglePlay());
+    Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"undo",preview);AssertEq(project.Encode(state.Model),original);AssertEq(state.SelectedDrawPosition(),0);
+    Draw(view,state,input,preview);view.capture_path=undoCapture;gui.present(view);
+    preview.Clear(view);gui.shutdown(view);Io.Println("native animated layer exact frame, wrap, registered save and undo passed");
 }

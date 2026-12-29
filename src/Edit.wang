@@ -248,6 +248,7 @@ pub fn RemoveClip(model: project.Model, index: int32) -> EditResult {
     m.Clips = clips;
     var curves:[project.Curve]=[];for i in 0..m.Curves.Len(){var c=m.Curves[i];if(c.ClipIndex!=index){if(c.ClipIndex>index){c.ClipIndex-=1;}curves.Push(c);}}m.Curves=curves;
     var eventKeys:[project.EventKey]=[];for i in 0..m.EventKeys.Len(){var k=m.EventKeys[i];if(k.ClipIndex!=index){if(k.ClipIndex>index){k.ClipIndex-=1;}eventKeys.Push(k);}}m.EventKeys=eventKeys;
+    var drawKeys:[project.DrawKey]=[];for i in 0..m.DrawKeys.Len(){var k=m.DrawKeys[i];if(k.ClipIndex!=index){if(k.ClipIndex>index){k.ClipIndex-=1;}drawKeys.Push(k);}}m.DrawKeys=drawKeys;
     return Checked(m);
 }
 
@@ -286,7 +287,7 @@ pub fn SetRegion(model: project.Model, id: string, name: string, bone: int32, as
     var m = copy.Value;
     var index = FindSlot(m,id);
     var region = new project.RegionSlot { Id: id, Name: name, BoneIndex: bone, AssetPath: asset, X: x, Y: y, Rotation: rotation, Width: width, Height: height };
-    if (index < 0) { m.Slots.Push(region); if(m.DrawOrder.Len()>0){m.DrawOrder.Push(id);} }
+    if (index < 0) { m.Slots.Push(region); if(m.DrawOrder.Len()>0){m.DrawOrder.Push(id);}for i in 0..m.DrawKeys.Len(){m.DrawKeys[i].Ids.Push(id);} }
     else { if(project.AtlasIndex(m,id)>=0 && m.Slots[index].AssetPath!=asset){return Failure("remove atlas rectangle before changing PNG path");} m.Slots[index] = region; }
     return Checked(m);
 }
@@ -301,6 +302,7 @@ pub fn RemoveRegion(model: project.Model, id: string) -> EditResult {
     m.Slots = slots;
     m.DrawOrder=WithoutAttachment(m,id);
     m.Atlas=WithoutAtlas(m,id);
+    m.DrawKeys=WithoutDrawAttachment(m,id);
     return Checked(m);
 }
 
@@ -329,7 +331,7 @@ pub fn SetMesh(model: project.Model, mesh: project.MeshSlot) -> EditResult {
     for i in 0..mesh.Indices.Len() { indices.Push(mesh.Indices[i]); }
     var owned = new project.MeshSlot { Id: mesh.Id, Name: mesh.Name, AssetPath: mesh.AssetPath, Vertices: vertices, Indices: indices };
     var index = FindMesh(m,mesh.Id);
-    if (index < 0) { m.Meshes.Push(owned); if(m.DrawOrder.Len()>0){m.DrawOrder.Push(mesh.Id);} } else {if(project.AtlasIndex(m,mesh.Id)>=0 && m.Meshes[index].AssetPath!=mesh.AssetPath){return Failure("remove atlas rectangle before changing PNG path");} m.Meshes[index] = owned; }
+    if (index < 0) { m.Meshes.Push(owned); if(m.DrawOrder.Len()>0){m.DrawOrder.Push(mesh.Id);}for i in 0..m.DrawKeys.Len(){m.DrawKeys[i].Ids.Push(mesh.Id);} } else {if(project.AtlasIndex(m,mesh.Id)>=0 && m.Meshes[index].AssetPath!=mesh.AssetPath){return Failure("remove atlas rectangle before changing PNG path");} m.Meshes[index] = owned; }
     return Checked(m);
 }
 pub fn RemoveMesh(model: project.Model, id: string) -> EditResult {
@@ -343,6 +345,7 @@ pub fn RemoveMesh(model: project.Model, id: string) -> EditResult {
     m.Meshes = meshes;
     m.DrawOrder=WithoutAttachment(m,id);
     m.Atlas=WithoutAtlas(m,id);
+    m.DrawKeys=WithoutDrawAttachment(m,id);
     return Checked(m);
 }
 fn WithoutAtlas(m:project.Model,id:string)->[project.AtlasRect]{
@@ -372,6 +375,36 @@ pub fn RemoveAtlasRect(model:project.Model,id:string)->EditResult{
     var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
     if(project.AtlasIndex(m,id)<0){return Failure("unknown atlas rectangle");}
     m.Atlas=WithoutAtlas(m,id);return Checked(m);
+}
+fn CopyDrawKeys(model:project.Model)->[project.DrawKey]{
+    var keys:[project.DrawKey]=[];
+    for i in 0..model.DrawKeys.Len(){const k=model.DrawKeys[i];var ids:[string]=[];for j in 0..k.Ids.Len(){ids.Push(k.Ids[j]);}keys.Push(new project.DrawKey{ClipIndex:k.ClipIndex,Time:k.Time,Ids:ids});}return keys;
+}
+fn WithoutDrawAttachment(model:project.Model,id:string)->[project.DrawKey]{
+    var keys:[project.DrawKey]=[];
+    for i in 0..model.DrawKeys.Len(){const k=model.DrawKeys[i];var ids:[string]=[];for j in 0..k.Ids.Len(){if(k.Ids[j]!=id){ids.Push(k.Ids[j]);}}if(ids.Len()>0){keys.Push(new project.DrawKey{ClipIndex:k.ClipIndex,Time:k.Time,Ids:ids});}}return keys;
+}
+pub fn SetDrawKey(model:project.Model,clip:int32,time:float64,ids:[string])->EditResult{
+    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
+    if(ids.Len()>288){return Failure("draw key ID limit");}
+    var owned:[string]=[];for i in 0..ids.Len(){owned.Push(ids[i]);}
+    const candidate=new project.DrawKey{ClipIndex:clip,Time:time,Ids:owned};
+    const index=project.DrawKeyIndex(m,clip,time);if(index>=0){m.DrawKeys[index]=candidate;return Checked(m);}
+    var keys:[project.DrawKey]=[];var inserted=false;
+    for i in 0..m.DrawKeys.Len(){const k=m.DrawKeys[i];if(!inserted && (k.ClipIndex>clip || (k.ClipIndex==clip && k.Time>time))){keys.Push(candidate);inserted=true;}keys.Push(k);}
+    if(!inserted){keys.Push(candidate);}m.DrawKeys=keys;return Checked(m);
+}
+pub fn RemoveDrawKey(model:project.Model,clip:int32,time:float64)->EditResult{
+    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
+    const index=project.DrawKeyIndex(m,clip,time);if(index<0){return Failure("unknown animated draw order key");}
+    var keys:[project.DrawKey]=[];for i in 0..m.DrawKeys.Len(){if(i!=index){keys.Push(m.DrawKeys[i]);}}m.DrawKeys=keys;return Checked(m);
+}
+pub fn MoveDrawKeyOrder(model:project.Model,clip:int32,time:float64,id:string,direction:int32)->EditResult{
+    if(direction!=1 && direction!=-1){return Failure("expected draw neighbor direction");}
+    const order=project.AttachmentOrderAt(model,clip,time);var ids:[string]=[];var at:int32=-1;
+    for i in 0..order.Len(){ids.Push(order[i].Id);if(order[i].Id==id){at=i;}}
+    if(at<0 || at+direction<0 || at+direction>=ids.Len()){return Failure("draw neighbor boundary");}
+    const old=ids[at];ids[at]=ids[at+direction];ids[at+direction]=old;return SetDrawKey(model,clip,time,ids);
 }
 fn WithoutAttachment(m:project.Model,id:string)->[string]{
     var ids:[string]=[];for i in 0..m.DrawOrder.Len(){if(m.DrawOrder[i]!=id){ids.Push(m.DrawOrder[i]);}}return ids;
@@ -413,7 +446,8 @@ pub fn ConvertRegionToMesh(model:project.Model,id:string)->EditResult {
     var result=converted;
     if(model.DrawOrder.Len()>0){result=SetDrawOrder(result.Value,model.DrawOrder);if(!result.Ok){return result;}}
     const at=project.AtlasIndex(model,id);
-    if(at>=0){const rect=model.Atlas[at];result=SetAtlasRect(result.Value,id,rect.X,rect.Y,rect.Width,rect.Height);}
+    if(at>=0){const rect=model.Atlas[at];result=SetAtlasRect(result.Value,id,rect.X,rect.Y,rect.Width,rect.Height);if(!result.Ok){return result;}}
+    if(model.DrawKeys.Len()>0){var convertedModel=result.Value;convertedModel.DrawKeys=CopyDrawKeys(model);return Checked(convertedModel);}
     return result;
 }
 pub fn SetIk(model:project.Model,id:string,root:int32,child:int32,targetX:float64,targetY:float64,bend:int32)->EditResult {

@@ -159,18 +159,41 @@ pub fn ClearSelectedAtlas()->bool{
 }
 pub fn SelectedDrawPosition()->int32{
     var id=self.SlotId;if(id==""){id=self.MeshId;}
-    const order=project.AttachmentOrder(self.Model);
+    var clip:int32=-1;if(self.Animation){clip=self.Clip;}
+    const order=project.AttachmentOrderAt(self.Model,clip,self.Time);
     for i in 0..order.Len(){if(order[i].Id==id){return i;}}
     return -1;
 }
 pub fn AdjustDrawOrder(direction:int32)->bool{
-    if(self.Animation || self.Playing || self.AssetMode!=0){return false;}
+    if(self.Playing || self.AssetMode!=0){return false;}
     var id=self.SlotId;if(id==""){id=self.MeshId;}
     if(id==""){return false;}
-    const result=edit.MoveDrawOrder(self.Model,id,direction);
+    var result=new edit.EditResult{Ok:false,Value:project.NewEmpty("Invalid"),Error:"invalid draw order"};
+    if(self.Animation){result=edit.MoveDrawKeyOrder(self.Model,self.Clip,self.Time,id,direction);}else{result=edit.MoveDrawOrder(self.Model,id,direction);}
     if(!result.Ok){self.Status=result.Error;return false;}
     const error=edit.Record(self.History,result.Value);if(error!=""){self.Status=error;return false;}
-    self.Model=result.Value;self.UpdateDirty();self.Status="Attachment draw order updated";return true;
+    self.Model=result.Value;self.UpdateDirty();self.Status="Attachment draw order updated";if(self.Animation){self.Status="Animated draw order key updated";}return true;
+}
+pub fn HasCurrentDrawKey()->bool{return self.Animation && !self.Playing && project.DrawKeyIndex(self.Model,self.Clip,self.Time)>=0;}
+pub fn KeyDrawOrder()->bool{
+    if(!self.Animation || self.Playing || self.AssetMode!=0 || self.Clip<0){return false;}
+    const order=project.AttachmentOrderAt(self.Model,self.Clip,self.Time);var ids:[string]=[];
+    for i in 0..order.Len(){ids.Push(order[i].Id);}
+    const result=edit.SetDrawKey(self.Model,self.Clip,self.Time,ids);
+    if(!result.Ok){self.Status=result.Error;return false;}
+    const error=edit.Record(self.History,result.Value);if(error!=""){self.Status=error;return false;}
+    self.Model=result.Value;self.UpdateDirty();self.Status="Keyed animated draw order";return true;
+}
+pub fn RemoveCurrentDrawKey()->bool{
+    if(!self.HasCurrentDrawKey() || self.AssetMode!=0){return false;}
+    const result=edit.RemoveDrawKey(self.Model,self.Clip,self.Time);
+    if(!result.Ok){self.Status=result.Error;return false;}
+    const error=edit.Record(self.History,result.Value);if(error!=""){self.Status=error;return false;}
+    self.Model=result.Value;self.UpdateDirty();self.Status="Removed animated draw key";return true;
+}
+pub fn SelectDrawKey(index:int32)->bool{
+    if(index<0 || index>=self.Model.DrawKeys.Len() || self.Playing){return false;}
+    const key=self.Model.DrawKeys[index];if(key.ClipIndex!=self.Clip){return false;}return self.Scrub(key.Time);
 }
 pub fn DeleteSelectedMesh()->bool {
     if(self.Animation || self.Playing || self.AssetMode!=0 || self.SelectedMesh()<0){return false;}
