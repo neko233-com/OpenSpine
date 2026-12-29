@@ -3,6 +3,7 @@ import "./Project.wang" as project;
 import jsonwire;
 import fs;
 import utf8;
+import baseenc;
 
 pub class ImportResult { Ok: bool; Value: project.Model; Error: string; }
 class Field { Name: string; Value: int32; }
@@ -512,4 +513,88 @@ pub fn PublishEditorMember(input:string,output:string,name:string)->string {
         i=end;if(Kind(scan,i)=="comma"){i+=1;}
     }
     return "unknown requested member";
+}
+
+// Immutable migration snapshot: exact raw UTF-8 payload bytes are embedded
+// as canonical Base64 plus independent SHA-256. This is not an editable
+// project, and never publishes a source/companion pair to active paths.
+class SnapshotDecoded { Ok:bool; Error:string; ProjectText:string; CompanionPresent:bool; CompanionText:string; }
+fn SnapshotError(message:string)->SnapshotDecoded{return new SnapshotDecoded{Ok:false,Error:message,ProjectText:"",CompanionPresent:false,CompanionText:""};}
+fn DecodeSnapshot(text:string)->SnapshotDecoded {
+    const raw=text.AsBytes();if(raw.Len()>1048576 || utf8.first_error(raw)>=0){return SnapshotError("invalid snapshot input size or UTF-8");}
+    const scan=jsonwire.scan_window(raw,0,raw.Len(),1048576,8,128);
+    if(!scan.ok){return SnapshotError("malformed snapshot");}
+    const fields=Object(scan,0,"format|version|projectSha256|projectBase64|companionPresent|companionSha256|companionBase64");
+    if(!fields.Ok || fields.Value.Len()!=7 || Text(scan,FieldAt(fields,"format"))!="openspine-editor-snapshot" || Raw(scan,FieldAt(fields,"version"))!="1"){return SnapshotError("unsupported snapshot format");}
+    const flag=Raw(scan,FieldAt(fields,"companionPresent"));if(flag!="true" && flag!="false"){return SnapshotError("invalid snapshot companion flag");}
+    const projectAt=FieldAt(fields,"projectBase64");const companionAt=FieldAt(fields,"companionBase64");
+    if(Kind(scan,projectAt)!="string" || Kind(scan,companionAt)!="string"){return SnapshotError("invalid encoded payloads");}
+    const doc=Json.Parse(text);
+    const codec=baseenc.base64(true);
+    const projectData=codec.decode_limited(Json.AsString(Json.Get(doc,"projectBase64")),524288);
+    const companionData=codec.decode_limited(Json.AsString(Json.Get(doc,"companionBase64")),524288);
+    if(!projectData.ok || !companionData.ok || projectData.data.Len()+companionData.data.Len()>524288 || utf8.first_error(projectData.data)>=0 || utf8.first_error(companionData.data)>=0){return SnapshotError("invalid or oversized snapshot payload");}
+    const projectText=projectData.data.AsString();const companionText=companionData.data.AsString();
+    if(Crypto.Sha256(projectText)!=Text(scan,FieldAt(fields,"projectSha256"))){return SnapshotError("project payload digest mismatch");}
+    if(flag=="true"){
+        if(Crypto.Sha256(companionText)!=Text(scan,FieldAt(fields,"companionSha256"))){return SnapshotError("companion payload digest mismatch");}
+    }else if(companionText!="" || Text(scan,FieldAt(fields,"companionSha256"))!=""){return SnapshotError("unexpected absent companion payload");}
+    const sourceScan=jsonwire.scan_window(projectData.data,0,projectData.data.Len(),1048576,32,8192);
+    if(!sourceScan.ok || !Selection(sourceScan).Ok){return SnapshotError("invalid original project payload");}
+    return new SnapshotDecoded{Ok:true,Error:"",ProjectText:projectText,CompanionPresent:flag=="true",CompanionText:companionText};
+}
+pub fn CaptureSnapshot(input:string,output:string)->string {
+    if((!input.EndsWith(".spx") && !input.EndsWith(".spineeditorx")) || !output.EndsWith(".spx.snapshot.json")){return "expected original project and new .spx.snapshot.json output";}
+    const projectRead=fs.read_byte_buf_limited(input,524288);
+    if(!projectRead.ok || utf8.first_error(projectRead.data)>=0){return "cannot read bounded UTF-8 original project";}
+    const projectText=projectRead.data.AsString();
+    const sourceScan=jsonwire.scan_window(projectRead.data,0,projectRead.data.Len(),1048576,32,8192);
+    if(!sourceScan.ok || !Selection(sourceScan).Ok){return "invalid original editor project";}
+    const companionPath=input+".spineeditorx.json";const stat=Sys.FsStat(companionPath,false);
+    const present=Json.AsBool(Json.Get(stat,"ok"));
+    if(!present && Json.AsString(Json.Get(stat,"kind"))!="NotFound"){return "cannot verify companion presence";}
+    var companionText="";var companionDigest="";
+    if(present){
+        const side=fs.read_byte_buf_limited(companionPath,524288-projectRead.data.Len());
+        if(!side.ok || utf8.first_error(side.data)>=0){return "cannot capture bounded UTF-8 author companion";}
+        companionText=side.data.AsString();companionDigest=Crypto.Sha256(companionText);
+    }
+    const codec=baseenc.base64(true);var archive=Json.Object();
+    Json.Set(archive,"format",Json.FromString("openspine-editor-snapshot"));Json.Set(archive,"version",Json.FromI64(1));
+    Json.Set(archive,"projectSha256",Json.FromString(Crypto.Sha256(projectText)));Json.Set(archive,"projectBase64",Json.FromString(codec.encode(projectRead.data)));
+    Json.Set(archive,"companionPresent",Json.FromBool(present));Json.Set(archive,"companionSha256",Json.FromString(companionDigest));Json.Set(archive,"companionBase64",Json.FromString(codec.encode(companionText.AsBytes())));
+    const text=Json.Stringify(archive);const decoded=DecodeSnapshot(text);
+    if(!decoded.Ok || decoded.ProjectText!=projectText || decoded.CompanionPresent!=present || decoded.CompanionText!=companionText){return "cannot verify complete migration snapshot";}
+    // Check source and companion again as a bounded closed-project snapshot.
+    // This is not a multi-file lock or crash-coordinated source transaction.
+    const reread=fs.read_byte_buf_limited(input,524288);
+    if(!reread.ok || utf8.first_error(reread.data)>=0 || reread.data.AsString()!=projectText){return "source project changed during capture";}
+    if(present){
+        const side=fs.read_byte_buf_limited(companionPath,524288-projectRead.data.Len());if(!side.ok || utf8.first_error(side.data)>=0 || side.data.AsString()!=companionText){return "author companion changed during capture";}
+    }else if(!CompanionAbsent(input)){return "author companion appeared during capture";}
+    const written=Sys.FsWriteTextNewAtomic(output,text);
+    if(!Json.AsBool(Json.Get(written,"ok"))){return "new snapshot output failed: "+Json.AsString(Json.Get(written,"kind"));}
+    return "";
+}
+fn ReadSnapshot(path:string)->SnapshotDecoded {
+    if(!path.EndsWith(".spx.snapshot.json")){return SnapshotError("expected .spx.snapshot.json file");}
+    const read=fs.read_byte_buf_limited(path,1048576);if(!read.ok || utf8.first_error(read.data)>=0){return SnapshotError("cannot read bounded UTF-8 snapshot");}
+    return DecodeSnapshot(read.data.AsString());
+}
+pub fn InspectSnapshot(path:string)->InventoryResult {
+    const snapshot=ReadSnapshot(path);if(!snapshot.Ok){return InventoryError(snapshot.Error);}
+    var report=Json.Object();Json.Set(report,"schema",Json.FromString("openspine-editor-snapshot-report/1"));
+    Json.Set(report,"projectSha256",Json.FromString(Crypto.Sha256(snapshot.ProjectText)));Json.Set(report,"projectBytes",Json.FromI64(snapshot.ProjectText.AsBytes().Len() as int64));
+    Json.Set(report,"companionPresent",Json.FromBool(snapshot.CompanionPresent));Json.Set(report,"companionBytes",Json.FromI64(snapshot.CompanionText.AsBytes().Len() as int64));
+    if(snapshot.CompanionPresent){Json.Set(report,"companionSha256",Json.FromString(Crypto.Sha256(snapshot.CompanionText)));}
+    return new InventoryResult{Ok:true,Error:"",Value:report};
+}
+pub fn ExtractSnapshotPart(input:string,output:string,part:string)->string {
+    if(!output.EndsWith(".payload")){return "extract only to new .payload file, not active project or sidecar";}
+    const snapshot=ReadSnapshot(input);if(!snapshot.Ok){return snapshot.Error;}
+    var text="";
+    if(part=="project"){text=snapshot.ProjectText;}else if(part=="companion" && snapshot.CompanionPresent){text=snapshot.CompanionText;}else{return "unknown or absent snapshot part";}
+    const write=Sys.FsWriteTextNewAtomic(output,text);
+    if(!Json.AsBool(Json.Get(write,"ok"))){return "new payload output failed: "+Json.AsString(Json.Get(write,"kind"));}
+    return "";
 }

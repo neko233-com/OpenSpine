@@ -327,3 +327,25 @@ merge, companion copy or resource remap. VM/native 2/2; real native CLI
 non-active Unicode member with rigid region+animation, unknown member/root
 rejection and concurrent destination one-winner tested. Reproduce with
 `python3 tools/VerifyEditorMember.py build/cli/openspine`.
+
+### Immutable original migration snapshot
+
+```sh
+wang run src/Main.wang -- snapshot-editor-project Original.spx Backup.spx.snapshot.json
+wang run src/Main.wang -- inspect-editor-snapshot Backup.spx.snapshot.json
+wang run src/Main.wang -- extract-editor-snapshot Backup.spx.snapshot.json Original.payload project
+wang run src/Main.wang -- extract-editor-snapshot Backup.spx.snapshot.json Author.payload companion
+```
+
+A snapshot is one versioned atomic **new-only** file with canonical Base64 and
+independent SHA-256 for exact original UTF-8 project plus optional companion
+bytes. Unknown/mismatched companion formats may be retained opaquely, never
+applied or rebound; matching archive digests do not certify a coherent source
+project/companion pair. Bounded capture rechecks both files before publication
+(no cross-process original-editor transaction or paired crash recovery).
+Combined input cap 512 KiB, archive cap 1 MiB, not source-format limits.
+Extraction verifies the complete archive and writes new `.payload` files only
+(inactive byte snapshots, not active `.spx`/author sidecar paths). No resource
+copy or paired restore. VM/native 2/2; actual CLI independent Base64, SHA-256,
+unknown companion exact bytes, competing output one winner and tamper/active
+path refusal. Reproduce: `python3 tools/VerifyEditorSnapshot.py build/cli/openspine`.

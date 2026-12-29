@@ -146,3 +146,9 @@ Setup 双骨 IK 检查器：选择连续子骨创建，层级/视口目标选中
 精确指定成员（可非当前活动），严格支持子集才写同目录原生新文件，其他成员明确不包含于独立产物，原工程不变。
 项目未知扩展、目标成员不支持内容、任一端作者伴随或已存在目标拒绝；不宣称整个工程转换。
 VM/native 各 2/2，实际原生 CLI 非活动 Unicode 成员挂件＋动画、并发仅一份成功。
+
+不可变源迁移快照：`snapshot-editor-project Original.spx Backup.spx.snapshot.json`，单个新文件原子发布，
+精确 UTF-8 主文件及可选伴随字节 Base64＋独立 SHA256。未知作者版本仅原样封存，不应用、不重绑、不宣称配对一致。
+`inspect-editor-snapshot` 验摘要；`extract-editor-snapshot INPUT NEW_OUTPUT.payload project|companion` 仅新非活动 payload，
+暂不进行双文件恢复或资源复制。总输入局部上限 512 KiB，快照 1MiB；VM/native 各 2/2，
+实际原生独立摘要与 Base64、并发一份成功、篡改/活动路径拒绝，源文件不变。

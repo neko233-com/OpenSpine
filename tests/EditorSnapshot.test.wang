@@ -1,0 +1,19 @@
+import "../src/EditorImport.wang" as legacy;
+import fs;
+fn Source()->string{return r#"{"format":"spine-editor-x-project","version":1,"extensions":{"opaque":9007199254740993123456789},"skeletons":[{"name":"翼","document":{"bones":[{"name":"Root"}],"unknown":1.23000000000000000001}}]}"#+"\r\n";}
+@Test
+fn SnapshotPreservesOpaqueProjectAndCompanionBytes(){
+    const folder=fs.temp_dir("openspine-snapshot");const source=fs.join(folder,"Source.spx");const side=source+".spineeditorx.json";const archive=fs.join(folder,"Capture.spx.snapshot.json");const projectPart=fs.join(folder,"Project.payload");const companionPart=fs.join(folder,"Companion.payload");
+    const raw=Source();const companion=r#"{"format":"SpineEditorX.authoring","version":99,"opaque":1.00000000000000000001}"#+"\r\n";fs.write_text(source,raw);fs.write_text(side,companion);
+    AssertEq(legacy.CaptureSnapshot(source,archive),"");const original=fs.read_text(archive);const report=legacy.InspectSnapshot(archive);Assert(report.Ok);AssertEq(Json.AsString(Json.Get(report.Value,"projectSha256")),Crypto.Sha256(raw));AssertEq(Json.AsString(Json.Get(report.Value,"companionSha256")),Crypto.Sha256(companion));Assert(Json.AsBool(Json.Get(report.Value,"companionPresent")));
+    AssertEq(legacy.ExtractSnapshotPart(archive,projectPart,"project"),"");AssertEq(legacy.ExtractSnapshotPart(archive,companionPart,"companion"),"");AssertEq(fs.read_text(projectPart),raw);AssertEq(fs.read_text(companionPart),companion);AssertEq(fs.read_text(source),raw);AssertEq(fs.read_text(side),companion);
+    Assert(legacy.CaptureSnapshot(source,archive)!="");Assert(legacy.ExtractSnapshotPart(archive,projectPart,"project")!="");Assert(legacy.ExtractSnapshotPart(archive,fs.join(folder,"Active.spx"),"project")!="");AssertEq(fs.read_text(archive),original);
+    fs.grant("delete");fs.remove_all(folder);fs.revoke("delete");
+}
+@Test
+fn SnapshotRejectsTamperAndAbsentCompanionExtraction(){
+    const folder=fs.temp_dir("openspine-snapshot-invalid");const source=fs.join(folder,"Source.spx");const archive=fs.join(folder,"Capture.spx.snapshot.json");const part=fs.join(folder,"Missing.payload");const raw=Source();fs.write_text(source,raw);
+    AssertEq(legacy.CaptureSnapshot(source,archive),"");const report=legacy.InspectSnapshot(archive);Assert(report.Ok);Assert(!Json.AsBool(Json.Get(report.Value,"companionPresent")));Assert(legacy.ExtractSnapshotPart(archive,part,"companion")!="");Assert(!Json.AsBool(Json.Get(Sys.FsStat(part,false),"ok")));
+    const captured=fs.read_text(archive);fs.write_text(archive,captured.Replace(Crypto.Sha256(raw),"tampered"));Assert(!legacy.InspectSnapshot(archive).Ok);Assert(legacy.ExtractSnapshotPart(archive,part,"project")!="");Assert(!Json.AsBool(Json.Get(Sys.FsStat(part,false),"ok")));AssertEq(fs.read_text(source),raw);
+    fs.grant("delete");fs.remove_all(folder);fs.revoke("delete");
+}

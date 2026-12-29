@@ -61,7 +61,8 @@ or art was copied.
 - [x] Explicit standalone native member extraction by exact identity from multi-skeleton source, strict supported subset only, no root extensions/sidecar, same directory and atomic new destination. VM/native 2/2, actual CLI rich selected member and competing writers.
 - [ ] Other lossless editable JSON envelope/unknown fields/numeric lexemes and multiple-skeleton mutation support; metadata operation and selected extraction do not imply full roundtrip.
 - [ ] Resource-relative images/audio/atlas, portable packages, import/export fidelity.
-- [ ] Authoring sidecar preservation, revision/digest validation and transactional save/recovery.
+- [x] Opt-in single-file immutable migration snapshot preserving exact bounded UTF-8 source and optional opaque companion bytes with Base64 + independent SHA-256; verify and extract new inactive payloads only. VM/native 2/2 and actual native CLI independent digest/race/tamper check.
+- [ ] Authoring sidecar editable semantics, coherent paired transaction/restore, revision/digest validation and recovery in actual editor sessions.
 - [x] Bounded relative linear translation timeline import, native absolute key and midpoint pose validation; diagnostics on stderr.
 - [x] Default skin rigid region conversion with explicit relative asset references, unchanged slot identity, dimensions and geometry; reject alternate attachments and unsupported skin fields.
 - [x] Independent relative translate/rotate linear tracks merged at union key times, with hold-last and strict non-wrap angular subset. VM/native 7/7 and combined CLI pose verification; richer curves/mixing open.
