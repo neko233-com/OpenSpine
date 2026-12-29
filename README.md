@@ -784,3 +784,36 @@ order). Native cubic endpoint identities translate without changing controls;
 sampled source endpoints/interval splitting refuse until explicit conversion,
 and the final model must validate. This is not ripple editing, copy/paste,
 multi-clip retiming or arbitrary source sampled curve reparameterization.
+
+### Portable compatible timeline clipboard
+
+Dopesheet **Multi** → select keys → **Copy N**, choose a compatible target
+clip and cursor time, then **Paste at cursor**. The internal clipboard keeps
+only exact selected key payloads and related complete native cubic curves;
+it does not change the project on copy, access the OS clipboard or export
+assets/source metadata. Paste is one Undoable edit, retains the new selected
+IDs, and rejects existing destination collisions rather than silently
+overwriting them. Copied distinct events get deterministic fresh occurrence
+IDs; repeated event-only paste at the same timestamp remains legal.
+
+The versioned `openspine-key-clipboard/v1` JSON is bounded to 64 keys and
+32 KiB. It carries source clip, exact relative float64 hex offsets, stable
+source IDs, typed target references and a SHA-256 compatibility digest of
+animation-stripped setup. GUID bone display renames are compatible, but
+incompatible structural setup/legacy identity changes refuse; this is not
+arbitrary cross-rig retargeting. Copy both endpoints of a native cubic to
+retain it. Sampled source endpoints or paste into a sampled interval refuse
+until explicitly converted. Float32 source key identity and exact payload
+are retained. No source project contents, asset bytes or setup rows are
+embedded in the packet.
+
+Agent CLI:
+```
+openspine copy-track-keys INPUT NEW_PACKET.json KEY_ID...
+openspine paste-track-keys INPUT NEW_OUTPUT.spx CLIP ANCHOR_OR_hex:FLOAT64 PACKET.json
+```
+Both derivatives use new-only atomic file publication. A reviewed Agent
+batch can inline the exact packet string in
+`{"op":"paste-track-keys","clip":"Target","anchor":0.5,"packet":"<exact packet JSON text>"}`
+(or exact `anchorHex`). Input is unchanged; final checked model is published
+only after review. The packet can be inspected without opening the editor.

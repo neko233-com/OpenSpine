@@ -1087,7 +1087,10 @@ fn Timeline(view:gui.Ui,state:editor.State) {
     var name="No animation";if(state.Clip>=0 && state.Clip<state.Model.Clips.Len()){name=state.Model.Clips[state.Clip].Name;}
     if(state.Stage==3){var multiBg=Surface;if(state.MultiMode){multiBg=Selected;}CompactButton(view,"multiMode",205,y+1,62,"Multi",Ink,multiBg);if(state.MultiMode&&state.MultiKeys.Len()>0){var title="Move "+ToString(state.MultiKeys.Len());var moveBg=Surface;if(state.MultiArmed){title="Drag "+ToString(state.MultiKeys.Len());moveBg=Selected;}CompactButton(view,"multiArm",270,y+1,86,title,Ink,moveBg);}CompactLabel(view,360,y+2,66,name,Muted,Panel);}
     else{CompactLabel(view,205,y+2,220,name,Muted,Panel);}
-    if(state.Stage!=4 && !state.Playing && state.Duration()>0.0){
+    if(state.Stage==3&&state.MultiMode&&!state.Playing){
+        if(state.MultiKeys.Len()>0){CompactButton(view,"multiCopy",430,y+1,132,"Copy "+ToString(state.MultiKeys.Len()),Ink,Surface);}
+        if(state.ClipboardPacket!=""){CompactButton(view,"multiPaste",566,y+1,132,"Paste at cursor",Ink,Selected);}
+    }else if(state.Stage!=4 && !state.Playing && state.Duration()>0.0){
         CompactButton(view,"eventDefine",430,y+1,132,"New event type",Ink,Surface);
         if(view.width>=810 && state.Model.Slots.Len()+state.Model.Meshes.Len()>0){CompactButton(view,"orderKeyAdd",566,y+1,104,"Key order",Ink,Surface);if(state.HasCurrentDrawKey()){CompactButton(view,"orderKeyRemove",674,y+1,130,"Remove order",Ink,Surface);}}
     }
@@ -1267,7 +1270,7 @@ pub fn Action(view:gui.Ui,state:editor.State,path:string,key:int64,target:string
         if(key!=513){return;}preview.Hierarchy.Blur();
     }
     if(key!=513 && key!=32){return;}
-    if(target=="multiMode"){state.ToggleMultiMode();return;}if(target=="multiArm"){state.ArmMultiMove();return;}
+    if(target=="multiMode"){state.ToggleMultiMode();return;}if(target=="multiArm"){state.ArmMultiMove();return;}if(target=="multiCopy"){state.CopyMultiKeys();return;}if(target=="multiPaste"){state.PasteClipboard();return;}
     if(state.Stage==3&&state.MultiMode){const track=VisibleTrack(state,target);if(track.Ok){if(!state.MultiArmed){state.ToggleMultiKey(track.Id);return;}if(!state.MultiHas(track.Id)){return;}}}
 
     if(target=="assetCatalogEnable"){state.EnableAssetCatalog();return;}
@@ -2692,4 +2695,21 @@ pub fn RunMultiRetimeSmoke(input:string,output:string,beforeCapture:string,selec
     Assert(state.Scrub(0.375));Draw(view,state,input,preview);view.capture_path=afterCapture;gui.present(view);state.Save(output);ProbeClick(view,state,input,"undo",preview);AssertEq(project.Encode(state.Model),initial);AssertEq(state.MultiKeys.Len(),0);
     Assert(state.Scrub(0.375));Draw(view,state,input,preview);view.capture_path=undoCapture;gui.present(view);preview.Clear(view);gui.shutdown(view);
     Io.Println("native simultaneous five-key mixed track drag, exact vacated overlap, one Undo and Save");
+}
+
+pub fn RunClipboardSmoke(input:string,output:string,beforeCapture:string,afterCapture:string,undoCapture:string){
+    var state=editor.Create();state.Reload(input);const initial=project.Encode(state.Model);AssertEq(state.Model.Clips.Len(),2);AssertEq(state.Model.DrawKeys.Len(),2);AssertEq(state.Model.EventKeys.Len(),1);AssertEq(state.Model.Clips[0].Keys.Len(),2);
+    var view=gui.window("OpenSpine compatible clipboard",1280,800);var preview=NewPreview();gui.poll(view);
+    Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"animate",preview);Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"multiMode",preview);
+    Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,project.DrawKeyIdentity(state.Model,0),preview);ProbeClick(view,state,input,project.DrawKeyIdentity(state.Model,1),preview);ProbeClick(view,state,input,"eventKey:"+state.Model.EventKeys[0].Id,preview);
+    ProbeClick(view,state,input,project.BoneKeySemanticId(state.Model,0,0,false),preview);ProbeClick(view,state,input,project.BoneKeySemanticId(state.Model,0,1,false),preview);AssertEq(state.MultiKeys.Len(),5);
+    Draw(view,state,input,preview);gui.present(view);Assert(HasHit(view,"multiCopy"));ProbeClick(view,state,input,"multiCopy",preview);Assert(state.ClipboardPacket!="");AssertEq(project.Encode(state.Model),initial);AssertEq(state.History.Snapshots.Len(),1);
+    Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"clipNext",preview);AssertEq(state.Clip,1);AssertEq(state.MultiKeys.Len(),0);Assert(state.Scrub(0.375));
+    Draw(view,state,input,preview);view.capture_path=beforeCapture;gui.present(view);Assert(state.Scrub(0.25));Draw(view,state,input,preview);gui.present(view);Assert(HasHit(view,"multiPaste"));ProbeClick(view,state,input,"multiPaste",preview);
+    AssertEq(state.MultiKeys.Len(),5);AssertEq(state.History.Snapshots.Len(),2);AssertEq(state.Model.Clips[1].Keys.Len(),2);AssertEq(state.Model.EventKeys.Len(),2);AssertEq(state.Model.Curves.Len(),2);
+    const pasted=project.Encode(state.Model);Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"multiPaste",preview);AssertEq(project.Encode(state.Model),pasted);AssertEq(state.History.Snapshots.Len(),2);
+    Assert(state.Scrub(0.375));Draw(view,state,input,preview);view.capture_path=afterCapture;gui.present(view);state.Save(output);
+    ProbeClick(view,state,input,"undo",preview);AssertEq(project.Encode(state.Model),initial);Assert(state.ClipboardPacket!="");Assert(state.Scrub(0.375));
+    Draw(view,state,input,preview);view.capture_path=undoCapture;gui.present(view);preview.Clear(view);gui.shutdown(view);
+    Io.Println("native Multi Copy/Paste compatible clip, five keys including cubic/event, no overwrite, one Undo and Save");
 }

@@ -1,0 +1,56 @@
+import "../runtime/src/Project.wang" as project;
+import "../runtime/src/Runtime.wang" as runtime;
+import "../src/Edit.wang" as edit;
+import "../src/Clipboard.wang" as clipboard;
+import "../src/Batch.wang" as batch;
+import "../src/EditorState.wang" as editor;
+import "../src/EditorImport.wang" as legacy;
+fn Good(r:edit.EditResult)->project.Model{Assert(r.Ok);return r.Value;}
+fn Base()->project.Model{
+    var m=project.NewEmpty("Clipboard");m.Bones.Push(new project.Bone{Name:"Root",Parent:-1,X:0.0,Y:0.0,Rotation:0.0,Length:30.0});
+    m=Good(edit.AddClip(m,"Source",1.0));m=Good(edit.AddClip(m,"Target",2.0));m=Good(edit.SetKey(m,0,0,0.25,0.0,0.0,0.0));m=Good(edit.SetKey(m,0,0,0.5,10.0,0.0,0.0));m=Good(edit.SetCurve(m,0,0,0.25,0,0.2,1.0,0.8,9.0));
+    m=Good(edit.SetRegion(m,"A","A",0,"Art/A.png",0.0,0.0,0.0,40.0,40.0));m=Good(edit.SetRegion(m,"B","B",0,"Art/B.png",0.0,0.0,0.0,40.0,40.0));
+    m=Good(edit.SetDrawKey(m,0,0.25,["B","A"]));m=Good(edit.SetDrawKey(m,0,0.5,["A","B"]));m=Good(edit.SetEventDefinition(m,"Hit",17,0.0,""));m=Good(edit.SetEventKey(m,"First",0,0.25,"Hit",4,0,0.0,"quoted \"text\"\nline"));
+    return Good(edit.EnableBoneGuids(m));
+}
+fn IDs(m:project.Model)->[string]{return [edit.BoneTrackKeyAt(m,0,0).Id,edit.BoneTrackKeyAt(m,0,1).Id,edit.TrackKeyAt(m,1,0).Id,edit.TrackKeyAt(m,1,1).Id,"eventKey:First"];}
+@Test
+fn PortableCompatibleRelativeMixedClipboardAndNativeCurve(){
+    const m=Base();const exact=project.Encode(m);const ids=IDs(m);
+    const copied=clipboard.Copy(m,ids);Assert(copied.Ok);Assert(!copied.Text.Contains("Art/A.png"));Assert(!copied.Text.Contains("SPX\t"));Assert(copied.Text.Contains("openspine-key-clipboard/v1"));Assert(copied.Text.AsBytes().Len()<4096);
+    var reversed:[string]=[];for i in 0..ids.Len(){reversed.Push(ids[ids.Len()-1-i]);}AssertEq(clipboard.Copy(m,reversed).Text,copied.Text);
+    const result=clipboard.Paste(m,1,0.5,copied.Text);Assert(result.Edit.Ok);const pasted=result.Edit.Value;AssertEq(result.Ids.Len(),5);AssertEq(pasted.Clips[0].Keys.Len(),2);AssertEq(pasted.Clips[1].Keys.Len(),2);AssertEq(pasted.Clips[1].Keys[0].Time,0.5);AssertEq(pasted.Clips[1].Keys[1].Time,0.75);AssertEq(pasted.Curves.Len(),2);
+    Assert(Math.Abs(project.LocalPose(pasted,1,0.625,0).X-project.LocalPose(m,0,0.375,0).X)<0.000000001);
+    AssertEq(project.AttachmentOrderAt(pasted,1,0.5)[0].Id,"B");AssertEq(project.AttachmentOrderAt(pasted,1,0.75)[0].Id,"A");
+    AssertEq(pasted.EventKeys.Len(),2);Assert(pasted.EventKeys[1].Id.StartsWith("Clipboard"));Assert(pasted.EventKeys[1].Id!="First");AssertEq(pasted.EventKeys[1].Text,m.EventKeys[0].Text);
+    const repeated=clipboard.Paste(m,1,0.5,copied.Text);Assert(repeated.Edit.Ok);AssertEq(project.Encode(repeated.Edit.Value),project.Encode(pasted));
+    Assert(!clipboard.Paste(pasted,1,0.5,copied.Text).Edit.Ok);AssertEq(project.Encode(m),exact);
+    const renamed=Good(edit.RenameBoneGuid(m,project.BoneGuid(m,0),"Root","Renamed"));Assert(clipboard.Paste(renamed,1,0.5,copied.Text).Edit.Ok);
+    const packed=runtime.PackProject(project.Encode(pasted));Assert(packed.Ok);const rig=runtime.Parse(packed.Data);Assert(rig.Ok);AssertEq(rig.EventsBetween("Target",0.0,0.5,0).Values[0].Text,m.EventKeys[0].Text);
+}
+@Test
+fn ClipboardRefusalsFreshOccurrenceAndReviewedInlineBatch(){
+    const m=Base();const exact=project.Encode(m);const ids=IDs(m);Assert(!clipboard.Copy(m,[ids[0]]).Ok);Assert(!clipboard.Copy(m,[ids[0],ids[0]]).Ok);
+    const copied=clipboard.Copy(m,ids);Assert(copied.Ok);
+    const changed=Good(edit.SetBone(m,0,"Root",-1,4.0,0.0,0.0,30.0));Assert(!clipboard.Paste(changed,1,0.5,copied.Text).Edit.Ok);
+    Assert(!clipboard.Paste(m,1,2.0,copied.Text).Edit.Ok);Assert(!clipboard.Paste(m,1,0.5,copied.Text.Replace("openspine-key-clipboard/v1","unsafe")).Edit.Ok);
+    const occurrence=clipboard.Copy(m,["eventKey:First"]);Assert(occurrence.Ok);const one=clipboard.Paste(m,1,0.5,occurrence.Text);Assert(one.Edit.Ok);const two=clipboard.Paste(one.Edit.Value,1,0.5,occurrence.Text);Assert(two.Edit.Ok);AssertEq(two.Edit.Value.EventKeys.Len(),3);Assert(two.Edit.Value.EventKeys[1].Id!=two.Edit.Value.EventKeys[2].Id);
+    const root=Json.Object();Json.Set(root,"schema",Json.FromString("openspine-agent-batch/v1"));Json.Set(root,"expectedSourceSha256",Json.FromString(Crypto.Sha256(exact)));const array=Json.Array();const op=Json.Object();Json.Set(op,"op",Json.FromString("paste-track-keys"));Json.Set(op,"clip",Json.FromString("Target"));Json.Set(op,"anchorHex",Json.FromString("3fe0000000000000"));Json.Set(op,"packet",Json.FromString(copied.Text));Json.Push(array,op);Json.Set(root,"operations",array);
+    const plan=batch.Plan(exact,Json.Stringify(root));Assert(plan.Ok);AssertEq(plan.ModelText,project.Encode(clipboard.Paste(m,1,0.5,copied.Text).Edit.Value));AssertEq(project.Encode(m),exact);
+    const raw=r#"{"format":"spine-editor-x-project","version":1,"skeletons":[{"name":"Source","document":{"skeleton":{"spine":"4.3"},"bones":[{"name":"Root"}],"animations":{"Move":{"bones":{"Root":{"translate":[{"x":0,"y":0,"curve":[0.2,0,0.8,10,0.2,0,0.8,0]},{"time":1,"x":10,"y":0}]}}}}}}]}"#;
+    const sampled=legacy.ConvertLegacy(raw);Assert(sampled.Ok);Assert(!clipboard.Copy(sampled.Value,[edit.BoneTrackKeyAt(sampled.Value,0,0).Id,edit.BoneTrackKeyAt(sampled.Value,0,1).Id]).Ok);
+    const extended=Good(edit.SetClip(sampled.Value,0,"Move",2.0));const extra=Good(edit.SetKey(extended,0,0,1.5,15.0,0.0,0.0));const outside=clipboard.Copy(extra,[edit.BoneTrackKeyAt(extra,0,2).Id]);Assert(outside.Ok);Assert(!clipboard.Paste(extra,0,0.5,outside.Text).Edit.Ok);
+}
+@Test
+fn NativeInternalClipboardKeepsSelectionAndOneHistoryAcrossClips(){
+    var s=editor.Create();s.Model=Base();s.Clip=0;s.ResetHistory();Assert(s.SetWorkspace(3));const original=project.Encode(s.Model);const ids=IDs(s.Model);Assert(s.ToggleMultiMode());
+    for i in 0..ids.Len(){Assert(s.ToggleMultiKey(ids[i]));}Assert(s.CopyMultiKeys());AssertEq(project.Encode(s.Model),original);AssertEq(s.History.Snapshots.Len(),1);
+    Assert(s.SelectClip(1));AssertEq(s.MultiKeys.Len(),0);Assert(s.ClipboardPacket!="");Assert(s.Scrub(0.5));Assert(s.PasteClipboard());AssertEq(s.History.Snapshots.Len(),2);AssertEq(s.MultiKeys.Len(),5);const after=project.Encode(s.Model);
+    Assert(!s.PasteClipboard());AssertEq(project.Encode(s.Model),after);Assert(s.Undo());AssertEq(project.Encode(s.Model),original);Assert(s.ClipboardPacket!="");Assert(s.Redo());AssertEq(project.Encode(s.Model),after);
+}
+@Test
+fn BoundedClipboardPacketRejectsOversizeBeforePublication(){
+    var m=Base();var text="";for i in 0..1024{text+="x";}
+    var ids:[string]=[];for i in 0..40{const id="Large"+ToString(i);m.EventKeys.Push(new project.EventKey{Id:id,ClipIndex:0,Time:0.25,Name:"Hit",OverrideMask:4,Integer:0,Number:0.0,Text:text.AsBytes().AsString()});ids.Push("eventKey:"+id);}
+    const exact=project.Encode(m);Assert(exact!="");const result=clipboard.Copy(m,ids);Assert(!result.Ok);Assert(result.Error.Contains("limit"));AssertEq(project.Encode(m),exact);
+}

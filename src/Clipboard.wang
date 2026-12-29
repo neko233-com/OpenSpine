@@ -1,0 +1,207 @@
+// Portable bounded exact key packet. No setup/assets/private source metadata
+// embedded; only compatible setup digest, source clip/time, selected payload.
+// All destination rows preflighted; one owned working model and final codec check.
+import "../runtime/src/Project.wang" as project;
+import "./Edit.wang" as edit;
+import "./JsonFields.wang" as strictjson;
+import jsonwire;
+import utf8;
+import fs;
+
+pub class CopyResult{Ok:bool;Error:string;Text:string;}
+pub class PasteResult{Edit:edit.EditResult;Ids:[string];}
+class TextResult{Ok:bool;Value:string;}
+class KeyRow{Kind:int32;SourceId:string;Offset:float64;Payload:[string];}
+class Parsed{Ok:bool;Error:string;Setup:string;SourceClip:string;Anchor:float64;Rows:[KeyRow];Curves:[[string]];}
+class Prepared{Ok:bool;Error:string;Kind:int32;Time:float64;Scope:string;EventId:string;Bone:int32;TargetKind:int32;Channel:int32;Mode:int32;Integer:int32;Source:bool;Stepped:bool;Numbers:[float64];Payload:[string];}
+fn CopyFail(error:string)->CopyResult{return new CopyResult{Ok:false,Error:error,Text:""};}
+fn PasteFail(error:string)->PasteResult{return new PasteResult{Edit:new edit.EditResult{Ok:false,Value:project.NewEmpty("Invalid"),Error:error},Ids:[]};}
+fn ParseFail(error:string)->Parsed{return new Parsed{Ok:false,Error:error,Setup:"",SourceClip:"",Anchor:0.0,Rows:[],Curves:[]};}
+fn PreparedFail(error:string)->Prepared{return new Prepared{Ok:false,Error:error,Kind:-1,Time:0.0,Scope:"",EventId:"",Bone:-1,TargetKind:0,Channel:0,Mode:0,Integer:0,Source:false,Stepped:false,Numbers:[],Payload:[]};}
+fn Hex(v:float64)->string{return project.FloatHex(v);}
+fn Bool(v:bool)->string{if(v){return "1";}return "0";}
+fn Flag(v:string)->bool{return v=="0"||v=="1";}
+fn Number(v:string)->strictjson.NumberResult{
+    const number=project.ParseFloatHex(v);return new strictjson.NumberResult{Ok:v.AsBytes().Len()==16&&Hex(number)==v&&number==number&&Math.Abs(number)<=1000000.0,Value:number};
+}
+fn Int(v:string)->project.EventInteger{return project.ParseEventInteger(v);}
+fn Bone(m:project.Model,id:string)->int32{for i in 0..m.Bones.Len(){if(project.BoneSemanticId(m,i)==id){return i;}}return -1;}
+fn SetupFingerprint(m:project.Model)->string{
+    const copy=project.Decode(project.Encode(m));if(!copy.Ok){return "";}var setup=copy.Value;
+    setup.Name="ClipboardSetup";if(setup.BoneGuidSeed!=""){for i in 0..setup.Bones.Len(){setup.Bones[i].Name=project.BoneGuid(setup,i).AsBytes().AsString();}}setup.Clips=[];setup.Curves=[];setup.EventKeys=[];setup.DrawKeys=[];setup.AttachmentKeys=[];setup.SkinKeys=[];setup.TintKeys=[];setup.TintCurves=[];setup.ScaleKeys=[];setup.ShearKeys=[];setup.DeformKeys=[];setup.DeformCurves=[];setup.IkKeys=[];
+    setup.SourceRoot="";setup.SourceRootLexeme="";setup.SourceMetadata="";const text=project.Encode(setup);if(text==""){return "";}return Crypto.Sha256(text);
+}
+fn Payload(m:project.Model,k:edit.TrackKeyRef)->[string]{
+    if(k.Kind==0){const r=m.EventKeys[k.Index];return [r.Name.AsBytes().AsString(),ToString(r.OverrideMask),ToString(r.Integer),Hex(r.Number),r.Text.AsBytes().AsString()];}
+    if(k.Kind==1){var values:[string]=[];const r=m.DrawKeys[k.Index];for i in 0..r.Ids.Len(){values.Push(r.Ids[i].AsBytes().AsString());}return values;}
+    if(k.Kind==2){const r=m.AttachmentKeys[k.Index];return [r.GroupId.AsBytes().AsString(),r.Active.AsBytes().AsString()];}
+    if(k.Kind==3){const r=m.SkinKeys[k.Index];return [r.GroupId.AsBytes().AsString(),r.PlaceholderId.AsBytes().AsString()];}
+    if(k.Kind==4){const r=m.TintKeys[k.Index];return [ToString(r.Kind),r.TargetId.AsBytes().AsString(),ToString(r.Mask),Bool(r.Source),Bool(r.Step),Hex(r.Value.R),Hex(r.Value.G),Hex(r.Value.B),Hex(r.Value.A)];}
+    if(k.Kind==5){const r=m.ScaleKeys[k.Index];return [project.BoneSemanticId(m,r.BoneIndex),ToString(r.Axis),Bool(r.Source),Bool(r.Step),Hex(r.Value)];}
+    if(k.Kind==6){const r=m.ShearKeys[k.Index];return [project.BoneSemanticId(m,r.BoneIndex),ToString(r.Axis),Bool(r.Source),Bool(r.Step),Hex(r.Value)];}
+    if(k.Kind==7){const r=m.DeformKeys[k.Index];var values:[string]=[r.MeshId.AsBytes().AsString(),ToString(r.Mode),Bool(r.Step)];for i in 0..r.Values.Len(){values.Push(Hex(r.Values[i]));}return values;}
+    if(k.Kind==8){const r=m.IkKeys[k.Index];return [r.Id.AsBytes().AsString(),ToString(r.Channel),Bool(r.Step),Hex(r.Value)];}
+    const r=m.Clips[k.Clip].Keys[k.Index];return [project.BoneSemanticId(m,r.BoneIndex),ToString(r.StepMask),Hex(r.X),Hex(r.Y),Hex(r.Rotation)];
+}
+fn TextArray(values:[string])->json{const out=Json.Array();for i in 0..values.Len(){Json.Push(out,Json.FromString(values[i]));}return out;}
+pub fn Copy(m:project.Model,ids:[string])->CopyResult{
+    if(ids.Len()==0||ids.Len()>64){return CopyFail("expected 1..64 exact selected keys");}const fingerprint=SetupFingerprint(m);if(fingerprint==""){return CopyFail("invalid compatible setup");}
+    var selected:Map<string,bool> = Map.New();var clip:int32=-1;var anchor:float64=1000001.0;
+    for i in 0..ids.Len(){const key=edit.FindTrackKey(m,ids[i]);if(!key.Ok||selected.Has(key.Id)){return CopyFail("unknown or duplicate selected key");}if(clip<0){clip=key.Clip;}if(key.Clip!=clip){return CopyFail("clipboard selection must belong to one clip");}
+        if(edit.SampledEndpoint(m,key)){return CopyFail("explicitly convert sampled source curve before copying endpoint");}selected.Set(key.Id,true);anchor=Math.Min(anchor,key.Time);
+    }
+    const keys=Json.Array();var cost:int64=0;
+    for kind in 0..10{var count=edit.TrackKeyCount(m,kind);if(kind==9){count=m.Clips[clip].Keys.Len();}
+        for i in 0..count{var key=edit.TrackKeyAt(m,kind,i);if(kind==9){key=edit.BoneTrackKeyAt(m,clip,i);}if(key.Clip!=clip||!selected.Has(key.Id)){continue;}const payload=Payload(m,key);
+            for j in 0..payload.Len(){cost+=payload[j].AsBytes().Len()+3;}if(cost>32768){return CopyFail("clipboard payload limit (32 KiB)");}
+            const row=Json.Object();Json.Set(row,"kind",Json.FromString(ToString(kind)));Json.Set(row,"sourceId",Json.FromString(key.Id));Json.Set(row,"offsetHex",Json.FromString(Hex(key.Time-anchor)));Json.Set(row,"payload",TextArray(payload));Json.Push(keys,row);
+        }
+    }
+    const curves=Json.Array();for i in 0..m.Curves.Len(){const c=m.Curves[i];if(c.ClipIndex!=clip){continue;}var left=false;var right=false;
+        for j in 0..m.Clips[clip].Keys.Len(){const key=m.Clips[clip].Keys[j];if(key.BoneIndex==c.BoneIndex&&(key.Time==c.Start||key.Time==c.End)&&selected.Has(edit.BoneTrackKeyAt(m,clip,j).Id)){if(key.Time==c.Start){left=true;}else{right=true;}}}
+        if(left||right){if(!left||!right||c.Source.Len()>0){return CopyFail("copy both native curve endpoints or explicitly remove/convert curve");}
+            Json.Push(curves,TextArray([project.BoneSemanticId(m,c.BoneIndex),ToString(c.Channel),Hex(c.Start-anchor),Hex(c.End-anchor),Hex(c.X1),Hex(c.Y1),Hex(c.X2),Hex(c.Y2)]));
+        }
+    }
+    const packet=Json.Object();Json.Set(packet,"schema",Json.FromString("openspine-key-clipboard/v1"));Json.Set(packet,"setupSha256",Json.FromString(fingerprint));Json.Set(packet,"sourceClip",Json.FromString(m.Clips[clip].Name));Json.Set(packet,"anchorHex",Json.FromString(Hex(anchor)));Json.Set(packet,"keys",keys);Json.Set(packet,"curves",curves);
+    const text=Json.Stringify(packet);if(text.AsBytes().Len()>32768){return CopyFail("clipboard packet limit (32 KiB)");}return new CopyResult{Ok:true,Error:"",Text:text};
+}
+fn Text(scan:jsonwire.Scan,at:int32,max:int32)->TextResult{
+    if(strictjson.Kind(scan,at)!="string"){return new TextResult{Ok:false,Value:""};}
+    const t=scan.tokens.Get(at);const value=jsonwire.decode_string_window(scan.data,t.start,t.end-t.start,65536,max);
+    if(!value.ok){return new TextResult{Ok:false,Value:""};}return new TextResult{Ok:true,Value:value.data.AsString()};
+}
+pub fn Inline(scan:jsonwire.Scan,at:int32)->CopyResult{
+    const raw=Text(scan,at,32768);if(!raw.Ok){return CopyFail("invalid bounded inline clipboard");}return new CopyResult{Ok:true,Error:"",Text:raw.Value};
+}
+pub fn Read(path:string)->CopyResult{
+    const data=fs.read_byte_buf_limited(path,32768);if(!data.ok||utf8.first_error(data.data)>=0){return CopyFail("cannot read bounded UTF-8 clipboard");}
+    return new CopyResult{Ok:true,Error:"",Text:data.data.AsString()};
+}
+class RowStrings{Ok:bool;Values:[string];}
+fn ReadStrings(scan:jsonwire.Scan,at:int32,max:int32)->RowStrings{
+    var values:[string]=[];if(strictjson.Kind(scan,at)!="array_start"){return new RowStrings{Ok:false,Values:[]};}var i=at+1;
+    while(strictjson.Kind(scan,i)!="array_end"){const t=Text(scan,i,1024);if(!t.Ok||values.Len()>=max){return new RowStrings{Ok:false,Values:[]};}values.Push(t.Value);i+=1;
+        if(strictjson.Kind(scan,i)=="comma"){i+=1;}else if(strictjson.Kind(scan,i)!="array_end"){return new RowStrings{Ok:false,Values:[]};}}
+    return new RowStrings{Ok:true,Values:values};
+}
+fn Parse(text:string)->Parsed{
+    const data=text.AsBytes();if(data.Len()==0||data.Len()>32768||utf8.first_error(data)>=0){return ParseFail("clipboard size or UTF-8");}
+    const scan=jsonwire.scan_window(data,0,data.Len(),32768,8,8192);if(!scan.ok){return ParseFail("invalid clipboard JSON");}
+    const fields=strictjson.Object(scan,0,"schema|setupSha256|sourceClip|anchorHex|keys|curves");if(!fields.Ok||fields.Value.Len()!=6||strictjson.Text(scan,strictjson.FieldAt(fields,"schema"))!="openspine-key-clipboard/v1"){return ParseFail("clipboard schema or fields");}
+    const setup=strictjson.Text(scan,strictjson.FieldAt(fields,"setupSha256"));const clip=Text(scan,strictjson.FieldAt(fields,"sourceClip"),128);const anchor=Number(strictjson.Text(scan,strictjson.FieldAt(fields,"anchorHex")));if(setup.AsBytes().Len()!=64||!clip.Ok||clip.Value==""||!anchor.Ok||anchor.Value<0.0){return ParseFail("clipboard setup/clip/anchor");}
+    const keys=strictjson.FieldAt(fields,"keys");if(strictjson.Kind(scan,keys)!="array_start"){return ParseFail("clipboard keys must be array");}
+    var rows:[KeyRow]=[];var seen:Map<string,bool> = Map.New();var zero=false;var i=keys+1;
+    while(strictjson.Kind(scan,i)!="array_end"){
+        if(rows.Len()>=64){return ParseFail("clipboard key limit");}const row=strictjson.Object(scan,i,"kind|sourceId|offsetHex|payload");const kind=Int(strictjson.Text(scan,strictjson.FieldAt(row,"kind")));
+        const id=Text(scan,strictjson.FieldAt(row,"sourceId"),256);const offset=Number(strictjson.Text(scan,strictjson.FieldAt(row,"offsetHex")));const payload=ReadStrings(scan,strictjson.FieldAt(row,"payload"),4096);
+        if(!row.Ok||row.Value.Len()!=4||!kind.Ok||kind.Value<0||kind.Value>9||!id.Ok||id.Value==""||seen.Has(id.Value)||!offset.Ok||offset.Value<0.0||anchor.Value+offset.Value>1000000.0||!payload.Ok){return ParseFail("invalid clipboard key kind, identity, offset or payload");}
+        const prefixes:[string]=["eventKey:","drawKey:","attachmentKey:","skinKey:","tintKey:","scaleKey:","shearKey:","deformKey:","ikKey:","boneTrack:"];
+        if(!id.Value.StartsWith(prefixes[kind.Value])){return ParseFail("clipboard source identity kind mismatch");}
+        seen.Set(id.Value,true);if(offset.Value==0.0){zero=true;}rows.Push(new KeyRow{Kind:kind.Value,SourceId:id.Value,Offset:offset.Value,Payload:payload.Values});
+        i=strictjson.Next(scan,i);if(strictjson.Kind(scan,i)=="comma"){i+=1;}else if(strictjson.Kind(scan,i)!="array_end"){return ParseFail("invalid clipboard key list");}
+    }
+    if(!zero||rows.Len()==0){return ParseFail("clipboard selection requires anchor key");}
+    const curvesAt=strictjson.FieldAt(fields,"curves");if(strictjson.Kind(scan,curvesAt)!="array_start"){return ParseFail("clipboard curves must be array");}
+    var curves:[[string]]=[];i=curvesAt+1;while(strictjson.Kind(scan,i)!="array_end"){const row=ReadStrings(scan,i,8);if(!row.Ok||row.Values.Len()!=8||curves.Len()>=192){return ParseFail("invalid clipboard native curve row");}curves.Push(row.Values);i=strictjson.Next(scan,i);if(strictjson.Kind(scan,i)=="comma"){i+=1;}else if(strictjson.Kind(scan,i)!="array_end"){return ParseFail("invalid clipboard curve list");}}
+    return new Parsed{Ok:true,Error:"",Setup:setup,SourceClip:clip.Value,Anchor:anchor.Value,Rows:rows,Curves:curves};
+}
+
+
+fn Prepare(m:project.Model,clip:int32,anchor:float64,row:KeyRow,salt:string)->Prepared{
+    const kind=row.Kind;const p=row.Payload;var owned:[string]=[];for i in 0..p.Len(){owned.Push(p[i].AsBytes().AsString());}
+    var out=new Prepared{Ok:true,Error:"",Kind:kind,Time:anchor+row.Offset,Scope:ToString(kind)+":",EventId:"",Bone:-1,TargetKind:0,Channel:0,Mode:0,Integer:0,Source:false,Stepped:false,Numbers:[],Payload:owned};
+    if(out.Time<0.0||out.Time>m.Clips[clip].Duration){return PreparedFail("clipboard key outside target clip");}
+    if(kind==0){
+        if(p.Len()!=5||project.FindEventDefinition(m,p[0])<0){return PreparedFail("incompatible event definition");}const mask=Int(p[1]);const integer=Int(p[2]);const number=Number(p[3]);
+        if(!mask.Ok||mask.Value<0||mask.Value>7||!integer.Ok||!number.Ok){return PreparedFail("invalid event clipboard payload");}
+        out.Channel=mask.Value;out.Integer=integer.Value;out.Numbers.Push(number.Value);out.EventId="Clipboard"+Crypto.Sha256(salt+":"+row.SourceId).AsBytes().Slice(0,32).AsString();
+        if(project.FindEventKey(m,out.EventId)>=0){return PreparedFail("fresh occurrence identity collision");}out.Scope+=out.EventId;
+    }else if(kind==1){if(p.Len()>289){return PreparedFail("draw-order clipboard limit");}out.Scope+="order";}
+    else if(kind==2||kind==3){
+        if(p.Len()!=2||project.FindSlotGroup(m,p[0])<0){return PreparedFail("incompatible logical slot");}
+        if((kind==2&&project.SkinSlotIndex(m,p[0])>=0)||(kind==3&&project.SkinSlotIndex(m,p[0])<0)){return PreparedFail("incompatible slot/skin mode");}out.Scope+=p[0];
+    }else if(kind==4){
+        if(p.Len()!=9||!Flag(p[3])||!Flag(p[4])){return PreparedFail("invalid tint clipboard shape");}const target=Int(p[0]);const mask=Int(p[2]);
+        if(!target.Ok||target.Value<0||target.Value>1||!mask.Ok||mask.Value<1||mask.Value>3){return PreparedFail("invalid tint target or mask");}
+        out.TargetKind=target.Value;out.Channel=mask.Value;out.Source=p[3]=="1";out.Stepped=p[4]=="1";
+        for i in 5..9{const n=Number(p[i]);if(!n.Ok||n.Value<0.0||n.Value>1.0){return PreparedFail("invalid tint channel");}out.Numbers.Push(n.Value);}
+        out.Scope+=ToString(out.TargetKind)+":"+p[1]+":"+ToString(out.Channel);
+    }else if(kind==5||kind==6){
+        if(p.Len()!=5||!Flag(p[2])||!Flag(p[3])){return PreparedFail("invalid affine clipboard shape");}
+        out.Bone=Bone(m,p[0]);const axis=Int(p[1]);const value=Number(p[4]);if(out.Bone<0||!axis.Ok||axis.Value<0||axis.Value>1||!value.Ok){return PreparedFail("incompatible affine bone/axis/value");}
+        out.Channel=axis.Value;out.Source=p[2]=="1";out.Stepped=p[3]=="1";out.Numbers.Push(value.Value);out.Scope+=ToString(out.Bone)+":"+ToString(out.Channel);
+    }else if(kind==7){
+        if(p.Len()<3||!Flag(p[2])){return PreparedFail("invalid deform clipboard shape");}const mesh=edit.FindMesh(m,p[0]);const mode=Int(p[1]);if(mesh<0||!mode.Ok||mode.Value<0||mode.Value>2||p.Len()!=3+project.DeformSize(m.Meshes[mesh])){return PreparedFail("incompatible deform mesh/shape/mode");}
+        out.Mode=mode.Value;out.Source=mode.Value>0;out.Stepped=p[2]=="1";for i in 3..p.Len(){const n=Number(p[i]);if(!n.Ok){return PreparedFail("invalid deform scalar");}out.Numbers.Push(n.Value);}out.Scope+=p[0];
+    }else if(kind==8){
+        if(p.Len()!=4||project.FindIk(m,p[0])<0||!Flag(p[2])){return PreparedFail("incompatible IK target");}const channel=Int(p[1]);const value=Number(p[3]);
+        if(!channel.Ok||channel.Value<0||channel.Value>2||!value.Ok){return PreparedFail("invalid IK clipboard channel/value");}out.Channel=channel.Value;out.Stepped=p[2]=="1";out.Numbers.Push(value.Value);out.Scope+=p[0]+":"+ToString(out.Channel);
+    }else{
+        if(p.Len()!=5){return PreparedFail("invalid bone clipboard shape");}out.Bone=Bone(m,p[0]);const step=Int(p[1]);if(out.Bone<0||!step.Ok||step.Value<0||step.Value>7){return PreparedFail("incompatible bone or step mask");}out.Channel=step.Value;
+        for i in 2..5{const v=Number(p[i]);if(!v.Ok){return PreparedFail("invalid bone transform");}out.Numbers.Push(v.Value);}out.Scope+=ToString(out.Bone);
+    }
+    if(out.Source){out.Time=(out.Time as float32) as float64;}if(out.Time==0.0){out.Time=0.0;}
+    if(out.Time>m.Clips[clip].Duration){return PreparedFail("float32 key outside target clip");}
+    return out;
+}
+pub fn Paste(m:project.Model,clip:int32,anchor:float64,text:string)->PasteResult{
+    if(clip<0||clip>=m.Clips.Len()||anchor!=anchor||anchor<0.0||anchor>m.Clips[clip].Duration){return PasteFail("invalid paste target clip/time");}
+    const packet=Parse(text);if(!packet.Ok){return PasteFail(packet.Error);}if(SetupFingerprint(m)!=packet.Setup){return PasteFail("clipboard compatible setup digest mismatch");}
+    const initial=project.Encode(m);const salt="openspine-clipboard-occurrence/v1:"+Crypto.Sha256(initial)+":"+Crypto.Sha256(text)+":"+ToString(clip)+":"+Hex(anchor);
+    var occupied:Map<string,bool> = Map.New();
+    for kind in 0..10{var count=edit.TrackKeyCount(m,kind);if(kind==9){count=m.Clips[clip].Keys.Len();}
+        for i in 0..count{var k=edit.TrackKeyAt(m,kind,i);if(kind==9){k=edit.BoneTrackKeyAt(m,clip,i);}if(k.Clip!=clip){continue;}
+            var time=k.Time;if(time==0.0){time=0.0;}occupied.Set(edit.TrackScope(m,k)+":"+Hex(time),true);
+        }
+    }
+    var prepared:[Prepared]=[];var pasted:Map<string,bool> = Map.New();
+    for i in 0..packet.Rows.Len(){const p=Prepare(m,clip,anchor,packet.Rows[i],salt);if(!p.Ok){return PasteFail(p.Error);}const identity=p.Scope+":"+Hex(p.Time);
+        if(occupied.Has(identity)||pasted.Has(identity)){return PasteFail("clipboard destination collision; no overwrite");}pasted.Set(identity,true);prepared.Push(p);
+    }
+    var curves:[project.Curve]=[];var curveIds:Map<string,bool> = Map.New();
+    for i in 0..packet.Curves.Len(){const row=packet.Curves[i];const bone=Bone(m,row[0]);const channel=Int(row[1]);const start=Number(row[2]);const end=Number(row[3]);const x1=Number(row[4]);const y1=Number(row[5]);const x2=Number(row[6]);const y2=Number(row[7]);
+        if(bone<0||!channel.Ok||channel.Value<0||channel.Value>2||!start.Ok||!end.Ok||!x1.Ok||!y1.Ok||!x2.Ok||!y2.Ok||start.Value<0.0||end.Value<=start.Value||x1.Value<0.0||x2.Value<x1.Value||x2.Value>1.0){return PasteFail("incompatible or invalid native clipboard curve");}
+        const a=anchor+start.Value;const b=anchor+end.Value;const scope="9:"+ToString(bone)+":";const identity=scope+Hex(a)+":"+ToString(channel.Value);
+        if(b>m.Clips[clip].Duration||!pasted.Has(scope+Hex(a))||!pasted.Has(scope+Hex(b))||curveIds.Has(identity)){return PasteFail("clipboard curve requires both pasted exact native endpoints");}
+        curveIds.Set(identity,true);curves.Push(new project.Curve{ClipIndex:clip,BoneIndex:bone,Start:a,End:b,Channel:channel.Value,X1:x1.Value,Y1:y1.Value,X2:x2.Value,Y2:y2.Value,Source:[]});
+    }
+    const copied=project.Decode(initial);if(!copied.Ok){return PasteFail(copied.Error);}var out=copied.Value;
+    for i in 0..prepared.Len(){const p=prepared[i];const a=p.Payload;
+        if(p.Kind==0){const row=new project.EventKey{Id:p.EventId.AsBytes().AsString(),ClipIndex:clip,Time:p.Time,Name:a[0].AsBytes().AsString(),OverrideMask:p.Channel,Integer:p.Integer,Number:p.Numbers[0],Text:a[4].AsBytes().AsString()};var keys:[project.EventKey]=[];var inserted=false;
+            for j in 0..out.EventKeys.Len(){const k=out.EventKeys[j];if(!inserted&&(k.ClipIndex>clip||(k.ClipIndex==clip&&k.Time>row.Time))){keys.Push(row);inserted=true;}keys.Push(k);}if(!inserted){keys.Push(row);}out.EventKeys=keys;
+        }
+        if(p.Kind==1){var ids:[string]=[];for j in 0..a.Len(){ids.Push(a[j].AsBytes().AsString());}const row=new project.DrawKey{ClipIndex:clip,Time:p.Time,Ids:ids};var keys:[project.DrawKey]=[];var inserted=false;
+            for j in 0..out.DrawKeys.Len(){const k=out.DrawKeys[j];if(!inserted&&(k.ClipIndex>clip||(k.ClipIndex==clip&&k.Time>row.Time))){keys.Push(row);inserted=true;}keys.Push(k);}if(!inserted){keys.Push(row);}out.DrawKeys=keys;
+        }
+        if(p.Kind==2){const row=new project.AttachmentKey{ClipIndex:clip,Time:p.Time,GroupId:a[0].AsBytes().AsString(),Active:a[1].AsBytes().AsString()};var keys:[project.AttachmentKey]=[];var inserted=false;
+            for j in 0..out.AttachmentKeys.Len(){const k=out.AttachmentKeys[j];if(!inserted&&(k.ClipIndex>clip||(k.ClipIndex==clip&&k.Time>row.Time))){keys.Push(row);inserted=true;}keys.Push(k);}if(!inserted){keys.Push(row);}out.AttachmentKeys=keys;
+        }
+        if(p.Kind==3){const row=new project.SkinKey{ClipIndex:clip,Time:p.Time,GroupId:a[0].AsBytes().AsString(),PlaceholderId:a[1].AsBytes().AsString()};var keys:[project.SkinKey]=[];var inserted=false;
+            for j in 0..out.SkinKeys.Len(){const k=out.SkinKeys[j];if(!inserted&&(k.ClipIndex>clip||(k.ClipIndex==clip&&k.GroupId==row.GroupId&&k.Time>row.Time))){keys.Push(row);inserted=true;}keys.Push(k);}if(!inserted){keys.Push(row);}out.SkinKeys=keys;
+        }
+        if(p.Kind==4){const row=new project.TintKey{ClipIndex:clip,Kind:p.TargetKind,TargetId:a[1].AsBytes().AsString(),Time:p.Time,Mask:p.Channel,Source:p.Source,Step:p.Stepped,Value:new project.TintColor{R:p.Numbers[0],G:p.Numbers[1],B:p.Numbers[2],A:p.Numbers[3]}};var keys:[project.TintKey]=[];var inserted=false;
+            for j in 0..out.TintKeys.Len(){const k=out.TintKeys[j];if(!inserted&&(k.ClipIndex>clip||(k.ClipIndex==clip&&k.Kind==row.Kind&&k.TargetId==row.TargetId&&k.Mask==row.Mask&&k.Time>row.Time))){keys.Push(row);inserted=true;}keys.Push(k);}if(!inserted){keys.Push(row);}out.TintKeys=keys;
+        }
+        if(p.Kind==5){const row=new project.ScaleKey{ClipIndex:clip,BoneIndex:p.Bone,Axis:p.Channel,Time:p.Time,Value:p.Numbers[0],Source:p.Source,Step:p.Stepped};var keys:[project.ScaleKey]=[];var inserted=false;
+            for j in 0..out.ScaleKeys.Len(){const k=out.ScaleKeys[j];if(!inserted&&(k.ClipIndex==clip&&k.BoneIndex==row.BoneIndex&&k.Axis==row.Axis&&k.Time>row.Time)){keys.Push(row);inserted=true;}keys.Push(k);}if(!inserted){keys.Push(row);}out.ScaleKeys=keys;
+        }
+        if(p.Kind==6){const row=new project.ShearKey{ClipIndex:clip,BoneIndex:p.Bone,Axis:p.Channel,Time:p.Time,Value:p.Numbers[0],Source:p.Source,Step:p.Stepped};var keys:[project.ShearKey]=[];var inserted=false;
+            for j in 0..out.ShearKeys.Len(){const k=out.ShearKeys[j];if(!inserted&&(k.ClipIndex==clip&&k.BoneIndex==row.BoneIndex&&k.Axis==row.Axis&&k.Time>row.Time)){keys.Push(row);inserted=true;}keys.Push(k);}if(!inserted){keys.Push(row);}out.ShearKeys=keys;
+        }
+        if(p.Kind==7){var values:[float64]=[];for j in 0..p.Numbers.Len(){values.Push(p.Numbers[j]);}const row=new project.DeformKey{ClipIndex:clip,MeshId:a[0].AsBytes().AsString(),Time:p.Time,Mode:p.Mode,Step:p.Stepped,Values:values};var keys:[project.DeformKey]=[];var inserted=false;
+            for j in 0..out.DeformKeys.Len(){const k=out.DeformKeys[j];if(!inserted&&(k.ClipIndex>clip||(k.ClipIndex==clip&&k.MeshId==row.MeshId&&k.Time>row.Time))){keys.Push(row);inserted=true;}keys.Push(k);}if(!inserted){keys.Push(row);}out.DeformKeys=keys;
+        }
+        if(p.Kind==8){const row=new project.IkKey{ClipIndex:clip,Id:a[0].AsBytes().AsString(),Channel:p.Channel,Time:p.Time,Value:p.Numbers[0],Step:p.Stepped};var keys:[project.IkKey]=[];var inserted=false;
+            for j in 0..out.IkKeys.Len(){const k=out.IkKeys[j];if(!inserted&&(k.ClipIndex==clip&&k.Id==row.Id&&k.Channel==row.Channel&&k.Time>row.Time)){keys.Push(row);inserted=true;}keys.Push(k);}if(!inserted){keys.Push(row);}out.IkKeys=keys;
+        }
+        if(p.Kind==9){out.Clips[clip].Keys.Push(new project.Key{BoneIndex:p.Bone,Time:p.Time,X:p.Numbers[0],Y:p.Numbers[1],Rotation:p.Numbers[2],StepMask:p.Channel});}
+    }
+    for i in 0..curves.Len(){out.Curves.Push(curves[i]);}
+    const final=project.Encode(out);if(final==""){const error=project.Validate(out);if(error!=""){return PasteFail(error);}return PasteFail("clipboard result exceeds model limit");}
+    const decoded=project.Decode(final);if(!decoded.Ok){return PasteFail(decoded.Error);}const value=decoded.Value;
+    var ids:[string]=[];for i in 0..prepared.Len(){const p=prepared[i];var count=edit.TrackKeyCount(value,p.Kind);if(p.Kind==9){count=value.Clips[clip].Keys.Len();}var found=false;
+        for j in 0..count{var k=edit.TrackKeyAt(value,p.Kind,j);if(p.Kind==9){k=edit.BoneTrackKeyAt(value,clip,j);}if(k.Clip==clip&&k.Time==p.Time&&edit.TrackScope(value,k)==p.Scope){ids.Push(k.Id.AsBytes().AsString());found=true;break;}}if(!found){return PasteFail("clipboard result identity missing");}
+    }
+    return new PasteResult{Edit:new edit.EditResult{Ok:true,Value:value,Error:""},Ids:ids};
+}
