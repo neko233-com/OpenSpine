@@ -4,6 +4,7 @@ import os;
 import fs;
 import utf8;
 import "./PngPreview.wang" as png;
+import "./SceneTextures.wang" as scene;
 import "./Project.wang" as project;
 import "./Skinning.wang" as skin;
 import "./Edit.wang" as edit;
@@ -220,11 +221,13 @@ class HierarchySession{
 }
 fn NewHierarchy()->HierarchySession{const empty:List<string> = List.New();return new HierarchySession{Assets:gui.asset_browser_control(".",empty,empty,0,0,4096,2097152,2097152),AssetManifest:-1,AssetProjection:0,AssetQuery:"",Trees:[gui.tree_control(),gui.tree_control(),gui.tree_control(),gui.tree_control(),gui.tree_control()],Revision:[-1,-1,-1,-1,-1],Query:"",Searching:false,Visible:0};}
 
-pub class PreviewSession { Texture:gui.Texture; SlotId:string; AssetPath:string; CropIdentity:string; CropX:int64; CropY:int64; CropWidth:int64; CropHeight:int64; Dock:DockLayout; Hierarchy:HierarchySession;
-pub fn Clear(view:gui.Ui){
-    if(self.Texture.width>0){gui.release_texture_for(view,self.Texture);}
-    self.Texture=gui.blank();self.SlotId="";self.AssetPath="";self.CropIdentity="";self.CropX=0;self.CropY=0;self.CropWidth=0;self.CropHeight=0;
+pub class PreviewSession { Texture:gui.Texture; SlotId:string; AssetPath:string; CropIdentity:string; CropX:int64; CropY:int64; CropWidth:int64; CropHeight:int64; Dock:DockLayout; Hierarchy:HierarchySession; Scene:scene.Cache;
+fn ClearSelected(view:gui.Ui)->bool{
+    if(self.Texture.width>0&&!gui.release_texture_for(view,self.Texture)){return false;}
+    self.Texture=gui.blank();self.SlotId="";self.AssetPath="";self.CropIdentity="";self.CropX=0;self.CropY=0;self.CropWidth=0;self.CropHeight=0;return true;
 }
+pub fn Clear(view:gui.Ui){self.ClearSelected(view);self.Scene.Disable(view);}
+pub fn NeedsTextureRedraw(now:int64)->bool{return self.Scene.NeedsDraw(now);}
 fn CropKey(model:project.Model,id:string)->string{
     const i=project.AtlasIndex(model,id);if(i<0){return "full";}
     const r=model.Atlas[i];return ToString(r.X)+":"+ToString(r.Y)+":"+ToString(r.Width)+":"+ToString(r.Height);
@@ -252,7 +255,7 @@ fn Toggle(view:gui.Ui,state:editor.State,path:string){
     var id="";var assetPath="";
     if(selected>=0){id=state.Model.Slots[selected].Id;assetPath=state.Model.Slots[selected].AssetPath;}
     else{id=state.Model.Meshes[meshIndex].Id;assetPath=state.Model.Meshes[meshIndex].AssetPath;}
-    self.Clear(view);
+    self.Clear(view);if(self.Scene.Fault||self.Texture.width>0){state.ReportStatus("Texture release failed; preview stopped");return;}
     const candidate=png.Read(path,assetPath);
     if(!candidate.Ok){state.ReportStatus(candidate.Error);return;}
     var cropX:int64=0;var cropY:int64=0;var cropWidth=candidate.Width;var cropHeight=candidate.Height;
@@ -261,20 +264,8 @@ fn Toggle(view:gui.Ui,state:editor.State,path:string){
         const r=state.Model.Atlas[at];cropX=r.X as int64;cropY=r.Y as int64;cropWidth=r.Width as int64;cropHeight=r.Height as int64;
         if(cropX+cropWidth>candidate.Width || cropY+cropHeight>candidate.Height){state.ReportStatus("Atlas rectangle outside PNG dimensions");return;}
     }
-    // Upload only a private owned snapshot of the sandbox-checked bytes.
-    const scratch=fs.temp_dir("openspine-png-preview");
-    const file=fs.join(scratch,"Preview.png");
-    const write=Sys.FsWriteBytes(file,Crypto.HexEncode(candidate.Data));
-    var loaded=gui.blank();
-    if(Json.AsBool(Json.Get(write,"ok"))){
-        var actual=file;if(!fs.is_absolute(file)){actual=fs.join(fs.root(),file);}
-        loaded=gui.texture_for(view,actual);
-    }
-    fs.grant("delete");fs.remove_all(scratch);fs.revoke("delete");
-    if(loaded.width!=candidate.Width || loaded.height!=candidate.Height){
-        if(loaded.width>0){gui.release_texture_for(view,loaded);}
-        state.ReportStatus("PNG preview decode failed");return;
-    }
+    const loaded=scene.Upload(view,candidate);
+    if(loaded.width==0){state.ReportStatus("PNG preview decode failed");return;}
     self.Texture=loaded;self.SlotId=id;self.AssetPath=assetPath;self.CropIdentity=self.CropKey(state.Model,id);self.CropX=cropX;self.CropY=cropY;self.CropWidth=cropWidth;self.CropHeight=cropHeight;state.ReportStatus("Texture preview on");
 }
 }
@@ -284,7 +275,7 @@ pub fn SetHierarchySearch(preview:PreviewSession,state:editor.State,text:string)
     if(state.AssetMode!=0 || state.CameraDragging || state.KeyDragging || preview.Dock.Active!=0){return false;}
     if(!preview.Hierarchy.Replace(text)){return false;}state.SetTreeScroll(0);return true;
 }
-pub fn NewPreview()->PreviewSession{return new PreviewSession{Texture:gui.blank(),SlotId:"",AssetPath:"",CropIdentity:"",CropX:0,CropY:0,CropWidth:0,CropHeight:0,Dock:NewDock(),Hierarchy:NewHierarchy()};}
+pub fn NewPreview()->PreviewSession{return new PreviewSession{Texture:gui.blank(),SlotId:"",AssetPath:"",CropIdentity:"",CropX:0,CropY:0,CropWidth:0,CropHeight:0,Dock:NewDock(),Hierarchy:NewHierarchy(),Scene:scene.Create(16,67108864)};}
 
 
 fn Format(value:float64)->string { var n=(value*10.0) as int64; var prefix=""; if(n<0){prefix="-";n=-n;} return prefix+ToString(n/10)+"."+ToString(n%10); }
@@ -294,7 +285,7 @@ fn CompactButton(view:gui.Ui,id:string,x:int64,y:int64,w:int64,text:string,fg:in
     else if(w>0){gui.button_sized(view,id,x,y,w,22,text,fg,bg);}
 }
 fn HeaderBackplate(view:gui.Ui){apple.Toolbar(view,Style,0,0,view.width,32);apple.Toolbar(view,Style,0,32,view.width,38);}
-fn Header(view:gui.Ui,state:editor.State,path:string) {
+fn Header(view:gui.Ui,state:editor.State,path:string,preview:PreviewSession) {
     gui.draw_icon(view,8,9,14,"bone",0xFF6230);CompactLabel(view,26,6,112,"OpenSpine",Ink,Frame);
     gui.line(view,140,6,140,26,Rule);
     CompactButton(view,"save",146,5,50,"Save",Ink,Surface);CompactButton(view,"load",199,5,72,"Reload",Ink,Surface);
@@ -303,7 +294,11 @@ fn Header(view:gui.Ui,state:editor.State,path:string) {
     var playLabel="Play";if(state.Playing){playLabel="Pause";}
     CompactButton(view,"play",395,5,64,playLabel,Ink,Surface);
     var title=state.Model.Name;if(state.Dirty){title=title+" *";}if(path==""){title=title+" / sample";}
-    CompactLabel(view,470,6,Math.Imax(30,view.width-635),title,Muted,Frame);var glassLabel="Solid";if(state.ReduceTransparency){glassLabel="Glass";}CompactButton(view,"toggleGlass",view.width-150,5,66,glassLabel,Ink,Surface);var themeLabel="Light";if(state.LightTheme){themeLabel="Dark";}CompactButton(view,"toggleTheme",view.width-78,5,70,themeLabel,Ink,Surface);
+    CompactLabel(view,470,6,Math.Imax(22,view.width-786),title,Muted,Frame);
+    var textureLabel="Textures";if(preview.Scene.Fault){textureLabel="PNG fault";}else if(preview.Scene.Enabled){textureLabel=ToString(preview.Scene.ReadyCount())+"/"+ToString(preview.Scene.TotalVisible)+" PNG";}
+    CompactButton(view,"sceneTextures",view.width-302,5,82,textureLabel,Ink,Surface);
+    if(preview.Scene.Enabled){CompactButton(view,"sceneTextureRefresh",view.width-217,5,64,"Refresh",Ink,Surface);}else{CompactLabel(view,view.width-215,6,62,"PNG off",Muted,Frame);}
+    var glassLabel="Solid";if(state.ReduceTransparency){glassLabel="Glass";}CompactButton(view,"toggleGlass",view.width-150,5,66,glassLabel,Ink,Surface);var themeLabel="Light";if(state.LightTheme){themeLabel="Dark";}CompactButton(view,"toggleTheme",view.width-78,5,70,themeLabel,Ink,Surface);
     const labels:[string]=["Modeling","Mesh","Constraints","Animation","Graph","Preview"];
     const ids:[string]=["setup","meshStage","constraintsStage","animate","graphStage","previewStage"];
     const icons:[string]=["bone","slot","constraint","play","diamond","eye"];
@@ -420,13 +415,13 @@ fn RegionProperties(view:gui.Ui,state:editor.State,x:int64,index:int32,preview:P
     if(state.TintPanel){TintProperties(view,state,x,groupY+GroupPropertiesHeight(state));}
     if(enabled){CompactButton(view,"regionToMesh",x+12,Top+201,230,"Convert to rigid mesh",Ink,Selected);}
 
-    var text="Preview PNG";if(preview.Matches(state)){text="Hide PNG";}
+    var text="Preview PNG";if(preview.Scene.Enabled){text="Solo PNG";}if(preview.Matches(state)){text="Hide PNG";}
     CompactButton(view,"previewTexture",x+136,Top+32,106,text,Ink,Selected);
 }
 fn MeshProperties(view:gui.Ui,state:editor.State,x:int64,index:int32,preview:PreviewSession) {
     const mesh=state.Model.Meshes[index];
     CompactLabel(view,x+12,Top+34,120,mesh.Name,Accent,Panel);
-    var text="Preview PNG";if(preview.Matches(state)){text="Hide PNG";}
+    var text="Preview PNG";if(preview.Scene.Enabled){text="Solo PNG";}if(preview.Matches(state)){text="Hide PNG";}
     CompactButton(view,"previewTexture",x+136,Top+32,106,text,Ink,Selected);
     CompactLabel(view,x+12,Top+55,120,"WEIGHTED MESH",Muted,Panel);
     if(!state.Animation && !state.Playing){CompactButton(view,"assetEdit",x+132,Top+55,112,"Edit path",Ink,Selected);}
@@ -662,6 +657,23 @@ fn PropertyBody(view:gui.Ui,state:editor.State,height:int64,preview:PreviewSessi
 fn Pixel(value:float64,scale:float64,offset:int64)->int64 {
     return offset+(value*scale) as int64;
 }
+fn TextureRegion(view:gui.Ui,texture:gui.Texture,crop:scene.Crop,ax:int64,ay:int64,bx:int64,by:int64,cx:int64,cy:int64,dx:int64,dy:int64,rgb:int64,opacity:int64)->bool{
+    if(!crop.Ok||texture.width<=0){return false;}gui.regions_begin(view,texture,true);
+    const ok=gui.projective_region(view,texture,crop.X,crop.Y,crop.Width,crop.Height,dx as float64,dy as float64,1.0,cx as float64,cy as float64,1.0,bx as float64,by as float64,1.0,ax as float64,ay as float64,1.0,rgb,opacity);gui.regions_end(view);return ok;
+}
+fn TextureMesh(view:gui.Ui,texture:gui.Texture,crop:scene.Crop,mesh:project.MeshSlot,result:skin.PositionsResult,scale:float64,centerX:int64,centerY:int64,rgb:int64,opacity:int64)->[bool]{
+    var rendered:[bool]=[];if(!crop.Ok||texture.width<=0){return rendered;}gui.regions_begin(view,texture,true);
+    var j:int32=0;while(j+2<mesh.Indices.Len()){
+        const ia=mesh.Indices[j];const ib=mesh.Indices[j+1];const ic=mesh.Indices[j+2];var ok=false;
+        if(ia>=0&&ib>=0&&ic>=0&&ia<result.Points.Len()&&ib<result.Points.Len()&&ic<result.Points.Len()){
+            const a=result.Points[ia];const b=result.Points[ib];const c=result.Points[ic];const ua=mesh.Vertices[ia];const ub=mesh.Vertices[ib];const uc=mesh.Vertices[ic];
+            ok=gui.projective_triangle(view,texture,crop.X,crop.Y,crop.Width,crop.Height,
+                a.X*scale+(centerX as float64),-a.Y*scale+(centerY as float64),1.0,ua.U,ua.V,
+                b.X*scale+(centerX as float64),-b.Y*scale+(centerY as float64),1.0,ub.U,ub.V,
+                c.X*scale+(centerX as float64),-c.Y*scale+(centerY as float64),1.0,uc.U,uc.V,rgb,opacity);
+        }rendered.Push(ok);j+=3;
+    }gui.regions_end(view);return rendered;
+}
 fn Viewport(view:gui.Ui,state:editor.State,height:int64,preview:PreviewSession) {
     var x=Side;var w=view.width-Side-Inspector;
     if(w<1 || height<1){return;}
@@ -727,13 +739,16 @@ fn Viewport(view:gui.Ui,state:editor.State,height:int64,preview:PreviewSession) 
             var tintClip:int32=-1;if(state.Animation){tintClip=state.Clip;}const tint=project.EffectiveTint(state.Model,slot.Id,tintClip,state.Time);const opacity=project.TintByte(tint.A);
             if(slot.Id==state.SlotId){fill=0x3B665E;edge=Accent;}fill=project.TintedRGB(fill,tint);
             var textured=false;
-            if(preview.SlotId==slot.Id && preview.AssetPath==slot.AssetPath && preview.Texture.width>0){
-                gui.regions_begin(view,preview.Texture,true);
-                textured=gui.projective_region(view,preview.Texture,preview.CropX,preview.CropY,preview.CropWidth,preview.CropHeight,dx as float64,dy as float64,1.0,cx as float64,cy as float64,1.0,bx as float64,by as float64,1.0,ax as float64,ay as float64,1.0,project.TintRGB(tint),opacity);
-                gui.regions_end(view);
+            const resident=preview.Scene.Lookup(state.Model,slot.Id,slot.AssetPath);
+            if(resident>=0){const item=preview.Scene.Items[resident];const crop=scene.TextureCrop(state.Model,slot.Id,item.Texture.width,item.Texture.height);
+                textured=TextureRegion(view,item.Texture,crop,ax,ay,bx,by,cx,cy,dx,dy,project.TintRGB(tint),opacity);
+            }else if(preview.SlotId==slot.Id && preview.AssetPath==slot.AssetPath && preview.Texture.width>0){
+                const crop=scene.TextureCrop(state.Model,slot.Id,preview.Texture.width,preview.Texture.height);
+                textured=TextureRegion(view,preview.Texture,crop,ax,ay,bx,by,cx,cy,dx,dy,project.TintRGB(tint),opacity);
             }
             if(!textured && opacity>0){if(opacity==255){gui.tri(view,ax,ay,bx,by,cx,cy,fill);gui.tri(view,ax,ay,cx,cy,dx,dy,fill);}
                 else{gui.alpha_tri(view,ax,ay,bx,by,cx,cy,fill,opacity);gui.alpha_tri(view,ax,ay,cx,cy,dx,dy,fill,opacity);}}
+            if(state.Stage==5&&preview.Scene.Enabled){continue;}
             gui.line(view,ax,ay,bx,by,edge);gui.line(view,bx,by,cx,cy,edge);gui.line(view,cx,cy,dx,dy,edge);gui.line(view,dx,dy,ax,ay,edge);
             const px=(ax+cx)/2;const py=(ay+cy)/2;
             gui.box(view,px-4,py-4,9,9,0xE2AA73);
@@ -750,24 +765,9 @@ fn Viewport(view:gui.Ui,state:editor.State,height:int64,preview:PreviewSession) 
         const tint=project.EffectiveTint(state.Model,mesh.Id,deformClip,state.Time);const opacity=project.TintByte(tint.A);
         if(mesh.Id==state.MeshId){fill=0x765E9B;edge=0xF1C9FF;}fill=project.TintedRGB(fill,tint);
         var rendered:[bool]=[];
-        if(preview.Texture.width>0 && preview.SlotId==mesh.Id && preview.AssetPath==mesh.AssetPath){
-            gui.regions_begin(view,preview.Texture,true);
-            var j:int32=0;
-            while(j+2<mesh.Indices.Len()){
-                const ia=mesh.Indices[j];const ib=mesh.Indices[j+1];const ic=mesh.Indices[j+2];
-                var ok=false;
-                if(ia>=0 && ib>=0 && ic>=0 && ia<result.Points.Len() && ib<result.Points.Len() && ic<result.Points.Len()){
-                    const a=result.Points[ia];const b=result.Points[ib];const c=result.Points[ic];
-                    const ua=mesh.Vertices[ia];const ub=mesh.Vertices[ib];const uc=mesh.Vertices[ic];
-                    ok=gui.projective_triangle(view,preview.Texture,preview.CropX,preview.CropY,preview.CropWidth,preview.CropHeight,
-                        a.X*scale+(centerX as float64),-a.Y*scale+(centerY as float64),1.0,ua.U,ua.V,
-                        b.X*scale+(centerX as float64),-b.Y*scale+(centerY as float64),1.0,ub.U,ub.V,
-                        c.X*scale+(centerX as float64),-c.Y*scale+(centerY as float64),1.0,uc.U,uc.V,project.TintRGB(tint),opacity);
-                }
-                rendered.Push(ok);j+=3;
-            }
-            gui.regions_end(view);
-        }
+        const resident=preview.Scene.Lookup(state.Model,mesh.Id,mesh.AssetPath);
+        if(resident>=0){const item=preview.Scene.Items[resident];const crop=scene.TextureCrop(state.Model,mesh.Id,item.Texture.width,item.Texture.height);rendered=TextureMesh(view,item.Texture,crop,mesh,result,scale,centerX,centerY,project.TintRGB(tint),opacity);}
+        else if(preview.Texture.width>0 && preview.SlotId==mesh.Id && preview.AssetPath==mesh.AssetPath){const crop=scene.TextureCrop(state.Model,mesh.Id,preview.Texture.width,preview.Texture.height);rendered=TextureMesh(view,preview.Texture,crop,mesh,result,scale,centerX,centerY,project.TintRGB(tint),opacity);}
         var offset:int32=0;
         while(offset+2<mesh.Indices.Len()){
             const ia=mesh.Indices[offset];const ib=mesh.Indices[offset+1];const ic=mesh.Indices[offset+2];
@@ -777,15 +777,16 @@ fn Viewport(view:gui.Ui,state:editor.State,height:int64,preview:PreviewSession) 
                 const bx=Pixel(b.X,scale,centerX);const by=Pixel(-b.Y,scale,centerY);
                 const cx=Pixel(c.X,scale,centerX);const cy=Pixel(-c.Y,scale,centerY);
                 if((offset/3>=rendered.Len() || !rendered[offset/3])&&opacity>0){if(opacity==255){gui.tri(view,ax,ay,bx,by,cx,cy,fill);}else{gui.alpha_tri(view,ax,ay,bx,by,cx,cy,fill,opacity);}}
-                gui.line(view,ax,ay,bx,by,edge);gui.line(view,bx,by,cx,cy,edge);gui.line(view,cx,cy,ax,ay,edge);
+                if(state.Stage!=5||!preview.Scene.Enabled){gui.line(view,ax,ay,bx,by,edge);gui.line(view,bx,by,cx,cy,edge);gui.line(view,cx,cy,ax,ay,edge);
                 if(offset==0){
                     const px=(ax+bx+cx)/3;const py=(ay+by+cy)/3;
                     gui.box(view,px-4,py-4,9,9,0xBD9DFF);
                     if(px>=x+8 && px<x+w-8 && py>=Top+8 && py<Top+height-8){gui.hit(view,"mesh:"+ToString(i),px-8,py-8,17,17);}
-                }
+                }}
             }
             offset+=3;
         }
+        if(state.Stage==5&&preview.Scene.Enabled){continue;}
         if(mesh.Id==state.MeshId && !state.Animation && !state.Playing){
             const meta=project.MeshMetadataIndex(state.Model,mesh.Id);if(meta>=0){
                 const r=state.Model.MeshMetadata[meta];if(r.Hull>=3){for k in 0..r.Hull{
@@ -1000,7 +1001,8 @@ fn Timeline(view:gui.Ui,state:editor.State) {
     var status=state.Status;if(state.KeyDragging && state.KeyDragMoved){status="Key preview: "+TimeLabel(TimeUnit(state.KeyDragFrom))+" → "+TimeLabel(TimeUnit(state.KeyDragCandidate))+" s";}CompactLabel(view,8,view.height-18,view.width-16,status,Muted,Frame);
 }
 pub fn Draw(view:gui.Ui,state:editor.State,path:string,preview:PreviewSession){
-    if(preview.Texture.width>0 && !preview.Matches(state)){if(!preview.RefreshCrop(state)){preview.Clear(view);}}
+    if(preview.Texture.width>0 && !preview.Matches(state)){if(!preview.RefreshCrop(state)){preview.ClearSelected(view);}}
+    var textureClip:int32=-1;if(state.Animation){textureClip=state.Clip;}preview.Scene.Prepare(view,state.Model,path,textureClip,state.Time);
     ApplyStyle(state.LightTheme);GlassSampleCount=0;GlassFallbackCount=0;GlassErrorCount=0;GlassMaskedCaptionCount=0;GlassOpaqueCaptionCount=0;gui.begin(view);
     gui.box(view,0,0,view.width,view.height,Background);
     if(view.width<840 || view.height<580){gui.label(view,20,30,view.width-40,"Resize window to at least 840 x 580",Ink,Background);return;}
@@ -1014,7 +1016,7 @@ pub fn Draw(view:gui.Ui,state:editor.State,path:string,preview:PreviewSession){
     Side=right;gui.origin(view,view.width-right,0);Hierarchy(view,state,TreeHeight,preview);gui.origin(view,0,0);
     Top=70+TreeHeight+4;Inspector=right;gui.clip(view,view.width-right,Top,right,height-TreeHeight-4);Properties(view,state,height-TreeHeight-4,preview);gui.clip(view,0,0,0,0);
     Top=70;Side=186;Timeline(view,state);
-    Header(view,state,path);
+    Header(view,state,path,preview);
     gui.splitter_draw(view,preview.Dock.Main,"dockMain",0,Top,height,Rule);
     if(state.Animation){gui.splitter_draw(view,preview.Dock.AnimationTree,"dockTree",view.width-right,Top,right,Rule);gui.splitter_draw(view,preview.Dock.Timeline,"dockTimeline",0,Top,view.width,Rule);}
     else{gui.splitter_draw(view,preview.Dock.ModelTree,"dockTree",view.width-right,Top,right,Rule);}
@@ -1165,6 +1167,10 @@ pub fn Action(view:gui.Ui,state:editor.State,path:string,key:int64,target:string
     if(target=="redo"){state.Redo();return;}
     if(target=="save"){state.Save(path);return;}
     if(target=="load"){preview.Clear(view);state.Reload(path);return;}
+    if(target=="sceneTextures"){
+        if(preview.Scene.Enabled){preview.Scene.Disable(view);if(preview.Scene.Fault){state.ReportStatus("Texture release failed; cache stopped");}else{state.ReportStatus("Scene PNG cache off");}}else{if(!preview.ClearSelected(view)){state.ReportStatus("Solo texture release failed");return;}if(preview.Scene.Enable(view,path)){state.ReportStatus("Scene PNG previews on (bounded)");}else{state.ReportStatus("Save/open project and use a supported PNG backend");}}return;
+    }
+    if(target=="sceneTextureRefresh"){preview.Scene.Refresh(view);if(preview.Scene.Fault){state.ReportStatus("Texture release failed; cache stopped");}return;}
     if(target=="previewTexture"){preview.Toggle(view,state,path);return;}
     if(target=="assetEdit"){state.BeginAssetEdit();return;}
     if(target=="regionAdd"){state.BeginRegion();return;}
@@ -1315,7 +1321,7 @@ pub fn Run(initialPath:string,newFile:bool) {
         const input=HandleInput(view,state,initialPath,preview);if(input<0){break;}if(input==1){view.dirty=true;}
         var now=os.monotonic_ms();
         if(state.Playing && now-lastDraw>=33){state.Tick((now-previous) as float64/1000.0);view.dirty=true;previous=now;}
-        if(!state.Playing){previous=now;}
+        if(!state.Playing){previous=now;}if(preview.NeedsTextureRedraw(now)){view.dirty=true;}
         if(view.dirty && view.width>0 && view.height>0){
             Draw(view,state,initialPath,preview);
             gui.present(view);lastDraw=now;
@@ -2117,4 +2123,39 @@ pub fn RunAffineScaleSmoke(input:string,output:string,textureCapture:string,befo
     ProbeClick(view,state,output,"save",preview);Assert(!state.Dirty);const read=project.Load(output);Assert(read.Ok);AssertEq(project.Encode(read.Value),project.Encode(state.Model));
     Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"undo",preview);AssertEq(project.Encode(state.Model),exact);
     Draw(view,state,input,preview);view.capture_path=undoCapture;gui.present(view);preview.Clear(view);gui.shutdown(view);Io.Println("registered affine source key edit, Save and exact Undo passed");
+}
+
+fn SettleScene(view:gui.Ui,state:editor.State,path:string,preview:PreviewSession){
+    for i in 0..10{Draw(view,state,path,preview);gui.present(view);if(preview.Scene.Pending==0){return;}}Assert(false);
+}
+pub fn RunSceneTextureSmoke(input:string,replacement:string,backgroundCapture:string,allCapture:string,movedCapture:string,updatedCapture:string,soloCapture:string){
+    var state=editor.Create();state.Reload(input);const exact=project.Encode(state.Model);var view=gui.window("OpenSpine scene PNG cache",1280,800);var preview=NewPreview();gui.poll(view);
+    Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"sceneTextures",preview);Assert(preview.Scene.Enabled);
+    SettleScene(view,state,input,preview);AssertEq(preview.Scene.ReadyCount(),2);AssertEq(preview.Scene.VisibleCount,3);AssertEq(preview.Scene.Bytes,12);AssertEq(preview.Scene.Loads,2);
+    const atlas=preview.Scene.Lookup(state.Model,"Left","Art/Atlas.png");const shared=preview.Scene.Lookup(state.Model,"Right","Art/Atlas.png");Assert(atlas>=0&&atlas==shared);Assert(gui.owns_texture(view,preview.Scene.Items[atlas].Texture));
+    Assert(preview.Scene.Lookup(state.Model,"Missing","Art/Missing.png")<0);
+    ProbeClick(view,state,input,"previewStage",preview);AssertEq(state.Stage,5);Assert(state.Scrub(0.0));Draw(view,state,input,preview);view.capture_path=backgroundCapture;gui.present(view);
+    Assert(state.Scrub(0.5));Draw(view,state,input,preview);view.capture_path=allCapture;gui.present(view);AssertEq(preview.Scene.Loads,2);
+    Assert(state.Scrub(1.0));Draw(view,state,input,preview);view.capture_path=movedCapture;gui.present(view);AssertEq(preview.Scene.Loads,2);
+    // Mutate only the synthetic asset supplied for this probe. The project is
+    // immutable and the production editor never writes an asset preview path.
+    const data=fs.read_byte_buf_limited(replacement,1024);Assert(data.ok);const asset=png.ResolvePath(input,"Art/Atlas.png");Assert(asset!="");
+    const write=Sys.FsWriteBytes(asset,Crypto.HexEncode(data.data));Assert(Json.AsBool(Json.Get(write,"ok")));Time.SleepMs(1100);
+    SettleScene(view,state,input,preview);AssertEq(preview.Scene.Loads,3);AssertEq(preview.Scene.Bytes,12);AssertEq(preview.Scene.ReadyCount(),2);
+    Draw(view,state,input,preview);view.capture_path=updatedCapture;gui.present(view);
+    const missingPath=png.ResolvePath(input,"Art/Missing.png");Assert(Json.AsBool(Json.Get(Sys.FsWriteBytes(missingPath,Crypto.HexEncode(data.data)),"ok")));Time.SleepMs(1100);
+    SettleScene(view,state,input,preview);AssertEq(preview.Scene.Loads,4);AssertEq(preview.Scene.Bytes,20);AssertEq(preview.Scene.ReadyCount(),3);
+    ProbeClick(view,state,input,"sceneTextureRefresh",preview);SettleScene(view,state,input,preview);AssertEq(preview.Scene.Loads,7);AssertEq(preview.Scene.Bytes,20);
+    ProbeClick(view,state,input,"sceneTextures",preview);Assert(!preview.Scene.Enabled);AssertEq(preview.Scene.Bytes,0);AssertEq(preview.Scene.Items.Len(),0);
+    Draw(view,state,input,preview);view.capture_path=soloCapture;gui.present(view);AssertEq(project.Encode(state.Model),exact);
+    // Tiny adjustable test budgets exercise exact residency and LRU eviction
+    // without generating a large file or exhausting GPU memory.
+    var m=project.NewSample();const a=edit.SetRegion(m,"A","A",0,"Art/Atlas.png",0.0,0.0,0.0,10.0,10.0);Assert(a.Ok);m=a.Value;
+    const b=edit.SetRegion(m,"B","B",0,"Art/Blue.png",0.0,0.0,0.0,10.0,10.0);Assert(b.Ok);m=b.Value;
+    const without=edit.RemoveRegion(m,"A");Assert(without.Ok);const next=edit.SetRegion(without.Value,"C","C",0,"Art/Replacement.png",0.0,0.0,0.0,10.0,10.0);Assert(next.Ok);
+    var cap=scene.Create(2,12);Assert(cap.Enable(view,input));cap.Prepare(view,m,input,-1,0.0);AssertEq(cap.ReadyCount(),2);AssertEq(cap.Bytes,12);AssertEq(cap.Loads,2);
+    cap.Prepare(view,next.Value,input,-1,0.0);AssertEq(cap.ReadyCount(),2);AssertEq(cap.Bytes,12);AssertEq(cap.Evictions,1);AssertEq(cap.Loads,3);Assert(cap.Lookup(next.Value,"C","Art/Replacement.png")>=0);Assert(cap.Index("p:Art/Atlas.png")<0);
+    var wrong=gui.offscreen(64,64,"metal");cap.Disable(wrong);Assert(cap.Fault);Assert(!cap.Enabled);AssertEq(cap.Bytes,12);gui.shutdown(wrong);cap.Disable(view);Assert(!cap.Fault);AssertEq(cap.Bytes,0);
+    var tiny=scene.Create(3,8);Assert(tiny.Enable(view,input));tiny.Prepare(view,m,input,-1,0.0);AssertEq(tiny.ReadyCount(),1);AssertEq(tiny.Bytes,4);const missing=tiny.Index("p:Art/Atlas.png");Assert(missing>=0);AssertEq(tiny.Items[missing].State,"budget");tiny.Prepare(view,m,input,-1,0.0);AssertEq(tiny.Loads,1);tiny.Disable(view);AssertEq(tiny.Bytes,0);
+    preview.Clear(view);gui.shutdown(view);Io.Println("shared GUID PNG cache, file metadata invalidation/refresh, movement, exact byte budget/LRU/clear passed");
 }

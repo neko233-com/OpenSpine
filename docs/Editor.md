@@ -261,7 +261,7 @@ visibility editing and real keyboard/IME acceptance remain open.
 
 ## Rigid regions (SPX/2)
 
-Open `examples/ClockworkBirdRegions.spx` in the native editor. The hierarchy includes named regions after bones; select a region row or its gold center handle in the viewport. The inspector exposes the immutable slot ID, bound bone and asset-path metadata. Setup mode supports transactional local X/Y/rotation/width/height edits using the same undo/redo and explicit save/reload path. Animation mode previews the rigid region following its bone, and does not edit region geometry. The viewport uses the same checked four-corner target-pose transform as the model: two GPU-rendered solid-color triangles with outlines and selection tint. Setup camera framing includes region bounds, and remains stable during playback. Asset paths are **metadata only**; the editor does not open image files, so there is no texture loading, atlas or textured mesh claim.
+Open `examples/ClockworkBirdRegions.spx` in the native editor. The hierarchy includes named regions after bones; select a region row or its gold center handle in the viewport. The inspector exposes the immutable slot ID, bound bone and asset-path metadata. Setup mode supports transactional local X/Y/rotation/width/height edits using the same undo/redo and explicit save/reload path. Animation mode previews the rigid region following its bone, and does not edit region geometry. The viewport uses the same checked four-corner target-pose transform as the model: two GPU-rendered solid-color triangles with outlines and selection tint. Setup camera framing includes region bounds, and remains stable during playback. Asset paths are metadata by default; explicit Solo PNG and scene Textures preview can load checked project-relative files as described below.
 
 ![Actual rigid region preview on macOS](EditorRegionNativeMac.png)
 
@@ -765,3 +765,48 @@ weighted geometry. Native M4 CGL synthetic gate: 25,716 red and 26,529 green
 texture pixels in reflected horizontal order, 4,115 region and 874 mesh mask
 pixels changed by the registered source key edit, exact Save/Undo. No local
 shear or nonnormal inheritance editor claim.
+
+### Scene PNG texture cache
+
+The toolbar **Textures** toggle is opt-in and separate from the Inspector's
+**Solo PNG** workflow. Scene mode renders visible region and mesh attachments
+in their checked draw order, preserving per-attachment atlas crop, weighted
+deform and straight-alpha slot/attachment tint. Preview stage suppresses
+region/mesh editing overlays; Modeling and Animation retain them. Existing
+solo preview remains the crop-authoring path. Unsupported, missing, invalid
+crop, or over-budget attachments show their usual solid tinted fallback.
+
+- A project-relative active PNG uses persisted asset GUID when available,
+  otherwise the exact normalized path; one shared atlas GPU texture, separate
+  crops. Frontmost 16 distinct active references are admitted, the toolbar
+  counts ready assets / **all** active unique PNG references (not attachments).
+- Maximum 16 resident slots and 64 MiB aggregate decoded RGBA pixel accounting,
+  each encoded read ≤8 MiB, each image ≤4096 per dimension. At most two
+  checked admission attempts per rendered frame; inactive entries are evicted
+  by oldest visible-use epoch, ties deterministic slot order; failed/budget
+  entries retry only on relevant metadata/visibility or explicit refresh.
+  These are texture accounting bounds, not a whole-process RSS/device allocation guarantee.
+- Each visible reference receives a metadata recheck at most once per second
+  during steady visibility, earlier on topology/path change; changed length or
+  mtime invalidates the old texture. Refresh discards/reloads current entries
+  even when metadata is unchanged (e.g. same-size/same-mtime replacement).
+  No directory scanning, no asset writes or unbounded read; all GPU uploads
+  use an owned short-lived snapshot of the held bounded checked bytes.
+- Toggling off, reload, switching to Solo PNG and shutdown release the cache.
+  Wrong-host release fails closed, retains accounted bytes and can be retried
+  on the owning view. Verified Dev frame context includes cache revision,
+  ready/requested/admitted/pending counts, byte accounting and failure state.
+- macOS CGL actual native scope; existing selected Metal backend primitives
+  verified independently, scene default CGL. DX12 projected-texture path
+  remains explicitly refused until actual app acceptance. No animated atlas
+  packing, other image formats, or unbounded resource streaming claim.
+
+Actual synthetic M4 CGL 1280×800: shared atlas left/red 20,904 and right/green
+20,636 exact pixels simultaneously, moved red 20,904 (zero reloads), changed
+file yellow/magenta each 20,904 (one reload), 14,468 expected half-alpha tinted
+mesh pixels, 20,790 missing solid pixels and zero old atlas colors after
+refresh. Missing file recovers, forced refresh rereads unchanged stamp,
+12-byte two-slot residency and one deterministic inactive eviction, 8-byte
+refusal without busy retry, wrong-host release retains 12 bytes and correct
+owner clears to zero. The tiny fixture project bytes, other PNGs and replacement
+source are unchanged; only a synthetic test asset is intentionally replaced.

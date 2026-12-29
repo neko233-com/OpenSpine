@@ -592,3 +592,9 @@ independent native absolute or original 4.3 relative scale keys (linear/step),
 weighted geometry, reflected textures, exact matrix inspection and Undo. Shear,
 other inheritance modes and scaled IK are explicitly unsupported.
 [Affine scale contract](docs/SPX.md#spx-version-20-affine-bone-scale).
+
+Opt in to **Textures** to render visible region and mesh PNG attachments
+together. A shared GUID/path atlas is decoded once, per-attachment crops and
+tints remain independent, and **Preview** presents a clean scene. The bounded
+cache handles metadata changes, explicit refresh, eviction and solid fallback.
+[Scene PNG cache contract](docs/Editor.md#scene-png-texture-cache).
