@@ -35,7 +35,7 @@ bytes are unchanged. It is not a physical pointer test. No reference app
 pixels or private art are included. This is a source-informed layout stage,
 not a pixel comparison or a claim of complete original workflow parity.
 Dock resizing, remaining camera interaction fidelity, actual tree expansion/visibility
-editing, timeline captured drag and editable curve tangents are open. Zoom and pan are supported as described below.
+editing, editable curve tangents remain open; timeline key drag is supported as described below. Zoom and pan are supported as described below.
 
 ```sh
 wang build tests/EditorWorkspaceWindowProbe.wang -o build/WorkspaceProbe
@@ -64,6 +64,25 @@ pan, 10ms snapping, exact 500ms key selection, move to 510ms, Undo exact
 model-byte restoration, selected marker rendering, and Fit. Strict editor
 ownership passed. Ctrl+wheel routing exists but this registered-target
 probe invokes button actions, not physical mouse wheel events.
+
+### Captured timeline marker drag
+
+Dopesheet markers select exact stored key times. Focused primary-down tries
+native pointer capture; movement exceeding two pixels renders a teal
+candidate marker and exact time preview without editing the project.
+Pointer coordinates use the same visible axis and optional 10ms snap.
+Release attempts one checked move; Escape, focus/capture loss, no movement
+or a colliding destination leaves the project/history unchanged. This
+preserves SPX/6 masks and transform values. A physical pointer acceptance test
+on a focused desktop session is still required.
+
+Tiny `KeyDrag.test.wang` passed VM/native 1/1 with no-move, cancellation,
+collision, multi-update/single-transaction and exact Undo recovery.
+Actual M4 native 1280×800 `EditorKeyDragWorkspaceProbe.wang` followed a
+registered 500ms marker, rendered a 621.622ms preview diamond, released
+through the pure transaction state and verified exact Undo. The probe
+conditionally asserts capture is refused if its native window lacks focus.
+It does not synthesize or claim physical mouse events.
 
 ### Viewport camera
 

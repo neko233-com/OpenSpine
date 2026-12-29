@@ -26,7 +26,8 @@ or art was copied.
 - [x] Source-informed Modeling/Animation/Graph workspace: compact stage strip, right Tree/Inspector, dark checkerboard, clips list, bottom Dopesheet and read-only evaluated rotation graph. Strict consumer/probe checks and native 1280×800 actual captures; registered controls preserve source model.
 - [x] Bounded microsecond timeline zoom/pan/Fit, 10ms optional cursor snap, exact key marker selection and transactional ±10ms time edit preserving channels/steps, collision rejection and Undo. VM/native 1/1 and actual M4 1280×800 registered-target probe.
 - [x] Bounded viewport Fit, pan and cursor-anchored zoom; captured empty-space pan with focus/cancel rollback. VM/native camera state1/1 and actual M4 1280×800 registered control probe verifies +32px projected marker movement, Fit and unchanged model.
-- [ ] Actual reference pixel comparison, dock resizing, deeper camera parity, tree expand/visibility, captured timeline drag/curve editing and physical input acceptance.
+- [x] Captured timeline key drag with nonmutating candidate ghost, threshold, optional snap, focus/cancel guard and one validated release/Undo; VM/native1/1, actual native registered-marker/ghost probe.
+- [ ] Actual reference pixel comparison, dock resizing, deeper camera parity, tree expand/visibility, curve editing and physical input acceptance.
 - [x] Registered setup hierarchy controls for child creation, dependency-safe removal and parent-first parent selection preserving local transforms; VM/native 9/9 and native probe.
 - [ ] Physical mouse acceptance, viewport handle drawing/dragging, arbitrary hierarchy reorder and world-preserving reparent.
 
@@ -87,7 +88,7 @@ or art was copied.
 | Constraint evaluation | Bounded persisted analytic two-bone IK and evaluated pose |
 | Constraint editing/persistence | SPX/4 persisted IK, native editor target controls, undo/redo; richer constraints open |
 | Animation transform tracks | Native transform keys; conservative relative translate/rotate import, mixed outgoing linear/step SPX/6 |
-| Curve graph and dopesheet | Actual key rows and evaluated selected-bone rotation graph, cursor/clip/key controls, zoom/pan/snap and time nudge; captured drag/editable curves open |
+| Curve graph and dopesheet | Actual key rows and evaluated selected-bone rotation graph, cursor/clip/key controls, zoom/pan/snap, time nudge and captured key drag; physical input/editable curves open |
 | Events and richer tracks | Open |
 | Editor history | Bounded undo/redo |
 | Resource/author state | SPX/5 bounded source-profile metadata and relative asset prefix plus immutable companion snapshot; live author-state migration open |

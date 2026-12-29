@@ -413,6 +413,18 @@ fn TimeLabel(unit:int64)->string{
     var digits="";var divisor:int64=100000;while(divisor>0){digits=digits+ToString(fraction/divisor);fraction=fraction%divisor;if(fraction==0){break;}divisor=divisor/10;}
     return ToString(whole)+"."+digits;
 }
+fn TimelineTimeAt(view:gui.Ui,state:editor.State,pixel:int64)->float64{
+    const width=view.width-Side-20;const duration=state.Duration();if(width<2 || duration<=0.0){return state.Time;}
+    const units=Math.Imax(1,TimeUnit(duration));const axis=gui.timeline_axis(units,width);
+    if(state.TimelineSpan>0){gui.timeline_view(axis,state.TimelineStart,Math.Imin(units,state.TimelineSpan));}
+    var unit=gui.timeline_unit(axis,pixel-Side);if(state.TimelineSnap){unit=gui.timeline_snap(axis,unit,10000);}
+    return SecondsAt(unit,duration);
+}
+fn BeginKeyPointer(view:gui.Ui,state:editor.State)->bool{
+    if(!gui.pointer_focused(view) || gui.has_capture(view) || !state.HasCurrentKey()){return false;}
+    if(!gui.capture_pointer(view)){return false;}
+    if(!state.BeginKeyDrag(view.host.x)){gui.release_pointer(view);return false;}return true;
+}
 fn TimelineChange(view:gui.Ui,state:editor.State,operation:int32,anchor:int64){
     const duration=state.Duration();const width=view.width-Side-20;if(duration<=0.0 || width<2){return;}
     const units=Math.Imax(1,TimeUnit(duration));const axis=gui.timeline_axis(units,width);
@@ -458,13 +470,14 @@ fn Timeline(view:gui.Ui,state:editor.State) {
                 if(!keyed && bone!=state.Bone){continue;}
                 const yy=plotTop+row*22;var bg=Panel;if(bone==state.Bone){bg=Selected;}gui.box(view,0,yy,left-2,22,bg);gui.draw_icon(view,6,yy+5,12,"bone",Muted);CompactLabel(view,23,yy+1,left-26,state.Model.Bones[bone].Name,Ink,bg);gui.hit(view,"timelineBone:"+ToString(bone),0,yy,left-2,22);
                 gui.line(view,left,yy+21,left+width,yy+21,Rule);
+                if(state.KeyDragging && state.KeyDragMoved && bone==state.Bone){const candidate=gui.timeline_pixel(axis,TimeUnit(state.KeyDragCandidate));if(candidate>=0){const gx=left+candidate;gui.line(view,gx,y+50,gx,view.height-18,0x63D7BA);gui.draw_icon(view,gx-7,yy+4,14,"diamond",0x63D7BA);}}
                 for j in 0..clip.Keys.Len(){const k=clip.Keys[j];if(k.BoneIndex==bone){const at=gui.timeline_pixel(axis,TimeUnit(k.Time));if(at<0){continue;}const x=left+at;var color:int64=0xB2B2B6;if(k.BoneIndex==state.Bone){color=Accent;if(k.Time==state.Time){color=0xFFA052;}}gui.draw_icon(view,x-5,yy+6,10,"diamond",color);gui.hit(view,"timelineKey:"+ToString(j),Math.Imax(left,x-6),yy,Math.Imin(13,left+width-Math.Imax(left,x-6)),22);}}
                 row+=1;
             }
         }
         const position=gui.timeline_pixel(axis,TimeUnit(state.Time));if(position>=0){const cursor=left+position;gui.line(view,cursor,y+50,cursor,view.height-18,0xFFA052);}
     }
-    CompactLabel(view,8,view.height-18,view.width-16,state.Status,Muted,Frame);
+    var status=state.Status;if(state.KeyDragging && state.KeyDragMoved){status="Key preview: "+TimeLabel(TimeUnit(state.KeyDragFrom))+" → "+TimeLabel(TimeUnit(state.KeyDragCandidate))+" s";}CompactLabel(view,8,view.height-18,view.width-16,status,Muted,Frame);
 }
 fn Draw(view:gui.Ui,state:editor.State,path:string,preview:PreviewSession){
     if(preview.Texture.width>0 && !preview.Matches(state)){preview.Clear(view);}
@@ -525,13 +538,7 @@ fn Action(view:gui.Ui,state:editor.State,path:string,key:int64,target:string,pre
     if(target=="parentPrevious"){state.AdjustParent(-1);return;}
     if(target=="parentNext"){state.AdjustParent(1);return;}
     if(target=="timeline"){
-        const width=view.width-Side-20;const duration=state.Duration();
-        if(width>1 && duration>0.0){const units=Math.Imax(1,TimeUnit(duration));const axis=gui.timeline_axis(units,width);
-            if(state.TimelineSpan>0){gui.timeline_view(axis,state.TimelineStart,Math.Imin(units,state.TimelineSpan));}
-            var unit=gui.timeline_unit(axis,view.host.x-Side);
-            if(state.TimelineSnap){unit=gui.timeline_snap(axis,unit,10000);}
-            state.Scrub(SecondsAt(unit,duration));
-        }return;
+        if(view.width-Side-20>1 && state.Duration()>0.0){state.Scrub(TimelineTimeAt(view,state,view.host.x));}return;
     }
     if(target=="timelineSnap"){state.ToggleTimelineSnap();return;}
     const anchor=(view.width-Side-20)/2;
@@ -620,24 +627,29 @@ pub fn Run(initialPath:string,newFile:bool,capturePath:string) {
     var previous=os.monotonic_ms();var lastDraw:int64=0;
     while(!view.close){
         gui.poll(view);
-        if(state.CameraDragging){
+        if(state.KeyDragging){
+            if(view.close || view.key==27 || !gui.pointer_focused(view)){state.FinishKeyDrag(false);gui.release_pointer(view);view.dirty=true;if(view.close){break;}continue;}
+            if(view.key==514){state.UpdateKeyDrag(view.host.x,TimelineTimeAt(view,state,view.host.x));state.FinishKeyDrag(true);gui.release_pointer(view);view.dirty=true;}
+            else if(!gui.has_capture(view)){state.FinishKeyDrag(false);gui.release_pointer(view);view.dirty=true;}
+            else if(view.key==512){state.UpdateKeyDrag(view.host.x,TimelineTimeAt(view,state,view.host.x));view.dirty=true;}
+        }else if(state.CameraDragging){
             if(view.close || view.key==27 || !gui.pointer_focused(view)){state.FinishCameraPan(false);gui.release_pointer(view);view.dirty=true;if(view.close){break;}continue;}
             if(view.key==514){state.UpdateCameraPan(view.host.x,view.host.y);state.FinishCameraPan(true);gui.release_pointer(view);view.dirty=true;}
             else if(!gui.has_capture(view)){state.FinishCameraPan(false);gui.release_pointer(view);view.dirty=true;}
             else if(view.key==512){state.UpdateCameraPan(view.host.x,view.host.y);view.dirty=true;}
         }
         else if(view.close || (view.key==27 && state.AssetMode==0)){break;}
-        if(state.AssetMode==0 && view.key==513 && view.target=="cameraPan" && !gui.has_capture(view) && gui.capture_pointer(view)){if(!state.BeginCameraPan(view.host.x,view.host.y)){gui.release_pointer(view);}}
-        if(state.AssetMode==0 && !state.CameraDragging && view.wheel!=0 && view.host.x>=0 && view.host.x<view.width-Inspector-AnimWidth-4 && view.host.y>=Top && view.host.y<view.height-Bottom){
+        if(state.AssetMode==0 && !state.KeyDragging && view.key==513 && view.target=="cameraPan" && gui.pointer_focused(view) && !gui.has_capture(view) && gui.capture_pointer(view)){if(!state.BeginCameraPan(view.host.x,view.host.y)){gui.release_pointer(view);}}
+        if(state.AssetMode==0 && !state.CameraDragging && !state.KeyDragging && view.wheel!=0 && view.host.x>=0 && view.host.x<view.width-Inspector-AnimWidth-4 && view.host.y>=Top && view.host.y<view.height-Bottom){
             const cx=(view.width-Inspector-AnimWidth-4)/2;const cy=Top+(view.height-Bottom-Top)/2;var factor=1.25;if(view.wheel<0){factor=0.8;}state.ZoomCamera(factor,view.host.x-cx,view.host.y-cy);view.dirty=true;
         }
-        if(state.AssetMode==0 && view.wheel!=0 && Bottom>0 && view.host.y>=view.height-Bottom && view.host.x>=Side){var op:int32=3;if(view.ctrl){op=1;}if(view.wheel<0){op+=1;}TimelineChange(view,state,op,view.host.x-Side);view.dirty=true;}
-        if(state.AssetMode==0 && view.wheel!=0 && view.host.x>=view.width-Inspector && view.host.y>=Top && view.host.y<Top+TreeHeight){
+        if(state.AssetMode==0 && !state.KeyDragging && !state.CameraDragging && view.wheel!=0 && Bottom>0 && view.host.y>=view.height-Bottom && view.host.x>=Side){var op:int32=3;if(view.ctrl){op=1;}if(view.wheel<0){op+=1;}TimelineChange(view,state,op,view.host.x-Side);view.dirty=true;}
+        if(state.AssetMode==0 && !state.KeyDragging && !state.CameraDragging && view.wheel!=0 && view.host.x>=view.width-Inspector && view.host.y>=Top && view.host.y<Top+TreeHeight){
             var visible=Math.Imax(1,(TreeHeight-90)/22);
             state.Scroll=Math.Imax(0,Math.Imin(TreeCount(state)-visible,state.Scroll-view.wheel)) as int32;
             view.dirty=true;
         }
-        if(!state.CameraDragging && ((state.AssetMode!=0 && (view.key!=0 || view.text!="")) || view.key==513 || view.key==32)){Action(view,state,initialPath,view.key,view.target,preview);view.dirty=true;}
+        if(!state.CameraDragging && !state.KeyDragging && ((state.AssetMode!=0 && (view.key!=0 || view.text!="")) || view.key==513 || view.key==32)){Action(view,state,initialPath,view.key,view.target,preview);if(view.key==513 && view.target.StartsWith("timelineKey:") && state.AssetMode==0){BeginKeyPointer(view,state);}view.dirty=true;}
         var now=os.monotonic_ms();
         if(state.Playing && now-lastDraw>=33){state.Tick((now-previous) as float64/1000.0);view.dirty=true;previous=now;}
         if(!state.Playing){previous=now;}
@@ -929,4 +941,23 @@ pub fn RunCameraWorkspaceSmoke(input:string,fitCapture:string,movedCapture:strin
     ProbeClick(view,state,input,"cameraFit",preview);Draw(view,state,input,preview);AssertEq(state.CameraZoom,1.0);AssertEq(MarkerX(view,"bone:1"),start);
     AssertEq(project.Encode(state.Model),original);Assert(!state.Dirty);
     preview.Clear(view);gui.shutdown(view);Io.Println("native viewport pan/zoom/fit controls passed");
+}
+
+pub fn RunKeyDragWorkspaceSmoke(input:string,capturePath:string){
+    var state=editor.Create();state.Reload(input);const original=project.Encode(state.Model);
+    var view=gui.window("OpenSpine key drag",1280,800);var preview=NewPreview();gui.poll(view);
+    Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"animate",preview);Draw(view,state,input,preview);
+    ProbeClick(view,state,input,"timelineKey:1",preview);AssertEq(state.Time,0.5);
+    Draw(view,state,input,preview);
+    var marker:int64=-1;for i in 0..view.hits.Len(){const hit=view.hits.Get(i);if(hit.id=="timelineKey:1"){marker=hit.x+hit.w/2;}}
+    Assert(marker>=0);
+    // Do not fake OS focus: the executor may have an inactive window.
+    if(!gui.pointer_focused(view)){Assert(!BeginKeyPointer(view,state));Assert(!state.KeyDragging);}
+    // Exercise pure drag state with the real registered marker geometry,
+    // render candidate ghost, but do not claim a physical pointer event.
+    Assert(state.BeginKeyDrag(marker));const end=marker+130;Assert(state.UpdateKeyDrag(end,TimelineTimeAt(view,state,end)));Assert(state.KeyDragMoved);AssertEq(project.Encode(state.Model),original);
+    Draw(view,state,input,preview);view.capture_path=capturePath;gui.present(view);
+    Assert(state.FinishKeyDrag(true));Assert(state.Time>0.60 && state.Time<0.64);Assert(state.Dirty);
+    Draw(view,state,input,preview);ProbeClick(view,state,input,"undo",preview);AssertEq(project.Encode(state.Model),original);Assert(!state.Dirty);
+    preview.Clear(view);gui.shutdown(view);Io.Println("registered marker drag geometry/ghost/transaction probe passed");
 }
