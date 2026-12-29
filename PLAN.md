@@ -17,13 +17,14 @@ or art was copied.
 - [x] Edit VM/native 6/6 each and actual native editing plus failure preserves destination bytes.
 
 ## Stage 2: editor
-- [x] Native wang-gui editor integrated against exact locked revision 3678d65.
+- [x] Native wang-gui editor integrated; current compact/borrow-safe locked revision 4bd764b.
 - [x] Strict editor/probe checks, state VM/native 3/3 each, macOS M4 OpenGL 1120×760 actual window and readback.
 - [x] Setup/animation modes, selection, transform editing, playback, timeline and key insertion/update (registered controls invoked programmatically).
 - [x] Explicit save/reload and change tracking (native registered-control probe).
 - [x] Editor bounded snapshot undo/redo, state VM/native 5/5 and actual native registered control probe including branched edits, save, reload.
 - [x] Selected-bone exact previous/next key navigation and transactional one-key deletion with undo/redo; VM/native 8/8, actual native registered-control probe.
-- [ ] Physical input acceptance.
+- [x] Source-informed Modeling/Animation/Graph workspace: compact stage strip, right Tree/Inspector, dark checkerboard, clips list, bottom Dopesheet and read-only evaluated rotation graph. Strict consumer/probe checks and native 1280×800 actual captures; registered controls preserve source model.
+- [ ] Actual reference pixel comparison, dock resize/camera interactions, tree expand/visibility, timeline drag/zoom/curve editing and physical input acceptance.
 - [x] Registered setup hierarchy controls for child creation, dependency-safe removal and parent-first parent selection preserving local transforms; VM/native 9/9 and native probe.
 - [ ] Physical mouse acceptance, viewport handle drawing/dragging, arbitrary hierarchy reorder and world-preserving reparent.
 
@@ -76,19 +77,19 @@ or art was copied.
 
 | Workflow | Current local evidence |
 |---|---|
-| Project lifecycle and format | Native SPX save/load; narrow read-only JSON conversion |
+| Project lifecycle and format | Native SPX/1–6 save/load; strict selected-member migration, original inventory and immutable source snapshot |
 | Skeleton setup | Core/CLI and native viewport |
 | Slots and regions | Rigid regions, preview/edit controls |
-| Skin and mesh | Bounded weighted mesh persistence and read-only preview; full authoring open |
-| Images and atlas | Metadata references only |
-| Constraint evaluation | Pure two-bone IK math only |
-| Constraint editing/persistence | Open |
-| Animation transform tracks | Linear bone keys and timeline |
-| Curve graph and dopesheet | Basic timeline only; graph/curve editors open |
+| Skin and mesh | Weighted mesh persistence, rigid-region conversion, limited two-bone weight editing and textured preview; full topology/skins open |
+| Images and atlas | Selected sandboxed PNG preview for rigid and weighted geometry; atlas tooling open |
+| Constraint evaluation | Bounded persisted analytic two-bone IK and evaluated pose |
+| Constraint editing/persistence | SPX/4 persisted IK, native editor target controls, undo/redo; richer constraints open |
+| Animation transform tracks | Native transform keys; conservative relative translate/rotate import, mixed outgoing linear/step SPX/6 |
+| Curve graph and dopesheet | Actual key rows and evaluated selected-bone rotation graph, cursor/clip/key controls; drag/zoom/editable curves open |
 | Events and richer tracks | Open |
 | Editor history | Bounded undo/redo |
-| Resource/author state | Native project files only; richer state open |
-| Import/export | Narrow bind-pose conversion; other exchange formats open |
+| Resource/author state | SPX/5 bounded source-profile metadata and relative asset prefix plus immutable companion snapshot; live author-state migration open |
+| Import/export | Strict supported single-member/explicit selected-member native conversion; lossless active selection, snapshots; full original format fidelity open |
 | Automation CLI/agent workflow | Native model editing and inspections; full agent integration open |
 | Performance and large projects | Small scoped validation, no production performance claim |
 | Cross-platform/physical interaction | macOS registered-control probes; physical/other platforms open |

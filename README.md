@@ -84,12 +84,13 @@ serialization, scale/shear and editor authoring remain open.
 ### Desktop editor
 
 See [Editor guide and actual macOS framebuffer](docs/Editor.md).
-The native wang-gui editor supports setup and animation modes, bone selection,
+The native wang-gui editor has a source-informed six-stage workspace, right-side
+Tree/Inspector and bottom animation timeline, and supports setup and animation modes, bone selection,
 local property editing, timeline cursor/key insertion, looped playback, and
 explicit save/reload. Use the exact dependency lock and the current
 PascalCase/const-capable compiler. Core CLI tests above used the installed
 Wang 1.0.9; the GUI gate used the current compiler. Physical mouse input,
-platform expansion, sustained playback and editor undo/redo remain open.
+platform expansion, sustained playback, editable graph tangents and full workspace parity remain open. Bounded editor undo/redo is available.
 
 `new PATH.spx PROJECT ROOT LENGTH` creates a named one-root empty animation
 project. `inspect PATH.spx` returns readable decimal TSV records for project,

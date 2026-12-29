@@ -1,6 +1,6 @@
 # OpenSpine editor
 
-The editor is a native Wang desktop application using `wang-gui`. The Wang CLI, project model, and editor share the original open `.spx` format. The checked package dependency uses the `main` selector and a committed exact lock revision, not a floating install: wang-gui commit `3678d652ffea76f1338e965484d4f197d49a913b`. It requires the canonical PascalCase/const-capable Wang compiler. The historic v0.6.0 tag remains unchanged.
+The editor is a native Wang desktop application using `wang-gui`. The Wang CLI, project model, and editor share the original open `.spx` format. The checked package dependency uses the `main` selector and a committed exact lock revision, not a floating install: wang-gui commit `4bd764b188e77eb187b2a524dbfe265f0547cabb`. It requires the canonical PascalCase/const-capable Wang compiler. The historic v0.6.0 tag remains unchanged.
 
 ## Launch and editing
 
@@ -11,6 +11,36 @@ wang build-bin src/EditorMain.wang --backend native --no-plugins -o build/editor
 ```
 
 Use an explicit new non-existing path (`--new FILE.spx`) to create from the original sample. With no path, the sample can be previewed without writing it. Save is explicit; Reload refuses while unsaved edits exist. Closing the editor does not automatically save. Use setup mode to select bones in the hierarchy or viewport and change their local X/Y, rotation, and length. In animation mode, select a clip, click the timeline to scrub, and use the X/Y/rotation +/- controls or Set key at cursor to create or update absolute local transform keys. Play/Pause or Space controls looped playback. Undo/Redo buttons operate on exact validated project snapshots (32 states / 8 MiB history, plus the independent saved-state marker); branch edits after Undo discard redo history, no-op and invalid edits preserve it. Undo/Redo is disabled during playback. Saving keeps history; the dirty marker precisely becomes clean when Undo/Redo returns to the saved project. Reload clears history only after successful validation and refuses unsaved changes. No keyboard undo shortcut is claimed. Setup framing is stable during playback; clip and property data are from the real evaluated model. No proprietary asset or runtime is bundled.
+
+
+## Workspace layout (source-informed first pass)
+
+The native desktop window defaults to 1280×800. Its independently implemented
+workspace follows the reference application's layout structure: a compact
+32px title toolbar, centered 38px six-stage selector (Modeling, Mesh,
+Constraints, Animation, Graph, Preview), dark 24px checkerboard viewport,
+right-side stacked Tree and Inspector, and an Animation workspace with a
+168px clips list and full-width bottom timeline occupying 30% of the
+remaining content height. The five Tree tabs display the model's bones,
+attachments, native default skin entry, relative images and supported IK.
+Modeling opens without a timeline. The Dopesheet shows real selected clip
+transform keys, and Graph plots the evaluated selected-bone rotation (read-only
+curve preview). The Animation/Graph transition preserves the cursor.
+
+Native macOS M4 OpenGL capture with the original synthetic
+`examples/ClockworkBirdMeshPreview.spx` verified Modeling, Animation and
+Graph at 1280×800; the dedicated registered-control probe selects bone,
+slots/mesh, clip, scrubs and switches Graph, then asserts serialized project
+bytes are unchanged. It is not a physical pointer test. No reference app
+pixels or private art are included. This is a source-informed layout stage,
+not a pixel comparison or a claim of complete original workflow parity.
+Dock resizing, richer camera interaction, actual tree expansion/visibility
+editing, timeline drag/zoom and editable curve tangents are open.
+
+```sh
+wang build tests/EditorWorkspaceWindowProbe.wang -o build/WorkspaceProbe
+./build/WorkspaceProbe/openspine examples/ClockworkBirdMeshPreview.spx build/WorkspaceProbe/Modeling.bmp build/WorkspaceProbe/Animation.bmp build/WorkspaceProbe/Graph.bmp
+```
 
 ## Rigid regions (SPX/2)
 

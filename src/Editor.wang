@@ -8,17 +8,23 @@ import "./Edit.wang" as edit;
 import "./EditorState.wang" as editor;
 @Version("1")
 
-var Background:int64=0x10151E;
-var Panel:int64=0x1A2330;
-var Rule:int64=0x334052;
-var Ink:int64=0xEBF3FF;
-var Muted:int64=0xA0B0C1;
-var Accent:int64=0x69E6C4;
-var Selected:int64=0x2A4850;
-var Top:int64=64;
-var Side:int64=220;
-var Inspector:int64=256;
-var Bottom:int64=194;
+// Neutral workspace palette, independently rendered with native Wang GUI.
+var Background:int64=0x141416;
+var Frame:int64=0x101012;
+var Panel:int64=0x212123;
+var HeaderColor:int64=0x2A2A2D;
+var Rule:int64=0x454548;
+var Ink:int64=0xEFEFF0;
+var Muted:int64=0xB2B2B6;
+var Accent:int64=0x83D3FF;
+var Selected:int64=0x254966;
+var Surface:int64=0x343438;
+var Top:int64=70;
+var Side:int64=186;
+var Inspector:int64=264;
+var Bottom:int64=0;
+var TreeHeight:int64=300;
+var AnimWidth:int64=0;
 class PreviewSession { Texture:gui.Texture; SlotId:string; AssetPath:string;
 fn Clear(view:gui.Ui){
     if(self.Texture.width>0){gui.release_texture_for(view,self.Texture);}
@@ -62,169 +68,175 @@ fn NewPreview()->PreviewSession{return new PreviewSession{Texture:gui.blank(),Sl
 
 
 fn Format(value:float64)->string { var n=(value*10.0) as int64; var prefix=""; if(n<0){prefix="-";n=-n;} return prefix+ToString(n/10)+"."+ToString(n%10); }
+fn CompactLabel(view:gui.Ui,x:int64,y:int64,w:int64,text:string,fg:int64,bg:int64){if(w>0){gui.label_sized(view,x,y,w,20,text,fg,bg);}}
+fn CompactButton(view:gui.Ui,id:string,x:int64,y:int64,w:int64,text:string,fg:int64,bg:int64){if(w>0){gui.button_sized(view,id,x,y,w,22,text,fg,bg);}}
 fn Header(view:gui.Ui,state:editor.State,path:string) {
-    gui.box(view,0,0,view.width,Top,Panel);
-    gui.label(view,16,8,130,"OPENSPINE",Accent,Panel);
-    gui.label(view,16,33,136,"RIG + MOTION",Muted,Panel);
-    gui.button(view,"setup",158,17,76,"Setup",Ink,Panel);
-    gui.button(view,"animate",238,17,90,"Animate",Ink,Panel);
-    var playText="Play";if(state.Playing){playText="Pause";}
-    gui.button(view,"play",332,17,76,playText,Ink,Panel);
-    gui.button(view,"save",412,17,68,"Save",Ink,Panel);
-    gui.button(view,"load",484,17,78,"Reload",Ink,Panel);
-    if(state.CanUndo()){gui.button(view,"undo",566,17,68,"Undo",Ink,Selected);}else{gui.label(view,575,20,65,"Undo",Muted,Panel);}
-    if(state.CanRedo()){gui.button(view,"redo",638,17,68,"Redo",Ink,Selected);}else{gui.label(view,647,20,65,"Redo",Muted,Panel);}
-    var title=state.Model.Name;if(state.Dirty){title=title+" *";}
-    if(path==""){title=title+"  /  sample";}
-    gui.label(view,718,20,Math.Imax(0,view.width-732),title,Ink,Panel);
+    gui.box(view,0,0,view.width,32,Frame);gui.box(view,0,32,view.width,38,Background);
+    gui.draw_icon(view,8,9,14,"bone",0xFF6230);CompactLabel(view,26,6,112,"OpenSpine",Ink,Frame);
+    gui.line(view,140,6,140,26,Rule);
+    CompactButton(view,"save",146,5,50,"Save",Ink,Surface);CompactButton(view,"load",199,5,54,"Reload",Ink,Surface);
+    if(state.CanUndo()){CompactButton(view,"undo",258,5,46,"Undo",Ink,Surface);}else{CompactLabel(view,260,6,44,"Undo",Muted,Frame);}
+    if(state.CanRedo()){CompactButton(view,"redo",308,5,46,"Redo",Ink,Surface);}else{CompactLabel(view,310,6,44,"Redo",Muted,Frame);}
+    var playLabel="Play";if(state.Playing){playLabel="Pause";}
+    CompactButton(view,"play",360,5,58,playLabel,Ink,Surface);
+    var title=state.Model.Name;if(state.Dirty){title=title+" *";}if(path==""){title=title+" / sample";}
+    CompactLabel(view,430,6,Math.Imax(30,view.width-440),title,Muted,Frame);
+    const labels:[string]=["Modeling","Mesh","Constraints","Animation","Graph","Preview"];
+    const ids:[string]=["setup","meshStage","constraintsStage","animate","graphStage","previewStage"];
+    const icons:[string]=["bone","slot","constraint","play","diamond","eye"];
+    const width:int64=104;const start=Math.Imax(4,(view.width-width*6)/2);
+    for i in 0..6{
+        const x=start+(i as int64)*width;var fg=Muted;var bg=Background;if(state.Stage==i){fg=Accent;bg=Selected;}
+        gui.button_sized(view,ids[i],x+2,38,width-4,26,"",fg,bg);
+        gui.draw_icon(view,x+7,44,14,icons[i],fg);CompactLabel(view,x+24,41,width-29,labels[i],fg,bg);
+    }
+    gui.box(view,0,69,view.width,1,Rule);
+}
+class TreeItem{Id:string;Label:string;Icon:string;Color:int64;Depth:int64;Active:bool;}
+fn TreeCount(state:editor.State)->int32 {
+    if(state.TreeTab==1 || state.TreeTab==3){return state.Model.Slots.Len()+state.Model.Meshes.Len();}
+    if(state.TreeTab==2){return 1;}if(state.TreeTab==4){return state.Model.Ik.Len();}
+    return state.Model.Bones.Len()+state.Model.Slots.Len()+state.Model.Meshes.Len()+state.Model.Ik.Len();
 }
 fn Hierarchy(view:gui.Ui,state:editor.State,height:int64) {
-    gui.box(view,0,Top,Side,height,Panel);
-    gui.label(view,12,Top+10,Side-24,"RIG / ASSETS / CONSTRAINT",Muted,Panel);
-    gui.box(view,12,Top+37,Side-24,1,Rule);
-    const rows=Math.Imax(0,(height-86)/30);
-    const bones=state.Model.Bones.Len();const slots=state.Model.Slots.Len();const meshes=state.Model.Meshes.Len();
-    var index=state.Scroll;
-    while(index<bones+slots+meshes+state.Model.Ik.Len() && index<state.Scroll+rows){
-        const y=Top+44+(index-state.Scroll)*30;
-        var bg=Panel;var color=Ink;
-        if(index<bones){
-            const bone=state.Model.Bones[index];
-            if(index==state.Bone && state.SlotId=="" && state.MeshId=="" && !state.IkSelected){bg=Selected;color=Accent;}
-            gui.box(view,6,y,Side-12,28,bg);
-            var depth:int32=0;var parent=bone.Parent;
-            while(parent>=0 && parent<index && depth<8){depth+=1;parent=state.Model.Bones.Get(parent).Parent;}
-            const inset=18+depth*13;
-            gui.box(view,inset-6,y+12,4,4,color);
-            gui.label(view,inset,y+2,Side-inset-14,bone.Name,color,bg);
-            gui.hit(view,"bone:"+ToString(index),6,y,Side-12,28);
-        }else if(index<bones+slots){
-            const slot=state.Model.Slots[index-bones];
-            if(slot.Id==state.SlotId){bg=Selected;color=Accent;}
-            gui.box(view,6,y,Side-12,28,bg);
-            gui.box(view,13,y+10,8,8,0xE2AA73);
-            gui.label(view,29,y+2,Side-41,slot.Name,color,bg);
-            gui.hit(view,"slot:"+ToString(index-bones),6,y,Side-12,28);
-        }else if(index<bones+slots+meshes){
-            const mesh=state.Model.Meshes[index-bones-slots];
-            if(mesh.Id==state.MeshId){bg=Selected;color=Accent;}
-            gui.box(view,6,y,Side-12,28,bg);
-            gui.tri(view,13,y+18,17,y+9,22,y+18,0xBD9DFF);
-            gui.label(view,29,y+2,Side-41,mesh.Name,color,bg);
-            gui.hit(view,"mesh:"+ToString(index-bones-slots),6,y,Side-12,28);
-        }else{
-            if(state.IkSelected){bg=Selected;color=Accent;}
-            gui.box(view,6,y,Side-12,28,bg);gui.label(view,18,y+2,Side-30,"IK / "+state.Model.Ik[0].Id,color,bg);gui.hit(view,"ikSelect",6,y,Side-12,28);
-        }
-        index+=1;
+    gui.box(view,0,Top,Side,height,Panel);gui.box(view,0,Top,Side,28,HeaderColor);
+    CompactLabel(view,8,Top+4,Side-16,"Tree",Ink,HeaderColor);
+    const labels:[string]=["Bones","Slots","Skins","Images","IK"];
+    const icons:[string]=["bone","slot","skin","image","constraint"];
+    gui.box(view,0,Top+28,Side,30,Background);const tabWidth=Side/5;
+    for i in 0..5{
+        const x=(i as int64)*tabWidth;var bg=Background;var fg=Muted;if(state.TreeTab==i){bg=Selected;fg=Accent;}
+        gui.button_sized(view,"treeTab:"+ToString(i),x+1,Top+31,tabWidth-2,24,"",fg,bg);
+        gui.draw_icon(view,x+4,Top+37,12,icons[i],fg);gui.label_sized(view,x+18,Top+34,tabWidth-20,16,labels[i],fg,bg);
     }
-    if(state.CanEditSelectedBone()){
-        gui.button(view,"boneAddChild",8,Top+height-32,98,"Add child",Ink,Selected);
-        gui.button(view,"boneDelete",112,Top+height-32,100,"Delete bone",Ink,Selected);
+    var rows:[TreeItem]=[];
+    if(state.TreeTab==0){for i in 0..state.Model.Bones.Len(){
+        const bone=state.Model.Bones[i];var depth:int64=0;var parent=bone.Parent;
+        while(parent>=0 && parent<i && depth<8){depth+=1;parent=state.Model.Bones[parent].Parent;}
+        rows.Push(new TreeItem{Id:"bone:"+ToString(i),Label:bone.Name,Icon:"bone",Color:0xB4BCC8,Depth:depth,Active:i==state.Bone && state.SlotId=="" && state.MeshId=="" && !state.IkSelected});
+    }}
+    if(state.TreeTab==0 || state.TreeTab==1 || state.TreeTab==3){
+        for i in 0..state.Model.Slots.Len(){const slot=state.Model.Slots[i];var label=slot.Name;var icon="slot";if(state.TreeTab==3){label=slot.AssetPath;icon="image";}
+            rows.Push(new TreeItem{Id:"slot:"+ToString(i),Label:label,Icon:icon,Color:0x6EC3E8,Depth:1,Active:state.SlotId==slot.Id});}
+        for i in 0..state.Model.Meshes.Len(){const mesh=state.Model.Meshes[i];var label=mesh.Name;var icon="slot";if(state.TreeTab==3){label=mesh.AssetPath;icon="image";}
+            rows.Push(new TreeItem{Id:"mesh:"+ToString(i),Label:label,Icon:icon,Color:0xC678DD,Depth:1,Active:state.MeshId==mesh.Id});}
     }
+    if(state.TreeTab==2){rows.Push(new TreeItem{Id:"",Label:"Default (native attachments)",Icon:"skin",Color:0xC678DD,Depth:0,Active:false});}
+    if((state.TreeTab==0 || state.TreeTab==4) && state.Model.Ik.Len()==1){rows.Push(new TreeItem{Id:"ikSelect",Label:state.Model.Ik[0].Id,Icon:"constraint",Color:0x90C978,Depth:0,Active:state.IkSelected});}
+    const visible=Math.Imax(0,(height-90)/22);const start=Math.Imax(0,Math.Imin(state.Scroll,Math.Imax(0,rows.Len()-visible))) as int32;
+    for i in start..rows.Len(){
+        if(i>=start+visible){break;}const row=rows[i];const y=Top+60+(i-start)*22;const x=8+row.Depth*12;
+        var bg=Panel;if(row.Active){bg=Selected;}gui.box(view,2,y,Side-4,22,bg);
+        if(row.Depth>0){gui.draw_icon(view,x-5,y+6,9,"caret-right",Muted);}
+        gui.draw_icon(view,x+6,y+5,12,row.Icon,row.Color);CompactLabel(view,x+23,y+1,Side-x-46,row.Label,Ink,bg);
+        gui.draw_icon(view,Side-20,y+5,12,"eye",Muted);
+        if(row.Id!=""){gui.hit(view,row.Id,2,y,Side-4,22);}
+    }
+    if(rows.Len()==0){CompactLabel(view,10,Top+64,Side-20,"No items",Muted,Panel);}
+    if(state.CanEditSelectedBone()){CompactButton(view,"boneAddChild",8,Top+height-27,(Side-20)/2,"Add child",Ink,Surface);CompactButton(view,"boneDelete",Side/2+2,Top+height-27,(Side-20)/2,"Delete bone",Ink,Surface);}
 }
 fn Property(view:gui.Ui,state:editor.State,x:int64,y:int64,name:string,value:float64,id:string,enabled:bool) {
-    gui.label(view,x+12,y,102,name,Muted,Panel);
-    gui.label(view,x+106,y,70,Format(value),Ink,Panel);
+    CompactLabel(view,x+12,y,102,name,Muted,Panel);
+    CompactLabel(view,x+106,y,70,Format(value),Ink,Panel);
     if(enabled){
-        gui.button(view,id+"-",x+177,y-2,30,"-",Ink,Selected);
-        gui.button(view,id+"+",x+211,y-2,30,"+",Ink,Selected);
+        CompactButton(view,id+"-",x+177,y-2,30,"-",Ink,Selected);
+        CompactButton(view,id+"+",x+211,y-2,30,"+",Ink,Selected);
     }
 }
 fn RegionProperties(view:gui.Ui,state:editor.State,x:int64,index:int32,preview:PreviewSession) {
     const slot=state.Model.Slots[index];
-    gui.label(view,x+12,Top+50,120,slot.Name,Accent,Panel);
+    CompactLabel(view,x+12,Top+34,120,slot.Name,Accent,Panel);
     var mode="REGION / local geometry";if(state.Animation){mode="REGION / preview only";}
     const enabled=!state.Animation && !state.Playing;
-    if(enabled){gui.button(view,"assetEdit",x+12,Top+82,112,"Edit path",Ink,Selected);gui.button(view,"regionDelete",x+132,Top+82,112,"Delete region",Ink,Selected);}
-    else{gui.label(view,x+12,Top+82,230,mode,Muted,Panel);}
-    Property(view,state,x,Top+120,"X",slot.X,"regionX",enabled);
-    Property(view,state,x,Top+158,"Y",slot.Y,"regionY",enabled);
-    Property(view,state,x,Top+196,"Rotation",slot.Rotation,"regionRotation",enabled);
-    Property(view,state,x,Top+234,"Width",slot.Width,"regionWidth",enabled);
-    Property(view,state,x,Top+272,"Height",slot.Height,"regionHeight",enabled);
-    gui.label(view,x+12,Top+332,230,"Bone: "+state.Model.Bones[slot.BoneIndex].Name,Muted,Panel);
-    gui.label(view,x+12,Top+357,230,"ID: "+slot.Id,Muted,Panel);
-    gui.label(view,x+12,Top+382,230,slot.AssetPath,Ink,Panel);
-    if(enabled){gui.button(view,"regionToMesh",x+12,Top+296,230,"Convert to rigid mesh",Ink,Selected);}
+    if(enabled){CompactButton(view,"assetEdit",x+12,Top+55,112,"Edit path",Ink,Selected);CompactButton(view,"regionDelete",x+132,Top+55,112,"Delete region",Ink,Selected);}
+    else{CompactLabel(view,x+12,Top+55,230,mode,Muted,Panel);}
+    Property(view,state,x,Top+81,"X",slot.X,"regionX",enabled);
+    Property(view,state,x,Top+107,"Y",slot.Y,"regionY",enabled);
+    Property(view,state,x,Top+133,"Rotation",slot.Rotation,"regionRotation",enabled);
+    Property(view,state,x,Top+159,"Width",slot.Width,"regionWidth",enabled);
+    Property(view,state,x,Top+184,"Height",slot.Height,"regionHeight",enabled);
+    CompactLabel(view,x+12,Top+225,230,"Bone: "+state.Model.Bones[slot.BoneIndex].Name,Muted,Panel);
+    CompactLabel(view,x+12,Top+242,230,"ID: "+slot.Id,Muted,Panel);
+    CompactLabel(view,x+12,Top+259,230,slot.AssetPath,Ink,Panel);
+    if(enabled){CompactButton(view,"regionToMesh",x+12,Top+201,230,"Convert to rigid mesh",Ink,Selected);}
 
     var text="Preview PNG";if(preview.SlotId==slot.Id && preview.AssetPath==slot.AssetPath){text="Hide PNG";}
-    gui.button(view,"previewTexture",x+136,Top+48,106,text,Ink,Selected);
+    CompactButton(view,"previewTexture",x+136,Top+32,106,text,Ink,Selected);
 }
 fn MeshProperties(view:gui.Ui,state:editor.State,x:int64,index:int32,preview:PreviewSession) {
     const mesh=state.Model.Meshes[index];
-    gui.label(view,x+12,Top+50,120,mesh.Name,Accent,Panel);
+    CompactLabel(view,x+12,Top+34,120,mesh.Name,Accent,Panel);
     var text="Preview PNG";if(preview.Matches(state)){text="Hide PNG";}
-    gui.button(view,"previewTexture",x+136,Top+48,106,text,Ink,Selected);
-    gui.label(view,x+12,Top+82,120,"WEIGHTED MESH",Muted,Panel);
-    if(!state.Animation && !state.Playing){gui.button(view,"assetEdit",x+132,Top+82,112,"Edit path",Ink,Selected);}
-    gui.label(view,x+12,Top+116,230,"Vertices: "+ToString(mesh.Vertices.Len()),Ink,Panel);
-    gui.label(view,x+12,Top+143,230,"Triangles: "+ToString(mesh.Indices.Len()/3),Ink,Panel);
+    CompactButton(view,"previewTexture",x+136,Top+32,106,text,Ink,Selected);
+    CompactLabel(view,x+12,Top+55,120,"WEIGHTED MESH",Muted,Panel);
+    if(!state.Animation && !state.Playing){CompactButton(view,"assetEdit",x+132,Top+55,112,"Edit path",Ink,Selected);}
+    CompactLabel(view,x+12,Top+78,230,"Vertices: "+ToString(mesh.Vertices.Len()),Ink,Panel);
+    CompactLabel(view,x+12,Top+97,230,"Triangles: "+ToString(mesh.Indices.Len()/3),Ink,Panel);
     var weighted:int32=0;var influences:int32=0;
     for i in 0..mesh.Vertices.Len(){
         const n=mesh.Vertices[i].Influences.Len();influences+=n;
         if(n>1){weighted+=1;}
     }
     if(!state.Animation && !state.Playing){
-        gui.label(view,x+12,Top+170,156,"Vertex: "+ToString(state.MeshVertex+1)+" / "+ToString(mesh.Vertices.Len()),Muted,Panel);
-        if(state.MeshVertex>0){gui.button(view,"vertexPrev",x+177,Top+168,30,"-",Ink,Selected);}
-        if(state.MeshVertex+1<mesh.Vertices.Len()){gui.button(view,"vertexNext",x+211,Top+168,30,"+",Ink,Selected);}
+        CompactLabel(view,x+12,Top+115,156,"Vertex: "+ToString(state.MeshVertex+1)+" / "+ToString(mesh.Vertices.Len()),Muted,Panel);
+        if(state.MeshVertex>0){CompactButton(view,"vertexPrev",x+177,Top+114,30,"-",Ink,Selected);}
+        if(state.MeshVertex+1<mesh.Vertices.Len()){CompactButton(view,"vertexNext",x+211,Top+114,30,"+",Ink,Selected);}
         if(state.CanEditBlend()){
-            gui.label(view,x+12,Top+205,156,"Blend: "+state.Model.Bones[state.BlendSecondary].Name,Muted,Panel);
-            if(state.BlendWeight()==0){gui.button(view,"blendBonePrev",x+177,Top+203,30,"-",Ink,Selected);gui.button(view,"blendBoneNext",x+211,Top+203,30,"+",Ink,Selected);}
-            gui.label(view,x+12,Top+240,156,"Weight: "+ToString(state.BlendWeight()/10000)+"%",Ink,Panel);
-            if(state.BlendWeight()>0){gui.button(view,"blendWeightPrev",x+177,Top+238,30,"-",Ink,Selected);}
-            if(state.BlendWeight()<1000000){gui.button(view,"blendWeightNext",x+211,Top+238,30,"+",Ink,Selected);}
-        }else{gui.label(view,x+12,Top+205,230,"Unsupported blend count",Muted,Panel);}
-        gui.button(view,"meshDelete",x+12,Top+275,230,"Delete mesh",Ink,Selected);
+            CompactLabel(view,x+12,Top+139,156,"Blend: "+state.Model.Bones[state.BlendSecondary].Name,Muted,Panel);
+            if(state.BlendWeight()==0){CompactButton(view,"blendBonePrev",x+177,Top+138,30,"-",Ink,Selected);CompactButton(view,"blendBoneNext",x+211,Top+138,30,"+",Ink,Selected);}
+            CompactLabel(view,x+12,Top+163,156,"Weight: "+ToString(state.BlendWeight()/10000)+"%",Ink,Panel);
+            if(state.BlendWeight()>0){CompactButton(view,"blendWeightPrev",x+177,Top+161,30,"-",Ink,Selected);}
+            if(state.BlendWeight()<1000000){CompactButton(view,"blendWeightNext",x+211,Top+161,30,"+",Ink,Selected);}
+        }else{CompactLabel(view,x+12,Top+139,230,"Unsupported blend count",Muted,Panel);}
+        CompactButton(view,"meshDelete",x+12,Top+187,230,"Delete mesh",Ink,Selected);
     }else{
-        gui.label(view,x+12,Top+170,230,"Blended vertices: "+ToString(weighted),Ink,Panel);
-        gui.label(view,x+12,Top+197,230,"Influences: "+ToString(influences),Ink,Panel);
-        gui.label(view,x+12,Top+224,230,"CPU skin / GPU raster",Muted,Panel);
+        CompactLabel(view,x+12,Top+115,230,"Blended vertices: "+ToString(weighted),Ink,Panel);
+        CompactLabel(view,x+12,Top+133,230,"Influences: "+ToString(influences),Ink,Panel);
+        CompactLabel(view,x+12,Top+152,230,"CPU skin / GPU raster",Muted,Panel);
     }
-    gui.label(view,x+12,Top+310,230,"ID: "+mesh.Id,Muted,Panel);
-    gui.label(view,x+12,Top+335,230,mesh.AssetPath,Ink,Panel);
+    CompactLabel(view,x+12,Top+210,230,"ID: "+mesh.Id,Muted,Panel);
+    CompactLabel(view,x+12,Top+227,230,mesh.AssetPath,Ink,Panel);
 }
 fn IkProperties(view:gui.Ui,state:editor.State,x:int64){
     const chain=state.Model.Ik[0];const enabled=state.CanEditIk();
-    gui.label(view,x+12,Top+50,230,chain.Id,Accent,Panel);
-    gui.label(view,x+12,Top+82,230,"STATIC TWO-BONE IK",Muted,Panel);
-    gui.label(view,x+12,Top+108,230,"Root: "+state.Model.Bones[chain.Root].Name,Ink,Panel);
-    gui.label(view,x+12,Top+134,230,"Child: "+state.Model.Bones[chain.Child].Name,Ink,Panel);
-    Property(view,state,x,Top+168,"World X",chain.TargetX,"ikX",enabled);
-    Property(view,state,x,Top+206,"World Y",chain.TargetY,"ikY",enabled);
-    gui.label(view,x+12,Top+244,128,"Bend: "+ToString(chain.Bend),Ink,Panel);
-    if(enabled){gui.button(view,"ikBend",x+152,Top+242,90,"Flip",Ink,Selected);gui.button(view,"ikDelete",x+12,Top+280,230,"Remove IK",Ink,Selected);}
+    CompactLabel(view,x+12,Top+34,230,chain.Id,Accent,Panel);
+    CompactLabel(view,x+12,Top+55,230,"STATIC TWO-BONE IK",Muted,Panel);
+    CompactLabel(view,x+12,Top+73,230,"Root: "+state.Model.Bones[chain.Root].Name,Ink,Panel);
+    CompactLabel(view,x+12,Top+91,230,"Child: "+state.Model.Bones[chain.Child].Name,Ink,Panel);
+    Property(view,state,x,Top+114,"World X",chain.TargetX,"ikX",enabled);
+    Property(view,state,x,Top+140,"World Y",chain.TargetY,"ikY",enabled);
+    CompactLabel(view,x+12,Top+165,128,"Bend: "+ToString(chain.Bend),Ink,Panel);
+    if(enabled){CompactButton(view,"ikBend",x+152,Top+164,90,"Flip",Ink,Selected);CompactButton(view,"ikDelete",x+12,Top+190,230,"Remove IK",Ink,Selected);}
 }
 fn Properties(view:gui.Ui,state:editor.State,height:int64,preview:PreviewSession) {
     var x=view.width-Inspector;
     gui.box(view,x,Top,Inspector,height,Panel);
-    gui.label(view,x+12,Top+10,Inspector-24,"PROPERTIES",Muted,Panel);
-    gui.box(view,x+12,Top+37,Inspector-24,1,Rule);
+    CompactLabel(view,x+12,Top+6,Inspector-24,"PROPERTIES",Muted,Panel);
+    gui.box(view,x+12,Top+25,Inspector-24,1,Rule);
     if(state.IkSelected && state.Model.Ik.Len()==1){IkProperties(view,state,x);return;}
     var selectedMesh=state.SelectedMesh();if(selectedMesh>=0){MeshProperties(view,state,x,selectedMesh,preview);return;}
     var selectedSlot=state.SelectedSlot();if(selectedSlot>=0){RegionProperties(view,state,x,selectedSlot,preview);return;}
-    if(state.Bone<0 || state.Bone>=state.Model.Bones.Len()){gui.label(view,x+12,Top+52,220,"Select a bone",Ink,Panel);return;}
+    if(state.Bone<0 || state.Bone>=state.Model.Bones.Len()){CompactLabel(view,x+12,Top+35,220,"Select a bone",Ink,Panel);return;}
     var bone=state.Model.Bones.Get(state.Bone);
-    gui.label(view,x+12,Top+50,230,bone.Name,Accent,Panel);
+    CompactLabel(view,x+12,Top+34,230,bone.Name,Accent,Panel);
     var pose=project.LocalPose(state.Model,-1,0.0,state.Bone);
     if(state.Animation){pose=project.LocalPose(state.Model,state.Clip,state.Time,state.Bone);}
     var mode="SETUP / local transform";if(state.Animation){mode="ANIMATION / local key";}
-    gui.label(view,x+12,Top+82,230,mode,Muted,Panel);
-    Property(view,state,x,Top+120,"X",pose.X,"x",!state.Playing);
-    Property(view,state,x,Top+158,"Y",pose.Y,"y",!state.Playing);
-    Property(view,state,x,Top+196,"Rotation",pose.Rotation,"rotation",!state.Playing);
-    Property(view,state,x,Top+234,"Length",bone.Length,"length",!state.Animation);
-    if(state.Animation && !state.Playing){gui.button(view,"key",x+12,Top+274,230,"Set key at cursor",Ink,Selected);}
+    CompactLabel(view,x+12,Top+55,230,mode,Muted,Panel);
+    Property(view,state,x,Top+81,"X",pose.X,"x",!state.Playing);
+    Property(view,state,x,Top+107,"Y",pose.Y,"y",!state.Playing);
+    Property(view,state,x,Top+133,"Rotation",pose.Rotation,"rotation",!state.Playing);
+    Property(view,state,x,Top+159,"Length",bone.Length,"length",!state.Animation);
+    if(state.Animation && !state.Playing){CompactButton(view,"key",x+12,Top+186,230,"Set key at cursor",Ink,Selected);}
     if(state.CanEditSelectedBone()){
         var parentName="Root";if(bone.Parent>=0){parentName=state.Model.Bones[bone.Parent].Name;}
-        gui.label(view,x+12,Top+280,156,"Parent: "+parentName,Muted,Panel);
-        if(bone.Parent>=0){gui.button(view,"parentPrevious",x+177,Top+278,30,"-",Ink,Selected);}
-        if(bone.Parent+1<state.Bone){gui.button(view,"parentNext",x+211,Top+278,30,"+",Ink,Selected);}
-        gui.button(view,"regionAdd",x+12,Top+296,112,"Add region",Ink,Selected);
-        if(state.CanAddIk()){gui.button(view,"ikAdd",x+132,Top+296,112,"Add IK",Ink,Selected);}
-    }else{gui.label(view,x+12,Top+322,230,"Parent: "+ToString(bone.Parent),Muted,Panel);}
-    gui.label(view,x+12,Top+350,230,"X/Y: 5 units | angle: 5 deg",Muted,Panel);
+        CompactLabel(view,x+12,Top+190,156,"Parent: "+parentName,Muted,Panel);
+        if(bone.Parent>=0){CompactButton(view,"parentPrevious",x+177,Top+189,30,"-",Ink,Selected);}
+        if(bone.Parent+1<state.Bone){CompactButton(view,"parentNext",x+211,Top+189,30,"+",Ink,Selected);}
+        CompactButton(view,"regionAdd",x+12,Top+218,112,"Add region",Ink,Selected);
+        if(state.CanAddIk()){CompactButton(view,"ikAdd",x+132,Top+218,112,"Add IK",Ink,Selected);}
+    }else{CompactLabel(view,x+12,Top+218,230,"Parent: "+ToString(bone.Parent),Muted,Panel);}
+    CompactLabel(view,x+12,Top+246,230,"X/Y: 5 units | angle: 5 deg",Muted,Panel);
 }
 fn Pixel(value:float64,scale:float64,offset:int64)->int64 {
     return offset+(value*scale) as int64;
@@ -234,8 +246,7 @@ fn Viewport(view:gui.Ui,state:editor.State,height:int64,preview:PreviewSession) 
     if(w<1 || height<1){return;}
     gui.box(view,x,Top,w,height,Background);
     gui.clip(view,x,Top,w,height);
-    var grid=x+20;while(grid<x+w){gui.line(view,grid,Top,grid,Top+height,0x202A38);grid+=40;}
-    grid=Top+20;while(grid<Top+height){gui.line(view,x,grid,x+w,grid,0x202A38);grid+=40;}
+    var yy=Top;var row:int64=0;while(yy<Top+height){var xx=x;var col:int64=0;while(xx<x+w){if((row+col)%2==1){gui.box(view,xx,yy,Math.Imin(24,x+w-xx),Math.Imin(24,Top+height-yy),0x19191B);}xx+=24;col+=1;}yy+=24;row+=1;}
     var centerX=x+w/2;
     var centerY=Top+height/2;
     var clip:int32=-1; if(state.Animation){clip=state.Clip;}
@@ -269,7 +280,7 @@ fn Viewport(view:gui.Ui,state:editor.State,height:int64,preview:PreviewSession) 
         }
     }
     var scale=Math.Min((w as float64)*0.72/Math.Max(1.0,maxX-minX),(height as float64)*0.72/Math.Max(1.0,maxY-minY));
-    scale=Math.Min(scale,5.0);
+    scale=Math.Min(scale,4.0);
     centerX-=((minX+maxX)*0.5*scale) as int64;
     centerY+=((minY+maxY)*0.5*scale) as int64;
     gui.line(view,x,centerY,x+w,centerY,Rule);
@@ -352,12 +363,13 @@ fn Viewport(view:gui.Ui,state:editor.State,height:int64,preview:PreviewSession) 
         }
     }
     for i in 0..poses.Len(){
+        if(state.Stage==5){continue;}
         var p=poses.Get(i);var bone=state.Model.Bones.Get(i);
         var angle=p.Rotation*0.017453292519943295;
         var startX=Pixel(p.X,scale,centerX);var startY=Pixel(-p.Y,scale,centerY);
         var endX=Pixel(p.X+Math.Cos(angle)*bone.Length,scale,centerX);
         var endY=Pixel(-(p.Y+Math.Sin(angle)*bone.Length),scale,centerY);
-        var color:int64=0x8BA5D0;if(i==state.Bone){color=Accent;}
+        var color:int64=0xB4BCC8;if(i==state.Bone){color=0x56E37A;}
         if(bone.Parent>=0 && bone.Parent<poses.Len()){
             var parent=poses.Get(bone.Parent);
             gui.line(view,Pixel(parent.X,scale,centerX),Pixel(-parent.Y,scale,centerY),startX,startY,Rule);
@@ -379,55 +391,68 @@ fn Viewport(view:gui.Ui,state:editor.State,height:int64,preview:PreviewSession) 
         if(tx>=x+8 && tx<x+w-8 && ty>=Top+8 && ty<Top+height-8){gui.hit(view,"ikSelect",tx-8,ty-8,17,17);}
     }
     gui.clip(view,0,0,0,0);
-    gui.label(view,x+12,Top+8,w-24,"RIG VIEW  /  "+ToString(poses.Len())+" bones / "+ToString(state.Model.Slots.Len())+" regions / "+ToString(state.Model.Meshes.Len())+" meshes",Muted,Background);
+    var mode="SETUP";if(state.Animation){mode="ANIMATE";}CompactLabel(view,x+12,Top+8,110,mode,Ink,Background);
+    const hudW=Math.Imin(430,w-24);if(hudW>340 && height>180 && state.Stage!=5){const hx=x+(w-hudW)/2;const hy=Top+height-58;gui.box(view,hx,hy,hudW,48,HeaderColor);gui.box(view,hx,hy,hudW,1,Rule);
+        CompactLabel(view,hx+7,hy+3,78,"Transform",Muted,HeaderColor);CompactButton(view,"x-",hx+86,hy+12,35,"X−",Ink,Surface);CompactButton(view,"x+",hx+124,hy+12,35,"X+",Ink,Surface);CompactButton(view,"y-",hx+162,hy+12,35,"Y−",Ink,Surface);CompactButton(view,"y+",hx+200,hy+12,35,"Y+",Ink,Surface);CompactButton(view,"rotation-",hx+238,hy+12,35,"R−",Ink,Surface);CompactButton(view,"rotation+",hx+276,hy+12,35,"R+",Ink,Surface);
+        if(hudW>355 && state.CanEditSelectedBone()){CompactButton(view,"boneAddChild",hx+316,hy+12,Math.Imin(hudW-321,104),"Create",Ink,Surface);}}
+
+}
+fn AnimationList(view:gui.Ui,state:editor.State,x:int64,height:int64){
+    gui.box(view,x,Top,AnimWidth,height,Panel);gui.box(view,x,Top,AnimWidth,28,HeaderColor);CompactLabel(view,x+8,Top+4,AnimWidth-16,"Animations",Ink,HeaderColor);
+    const visible=Math.Imax(0,(height-30)/25);for i in 0..state.Model.Clips.Len(){if(i>=visible){break;}const y=Top+30+i*25;var bg=Panel;if(i==state.Clip){bg=Selected;}
+        gui.box(view,x+2,y,AnimWidth-4,25,bg);gui.draw_icon(view,x+7,y+6,12,"play",0xE69D28);CompactLabel(view,x+23,y+2,AnimWidth-66,state.Model.Clips[i].Name,Ink,bg);gui.label_sized(view,x+AnimWidth-42,y+4,40,16,Format(state.Model.Clips[i].Duration),Muted,bg);gui.hit(view,"clip:"+ToString(i),x+2,y,AnimWidth-4,25);}
 }
 fn Timeline(view:gui.Ui,state:editor.State) {
-    var y=view.height-Bottom;
-    gui.box(view,0,y,view.width,Bottom,Panel);
-    gui.box(view,0,y,view.width,1,Rule);
-    gui.label(view,14,y+10,120,"TIMELINE",Accent,Panel);
-    var clipName="No clip";if(state.Clip>=0 && state.Clip<state.Model.Clips.Len()){clipName=state.Model.Clips.Get(state.Clip).Name;}
-    gui.label(view,14,y+42,180,clipName,Ink,Panel);
-    gui.button(view,"clipPrev",14,y+72,86,"< Clip",Ink,Selected);
-    gui.button(view,"clipNext",108,y+72,86,"Clip >",Ink,Selected);
-    gui.label(view,136,y+10,80,ToString((state.Time*1000.0) as int64)+" ms",Muted,Panel);
-    if(!state.Playing && state.Duration()>0.0){
-        gui.button(view,"keyPrevious",14,y+112,62,"< Key",Ink,Selected);
-        gui.button(view,"keyNext",80,y+112,62,"Key >",Ink,Selected);
-        if(state.HasCurrentKey()){gui.button(view,"keyDelete",146,y+112,60,"Delete",Ink,Selected);}
-        else{gui.label(view,151,y+119,55,"Delete",Muted,Panel);}
-    }
-    var left=Side;var width=view.width-left-20;var duration=state.Duration();
-    if(width>0 && duration>0.0){
-        gui.box(view,left,y+46,width,82,Background);
-        var tick:int64=0;while(tick<=10){
-            var x=left+(width-1)*tick/10;
-            gui.line(view,x,y+40,x,y+128,Rule);
-            if(tick<10){gui.label(view,x+3,y+15,Math.Imin(70,width/10-4),ToString((duration*100.0*(tick as float64)) as int64)+" ms",Muted,Panel);}
-            tick+=1;
-        }
-        var clip=state.Model.Clips.Get(state.Clip);
-        for i in 0..clip.Keys.Len(){
-            var key=clip.Keys.Get(i);
-            if(key.BoneIndex==state.Bone){
-                var x=left+(key.Time/duration*(width-1) as float64) as int64;var yy=y+74;
-                gui.tri(view,x,yy-6,x+6,yy,x,yy+6,Accent);
-                gui.tri(view,x,yy-6,x-6,yy,x,yy+6,Accent);
+    if(Bottom<=0){return;}
+    const y=view.height-Bottom;gui.box(view,0,y,view.width,Bottom,Background);gui.box(view,0,y,view.width,24,Panel);gui.box(view,0,y+24,view.width,26,HeaderColor);
+    var dopeBg=Panel;var graphBg=Panel;if(state.Stage==4){graphBg=Selected;}else{dopeBg=Selected;}
+    CompactButton(view,"animate",6,y+1,106,"Dopesheet",Ink,dopeBg);CompactButton(view,"graphStage",114,y+1,80,"Graph",Ink,graphBg);
+    var name="No animation";if(state.Clip>=0 && state.Clip<state.Model.Clips.Len()){name=state.Model.Clips[state.Clip].Name;}
+    CompactLabel(view,205,y+2,220,name,Muted,Panel);
+    CompactButton(view,"play",6,y+26,42,"Play",Ink,Surface);CompactButton(view,"clipPrev",52,y+26,52,"< Clip",Ink,Surface);CompactButton(view,"clipNext",108,y+26,52,"Clip >",Ink,Surface);
+    if(!state.Playing && state.Duration()>0.0){CompactButton(view,"keyPrevious",164,y+26,52,"< Key",Ink,Surface);CompactButton(view,"keyNext",220,y+26,52,"Key >",Ink,Surface);if(state.HasCurrentKey()){CompactButton(view,"keyDelete",276,y+26,60,"Delete",Ink,Surface);}else{CompactLabel(view,279,y+27,56,"Delete",Muted,HeaderColor);}}
+    CompactLabel(view,350,y+27,170,"Time "+Format(state.Time)+" / "+Format(state.Duration())+" s",Ink,HeaderColor);
+    const left=Side;const width=view.width-left-20;const duration=state.Duration();
+    const plotTop=y+74;const plotHeight=Math.Imax(1,Bottom-94);
+    gui.box(view,0,y+50,left,Bottom-50,Panel);gui.box(view,left,y+50,width,Bottom-50,Background);
+    if(width>1 && duration>0.0){
+        var tick:int64=0;while(tick<=10){const x=left+(width-1)*tick/10;gui.line(view,x,y+56,x,view.height-18,Rule);if(tick<10){gui.label_sized(view,x+3,y+51,Math.Imax(10,width/10-5),16,Format(duration*(tick as float64)/10.0),Muted,Background);}tick+=1;}
+        const clip=state.Model.Clips[state.Clip];
+        if(state.Stage==4){
+            CompactLabel(view,8,y+52,left-16,"Rotation / curve preview",Muted,Panel);
+            var lo:float64=0.0;var hi:float64=0.0;
+            for i in 0..clip.Keys.Len(){const k=clip.Keys[i];if(k.BoneIndex==state.Bone){lo=Math.Min(lo,k.Rotation);hi=Math.Max(hi,k.Rotation);}}
+            var previousX=left;var previousY=plotTop+plotHeight/2;
+            for i in 0..49{const t=duration*(i as float64)/48.0;const pose=project.LocalPose(state.Model,state.Clip,t,state.Bone);const x=left+(width-1)*i/48;const py=plotTop+plotHeight-1-((pose.Rotation-lo)/Math.Max(1.0,hi-lo)*(plotHeight-1) as float64) as int64;if(i>0){gui.line(view,previousX,previousY,x,py,0x83D3FF);}previousX=x;previousY=py;}
+            for i in 0..clip.Keys.Len(){const k=clip.Keys[i];if(k.BoneIndex==state.Bone){const x=left+(k.Time/duration*(width-1) as float64) as int64;const py=plotTop+plotHeight-1-((k.Rotation-lo)/Math.Max(1.0,hi-lo)*(plotHeight-1) as float64) as int64;gui.draw_icon(view,x-5,py-5,10,"diamond",Accent);}}
+        }else{
+            const rows=Math.Imax(0,plotHeight/22);var row:int64=0;
+            for bone in 0..state.Model.Bones.Len(){if(row>=rows){break;}var keyed=false;for i in 0..clip.Keys.Len(){if(clip.Keys[i].BoneIndex==bone){keyed=true;}}
+                if(!keyed && bone!=state.Bone){continue;}
+                const yy=plotTop+row*22;var bg=Panel;if(bone==state.Bone){bg=Selected;}gui.box(view,0,yy,left-2,22,bg);gui.draw_icon(view,6,yy+5,12,"bone",Muted);CompactLabel(view,23,yy+1,left-26,state.Model.Bones[bone].Name,Ink,bg);gui.hit(view,"timelineBone:"+ToString(bone),0,yy,left-2,22);
+                gui.line(view,left,yy+21,left+width,yy+21,Rule);
+                for j in 0..clip.Keys.Len(){const k=clip.Keys[j];if(k.BoneIndex==bone){const x=left+(k.Time/duration*(width-1) as float64) as int64;var color:int64=0xB2B2B6;if(k.BoneIndex==state.Bone){color=Accent;}gui.draw_icon(view,x-5,yy+6,10,"diamond",color);}}
+                row+=1;
             }
         }
-        var cursor=left+(state.Time/duration*(width-1) as float64) as int64;
-        gui.line(view,cursor,y+40,cursor,y+127,0xFFB86C);
-        gui.hit(view,"timeline",left,y+40,width,90);
+        const cursor=left+(state.Time/duration*(width-1) as float64) as int64;gui.line(view,cursor,y+50,cursor,view.height-18,0xFFA052);gui.hit(view,"timeline",left,y+50,width,Bottom-68);
     }
-    gui.label(view,14,y+152,Math.Imax(10,view.width-28),state.Status,Muted,Panel);
+    CompactLabel(view,8,view.height-18,view.width-16,state.Status,Muted,Frame);
 }
 fn Draw(view:gui.Ui,state:editor.State,path:string,preview:PreviewSession){
     if(preview.Texture.width>0 && !preview.Matches(state)){preview.Clear(view);}
     gui.begin(view);
     gui.box(view,0,0,view.width,view.height,Background);
     if(view.width<840 || view.height<580){gui.label(view,20,30,view.width-40,"Resize window to at least 840 x 580",Ink,Background);return;}
-    var height=view.height-Top-Bottom;
-    Header(view,state,path);Hierarchy(view,state,height);Viewport(view,state,height,preview);Properties(view,state,height,preview);Timeline(view,state);
+    Top=70;Bottom=0;if(state.Animation){Bottom=Math.Imax(140,(view.height-Top)*30/100);}
+    var height=view.height-Top-Bottom;const right=Math.Imax(256,Math.Imin(320,view.width*24/100));AnimWidth=0;if(state.Animation){AnimWidth=168;}
+    TreeHeight=height*52/100;if(state.Animation){TreeHeight=height*50/100;}
+    Header(view,state,path);
+    Side=0;Inspector=right+AnimWidth+4;Viewport(view,state,height,preview);
+    if(AnimWidth>0){AnimationList(view,state,view.width-right-AnimWidth,height);}
+    Side=right;gui.origin(view,view.width-right,0);Hierarchy(view,state,TreeHeight);gui.origin(view,0,0);
+    Top=70+TreeHeight+2;Inspector=right;gui.clip(view,view.width-right,Top,right,height-TreeHeight-2);Properties(view,state,height-TreeHeight-2,preview);gui.clip(view,0,0,0,0);
+    Top=70;Side=186;Timeline(view,state);
     if(state.AssetMode!=0){
         const x=(view.width-540)/2;const y=(view.height-190)/2;
         gui.box(view,x,y,540,190,Panel);gui.box(view,x,y,540,2,Accent);
@@ -457,8 +482,12 @@ fn Action(view:gui.Ui,state:editor.State,path:string,key:int64,target:string,pre
     }
     if(key!=513 && key!=32){return;}
     if(key==32 || target=="play"){state.TogglePlay();return;}
-    if(target=="setup"){state.SetSetup();return;}
-    if(target=="animate"){if(state.Clip>=0){state.SelectClip(state.Clip);}return;}
+    if(target=="setup"){state.SetWorkspace(0);return;}
+    if(target=="meshStage"){state.SetWorkspace(1);return;}
+    if(target=="constraintsStage"){state.SetWorkspace(2);return;}
+    if(target=="graphStage"){state.SetWorkspace(4);return;}
+    if(target=="previewStage"){state.SetWorkspace(5);return;}
+    if(target=="animate"){state.SetWorkspace(3);return;}
     if(target=="clipPrev"){state.SelectClip(state.Clip-1);return;}
     if(target=="clipNext"){state.SelectClip(state.Clip+1);return;}
     if(target=="keyPrevious"){state.JumpKey(-1);return;}
@@ -498,6 +527,9 @@ fn Action(view:gui.Ui,state:editor.State,path:string,key:int64,target:string,pre
     if(target=="ikY-"){state.AdjustIk(1,-5.0);return;}
     if(target=="ikBend"){state.AdjustIk(2,0.0);return;}
     if(target=="key"){state.SetKey(3,0.0);return;}
+    for i in 0..5{if(target=="treeTab:"+ToString(i)){state.SetTreeTab(i);return;}}
+    for i in 0..state.Model.Clips.Len(){if(target=="clip:"+ToString(i)){state.SelectClip(i);return;}}
+    for i in 0..state.Model.Bones.Len(){if(target=="timelineBone:"+ToString(i)){state.SelectBone(i);return;}}
     for i in 0..state.Model.Meshes.Len(){if(target=="mesh:"+ToString(i)){state.SelectMesh(i);return;}}
     for i in 0..state.Model.Slots.Len(){if(target=="slot:"+ToString(i)){state.SelectSlot(i);return;}}
     for i in 0..state.Model.Bones.Len(){if(target=="bone:"+ToString(i)){state.SelectBone(i);return;}}
@@ -532,14 +564,14 @@ pub fn Run(initialPath:string,newFile:bool,capturePath:string) {
     }
     if(newFile && (initialPath=="" || Fs.Exists(initialPath))){Io.Println("New project requires a non-existing .spx path");os.exit(2);return;}
     var state=editor.Create();state.Model=model;state.Bone=0;state.Clip=-1;if(state.Model.Clips.Len()>0){state.Clip=0;}state.ResetHistory();
-    var view=gui.window("OpenSpine",1120,760);var preview=NewPreview();
+    var view=gui.window("OpenSpine",1280,800);var preview=NewPreview();
     var previous=os.monotonic_ms();var lastDraw:int64=0;
     while(!view.close){
         gui.poll(view);
         if(view.close || (view.key==27 && state.AssetMode==0)){break;}
-        if(state.AssetMode==0 && view.wheel!=0 && view.host.x<Side && view.host.y>=Top && view.host.y<view.height-Bottom){
-            var visible=Math.Imax(1,(view.height-Top-Bottom-86)/30);
-            state.Scroll=Math.Imax(0,Math.Imin(state.Model.Bones.Len()+state.Model.Slots.Len()+state.Model.Meshes.Len()+state.Model.Ik.Len()-visible,state.Scroll-view.wheel)) as int32;
+        if(state.AssetMode==0 && view.wheel!=0 && view.host.x>=view.width-Inspector && view.host.y>=Top && view.host.y<Top+TreeHeight){
+            var visible=Math.Imax(1,(TreeHeight-90)/22);
+            state.Scroll=Math.Imax(0,Math.Imin(TreeCount(state)-visible,state.Scroll-view.wheel)) as int32;
             view.dirty=true;
         }
         if((state.AssetMode!=0 && (view.key!=0 || view.text!="")) || view.key==513 || view.key==32){Action(view,state,initialPath,view.key,view.target,preview);view.dirty=true;}
@@ -768,4 +800,32 @@ pub fn RunIkSmoke(path:string,setupCapture:string,motionCapture:string){
     Draw(view,state,path,preview);gui.present(view);ProbeClick(view,state,path,"ikSelect",preview);Draw(view,state,path,preview);gui.present(view);ProbeClick(view,state,path,"ikDelete",preview);AssertEq(project.Encode(state.Model),original);
     Draw(view,state,path,preview);gui.present(view);ProbeClick(view,state,path,"undo",preview);AssertEq(project.Encode(state.Model),persisted);Assert(!state.Dirty);
     preview.Clear(view);gui.shutdown(view);Io.Println("OpenSpine native IK inspector passed");
+}
+
+// Native, source-derived workspace layout receipt using only synthetic examples.
+pub fn RunWorkspaceSmoke(input:string,modelingCapture:string,animationCapture:string,graphCapture:string){
+    var state=editor.Create();state.Reload(input);const original=project.Encode(state.Model);
+    Assert(state.Model.Bones.Len()>1 && state.Model.Clips.Len()>0 && state.Model.Meshes.Len()>0);
+    var view=gui.window("OpenSpine workspace",1280,800);var preview=NewPreview();
+    gui.poll(view);Assert(view.width>=840 && view.height>=580);
+    Draw(view,state,input,preview);AssertEq(state.Stage,0);AssertEq(Bottom,0);
+    ProbeClick(view,state,input,"bone:1",preview);AssertEq(state.Bone,1);
+    Draw(view,state,input,preview);view.capture_path=modelingCapture;gui.present(view);
+    ProbeClick(view,state,input,"treeTab:1",preview);AssertEq(state.TreeTab,1);
+    Draw(view,state,input,preview);gui.present(view);
+    ProbeClick(view,state,input,"mesh:0",preview);AssertEq(state.SelectedMesh(),0);
+    ProbeClick(view,state,input,"treeTab:0",preview);
+    Draw(view,state,input,preview);gui.present(view);
+    ProbeClick(view,state,input,"bone:1",preview);
+    ProbeClick(view,state,input,"animate",preview);Assert(state.Animation && state.Stage==3);
+    Draw(view,state,input,preview);Assert(Bottom>=140 && AnimWidth==168);
+    ProbeClick(view,state,input,"clip:0",preview);Draw(view,state,input,preview);
+    view.host.x=Side+(view.width-Side-20-1)/2;
+    ProbeClick(view,state,input,"timeline",preview);
+    Assert(state.Time>0.0 && state.Time<state.Duration());
+    Draw(view,state,input,preview);view.capture_path=animationCapture;gui.present(view);
+    ProbeClick(view,state,input,"graphStage",preview);AssertEq(state.Stage,4);Assert(state.Time>0.0 && state.Time<state.Duration());
+    Draw(view,state,input,preview);view.capture_path=graphCapture;gui.present(view);
+    AssertEq(project.Encode(state.Model),original);Assert(!state.Dirty);
+    preview.Clear(view);gui.shutdown(view);Io.Println("workspace layout/control and model-preservation probe passed");
 }
