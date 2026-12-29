@@ -111,8 +111,14 @@ timeline divider using native four-pixel captured splitters. Modeling and
 Animation retain separate Tree divider positions within a session. Minimum
 left/right and upper/lower sizes enforce valid layouts; native focus loss,
 Escape or a resized window cancels the active drag. These sizes are view
-state only, not SPX project data. Full floating/multiwindow docking and
-Inspector scrolling are not part of this increment.
+state only, not SPX project data. Full floating/multiwindow docking remains open. The Inspector now scrolls
+within the resized pane with a fixed header, wheel routing and clickable
+scrollbar track. Scroll offsets are bounded and reset when selecting a new
+object; only controls clipped to the visible content region register hits.
+The M4 1280×800 Inspector probe shrank the panel to 200px, confirmed a lower
+region-to-mesh action was inaccessible before scrolling and visible afterward,
+while the upper edit-path action was clipped. Exact model bytes stayed the
+same; no physical wheel event was injected.
 
 Actual M4 native 1280×800 `EditorDockWorkspaceProbe.wang` verifies three
 exact registered separator rectangles, conditional unfocused grab refusal,

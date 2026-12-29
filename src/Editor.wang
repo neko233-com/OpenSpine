@@ -25,6 +25,9 @@ var Inspector:int64=264;
 var Bottom:int64=0;
 var TreeHeight:int64=300;
 var AnimWidth:int64=0;
+var InspectorTop:int64=0;
+var InspectorHeight:int64=0;
+var InspectorLimit:int64=0;
 // Dock sizes are session UI state, never persisted inside SPX documents.
 class DockLayout{
     Main:gui.SplitterControl;
@@ -261,11 +264,26 @@ fn IkProperties(view:gui.Ui,state:editor.State,x:int64){
     CompactLabel(view,x+12,Top+165,128,"Bend: "+ToString(chain.Bend),Ink,Panel);
     if(enabled){CompactButton(view,"ikBend",x+152,Top+164,90,"Flip",Ink,Selected);CompactButton(view,"ikDelete",x+12,Top+190,230,"Remove IK",Ink,Selected);}
 }
+fn InspectorContentHeight(state:editor.State)->int64{
+    if(state.SelectedSlot()>=0){return 280;}
+    if(state.SelectedMesh()>=0){return 248;}
+    if(state.IkSelected){return 250;}
+    if(state.Bone<0 || state.Bone>=state.Model.Bones.Len()){return 60;}
+    return 270;
+}
 fn Properties(view:gui.Ui,state:editor.State,height:int64,preview:PreviewSession) {
-    var x=view.width-Inspector;
-    gui.box(view,x,Top,Inspector,height,Panel);
-    CompactLabel(view,x+12,Top+6,Inspector-24,"PROPERTIES",Muted,Panel);
-    gui.box(view,x+12,Top+25,Inspector-24,1,Rule);
+    const x=view.width-Inspector;const saved=Top;InspectorTop=saved;InspectorHeight=height;
+    gui.box(view,x,saved,Inspector,height,Panel);
+    CompactLabel(view,x+12,saved+6,Inspector-24,"PROPERTIES",Muted,Panel);gui.box(view,x+12,saved+25,Inspector-24,1,Rule);
+    const content=InspectorContentHeight(state);InspectorLimit=Math.Imax(0,content-height);state.SetInspectorScroll(state.InspectorScroll,InspectorLimit);
+    if(height>28){gui.clip(view,x,saved+28,Inspector,height-28);Top=saved-state.InspectorScroll;PropertyBody(view,state,content,preview);Top=saved;gui.clip(view,0,0,0,0);}
+    if(InspectorLimit>0 && height>55){
+        const sy=saved+30;const sh=height-34;const thumb=Math.Imax(14,sh*(height-28)/(content-28));const pos=(sh-thumb)*state.InspectorScroll/InspectorLimit;
+        gui.box(view,view.width-8,sy,6,sh,Background);gui.box(view,view.width-8,sy+pos,6,thumb,Muted);gui.hit(view,"inspectorScroll",view.width-10,sy,10,sh);
+    }
+}
+fn PropertyBody(view:gui.Ui,state:editor.State,height:int64,preview:PreviewSession) {
+    const x=view.width-Inspector;
     if(state.IkSelected && state.Model.Ik.Len()==1){IkProperties(view,state,x);return;}
     var selectedMesh=state.SelectedMesh();if(selectedMesh>=0){MeshProperties(view,state,x,selectedMesh,preview);return;}
     var selectedSlot=state.SelectedSlot();if(selectedSlot>=0){RegionProperties(view,state,x,selectedSlot,preview);return;}
@@ -611,6 +629,7 @@ fn Action(view:gui.Ui,state:editor.State,path:string,key:int64,target:string,pre
         var delta=0.01;if(target=="keyTimeEarlier"){delta=-delta;}
         const time=state.Time+delta;state.MoveSelectedKey(time);return;
     }
+    if(target=="inspectorScroll"){const sh=Math.Imax(1,InspectorHeight-34);state.SetInspectorScroll((view.host.y-InspectorTop-30)*InspectorLimit/sh,InspectorLimit);return;}
     if(target=="cameraFit"){state.ResetCamera();return;}
     if(target=="cameraZoomIn"){state.ZoomCamera(1.25,0,0);return;}
     if(target=="cameraZoomOut"){state.ZoomCamera(0.8,0,0);return;}
@@ -708,6 +727,9 @@ pub fn Run(initialPath:string,newFile:bool,capturePath:string) {
             const cx=(view.width-Inspector-AnimWidth-4)/2;const cy=Top+(view.height-Bottom-Top)/2;var factor=1.25;if(view.wheel<0){factor=0.8;}state.ZoomCamera(factor,view.host.x-cx,view.host.y-cy);view.dirty=true;
         }
         if(preview.Dock.Active==0 && state.AssetMode==0 && !state.KeyDragging && !state.CameraDragging && view.wheel!=0 && Bottom>0 && view.host.y>=view.height-Bottom && view.host.x>=Side){var op:int32=3;if(view.ctrl){op=1;}if(view.wheel<0){op+=1;}TimelineChange(view,state,op,view.host.x-Side);view.dirty=true;}
+        if(preview.Dock.Active==0 && state.AssetMode==0 && !state.KeyDragging && !state.CameraDragging && view.wheel!=0 && view.host.x>=view.width-Inspector && view.host.y>=InspectorTop && view.host.y<InspectorTop+InspectorHeight){
+            state.SetInspectorScroll(state.InspectorScroll-view.wheel*24,InspectorLimit);view.dirty=true;
+        }
         if(preview.Dock.Active==0 && state.AssetMode==0 && !state.KeyDragging && !state.CameraDragging && view.wheel!=0 && view.host.x>=view.width-Inspector && view.host.y>=Top && view.host.y<Top+TreeHeight){
             var visible=Math.Imax(1,(TreeHeight-90)/22);
             state.Scroll=Math.Imax(0,Math.Imin(TreeCount(state)-visible,state.Scroll-view.wheel)) as int32;
@@ -1046,4 +1068,18 @@ pub fn RunDockWorkspaceSmoke(input:string,standardCapture:string,resizedCapture:
     Assert(DockHit(view,"dockMain",main-80,70,4,newUpper));Assert(DockHit(view,"dockTree",view.width-newRight,70+newTree,newRight,4));Assert(DockHit(view,"dockTimeline",0,70+newUpper,view.width,4));
     view.capture_path=resizedCapture;gui.present(view);
     AssertEq(project.Encode(state.Model),original);Assert(!state.Dirty);preview.Clear(view);gui.shutdown(view);Io.Println("actual dock separator geometry and resized workspace probe passed");
+}
+
+fn HasHit(view:gui.Ui,id:string)->bool{for i in 0..view.hits.Len(){if(view.hits.Get(i).id==id){return true;}}return false;}
+pub fn RunInspectorWorkspaceSmoke(input:string,scrolledCapture:string){
+    var state=editor.Create();state.Reload(input);const original=project.Encode(state.Model);
+    var view=gui.window("OpenSpine inspector scroll",1280,800);var preview=NewPreview();gui.poll(view);
+    Draw(view,state,input,preview);gui.present(view);
+    ProbeClick(view,state,input,"slot:1",preview);AssertEq(state.SelectedSlot(),1);
+    Assert(gui.splitter_set(preview.Dock.ModelTree,view.height-70-204));Draw(view,state,input,preview);gui.present(view);
+    AssertEq(state.InspectorScroll,0);Assert(InspectorLimit>0);Assert(!HasHit(view,"regionToMesh"));Assert(HasHit(view,"assetEdit"));
+    view.host.y=InspectorTop+InspectorHeight-5;ProbeClick(view,state,input,"inspectorScroll",preview);
+    Draw(view,state,input,preview);Assert(state.InspectorScroll>=InspectorLimit-5);Assert(HasHit(view,"regionToMesh"));Assert(!HasHit(view,"assetEdit"));
+    view.capture_path=scrolledCapture;gui.present(view);ProbeClick(view,state,input,"bone:1",preview);AssertEq(state.InspectorScroll,0);
+    AssertEq(project.Encode(state.Model),original);Assert(!state.Dirty);preview.Clear(view);gui.shutdown(view);Io.Println("actual bounded inspector scroll and clipped controls passed");
 }
