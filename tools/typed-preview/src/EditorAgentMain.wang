@@ -1,6 +1,7 @@
 // Separate stock0 Mac-only Dev entry. Actual CPU-rendered snapshots and
 // authenticated loopback semantic actions. No legacy GUI/Ptr, arbitrary
-// path/eval, OS input injection, visible window or user project.
+// path/eval, OS input injection or visible window. Explicit pinned staged
+// project snapshots are admitted before any listener is opened.
 import gui_dev;
 import rig;
 import paint;
@@ -13,9 +14,10 @@ import "Preview.wang" as preview;
 import "EditorSession.wang" as editor;
 import "EditorRender.wang" as render;
 import "EditorProof.wang" as proof;
+import "EditorProject.wang" as project;
 @Version("1")
 class Review {
-    Plan:string;Result:string;Source:string;ViewRevision:int64;Code:string;
+    Plan:string;Result:string;Source:string;ViewRevision:int64;Code:string;ManifestSha:string;
     fn Clear(){self.Plan="";self.Result="";self.Source="";self.ViewRevision=0;self.Code="";}
     fn Current(state:editor.View)->bool{return self.Plan!=""&&self.Source==state.SourceSha&&self.ViewRevision==state.ViewRevision;}
     fn Prepare(session:editor.Session)->bool{self.Clear();const state=session.State();const plan=session.ReviewRename(state.SourceSha,state.ViewRevision);if(!plan.Ok){self.Code=plan.Code;return false;}self.Plan=plan.PlanSha;self.Result=plan.ResultSha;self.Source=plan.SourceSha;self.ViewRevision=state.ViewRevision;return true;}
@@ -29,7 +31,7 @@ fn PrivatePath(path:string,directory:bool)->bool{
 fn Absent(path:string)->bool{const i=Sys.FsStat(path,false);return !EnvelopeOk(i)&&Json.AsString(Json.Get(i,"kind"))=="NotFound";}
 fn Context(session:editor.Session,frame:proof.ResultFrame,review:Review)->string{
     const view=session.State();const json=Json.Object();Json.Set(json,"schema",Json.FromString("openspine-typed-dev/v1"));Json.Set(json,"sourceSha256",Json.FromString(view.SourceSha));Json.Set(json,"projectRevision",Json.FromI64(view.ProjectRevision));Json.Set(json,"viewRevision",Json.FromI64(view.ViewRevision));Json.Set(json,"selectedBoneGuid",Json.FromString(view.SelectedBone));Json.Set(json,"selectedAssetGuid",Json.FromString(view.SelectedAsset));Json.Set(json,"editingGuid",Json.FromString(view.EditingGuid));Json.Set(json,"expectedName",Json.FromString(view.ExpectedName));Json.Set(json,"draft",Json.FromString(view.Draft));Json.Set(json,"undo",Json.FromI64(view.UndoCount));Json.Set(json,"redo",Json.FromI64(view.RedoCount));Json.Set(json,"stage",Json.FromString(view.Stage));Json.Set(json,"clip",Json.FromString(view.ClipName));Json.Set(json,"clipId",Json.FromString(view.ClipId));Json.Set(json,"time",Json.FromF64(view.Time));Json.Set(json,"duration",Json.FromF64(view.Duration));Json.Set(json,"playing",Json.FromBool(view.Playing));Json.Set(json,"loops",Json.FromI64(view.LoopCount));
-    Json.Set(json,"reviewed",Json.FromBool(review.Current(view)));Json.Set(json,"planSha256",Json.FromString(review.Plan));Json.Set(json,"resultSha256",Json.FromString(review.Result));Json.Set(json,"reviewCode",Json.FromString(review.Code));Json.Set(json,"rgbaSha256",Json.FromString(frame.Sha));Json.Set(json,"wgcpSha256",Json.FromString(frame.ManifestSha));Json.Set(json,"hitSha256",Json.FromString(frame.Rendered.Packet.HitSha256));Json.Set(json,"dirtyTiles",Json.FromI64(frame.Dirty));
+    Json.Set(json,"reviewed",Json.FromBool(review.Current(view)));Json.Set(json,"planSha256",Json.FromString(review.Plan));Json.Set(json,"resultSha256",Json.FromString(review.Result));Json.Set(json,"reviewCode",Json.FromString(review.Code));Json.Set(json,"rgbaSha256",Json.FromString(frame.Sha));Json.Set(json,"wgcpSha256",Json.FromString(frame.ManifestSha));Json.Set(json,"hitSha256",Json.FromString(frame.Rendered.Packet.HitSha256));Json.Set(json,"dirtyTiles",Json.FromI64(frame.Dirty));if(review.ManifestSha!=""){Json.Set(json,"assetManifestSha256",Json.FromString(review.ManifestSha));}
     return Json.Stringify(json);
 }
 fn Publish(agent:gui_dev.Session,session:editor.Session,frame:proof.ResultFrame,review:Review)->bool{
@@ -76,20 +78,22 @@ fn Capture(agent:gui_dev.Session,session:editor.Session,frame:proof.ResultFrame,
     const reply=Json.Object();Json.Set(reply,"capture",Json.FromString(name));Json.Set(reply,"context",Json.Parse(Context(session,frame,review)));return agent.ReplyCapture(name,Json.Stringify(reply));
 }
 fn Ready(agent:gui_dev.Session,instance:string)->bool{const j=Json.Object();Json.Set(j,"schema",Json.FromString("openspine-typed-dev/v1"));Json.Set(j,"instance",Json.FromString(instance));Json.Set(j,"surface",Json.FromString("offscreen"));Json.Set(j,"address",Json.FromString(agent.Address()));Json.Set(j,"frame",Json.FromI64(agent.Frame()));Json.Set(j,"fingerprint",Json.FromString(agent.Fingerprint()));return EnvelopeOk(Sys.FsWriteTextNewAtomic("ready.json",Json.Stringify(j)));}
-fn Usage(){Io.Println("Usage: OpenSpine typed Dev --session-root ABS --instance ID --address 127.0.0.1:PORT --offscreen");}
+fn Usage(){Io.Println("Usage: OpenSpine typed Dev --session-root ABS --instance ID --address 127.0.0.1:PORT --offscreen [--project-manifest-sha SHA256]");}
 fn main(){
-    const args=os.args();if(args.Len()==1&&args.Get(0)=="--help"){Usage();return;}var root="";var instance="";var address="";var offscreen=false;var i:int32=0;
-    while(i<args.Len()){const flag=args.Get(i);i+=1;if(flag=="--offscreen"&&!offscreen){offscreen=true;continue;}if(i>=args.Len()){Usage();os.exit(2);return;}const value=args.Get(i);i+=1;if(flag=="--session-root"&&root==""){root=value;}else if(flag=="--instance"&&instance==""){instance=value;}else if(flag=="--address"&&address==""){address=value;}else{Usage();os.exit(2);return;}}
+    const args=os.args();if(args.Len()==1&&args.Get(0)=="--help"){Usage();return;}var root="";var instance="";var address="";var manifestSha="";var offscreen=false;var i:int32=0;
+    while(i<args.Len()){const flag=args.Get(i);i+=1;if(flag=="--offscreen"&&!offscreen){offscreen=true;continue;}if(i>=args.Len()){Usage();os.exit(2);return;}const value=args.Get(i);i+=1;if(flag=="--session-root"&&root==""){root=value;}else if(flag=="--instance"&&instance==""){instance=value;}else if(flag=="--address"&&address==""){address=value;}else if(flag=="--project-manifest-sha"&&manifestSha==""&&value!=""){manifestSha=value;}else{Usage();os.exit(2);return;}}
     // Explicit physical Mac POSIX admission only. No Windows raw ACL bridge
     // call, no implicit hosted fallback or weakened token requirement.
     if(os.platform()!="macos"||!offscreen||root==""||instance==""||address==""||!fs.is_absolute(root)){Io.Println("Unsupported or invalid isolated typed Dev request");os.exit(2);return;}
     const normal=Sys.FsNormalize(root);const fixed=Sys.FsRoot();if(!EnvelopeOk(normal)||!EnvelopeOk(fixed)||Json.AsString(Json.Get(normal,"value"))!=Json.AsString(Json.Get(fixed,"value"))||!PrivatePath(".",true)||!PrivatePath("data",true)||!PrivatePath("cache",true)||!PrivatePath("tmp",true)||!PrivatePath("token",false)||!PrivatePath("data/Document.spx",false)||!PrivatePath("data/Font.ttf",false)||!Absent("ready.json")||!Absent("data/Reviewed.spx")){Io.Println("Invalid private Dev root");os.exit(2);return;}
     const tokenRead=fs.read_byte_buf_limited("token",64);if(!tokenRead.ok||tokenRead.data.Len()!=64){Io.Println("Invalid private token");os.exit(2);return;}
-    const raw=proof.Read("data/Document.spx");if(Crypto.Sha256(raw)!="177585530ef5f614d6a5ca480e85fa88ca18bc7b44eeb744e4a9ec74fe124eb8"){Io.Println("Expected exact synthetic document");os.exit(2);return;}
-    var state=editor.Open(raw,77);var cpu=paint.CreateCpuTextureSurface(800,480,8388608,61);var tiled=paint.CreateCpuTiledSurface(800,480,128,1048576,8388608,62);var pc=presentation.CreateCursor(77,1,800,480,128);const cache=font.OpenCachedFont("data/Font.ttf","d45f67f0a7c0ca3f256950777ce6a61cc7ce5f9696d02900cbbaac25f8aa7d16",0,256,1048576);
-    Assert(state.State().Ok&&cpu.Ok&&tiled.Ok&&pc.Open&&cache.Ready());const resources=state.Rig().Resources();var local:[preview.ResourceBinding]=[];var tiles:[preview.ResourceBinding]=[];for j in 0..resources.Len(){const image=proof.Image(j);const a=cpu.UploadTexture(16,16,image);const b=tiled.UploadTexture(16,16,image);Assert(a.Ok&&b.Ok);local.Push(proof.Binding(resources[j],61,a.Handle,image));tiles.Push(proof.Binding(resources[j],62,b.Handle,image));}
+    var state=editor.Open("",77);var opened=project.Open("");if(manifestSha!=""){opened=project.Open(manifestSha);if(!opened.Ok){Io.Println("Project snapshot refused: "+opened.Code);os.exit(2);return;}state=opened.State;}else{const raw=proof.Read("data/Document.spx");if(Crypto.Sha256(raw)!="177585530ef5f614d6a5ca480e85fa88ca18bc7b44eeb744e4a9ec74fe124eb8"){Io.Println("Expected exact synthetic document");os.exit(2);return;}state=editor.Open(raw,77);}var cpu=paint.CreateCpuTextureSurface(800,480,8388608,61);var tiled=paint.CreateCpuTiledSurface(800,480,128,1048576,8388608,62);var pc=presentation.CreateCursor(77,1,800,480,128);const cache=font.OpenCachedFont("data/Font.ttf","d45f67f0a7c0ca3f256950777ce6a61cc7ce5f9696d02900cbbaac25f8aa7d16",0,256,1048576);
+    Assert(state.State().Ok&&cpu.Ok&&tiled.Ok&&pc.Open&&cache.Ready());const resources=state.Rig().Resources();var local:[preview.ResourceBinding]=[];var tiles:[preview.ResourceBinding]=[];
+    if(manifestSha!=""){const uploaded=project.Upload(opened,cpu,tiled);if(!uploaded.Ok){cpu.Close();tiled.Close();pc.Close();font.CloseCache(cache);Io.Println("Asset upload refused");os.exit(2);return;}local=uploaded.Local;tiles=uploaded.Tiles;}
+    else{for j in 0..resources.Len(){const image=proof.Image(j);const a=cpu.UploadTexture(16,16,image);const b=tiled.UploadTexture(16,16,image);Assert(a.Ok&&b.Ok);local.Push(proof.Binding(resources[j],61,a.Handle,image));tiles.Push(proof.Binding(resources[j],62,b.Handle,image));}}
+    var review=new Review{Plan:"",Result:"",Source:"",ViewRevision:0,Code:"",ManifestSha:manifestSha};var current=Present(state,review,cache,cpu,tiled,pc,local,tiles,0,0,0);
     var agent=gui_dev.Open(instance,tokenRead.data.AsString(),address);if(!agent.IsOpen()||!agent.EnableVerifiedCapture()){agent.Close();cpu.Close();tiled.Close();pc.Close();font.CloseCache(cache);Io.Println("Dev listen failed");os.exit(2);return;}
-    var review=new Review{Plan:"",Result:"",Source:"",ViewRevision:0,Code:""};var current=Present(state,review,cache,cpu,tiled,pc,local,tiles,0,0,0);if(!Publish(agent,state,current,review)||!Ready(agent,instance)){agent.Close();cpu.Close();tiled.Close();pc.Close();font.CloseCache(cache);os.exit(2);return;}
+    if(!Publish(agent,state,current,review)||!Ready(agent,instance)){agent.Close();cpu.Close();tiled.Close();pc.Close();font.CloseCache(cache);os.exit(2);return;}
     const deadline=os.monotonic_ms()+120000;var lastTick=os.monotonic_ms();var captures:int32=0;var closed=false;var failed=false;
     while(agent.IsOpen()&&os.monotonic_ms()<deadline){
         const request=agent.Poll();if(request.Ready){

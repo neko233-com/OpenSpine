@@ -1,0 +1,59 @@
+// Explicit immutable staged project snapshot for both typed Dev and Release.
+// The caller already owns data/ and its filesystem sandbox. No path grant,
+// discovery, implicit format migration, external fetch or write of inputs.
+import fs;
+import utf8;
+import paint;
+import presentation;
+import font;
+import "EditorSession.wang" as editor;
+import "EditorAssets.wang" as assets;
+import "EditorProof.wang" as proof;
+import "Preview.wang" as preview;
+@Version("1")
+pub class Opened {Ok:bool;Code:string;ManifestSha:string;State:editor.Session;Images:assets.ImageSet;}
+pub class Uploaded {Ok:bool;Local:[preview.ResourceBinding];Tiles:[preview.ResourceBinding];}
+fn Bad(code:string)->Opened{return new Opened{Ok:false,Code:code,ManifestSha:"",State:editor.Open("",77),Images:new assets.ImageSet{Ok:false,Code:code,Images:[],DecodedBytes:0}};}
+fn Hex64(value:string)->bool{const b=value.AsBytes();if(b.Len()!=64){return false;}for i in 0..64{const c=b[i];if(!((c>=48&&c<=57)||(c>=97&&c<=102))){return false;}}return true;}
+fn Sha(data:bytes)->string{return Crypto.Sha256Hex(Crypto.HexEncode(data));}
+pub fn Open(manifestSha:string)->Opened{
+    if(!Hex64(manifestSha)){return Bad("invalid_manifest_digest");}
+    const manifest=fs.read_byte_buf_limited("data/ProjectManifest.tsv",4096);
+    if(!manifest.ok||utf8.first_error(manifest.data)>=0||Sha(manifest.data)!=manifestSha){return Bad("manifest_read_or_digest");}
+    const text=manifest.data.AsString();const rows=text.Split("\n");
+    if(rows.Len()<3||rows.Len()>7||rows.Get(0)!="OPENSPINE-TYPED-PROJECT/1"||rows.Get(rows.Len()-1)!=""){return Bad("manifest_schema");}
+    const source=rows.Get(1).Split("\t");if(source.Len()!=2||source.Get(0)!="source"||!Hex64(source.Get(1))){return Bad("manifest_source");}
+    var pins:[assets.ExpectedImage]=[];for i in 2..rows.Len()-1{const row=rows.Get(i).Split("\t");if(row.Len()!=4||row.Get(0)!="asset"){return Bad("manifest_asset");}pins.Push(new assets.ExpectedImage{Guid:row.Get(1).AsBytes().AsString(),Path:row.Get(2).AsBytes().AsString(),EncodedSha:row.Get(3).AsBytes().AsString()});}
+    const held=fs.read_byte_buf_limited("data/Document.spx",1048576);if(!held.ok||utf8.first_error(held.data)>=0||Sha(held.data)!=source.Get(1)){return Bad("project_read_or_digest");}
+    const raw=held.data.AsString();
+    // Scope only static geometry/atlas, rigid animation transform tracks;
+    // invalid or unrendered dynamic geometry must not make a later draw fail.
+    // No claim of arbitrary SPX authoring support. All source bytes retained.
+    if(!raw.EndsWith("\n")){return Bad("project_termination");}const projectRows=raw.Split("\n");if(projectRows.Len()>4096){return Bad("project_row_limit");}
+    var attachments:int32=0;for i in 0..projectRows.Len()-1{const parts=projectRows.Get(i).Split("\t");const k=parts.Get(0);
+        if(k=="region"||k=="mesh"){attachments+=1;continue;}
+        if(k!="SPX"&&k!="project"&&k!="bone"&&k!="clip"&&k!="key"&&k!="vertex"&&k!="triangle"&&k!="atlas-rect"&&k!="atlas-frame"&&k!="source-profile"&&k!="asset-catalog"&&k!="asset"&&k!="asset-binding"&&k!="bone-guids"&&k!="bone-guid"&&k!="draw-order"&&k!="end"){return Bad("unsupported_project_feature");}
+    }
+    if(attachments>16){return Bad("attachment_limit");}
+    var state=editor.Open(raw,77);if(!state.State().Ok){return Bad("invalid_project");}
+    const model=state.Rig();const frame=state.Frame();const clips=model.Clips();if(!frame.Ok||frame.Bones.Len()>8||clips.Len()>4||(clips.Len()>0&&frame.Bones.Len()>4)||frame.Surfaces.Len()!=attachments){return Bad("unsupported_editor_geometry");}
+    var triangles:int32=0;for i in 0..frame.Surfaces.Len(){triangles+=frame.Surfaces[i].Vertices.Len()/3;}if(triangles>512){return Bad("triangle_limit");}
+    const images=assets.Load("data/Assets",model.Resources(),pins);if(!images.Ok){return Bad(images.Code);}
+    const geometry=assets.ValidateFrame(images,frame);if(geometry!=""){return Bad(geometry);}
+    for i in 0..clips.Len(){const first=model.Sample(clips[i].Name,0.0,"");const last=model.Sample(clips[i].Name,clips[i].Duration,"");if(!first.Ok||!last.Ok||first.Surfaces.Len()!=attachments||last.Surfaces.Len()!=attachments||assets.ValidateFrame(images,first)!=""||assets.ValidateFrame(images,last)!=""){return Bad("invalid_clip_geometry");}}
+    return new Opened{Ok:true,Code:"",ManifestSha:manifestSha.AsBytes().AsString(),State:state,Images:images};
+}
+pub fn Upload(opened:Opened,cpu:paint.CpuSurface,tiled:paint.CpuTiledSurface)->Uploaded{
+    var local:[preview.ResourceBinding]=[];var tiles:[preview.ResourceBinding]=[];if(!opened.Ok){return new Uploaded{Ok:false,Local:[],Tiles:[]};}
+    for i in 0..opened.Images.Images.Len(){const a=opened.Images.Images[i];const l=cpu.UploadTexture(a.Width,a.Height,a.Data);const t=tiled.UploadTexture(a.Width,a.Height,a.Data);
+        if(!l.Ok||!t.Ok){if(l.Ok){cpu.CloseTexture(l.Handle);}if(t.Ok){tiled.CloseTexture(t.Handle);}for j in 0..local.Len(){cpu.CloseTexture(local[j].TextureHandle);tiled.CloseTexture(tiles[j].TextureHandle);}return new Uploaded{Ok:false,Local:[],Tiles:[]};}
+        local.Push(assets.Binding(a,61,l.Handle));tiles.Push(assets.Binding(a,62,t.Handle));}
+    return new Uploaded{Ok:true,Local:local,Tiles:tiles};
+}
+pub fn ReleasePreview(manifestSha:string)->bool{
+    const opened=Open(manifestSha);if(!opened.Ok){Io.Println("Project snapshot refused: "+opened.Code);return false;}
+    var cpu=paint.CreateCpuTextureSurface(800,480,8388608,61);var tiled=paint.CreateCpuTiledSurface(800,480,128,1048576,8388608,62);var pc=presentation.CreateCursor(77,1,800,480,128);
+    const cache=font.OpenCachedFont("data/Font.ttf","d45f67f0a7c0ca3f256950777ce6a61cc7ce5f9696d02900cbbaac25f8aa7d16",0,256,1048576);
+    var success=false;if(cpu.Ok&&tiled.Ok&&pc.Open&&cache.Ready()){const uploaded=Upload(opened,cpu,tiled);if(uploaded.Ok){const rendered=proof.Present(opened.State,cache,cpu,tiled,pc,uploaded.Local,uploaded.Tiles,0,0,0);const output=fs.write_byte_buf_new_atomic_result("data/Preview.rgba",rendered.Pixels);success=Json.AsBool(Json.Get(output,"ok"));if(success){Io.Println("Project snapshot accepted "+opened.ManifestSha+" RGBA "+rendered.Sha);}}}
+    cpu.Close();tiled.Close();pc.Close();font.CloseCache(cache);return success;
+}

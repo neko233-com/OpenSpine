@@ -32,7 +32,7 @@ try {
     $manifest = Get-Content -Raw -LiteralPath (Join-Path $profile 'wang.toml')
     if ($Animation) { $manifest = $manifest.Replace('entry = "src/EditorMain.wang"','entry = "src/EditorAnimationMain.wang"') }
     [System.IO.File]::WriteAllText((Join-Path $work 'wang.toml'),$manifest)
-    foreach ($name in @('Preview.wang','EditorSession.wang','EditorRender.wang','EditorProof.wang','EditorMain.wang','EditorAnimationMain.wang')) {
+    foreach ($name in @('Preview.wang','EditorSession.wang','EditorRender.wang','EditorProof.wang','EditorAssets.wang','EditorProject.wang','EditorMain.wang','EditorAnimationMain.wang')) {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot "src/$name") -Destination (Join-Path $work 'src')
     }
     Copy-Item -LiteralPath (Join-Path $profile "fixtures/$fixtureName") -Destination (Join-Path $work 'Fixtures')

@@ -385,3 +385,115 @@ fixture and reusable admission module; the earlier authenticated Dev fixture
 still uses its original deterministic checker set. General project opening,
 live resource reload, wide formats, OS window/IME, Windows typed provider,
 actual physical display and full original editor parity remain open.
+
+### Explicit staged real project in both stock0 Dev and Release
+
+Both native profiles now accept an explicit `--project-manifest-sha <64 lowercase
+hex>` (not an arbitrary project path). The already-owned private sandbox contains
+the fixed files:
+
+```text
+data/Document.spx
+data/ProjectManifest.tsv
+data/Assets/<exact asset path from SPX>
+data/Font.ttf
+```
+
+The manifest is canonical UTF-8/LF; the SHA is of its **exact raw bytes**:
+
+```text
+OPENSPINE-TYPED-PROJECT/1
+source	<exact SHA-256 of Document.spx>
+asset	<stable 32-hex GUID>	Art/Region.png	<exact encoded PNG SHA-256>
+```
+
+One asset row per actual resource (zero to four, no guessed identity); the
+manifest itself is bounded to 4 KiB, source 1 MiB, each encoded PNG 1 MiB,
+decoded 2 MiB each/4 MiB aggregate (see above). The current editor snapshot
+admission is deliberately narrower than the runtime: canonical SPX/27 or /28
+rigid transforms, bones, region/mesh attachments, static atlas rect/frame,
+fixed draw order and project provenance/GUID rows; at most 8 bones (4 if
+animated), 4 clips, 16 attachments, 512 triangles. Dynamic skin/attachment
+switches, clipping, affine/constraint and other track modes are refused rather
+than silently hidden. Initial and clip endpoint geometry/crop is checked;
+each actual frame remains checked by the shared packet builder. Text is the
+current exact licensed font/atlas gate, not universal font coverage. No live
+asset refresh or renderer/window/physical-input claim.
+
+The optional **maintainer-only** POSIX wrapper admits a caller-selected,
+canonical absolute snapshot directory `--snapshot-root` (the directory
+containing Document.spx, ProjectManifest.tsv and Assets/) together with
+`--manifest-sha`. It opens only named files using held directory descriptors
+and nofollow on every component, requires bounded singly-linked regular files,
+checks all exact pins before copying into the existing owned private session,
+and publishes new-only. No enumeration, process-wide permission grants, source
+mutation or external fetch. This wrapper is not a Python dependency of the
+ordinary native app or Wang GUI runtime:
+
+```sh
+python3 tools/typed-preview/RunTypedEditorDev.py \
+  --compiler /absolute/wang --font /absolute/NotoSansSC-Regular.ttf \
+  --gui-tool /absolute/wang-gui/scripts/gui_dev.py \
+  --snapshot-root /absolute/canonical/snapshot --manifest-sha <manifest_sha>
+```
+
+Current accepted immutable compiler SHA256 is
+`09803fa81da7b752a2cfe614bfb803eafa09d39b3b8a08ba068ea1d35592686e` (default
+for the paired Dev tool). Both profiles use previous exact typed locks.
+Ordinary Release accepts only the explicit snapshot option or its historical
+zero-argument fixture: it writes fixed `data/Preview.rgba` new-only (one
+offscreen frame), has no inspector/agent listener and rejects debug flags.
+Dev uses the same admitted CPU frame and opens authenticated loopback only
+after valid initial presentation; its context additionally exposes exact
+`assetManifestSha256`. Existing synthetic default Dev remains available.
+Reviewed rename and fixed new-only private save-copy retain all non-name
+source bytes; the original manifest continues to identify the input snapshot,
+not newly edited authoring output. Reopening an edited copy requires its own
+new reviewed manifest.
+
+Actual scoped proof (not a full regression) on Mac stock0:
+
+```sh
+python3 tools/typed-preview/VerifyTypedProject.py \
+  --compiler /absolute/wang --font /absolute/NotoSansSC-Regular.ttf \
+  --gui-tool /absolute/wang-gui/scripts/gui_dev.py
+```
+
+One actual native packaged pair with unchanged exact locks, strict Release
+29 modules / 950 functions / 202 structs; native
+`b43ed402284c3c342d61c7c36c8f822150e9a1d7d3bf87fe18dd19762f141360` (inspector
+absent). Actual emitted Release object
+`400114d54008524e1c27195c584b3d3dd358952cad52bbea172d26cc0b5ca733`,
+744,148 text bytes/60,383 relocations. Strict Dev 31/1031/215 and native
+`5c264ae63dccceff4b2111b148dd88da83ca77e07ec1069f614999842d6a201c` (inspector
+retained), actual object
+`a278b0494302ac8f636735493bb3cb7826e474ace259894f4d942f5c5a9bade0`,
+836,524 text bytes/68,726 relocations. Prior b0b70 compiler refused the combined
+Dev at the 65,536 relocation guard; current corrected exact linker accepts
+the actual larger app and executes without hosted fallback.
+
+Actual two private Dev sessions and ordinary Release used only the previously
+published asymmetric tiny synthetic PNGs and a private fixture copy. Input
+manifest `4f4ed896b19b62c3fde107e2eadc38692b8d916f2a41ec2d34884df54efb9e38`;
+Document `09f208cbe6049ce0b98d636b6fff8dc1ccc3ae6efb7aa21ad1a7ef2d94084fb5`.
+Release and initial Dev exact RGBA
+`67ab935cd3822f946200647e64a438fc070394c4aaf6accb88dfd32fd2655909`;
+actual verified Dev capture BMP
+`5217d9f9a20745eb2c21686d05269b7e689a43f7ff26955be7303d9c3aad801d`.
+Stable asset/bone GUID selection, stale action and cross-instance auth
+refused, typed rename review plan
+`e2ff6f5cbff2bc2988dc533a8299858d82b1ceb349525296b67fa8243352c68a`,
+exact result `16c8b37cc5c0291c592b3d7f9b75a3ad9a8e88eefcfb664a2f2c28c6712b07ce`,
+save copy no-overwrite, Undo/Redo and animation scrub 0.5s verified BMP
+`c175a610c42d10af2742a71f1095e950a69a5f8e5878f0ac5d7847f8f6f0c02f`/RGBA
+`4d56512347b242168077ed26f561e6b8a394f6ac64789b7f77fee8511e8daa19`.
+Second instance unchanged, input manifests/SPX/PNGs exact, both authenticated
+closed and reaped. Seven native admission negatives in each profile refused
+before listener/output: wrong manifest, path, asset digest, out-of-image crop,
+missing, oversized, corrupted CRC. Maintainer materializer separately
+refuses wrong manifest/path/digest/missing/oversize/symlink/hardlink and
+existing destination before publication. Prior ordinary Release fixture
+goldens and no-manifest synthetic Dev startup still work in the same pair.
+Only owned temporary files generated and automatically cleaned. No private
+original project data, actual user project reads, physical visible UI, Windows
+typed Dev or platform parity assertion.

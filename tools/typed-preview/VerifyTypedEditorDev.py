@@ -17,7 +17,7 @@ import TypedEditorDevClient as client
 ROOT = Path(__file__).resolve().parent
 GUI = "4db1dab82b0002c307ce73fc48542eb6dc5fd077"
 RIG = "27c8cab671beb798fdf6a8b4e0ab937b9172baa3"
-COMPILER = "b0b70e536c15cfb93a9718e68f0fd65470ee0edc696f9b744ae5f0246e9d0c5e"
+COMPILER = "09803fa81da7b752a2cfe614bfb803eafa09d39b3b8a08ba068ea1d35592686e"
 FONT = "d45f67f0a7c0ca3f256950777ce6a61cc7ce5f9696d02900cbbaac25f8aa7d16"
 FIXTURE = "177585530ef5f614d6a5ca480e85fa88ca18bc7b44eeb744e4a9ec74fe124eb8"
 RELEASE_FIXTURE = "aed6044da58cb487dbacd32b3365a2fb94c152289676d70cd685861850e31e96"
@@ -45,7 +45,7 @@ def build(base, compiler, profile, env, install):
     source = ROOT / "profiles" / profile
     for name in ("wang.toml", "wang.lock"):
         shutil.copyfile(source / name, work / name)
-    names = ["Preview.wang", "EditorSession.wang", "EditorRender.wang", "EditorProof.wang",
+    names = ["Preview.wang", "EditorSession.wang", "EditorRender.wang", "EditorProof.wang", "EditorAssets.wang", "EditorProject.wang",
              "EditorAgentMain.wang" if mode == "Dev" else "EditorMain.wang"]
     for name in names:
         shutil.copyfile(ROOT / "src" / name, work / "src" / name)
@@ -78,7 +78,7 @@ def build(base, compiler, profile, env, install):
 def environment(base):
     return {**base, "CWANG": "0"}
 
-def start(tool, base, executable, font_path, instance, env):
+def start(tool, base, executable, font_path, instance, env, project_fixture=None):
     root = base / ("run-" + instance)
     tool.private_dir(root, create=True)
     for d in ("data", "cache", "tmp"):
@@ -86,10 +86,16 @@ def start(tool, base, executable, font_path, instance, env):
     token = tool.private_secret(root / "token")
     fixture = ROOT / "profiles/Editor/fixtures/TypedAnimation.spx"
     assert digest(fixture) == FIXTURE
-    for src, dest in [(fixture, root / "data/Document.spx"), (font_path, root / "data/Font.ttf")]:
+    files = [(font_path, root / "data/Font.ttf")]
+    if not project_fixture:
+        files.append((fixture, root / "data/Document.spx"))
+    for src, dest in files:
         shutil.copyfile(src, dest); dest.chmod(0o600)
-    child = subprocess.Popen([str(executable), "--session-root", str(root), "--instance", instance,
-                              "--address", "127.0.0.1:0", "--offscreen"], cwd=root,
+    args = [str(executable), "--session-root", str(root), "--instance", instance,
+            "--address", "127.0.0.1:0", "--offscreen"]
+    if project_fixture:
+        args += ["--project-manifest-sha", project_fixture(root)]
+    child = subprocess.Popen(args, cwd=root,
                              env={**env, "WANG_SANDBOX": str(root), "TMPDIR": str(root / "tmp")},
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True, umask=0o077)
     active = {"child": child, "run": root, "token": token, "instance": instance}
