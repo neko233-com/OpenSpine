@@ -1,6 +1,6 @@
 # OpenSpine editor
 
-The editor is a native Wang desktop application using `wang-gui`. The Wang CLI, project model, and editor share the original open `.spx` format. The checked package dependency uses the `main` selector and a committed exact lock revision, not a floating install: wang-gui commit `0b19b2584734189c618c2be80484b2141b2791c1`. It requires the canonical PascalCase/const-capable Wang compiler. The historic v0.6.0 tag remains unchanged.
+The editor is a native Wang desktop application using `wang-gui`. The Wang CLI, project model, and editor share the original open `.spx` format. The checked package dependency uses the `main` selector and a committed exact lock revision, not a floating install: wang-gui commit `051ff428c72a6429ec65f0363e03dfad29206bb9`. It requires the canonical PascalCase/const-capable Wang compiler. The historic v0.6.0 tag remains unchanged.
 
 ## Launch and editing
 
@@ -23,7 +23,7 @@ Use an explicit new non-existing path (`--new FILE.spx`) to create from the orig
 ## Shared desktop appearance
 
 OpenSpine consumes the independent `wang-gui-style-apple` library (exact public main pin
-`c22448e8b2e69b6b177d9c60e0e7215fe2de16f8`) for
+`9f4b7d59803d5558fa54244b6e886e4ed9f5eebd`) for
 semantic theme tokens, canvas checkerboard colors, rounded buttons, exact-ID
 segmented stage/category controls, fields, toolbars and inset panels. This
 is an original Apple-inspired compact desktop style, not copied Apple OS
@@ -50,16 +50,17 @@ once. Seven nonoverlapping Modeling panes share one immutable GPU snapshot;
 the style implements weighted blur, rounded mask, radial edge refraction
 and rim. The Solid/Glass toolbar toggle requests reduced transparency, which
 uses an explicit solid fallback with zero sampled snapshot. Unsupported
-backends also fall back without reporting sampled material. Captions currently
-use the style library's small opaque contrast plates; transparent glyph
-refinement remains a distinct visual stage.
+backends also fall back without reporting sampled material. Captions now use the shared GPU alpha glyph-mask rendering over the
+sampled surface with a bounded translucent contrast scrim where necessary;
+opaque captions remain an explicit unsupported-path fallback.
 
 Actual native macOS M4 CGL 1280×800 `EditorGlassWorkspaceProbe.wang`
-verified 7 sampled panes/0 fallback/1 snapshot, Solid reduced
+verified 7 sampled panes/0 fallback/1 snapshot and 22 alpha-masked captions
+/0 opaque captions, Solid reduced
 transparency 0 sampled/0 snapshot, dark Animation and light Modeling, exact
 semantic actions and unchanged project bytes. `tools/VerifyGlassFrames.py`
-compared real sampled/reduced framebuffers: stage 4,729, camera 3,739,
-transform 5,573 changed material pixels, 6,873 unchanged underlying viewport
+compared real sampled/reduced framebuffers: stage 13,386, camera 8,388,
+transform 13,134 changed material pixels, 6,873 unchanged underlying viewport
 sample points. The affected native rigid PNG and weighted PNG probes passed
 all four exact source colors and animated movement (changed masks 29,319
 and 67,649; source/asset unchanged). Mac remains on its proven CGL path:

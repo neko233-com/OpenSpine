@@ -32,8 +32,8 @@ def main():
     a, b = pixels(args.sampled), pixels(args.solid)
     regions = {
         "stage strip": (328, 38, 952, 64),
-        "camera group": (659, 75, 965, 103),
-        "transform group": (269, 754, 699, 784),
+        "camera group": (635, 75, 965, 103),
+        "transform group": (249, 754, 719, 784),
     }
     for label, (x1, y1, x2, y2) in regions.items():
         changes = sum(a(x, y) != b(x, y) for y in range(y1, y2) for x in range(x1, x2))
