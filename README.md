@@ -310,3 +310,20 @@ VM/native 2/2 plus real native CLI independent byte comparisons, concurrent
 new-only race (one winner), companion and directory guards. Reopening via
 `inventory-editor-project` confirms the selected identity; source untouched.
 Reproduce: `python3 tools/VerifyEditorSelection.py build/cli/openspine`.
+
+### Explicit standalone member extraction
+
+`wang run src/Main.wang -- import-editor-member Original.spx Native.spx MEMBER`
+selects one exact identity (including a non-active member) and writes a new
+**native** project only when that member passes the strict supported subset.
+Other members are deliberately not included in this standalone artifact;
+original source remains untouched. Project-level unknown fields/extensions,
+unsupported selected-member fields, or author companions at either endpoint
+(including an orphan destination companion) reject. Same literal parent
+directory and atomic new-only publication required. The inventory report's
+`memberExtractionBlockedByRootOrCompanion` distinguishes project-wide guards
+from standalone candidate support. No whole-project conversion, member
+merge, companion copy or resource remap. VM/native 2/2; real native CLI
+non-active Unicode member with rigid region+animation, unknown member/root
+rejection and concurrent destination one-winner tested. Reproduce with
+`python3 tools/VerifyEditorMember.py build/cli/openspine`.

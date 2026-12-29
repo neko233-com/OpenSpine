@@ -412,6 +412,7 @@ pub fn Inventory(path:string)->InventoryResult {
     Json.Set(report,"memberCount",Json.FromI64(names.Len() as int64));Json.Set(report,"activeSkeleton",Json.FromString(active));
     Json.Set(report,"rootFields",Names(root,""));Json.Set(report,"unsupportedRootFields",Names(root,"format|version|activeSkeleton|skeletons"));
     Json.Set(report,"members",list);Json.Set(report,"authorCompanion",companion);
+    Json.Set(report,"memberExtractionBlockedByRootOrCompanion",Json.FromBool(!Object(scan,0,"format|version|activeSkeleton|skeletons").Ok || Json.AsString(Json.Get(companion,"status"))!="absent"));
     const companionAbsent=Json.AsString(Json.Get(companion,"status"))=="absent";
     var blocker=strict.Error;if(!companionAbsent){blocker="author state present or cannot verify absence";}
     Json.Set(report,"wholeProjectConvertible",Json.FromBool(strict.Ok && companionAbsent));Json.Set(report,"wholeProjectConversionError",Json.FromString(blocker));
@@ -478,4 +479,37 @@ pub fn SelectActiveToNew(input:string,output:string,name:string)->string {
     const written=Sys.FsWriteTextNewAtomic(output,text);
     if(!Json.AsBool(Json.Get(written,"ok"))){return "new selection output failed: "+Json.AsString(Json.Get(written,"kind"));}
     return "";
+}
+
+// Explicit single-member extraction, never a whole-project conversion.
+// Reject project-level extensions and author state that would be omitted.
+pub fn PublishEditorMember(input:string,output:string,name:string)->string {
+    if((!input.EndsWith(".spx") && !input.EndsWith(".spineeditorx")) || !output.EndsWith(".spx") || output.AsBytes().Len()>4096){return "expected editor input and new native .spx destination";}
+    if(ParentPrefix(input)!=ParentPrefix(output)){return "member extraction requires same literal source directory";}
+    if(!CompanionAbsent(input) || !CompanionAbsent(output)){return "source or destination author companion present or cannot verify absence";}
+    const read=fs.read_byte_buf_limited(input,1048576);
+    if(!read.ok || utf8.first_error(read.data)>=0){return "cannot read bounded UTF-8 project";}
+    const scan=jsonwire.scan_window(read.data,0,read.data.Len(),1048576,32,8192);
+    if(!scan.ok){return "malformed or oversized project";}
+    const identity=Selection(scan);if(!identity.Ok){return identity.Error;}
+    const root=Object(scan,0,"format|version|activeSkeleton|skeletons");
+    if(!root.Ok){return "member extraction refuses project-level fields outside supported envelope";}
+    const members=FieldAt(root,"skeletons");
+    var i=members+1;
+    while(Kind(scan,i)!="array_end"){
+        const member=Object(scan,i,"*");const end=Next(scan,i);
+        if(Text(scan,FieldAt(member,"name"))==name){
+            const raw=scan.data.Slice(scan.tokens.Get(i).start,scan.tokens.Get(end-1).end).AsString();
+            const candidate=ConvertLegacy(r#"{"format":"spine-editor-x-project","version":1,"skeletons":["#+raw+"]}");
+            if(!candidate.Ok){return candidate.Error;}
+            const encoded=project.Encode(candidate.Value);
+            if(encoded=="" || !project.Decode(encoded).Ok){return "cannot validate complete native member";}
+            if(!CompanionAbsent(input) || !CompanionAbsent(output)){return "author companion changed; extraction refused";}
+            const write=Sys.FsWriteTextNewAtomic(output,encoded);
+            if(!Json.AsBool(Json.Get(write,"ok"))){return "new member output failed: "+Json.AsString(Json.Get(write,"kind"));}
+            return "";
+        }
+        i=end;if(Kind(scan,i)=="comma"){i+=1;}
+    }
+    return "unknown requested member";
 }

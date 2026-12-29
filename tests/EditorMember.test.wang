@@ -1,0 +1,21 @@
+import "../src/EditorImport.wang" as legacy;
+import "../src/Project.wang" as project;
+import fs;
+fn Source()->string{return r#"{"format":"spine-editor-x-project","version":1,"activeSkeleton":"B","skeletons":[{"name":"A","document":{"bones":[{"name":"Root"}]}},{"name":"B","document":{"bones":[{"name":"Other"}],"opaque":1.23000000000000000001}}]}"#;}
+@Test
+fn ExtractOnlyExplicitSupportedMember(){
+    const folder=fs.temp_dir("openspine-extract-member");const source=fs.join(folder,"Source.spx");const output=fs.join(folder,"Member.spx");const rejected=fs.join(folder,"Rejected.spx");const raw=Source();fs.write_text(source,raw);
+    Assert(!legacy.ReadLegacy(source).Ok);AssertEq(legacy.PublishEditorMember(source,output,"A"),"");const native=fs.read_text(output);const read=project.Decode(native);Assert(read.Ok);AssertEq(read.Value.Name,"A");AssertEq(read.Value.Bones[0].Name,"Root");AssertEq(fs.read_text(source),raw);
+    Assert(legacy.PublishEditorMember(source,rejected,"B")!="");Assert(legacy.PublishEditorMember(source,rejected,"Missing")!="");Assert(!Json.AsBool(Json.Get(Sys.FsStat(rejected,false),"ok")));Assert(legacy.PublishEditorMember(source,output,"A")!="");AssertEq(fs.read_text(output),native);
+    const report=legacy.Inventory(source);Assert(report.Ok);Assert(!Json.AsBool(Json.Get(report.Value,"wholeProjectConvertible")));Assert(!Json.AsBool(Json.Get(report.Value,"memberExtractionBlockedByRootOrCompanion")));
+    fs.grant("delete");fs.remove_all(folder);fs.revoke("delete");
+}
+@Test
+fn RejectMissingProjectMetadataAndCompanion(){
+    const folder=fs.temp_dir("openspine-extract-guard");const source=fs.join(folder,"Source.spx");const output=fs.join(folder,"Member.spx");const raw=Source();
+    const extended=raw.Replace(r#""version":1"#,r#""version":1,"extensions":{"opaque":1}"#);fs.write_text(source,extended);Assert(legacy.PublishEditorMember(source,output,"A")!="");AssertEq(fs.read_text(source),extended);
+    const report=legacy.Inventory(source);Assert(report.Ok);Assert(Json.AsBool(Json.Get(report.Value,"memberExtractionBlockedByRootOrCompanion")));
+    fs.write_text(source,raw);fs.write_text(output+".spineeditorx.json",r#"{}"#);Assert(legacy.PublishEditorMember(source,output,"A")!="");AssertEq(fs.read_text(output+".spineeditorx.json"),r#"{}"#);
+    fs.write_text(source+".spineeditorx.json",r#"{}"#);const second=fs.join(folder,"Other.spx");Assert(legacy.PublishEditorMember(source,second,"A")!="");Assert(!Json.AsBool(Json.Get(Sys.FsStat(second,false),"ok")));AssertEq(fs.read_text(source),raw);AssertEq(fs.read_text(source+".spineeditorx.json"),r#"{}"#);
+    fs.grant("delete");fs.remove_all(folder);fs.revoke("delete");
+}
