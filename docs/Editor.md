@@ -1,6 +1,6 @@
 # OpenSpine editor
 
-The editor is a native Wang desktop application using `wang-gui`. The Wang CLI, project model, and editor share the original open `.spx` format. The checked package dependency uses the `main` selector and a committed exact lock revision, not a floating install: wang-gui commit `e199b1d8b7269129d83c80810c6497643bf74ea4`. It requires the canonical PascalCase/const-capable Wang compiler. The historic v0.6.0 tag remains unchanged.
+The editor is a native Wang desktop application using `wang-gui`. The Wang CLI, project model, and editor share the original open `.spx` format. The checked package dependency uses the `main` selector and a committed exact lock revision, not a floating install: wang-gui commit `47def2708d6d9bcc85db326cafd7910dac6613c3`. It requires the canonical PascalCase/const-capable Wang compiler. The historic v0.6.0 tag remains unchanged.
 
 ## Launch and editing
 
@@ -34,7 +34,7 @@ slots/mesh, clip, scrubs and switches Graph, then asserts serialized project
 bytes are unchanged. It is not a physical pointer test. No reference app
 pixels or private art are included. This is a source-informed layout stage,
 not a pixel comparison or a claim of complete original workflow parity.
-Remaining dock/workspace features, camera interaction fidelity, actual tree expansion/visibility
+Remaining dock/workspace features, camera interaction fidelity, tree visibility toggles
 editing, editable curve tangents remain open; timeline key drag is supported as described below. Zoom and pan are supported as described below.
 
 ```sh
@@ -128,6 +128,31 @@ toolkit setters to model completed resizing; it does not inject or claim
 physical pointer capture. Existing registered workspace probe also passed
 with the splitter geometry. The toolkit's focused lifecycle is tested
 separately in its own pure tests.
+
+### Hierarchy expansion, search and reveal
+
+The Tree uses the reusable Wang GUI stable-ID projection. Parent-first bones
+are displayed hierarchically with rigid attachments under their bound bone,
+and mesh/IK records remain separate when they do not have a single ownership
+bone. Caret hits collapse/expand descendants. Search accepts bounded UTF-8
+text and case-insensitively shows matching labels and their ancestors; clearing
+search restores the stored collapse state. Reveal unfolds the selected path
+and scrolls into view. Each of the five tabs keeps its own expansion state.
+Model edits/Undo trigger a projection rebuild retaining identifiers that still
+exist. Slot/mesh IDs are stored model IDs; bone identities use unique names
+within the current skeleton, not persistent asset GUIDs or rename tracking.
+No decorative visibility toggle is presented as working behavior.
+
+The app-level bounded `HierarchySession.test.wang` passed VM/native 1/1
+with the full 256-bone parent chain plus attached leaf (depth256), retained
+collapse across setup edit/Undo and stable leaf reveal. Actual M4 native
+1280×800 `EditorTreeWorkspaceProbe.wang` followed registered collapse,
+search field/clear, Reveal and tab targets, rendering a filtered three-row
+Body → Wing → Feather ancestor path while retaining hidden selection, and
+verified exact project bytes unchanged. Search text is injected into the
+registered app action, not a physical IME test. Existing native registered
+edit/save/history probe passed too. Persistent GUIDs, drag reorder,
+visibility editing and real keyboard/IME acceptance remain open.
 
 ## Rigid regions (SPX/2)
 
