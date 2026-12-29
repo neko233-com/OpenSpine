@@ -132,6 +132,7 @@ class Verifier:
         binary = self.build("tests/EditorLargeAtlasWindowProbe.wang", "EditorLargeAtlasWindowProbe")
         if binary is not None and core.is_file():
             self.run("UI:LargeAtlas", [sys.executable, "tools/VerifyLargeAtlas.py", str(core), "--ui", str(binary)], timeout=60)
+            self.run("UI:EncodedLargeAtlas", [sys.executable, "tools/VerifyLargeAtlas.py", str(core), "--ui", str(binary), "--encoded-large"], timeout=60)
         binary = self.build("tests/EditorCubicGraphWindowProbe.wang", "EditorCubicGraphWindowProbe")
         if binary is not None and core.is_file():
             self.run("UI:CubicGraph", [sys.executable, "tools/VerifyCubicCurve.py", str(core), "--ui", str(binary)], timeout=60)

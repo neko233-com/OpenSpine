@@ -362,7 +362,7 @@ Setup 支持选中骨骼创建子骨、删除无依赖骨骼及切换父节点�
 
 Select a rigid region in a saved/open project and click Preview PNG; this is
 explicit, never automatic. Only canonical relative `.png` references, a
-1 MiB bounded sandbox read, dimensions 1–4096, max 64 MiB decoded RGBA, noninterlaced 8-bit RGB/RGBA,
+8 MiB explicit bounded-large sandbox read, dimensions 1–4096, max 64 MiB decoded RGBA, noninterlaced 8-bit RGB/RGBA,
 IHDR/IDAT/IEND and bounded selected small ancillary chunks are accepted. This
 structural gate is not a general PNG decoder or a full CRC/metadata validator.
 Native decode reads an owned temporary snapshot of the checked bytes; the
@@ -538,3 +538,9 @@ Linear removes it. Actual native CGL conversion from imported source
 sampled X to native cubic changed 2,072 graph-line pixels; Undo restored
 the original sampled curve/graph mask exactly. Other source mode contexts
 remain unchanged; no claim of full original runtime parity.
+
+
+The selected PNG candidate now uses the distinct Wang 8 MiB bounded-large
+held-file API; original default byte-read cap unchanged. Actual same-dimension
+2048×1100 low/high-entropy PNGs (12,477/1,529,073 encoded bytes) both rendered
+native crops and Undo while retaining source and companion data.
