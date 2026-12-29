@@ -1,6 +1,7 @@
 import "./Project.wang" as project;
 import "./Edit.wang" as edit;
 import utf8;
+import "./Skinning.wang" as skin;
 @Version("1")
 
 pub class State {
@@ -26,6 +27,8 @@ pub class State {
     AssetTarget:string;
     AssetBone:int32;
     MeshVertex:int32;
+    WeightBone:int32;
+    WeightCandidate:int32;
     BlendPrimary:int32;
     BlendSecondary:int32;
     IkSelected:bool;
@@ -277,11 +280,13 @@ pub fn SelectMesh(index:int32)->bool {
     self.MeshVertex=0;self.ResetBlend();return true;
 }
 fn ResetBlend(){
-    self.BlendPrimary=-1;self.BlendSecondary=-1;
+    self.BlendPrimary=-1;self.BlendSecondary=-1;self.WeightBone=-1;self.WeightCandidate=-1;
     const index=self.SelectedMesh();if(index<0){self.MeshVertex=-1;return;}
     const mesh=self.Model.Meshes[index];
     if(self.MeshVertex<0 || self.MeshVertex>=mesh.Vertices.Len()){self.MeshVertex=0;}
     const vertex=mesh.Vertices[self.MeshVertex];
+    if(vertex.Influences.Len()>0){self.WeightBone=vertex.Influences[0].BoneIndex;}
+    for b in 0..self.Model.Bones.Len(){if(!self.HasWeightBone(b)){self.WeightCandidate=b;break;}}
     if(vertex.Influences.Len()==0 || vertex.Influences.Len()>2 || self.Model.Bones.Len()<2){return;}
     self.BlendPrimary=vertex.Influences[0].BoneIndex;
     if(vertex.Influences.Len()==2){self.BlendSecondary=vertex.Influences[1].BoneIndex;}
@@ -316,7 +321,70 @@ pub fn AdjustBlend(direction:int32)->bool {
     const result=edit.SetVertexBlend(self.Model,self.MeshId,self.MeshVertex,self.BlendPrimary,self.BlendSecondary,next);
     if(!result.Ok){self.Status=result.Error;return false;}
     const error=edit.Record(self.History,result.Value);if(error!=""){self.Status=error;return false;}
-    self.Model=result.Value;self.UpdateDirty();self.Status="Updated two-bone blend (setup point kept)";return true;
+    const primary=self.BlendPrimary;const secondary=self.BlendSecondary;self.Model=result.Value;self.ResetBlend();self.BlendPrimary=primary;self.BlendSecondary=secondary;self.UpdateDirty();self.Status="Updated two-bone blend (setup point kept)";return true;
+}
+pub fn CanEditVertex()->bool{
+    const index=self.SelectedMesh();return !self.Animation && !self.Playing && self.AssetMode==0 && index>=0 && self.MeshVertex>=0 && self.MeshVertex<self.Model.Meshes[index].Vertices.Len();
+}
+fn HasWeightBone(bone:int32)->bool{
+    const index=self.SelectedMesh();if(index<0 || self.MeshVertex<0 || self.MeshVertex>=self.Model.Meshes[index].Vertices.Len()){return false;}
+    const v=self.Model.Meshes[index].Vertices[self.MeshVertex];for i in 0..v.Influences.Len(){if(v.Influences[i].BoneIndex==bone){return true;}}return false;
+}
+pub fn SelectedWeight()->int32{
+    if(!self.CanEditVertex()){return 0;}const v=self.Model.Meshes[self.SelectedMesh()].Vertices[self.MeshVertex];
+    for i in 0..v.Influences.Len(){if(v.Influences[i].BoneIndex==self.WeightBone){return v.Influences[i].WeightUnits;}}return 0;
+}
+pub fn SelectWeightBone(direction:int32,candidate:bool)->bool{
+    if(!self.CanEditVertex() || (direction!=-1 && direction!=1)){return false;}
+    var n=self.WeightBone;if(candidate){n=self.WeightCandidate;}if(n<0){return false;}
+    const count=self.Model.Bones.Len();
+    for i in 0..count{n=(n+direction+count)%count;const existing=self.HasWeightBone(n);
+        if(existing!=candidate){if(candidate){self.WeightCandidate=n;}else{self.WeightBone=n;}return true;}}
+    return false;
+}
+fn ApplyWeightEdit(bones:[int32],units:[int32],selected:int32)->bool{
+    const result=edit.SetVertexWeights(self.Model,self.MeshId,self.MeshVertex,bones,units);
+    if(!result.Ok){self.Status=result.Error;return false;}const error=edit.Record(self.History,result.Value);
+    if(error!=""){self.Status=error;return false;}
+    self.Model=result.Value;self.ResetBlend();if(self.HasWeightBone(selected)){self.WeightBone=selected;}
+    self.UpdateDirty();self.Status="Updated exact weights (setup point kept)";return true;
+}
+// A bounded weight adjustment transfers units to/from the largest other
+// influence, breaking ties by canonical bone index, retaining positive units.
+pub fn ChangeInfluence(operation:int32)->bool{
+    if(!self.CanEditVertex() || operation<0 || operation>3){return false;}
+    const v=self.Model.Meshes[self.SelectedMesh()].Vertices[self.MeshVertex];var bones:[int32]=[];var units:[int32]=[];
+    var active:int32=-1;var other:int32=-1;
+    for i in 0..v.Influences.Len(){
+        const entry=v.Influences[i];bones.Push(entry.BoneIndex);units.Push(entry.WeightUnits);
+        if(entry.BoneIndex==self.WeightBone){active=i;}else if(other<0 || entry.WeightUnits>units[other]){other=i;}
+    }
+    if(active<0){return false;}
+    if(operation==0){
+        if(bones.Len()>=4 || self.WeightCandidate<0 || self.HasWeightBone(self.WeightCandidate) || units[active]<=1){return false;}
+        const amount=Math.Imin(100000,units[active]-1) as int32;units[active]-=amount;bones.Push(self.WeightCandidate);units.Push(amount);
+        return self.ApplyWeightEdit(bones,units,self.WeightCandidate);
+    }
+    if(other<0){return false;}
+    if(operation==1){
+        units[other]+=units[active];var nextBones:[int32]=[];var nextUnits:[int32]=[];
+        for i in 0..bones.Len(){if(i!=active){nextBones.Push(bones[i]);nextUnits.Push(units[i]);}}
+        return self.ApplyWeightEdit(nextBones,nextUnits,bones[other]);
+    }
+    var from=active;var to=other;if(operation==3){from=other;to=active;}
+    const amount=Math.Imin(100000,units[from]-1) as int32;if(amount<=0){return false;}
+    units[from]-=amount;units[to]+=amount;return self.ApplyWeightEdit(bones,units,self.WeightBone);
+}
+pub fn AdjustVertexGeometry(axis:int32,delta:float64)->bool{
+    if(!self.CanEditVertex() || axis<0 || axis>3){return false;}
+    const v=self.Model.Meshes[self.SelectedMesh()].Vertices[self.MeshVertex];
+    const point=skin.TransformMeshVertex(project.Evaluate(self.Model,-1,0.0),v);if(!point.Ok){return false;}
+    var x=point.Points[0].X;var y=point.Points[0].Y;var u=v.U;var w=v.V;
+    if(axis==0){x+=delta;}else if(axis==1){y+=delta;}else if(axis==2){u=Math.Max(0.0,Math.Min(1.0,u+delta));}else{w=Math.Max(0.0,Math.Min(1.0,w+delta));}
+    const result=edit.SetVertexPosition(self.Model,self.MeshId,self.MeshVertex,x,y,u,w);
+    if(!result.Ok){self.Status=result.Error;return false;}const error=edit.Record(self.History,result.Value);
+    if(error!=""){self.Status=error;return false;}
+    self.Model=result.Value;self.UpdateDirty();self.Status="Updated vertex setup geometry";return true;
 }
 pub fn AdjustRegion(property:int32,amount:float64)->bool {
     var index=self.SelectedSlot();
@@ -704,5 +772,5 @@ pub fn Create()->State {
     var selected:int32=-1; if(model.Bones.Len()>0){selected=0;}
     var clip:int32=-1; if(model.Clips.Len()>0){clip=0;}
     var history=edit.BeginHistory(model);var saved=project.Encode(model);
-    return new State{Model:model,Bone:selected,SlotId:"",MeshId:"",Clip:clip,Time:0.0,Playing:false,Animation:false,Dirty:false,Scroll:0,InspectorScroll:0,TreeRevision:0,LightTheme:false,ReduceTransparency:false,Status:"Ready",History:history,SavedSnapshot:saved,AssetMode:0,AssetDraft:"",AssetTarget:"",AssetBone:-1,MeshVertex:-1,BlendPrimary:-1,BlendSecondary:-1,IkSelected:false,Stage:0,TreeTab:0,TimelineStart:0,TimelineSpan:0,TimelineSnap:false,CameraX:0,CameraY:0,CameraZoom:1.0,CameraDragging:false,CameraDownX:0,CameraDownY:0,CameraBeforeX:0,CameraBeforeY:0,CurveChannel:2,EventId:"",EventDefinitionIndex:0,EventStartPending:true,FiredEvents:0,LastEvent:"",KeyDragging:false,KeyDragMoved:false,KeyDragStart:0,KeyDragFrom:0.0,KeyDragCandidate:0.0};
+    return new State{Model:model,Bone:selected,SlotId:"",MeshId:"",Clip:clip,Time:0.0,Playing:false,Animation:false,Dirty:false,Scroll:0,InspectorScroll:0,TreeRevision:0,LightTheme:false,ReduceTransparency:false,Status:"Ready",History:history,SavedSnapshot:saved,AssetMode:0,AssetDraft:"",AssetTarget:"",AssetBone:-1,MeshVertex:-1,WeightBone:-1,WeightCandidate:-1,BlendPrimary:-1,BlendSecondary:-1,IkSelected:false,Stage:0,TreeTab:0,TimelineStart:0,TimelineSpan:0,TimelineSnap:false,CameraX:0,CameraY:0,CameraZoom:1.0,CameraDragging:false,CameraDownX:0,CameraDownY:0,CameraBeforeX:0,CameraBeforeY:0,CurveChannel:2,EventId:"",EventDefinitionIndex:0,EventStartPending:true,FiredEvents:0,LastEvent:"",KeyDragging:false,KeyDragMoved:false,KeyDragStart:0,KeyDragFrom:0.0,KeyDragCandidate:0.0};
 }

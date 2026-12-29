@@ -604,3 +604,24 @@ replacement/Undo restored the original model and pixels. Ordinary typed Dev
 strict check passes with logical group parent links/selected group context;
 actual offscreen group protocol acceptance remains separate from the prior
 general semantic native app proof.
+
+## Arbitrary mesh topology and exact influence authoring
+
+Modeling mesh Inspector (scroll below atlas/group): select the vertex, adjust
+setup-world X/Y by five units and U/V by 0.1, select an influence, transfer
+100,000 units (or the available positive remainder), remove it to the largest
+remaining influence, or add a distinct candidate up to four. Transfers use a
+deterministic largest-other tie break by bone index; all persisted weights
+remain positive and total exactly 1,000,000. Rebinding preserves the setup
+point while animation uses the changed weighting. Each authored change
+records one Undo transaction. The earlier two-bone shortcut is retained.
+Exact topology and arbitrary integer values are available through the CLI
+(see [SPX mesh commands](SPX.md#arbitrary-mesh-authoring)); pointer drawing,
+automatic triangulation, deform keys, and multiple source skins are not
+provided by this stage.
+
+Actual native Mac M4 CGL synthetic three-bone-to-four-bone Inspector action
+verified setup point equality and animated CPU position change independently
+of the GPU triangle mask. The real framebuffer changed 2,647 selected-mesh
+pixels at the same animation time, and registered Undo restored the exact
+mask and original encoded model. No physical pointer or GPU skinning claim.

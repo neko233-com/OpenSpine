@@ -411,3 +411,24 @@ source-shaped fixture demonstrated 17,462 overlapping native pixels
 switching/hiding, restored source-key Undo and semantic logical group
 hierarchy; source/companion untouched. This is a supported region subset,
 not complete Spine/skin/export/runtime fidelity.
+
+## Arbitrary mesh authoring
+
+SPX/3 and later already represent up to 1,024 project mesh vertices and 2,048
+triangles with 1–4 ordered, distinct positive bone influences per vertex
+(total exactly 1,000,000 units). No format version change is needed.
+
+Commands take INPUT OUTPUT before the remaining arguments:
+* `new-mesh-triangle ID NAME ASSET BONE X0 Y0 X1 Y1 X2 Y2`: new ID only; fixed initial UVs.
+* `set-vertex-weights ID VERTEX BONE UNITS [BONE UNITS...]`: unsorted distinct bone names accepted, canonicalized by index, exact integer units required; preserve current setup-world point.
+* `set-mesh-vertex ID VERTEX X Y U V`: change setup-world point and normalized UV while preserving weight units.
+* `append-mesh-vertex ID X Y U V BONE`: initially rigid, unconnected vertex.
+* `set-mesh-triangle ID TRIANGLE A B C`: zero-based indices; replace existing triangle or append at count.
+* `remove-mesh-triangle ID TRIANGLE`: cannot remove last triangle.
+* `remove-mesh-vertex ID VERTEX`: must be unreferenced; remaining indices remapped, at least three vertices retained.
+
+All modifications validate and publish through the existing transactional
+model and atomic save. Invalid references, duplicate bones, nonpositive units,
+incorrect total, invalid UV, malformed/duplicate triangle indices, and
+referenced deletion fail closed. No automatic geometry generation, winding,
+manifold, or non-self-intersection guarantee. Input is unchanged on failure.

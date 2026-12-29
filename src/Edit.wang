@@ -516,6 +516,82 @@ pub fn RemoveIk(model:project.Model,id:string)->EditResult {
     if(m.Ik.Len()!=1 || m.Ik[0].Id!=id){return Failure("unknown IK constraint");}
     m.Ik=[];return Checked(m);
 }
+fn FiniteWorld(value:float64)->bool{
+    if((Math.Float64ToBits(value)/4503599627370496)%2048==2047){return false;}return value>=-1000000000.0 && value<=1000000000.0;
+}
+// Build independently owned canonical local points using the current setup
+// world transforms; each authored influence contributes the same bind point.
+fn BindWeights(poses:[project.Pose],bones:[int32],units:[int32],x:float64,y:float64)->[project.MeshInfluence]{
+    if(poses.Len()==0 || bones.Len()==0 || bones.Len()>4 || units.Len()!=bones.Len() || !FiniteWorld(x) || !FiniteWorld(y)){return [];}
+    var sum:int32=0;
+    for i in 0..bones.Len(){if(bones[i]<0 || bones[i]>=poses.Len() || units[i]<=0 || units[i]>1000000){return [];}
+        for j in 0..i{if(bones[i]==bones[j]){return [];}}sum+=units[i];
+    }
+    if(sum!=1000000){return [];}
+    var influences:[project.MeshInfluence]=[];
+    for b in 0..poses.Len(){
+        for j in 0..bones.Len(){if(bones[j]==b){
+            const pose=poses[b];const angle=pose.Rotation*0.017453292519943295;
+            const c=Math.Cos(angle);const s=Math.Sin(angle);const dx=x-pose.X;const dy=y-pose.Y;
+            influences.Push(new project.MeshInfluence{BoneIndex:b,X:dx*c+dy*s,Y:-dx*s+dy*c,WeightUnits:units[j]});
+        }}
+    }
+    return influences;
+}
+pub fn SetVertexWeights(model:project.Model,id:string,vertex:int32,bones:[int32],units:[int32])->EditResult{
+    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
+    const index=FindMesh(m,id);if(index<0 || vertex<0 || vertex>=m.Meshes[index].Vertices.Len()){return Failure("unknown mesh vertex");}
+    var mesh=m.Meshes[index];const setup=project.Evaluate(m,-1,0.0);
+    const point=skin.TransformMeshVertex(setup,mesh.Vertices[vertex]);if(!point.Ok){return Failure(point.Error);}
+    const influences=BindWeights(setup,bones,units,point.Points[0].X,point.Points[0].Y);
+    if(influences.Len()==0){return Failure("invalid distinct 1–4 bones or exact weight total");}
+    mesh.Vertices[vertex].Influences=influences;return Checked(m);
+}
+pub fn SetVertexPosition(model:project.Model,id:string,vertex:int32,x:float64,y:float64,u:float64,v:float64)->EditResult{
+    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
+    const index=FindMesh(m,id);if(index<0 || vertex<0 || vertex>=m.Meshes[index].Vertices.Len()){return Failure("unknown mesh vertex");}
+    var mesh=m.Meshes[index];const old=mesh.Vertices[vertex];var bones:[int32]=[];var units:[int32]=[];
+    for i in 0..old.Influences.Len(){bones.Push(old.Influences[i].BoneIndex);units.Push(old.Influences[i].WeightUnits);}
+    const influences=BindWeights(project.Evaluate(m,-1,0.0),bones,units,x,y);if(influences.Len()==0){return Failure("invalid setup point");}
+    mesh.Vertices[vertex]=new project.MeshVertex{U:u,V:v,Influences:influences};return Checked(m);
+}
+pub fn AppendMeshVertex(model:project.Model,id:string,x:float64,y:float64,u:float64,v:float64,bone:int32)->EditResult{
+    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
+    const index=FindMesh(m,id);if(index<0 || m.Meshes[index].Vertices.Len()>=1024){return Failure("unknown or bounded mesh");}
+    const influences=BindWeights(project.Evaluate(m,-1,0.0),[bone],[1000000],x,y);if(influences.Len()==0){return Failure("invalid setup point/bone");}
+    m.Meshes[index].Vertices.Push(new project.MeshVertex{U:u,V:v,Influences:influences});return Checked(m);
+}
+pub fn SetMeshTriangle(model:project.Model,id:string,triangle:int32,a:int32,b:int32,c:int32)->EditResult{
+    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
+    const index=FindMesh(m,id);if(index<0){return Failure("unknown mesh");}
+    var mesh=m.Meshes[index];const count=mesh.Indices.Len()/3;
+    if(triangle<0 || triangle>count || triangle>=2048){return Failure("invalid triangle index");}
+    if(triangle==count){mesh.Indices.Push(a);mesh.Indices.Push(b);mesh.Indices.Push(c);}
+    else{mesh.Indices[triangle*3]=a;mesh.Indices[triangle*3+1]=b;mesh.Indices[triangle*3+2]=c;}
+    return Checked(m);
+}
+pub fn RemoveMeshTriangle(model:project.Model,id:string,triangle:int32)->EditResult{
+    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;const index=FindMesh(m,id);if(index<0){return Failure("unknown mesh");}
+    var mesh=m.Meshes[index];if(triangle<0 || triangle>=mesh.Indices.Len()/3 || mesh.Indices.Len()==3){return Failure("unknown or final triangle");}
+    var indices:[int32]=[];for i in 0..mesh.Indices.Len(){if(i/3!=triangle){indices.Push(mesh.Indices[i]);}}
+    mesh.Indices=indices;return Checked(m);
+}
+pub fn RemoveMeshVertex(model:project.Model,id:string,vertex:int32)->EditResult{
+    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;const index=FindMesh(m,id);if(index<0){return Failure("unknown mesh");}
+    var mesh=m.Meshes[index];if(vertex<0 || vertex>=mesh.Vertices.Len() || mesh.Vertices.Len()<=3){return Failure("unknown or minimum vertex count");}
+    for i in 0..mesh.Indices.Len(){if(mesh.Indices[i]==vertex){return Failure("remove referencing triangles before deleting vertex");}}
+    var vertices:[project.MeshVertex]=[];for i in 0..mesh.Vertices.Len(){if(i!=vertex){vertices.Push(mesh.Vertices[i]);}}
+    var indices:[int32]=[];for i in 0..mesh.Indices.Len(){var n=mesh.Indices[i];if(n>vertex){n-=1;}indices.Push(n);}
+    mesh.Vertices=vertices;mesh.Indices=indices;return Checked(m);
+}
+pub fn NewMeshTriangle(model:project.Model,id:string,name:string,asset:string,bone:int32,points:[float64])->EditResult{
+    if(points.Len()!=6 || FindMesh(model,id)>=0 || FindSlot(model,id)>=0){return Failure("invalid or existing mesh triangle");}
+    const setup=project.Evaluate(model,-1,0.0);var vertices:[project.MeshVertex]=[];
+    const us:[float64]=[0.0,1.0,0.5];const vs:[float64]=[0.0,0.0,1.0];
+    for i in 0..3{const weights=BindWeights(setup,[bone],[1000000],points[i*2],points[i*2+1]);if(weights.Len()==0){return Failure("invalid triangle point/bone");}
+        vertices.Push(new project.MeshVertex{U:us[i],V:vs[i],Influences:weights});}
+    return SetMesh(model,new project.MeshSlot{Id:id,Name:name,AssetPath:asset,Vertices:vertices,Indices:[0,1,2]});
+}
 // Rebind one rigid/two-influence vertex at its existing setup-world point.
 // Distinct bones, exact integer weights; never discard 3/4 influences.
 pub fn SetVertexBlend(model:project.Model,id:string,vertex:int32,primary:int32,secondary:int32,secondaryWeight:int32)->EditResult {
