@@ -169,3 +169,64 @@ interior samples and old crop/GUID/Flap frame hashes all identical,
 new native original probe
 `3e8332dbf08f427792702991df65611ed50923aed69179c8dd231ff5f9c6427a`.
 No legacy raw bridge or hosted1 fallback.
+
+## Actual typed animation tab, clip selection, scrub and owner-tick playback
+
+The same small self-drawn Editor profile now has actual interactive
+semantic Modeling/Animation tab hits, up to4 animation hierarchy bones/
+4 clip rows, selected clip, physical timeline ruler/playhead, Play/Pause
+and exact click-to-time. Clip identity is explicitly a stable SHA256 of
+the unchanged clip name (not a persisted clip GUID); bone/asset GUIDs
+and prior source/view stamp semantics are unchanged. Numeric Agent
+`Scrub` accepts finite exact time in the selected clip, including the
+endpoint; pointer hit maps physical timeline pixels252..610 onto
+0..duration. Model time is not wall clock. `AdvancePlayback` takes
+explicit owner-provided elapsed microseconds1..1,000,000, ≤64 wraps per
+call; half-open loop preview wraps through time0 without gameplay
+event dispatch. Play/Pause and stage/clip selection are view-only;
+scrub stops playback and rename drafts are Modeling-only. Stale view,
+wrong clip, out-of-bounds time and over-limit tick refuse. No raw source
+or project Undo mutations for this animation preview.
+
+Use the same exact profile/compiler/font and optional `-InstallExact`
+(first setup only; exact pinned typed Git graph, no update/bypass):
+
+```sh
+CWANG=0 pwsh -NoProfile -File RunEditor.ps1 -Compiler /absolute/path/to/wang -Font /absolute/path/to/NotoSansSC-Regular.ttf -Animation
+```
+
+`-ReceiptDirectory <new-directory>` optionally retains only the five
+actual Animation RGBA outputs, default stage scratch removed. Exact
+synthetic fixture `profiles/Editor/fixtures/TypedAnimation.spx` raw SHA
+`177585530ef5f614d6a5ca480e85fa88ca18bc7b44eeb744e4a9ec74fe124eb8`.
+The previous rename fixture/lock/expected images remain unchanged.
+No visible native OS window, physical controller/input, real playback
+thread or original editor pixel parity.
+
+Actual stock0 native compiler b0b70e53 (full SHA above), strict26
+modules/921 funcs/197 structs ownership0, exact animation native
+`32d6ff2f4d472861bc89173f4b85d8d2e5443e995a2f3037bf54956a8a103176`.
+Actual rendered timeline playhead RGBA exact at x252/431/610/342 for
+Move t0/0.5/1.0/0.25; endpoint→250000µs tick wraps once to0.25,
+actual pause retains sample, actual second clip Return starts t0,
+then Modeling restores exact setup viewport. Root positions 0,15,30,
+7.5,-20 match direct sampled runtime and five scene packets exactly.
+Eight rendered 800×480 frames, direct CPU vs dirty tiled RGBA exact
+and WGCP cursor revision checks, dirty28/14/17/18/18/13/18/18 of28 tiles.
+Scoped ~25–32ms stage includes full CPU reference render, native font
+atlas, tiled compare/hash/commit (not production FPS). Raw source,
+project revision1 and empty Undo/Redo exact throughout.
+
+| Actual frame | Direct runtime scene packet SHA256 | Raw CPU RGBA SHA256 |
+|---|---|---|
+| Move 0 | `34cdbd1fa2bd1b0a19ec8a73a9f5b89d40f83a95df326b7bfcf380469c44da05` | `5c8a4d7d2ff27a987ac549a78e40fbb7766807727b5adda5d6896b817d4279de` |
+| Move 0.5 | `67807a780d9b82062c1b612efbfd9786e73f2f97d81ab3e632d74b0578ecb739` | `6904a3dcc6c2e80ed2095dcd169ca6eea5a8f4213ee6895c03ef9ecf8f40335d` |
+| Move 1.0 | `4d2b4d6a7ab7ae071c16a02bc8707b9e6a79560f2f41349f52b47a22fcd1d511` | `2b410a023c82c5c0081396ce4c831faca7e848ee7c3482337f56720ab8a49a7f` |
+| Move 0.25 wrapped | `880379cf4bbe601dcecc5a502abf58cae34b5933975d319b6514f9c7ae63c369` | `5f67c471916011302bb11c32e82ab0537dda4d774ba5ef0053d7ee83052cd64c` |
+| Return 0 | `2b70d577fbb62b261fb909868f6f0bdb3a269a101a8136a0b8e163549c98f369` | `ed4e94c21290066ec5f151ff8fdb5c16ad780fdf658c175c8dcbfabb5ba7fde8` |
+
+The adjacent prior rename runner re-executed once with extracted
+shared acceptance harness: strict26 modules/919 funcs/197 structs,
+native `6c359aa10160e021d63a61056852ef50f99c289c8cac4d8264a7ce1b722f7d9c`,
+Before/Draft/After RGBA and Renamed.spx all four prior exact goldens
+unchanged. No broad legacy regression or code modification.

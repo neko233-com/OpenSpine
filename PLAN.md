@@ -314,3 +314,15 @@ The remaining unchecked feature gates below remain open.
   hashes and actual Metal368 pixels unchanged. Not full original editor,
   native visible host/physical input/IME or general production acceptance.
   [Exact receipt and synthetic readback](tools/typed-preview/README.md#independent-typed-editor-profile-actual-cpu-workflow).
+
+- [x] Independent typed Editor actual Modeling/Animation semantic
+  tabs, clip-name SHA identity (not persisted GUID), exact timeline
+  hit-to-time, manual endpoint, explicit bounded owner-tick wrap/pause
+  and second clip selection. Actual stock0 native32d6ff2f, strict
+  26/921/197 ownership0, eight800×480 CPU/WGCP frames, dirty
+  28/14/17/18/18/13/18/18, direct runtime five scene packet matches,
+  exact playhead pixels, setup viewport restored. Source bytes,
+  project revision and Undo/Redo unchanged; adjacent rename golden
+  four outputs identical. No visible/native editor parity or game
+  runtime dispatch claim.
+  [Receipt](tools/typed-preview/README.md#actual-typed-animation-tab-clip-selection-scrub-and-owner-tick-playback).
