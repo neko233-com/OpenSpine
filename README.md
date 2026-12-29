@@ -34,6 +34,7 @@ origin is approximately (97.78518, 16.82324).
 ## Development and evidence
 
 Agent workflow: [OpenSpine skill](.agents/skills/openspine/SKILL.md).
+[Desktop Dev/Release profiles and reusable supervisor](profiles/README.md).
 
 ```sh
 wang test tests/Project.test.wang --strict -j 1

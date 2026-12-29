@@ -1,6 +1,6 @@
 # OpenSpine editor
 
-The editor is a native Wang desktop application using `wang-gui`. The Wang CLI, project model, and editor share the original open `.spx` format. The checked package dependency uses the `main` selector and a committed exact lock revision, not a floating install: wang-gui commit `051ff428c72a6429ec65f0363e03dfad29206bb9`. It requires the canonical PascalCase/const-capable Wang compiler. The historic v0.6.0 tag remains unchanged.
+The editor is a native Wang desktop application using `wang-gui`. The Wang CLI, project model, and editor share the original open `.spx` format. The checked package dependency uses the `main` selector and a committed exact lock revision, not a floating install: wang-gui commit `3d10db2464d73973c4363d5021a43ab2bed146d3`. It requires the canonical PascalCase/const-capable Wang compiler. The historic v0.6.0 tag remains unchanged.
 
 ## Launch and editing
 
@@ -15,15 +15,60 @@ and `--help`; the previous one-frame `--capture` command is removed from
 this entry. Native visual probes are separate build targets. The actual
 Release binary rejected four debug/agent argument forms before creating a
 window (`python3 tools/VerifyReleaseBoundary.py build/editor/openspine`).
-A separate Dev protocol/launcher remains a distinct pending gate.
+The independent Dev profile is implemented below. Ordinary Release opens
+and saves relative to the authorized process working/sandbox root; an
+external installer/file picker must launch with the selected project's root.
+No outside-root bypass or arbitrary file association is claimed.
 
 Use an explicit new non-existing path (`--new FILE.spx`) to create from the original sample. With no path, the sample can be previewed without writing it. Save is explicit; Reload refuses while unsaved edits exist. Closing the editor does not automatically save. Use setup mode to select bones in the hierarchy or viewport and change their local X/Y, rotation, and length. In animation mode, select a clip, click the timeline to scrub, and use the X/Y/rotation +/- controls or Set key at cursor to create or update absolute local transform keys. Play/Pause or Space controls looped playback. Undo/Redo buttons operate on exact validated project snapshots (32 states / 8 MiB history, plus the independent saved-state marker); branch edits after Undo discard redo history, no-op and invalid edits preserve it. Undo/Redo is disabled during playback. Saving keeps history; the dirty marker precisely becomes clean when Undo/Redo returns to the saved project. Reload clears history only after successful validation and refuses unsaved changes. No keyboard undo shortcut is claimed. Setup framing is stable during playback; clip and property data are from the real evaluated model. No proprietary asset or runtime is bundled.
 
 
+## Installed Dev and Release agent workflow
+
+See [profile commands](../profiles/README.md) and the pinned reusable GUI
+supervisor tool receipt. The two profiles compile the identical source tree
+and same exact GUI/style pins; only Dev imports the standalone typed
+`gui_dev` subpackage. Each Dev instance has a private root, token, isolated
+data/cache/temp directories, synthetic document, and literal loopback
+endpoint. Inspection reports semantic hit IDs, exact frame-local occurrence
+ordinals and clipped bounds, frame revision/fingerprint, and bounded selected
+bone/clip/time/dirty/model SHA state. Action validates current frame and
+occurrence; ambiguous, occluded, stale, outside and unauthorized requests
+are rejected. No arbitrary code execution, project-path injection, keyboard
+injection or physical pointer drag is accepted by this first protocol.
+Captures have fixed app-selected names and bounded dimensions/count. The
+Dev entry refuses Windows until the private-session ACL gate is verified.
+Release manifest/entry never imports the inspector or creates discovery,
+token or listener files.
+
+Exact actual Mac native app-mode packaged acceptance used compiler
+`78d4c3a3adfe1d3e83f0101624c6ac42db0dc643cfa991bad08e19ae28d19710`,
+shared source
+`9a2e6ee14a1ff83694032496e9b4929d5811d9cec7403aed0843505097fa20b1`,
+Release image
+`7584491c4466157437f20e56604ed5ace7447dccad2fdc7110e866d841f1bdab`,
+Dev image
+`74706c1e0d611861c41492b1a10e1cecfabf60c055f3b5bf220db812e1a58fd6`.
+The actual reusable supervisor exercised stale generation, Wing select,
+500ms key edit and exact Undo, capture and stop; two external installed copies
+had distinct roots/ports/tokens, auth/ambiguous/stale rejection, unchanged
+second model and both closed. Capture 1280×800 SHA
+`8bfc8c4278c4993565e1ae136796b3e33ee4717172943ca0a46b436f9f86d6cd`.
+Release inspector retention false, Dev true, four debug argument forms
+rejected and exact app-mode Release launch showed no TCP listener/discovery.
+An earlier ordinary installed Release synthetic GUI acceptance selected Body,
+changed X to 5 via actual native window input, saved and observed model SHA
+`ba91e8805bc9b353c226bc67a3e695ed176fa0a73c54171b1272856a99af86b1`
+→`29e867011735c3b201385aa28852ab7acf0268791efa4a6879d1c9832ddf8a5c`,
+then terminated the exact owned process. The later final app-mode physical
+Save replay timed out at desktop-control access and the watchdog cleaned it
+up, so that specific replay is not claimed. Automated entry/profile, package,
+external Dev and regular model edit/save acceptance are clearly separate.
+
 ## Shared desktop appearance
 
 OpenSpine consumes the independent `wang-gui-style-apple` library (exact public main pin
-`9f4b7d59803d5558fa54244b6e886e4ed9f5eebd`) for
+`fd6a530ae1207e884ba22adeaead95f505190073`) for
 semantic theme tokens, canvas checkerboard colors, rounded buttons, exact-ID
 segmented stage/category controls, fields, toolbars and inset panels. This
 is an original Apple-inspired compact desktop style, not copied Apple OS

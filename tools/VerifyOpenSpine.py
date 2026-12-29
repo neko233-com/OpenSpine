@@ -1,0 +1,175 @@
+"""Frozen end-of-wave verification. Run only after the planned feature wave is complete."""
+from __future__ import annotations
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import signal
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+
+ROOT = Path(__file__).resolve().parent.parent
+SAMPLE = "examples/ClockworkBirdMeshPreview.spx"
+REGIONS = "examples/ClockworkBirdRegions.spx"
+
+
+class Verifier:
+    def __init__(self, wang: Path, gui_tool: Path, timeout: int, work: Path):
+        self.wang = str(wang)
+        self.gui_tool = gui_tool
+        self.timeout = timeout
+        self.work = work
+        self.results: list[dict] = []
+
+    def run(self, name: str, args: list[str], timeout: int | None = None) -> tuple[bool, str]:
+        start = time.monotonic()
+        command = [str(a) for a in args]
+        # Only this invocation's process group is killed on timeout.
+        kwargs = {"start_new_session": True} if os.name != "nt" else {}
+        proc = subprocess.Popen(
+            command, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            text=True, **kwargs
+        )
+        timed_out = False
+        try:
+            output, _ = proc.communicate(timeout=timeout or self.timeout)
+        except subprocess.TimeoutExpired:
+            timed_out = True
+            if os.name != "nt":
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+            else:
+                proc.kill()
+            output, _ = proc.communicate()
+        passed = proc.returncode == 0 and not timed_out
+        record = {"name": name, "passed": passed, "seconds": round(time.monotonic() - start, 2),
+                  "exit": proc.returncode, "timedOut": timed_out, "summary": output[-2500:].strip()}
+        self.results.append(record)
+        print(f"{'PASS' if passed else 'FAIL'} {name} ({record['seconds']}s)", flush=True)
+        if not passed:
+            print(output[-8000:], flush=True)
+        return passed, output
+
+    def build(self, entry: str, name: str) -> Path | None:
+        output = self.work / name
+        passed, _ = self.run("build:" + name, [self.wang, "build", entry, "-o", str(output)])
+        if not passed:
+            return None
+        binary = ROOT / output / ("openspine.exe" if os.name == "nt" else "openspine")
+        if not binary.is_file():
+            self.results.append({"name": "artifact:" + name, "passed": False, "reason": "native executable missing"})
+            return None
+        return binary
+
+    def verify_cli(self):
+        binary = self.build("src/Main.wang", "Core")
+        if binary is None:
+            return
+        for script in (
+            "VerifyEditorImport.py", "VerifyEditorInventory.py", "VerifyEditorMember.py",
+            "VerifyEditorSelection.py", "VerifyEditorSnapshot.py", "VerifyPersistedIk.py",
+            "VerifySourceProfile.py",
+        ):
+            self.run("CLI:" + script, [sys.executable, f"tools/{script}", str(binary)])
+
+    def verify_profiles(self):
+        # A typed installed dependency requires an ordinary filesystem source
+        # package, not the direct single-file scope. Check the exact Dev
+        # profile in an owned bounded source stage, then use the reusable
+        # packaging supervisor for both actual app-mode artifact profiles.
+        stage = self.work / "DevStatic"
+        local = ROOT / stage
+        local.mkdir()
+        shutil.copytree(ROOT / "src", local / "src")
+        shutil.copy2(ROOT / "profiles/Dev/wang.toml", local / "wang.toml")
+        shutil.copy2(ROOT / "profiles/Dev/wang.lock", local / "wang.lock")
+        self.run("strict:Dev-ordinary-profile", [self.wang, "check", str(stage)])
+        self.run("Profiles:packaged-Release-Dev-supervisor-and-dual-instances",
+                 [sys.executable, "tools/VerifyEditorSupervisor.py", "--gui-tool",
+                  str(self.gui_tool), "--wang", self.wang], timeout=max(300, self.timeout))
+
+    def verify_ui(self):
+        # Actual registered-target/native frame probes, not physical OS input.
+        for stem, param in (
+            ("EditorWindowProbe", ["New.spx", "Editor.bmp"]),
+            ("EditorRegionWindowProbe", [REGIONS, "Region.spx", "Region.bmp"]),
+            ("EditorMeshWindowProbe", [SAMPLE, "Setup.bmp", "Motion.bmp"]),
+            ("EditorIkWindowProbe", ["Ik.spx", "Setup.bmp", "Motion.bmp"]),
+            ("EditorWorkspaceWindowProbe", [SAMPLE, "Modeling.bmp", "Animation.bmp", "Graph.bmp"]),
+            ("EditorTimelineWorkspaceProbe", [SAMPLE, "Timeline.bmp"]),
+            ("EditorCameraWorkspaceProbe", [SAMPLE, "Fit.bmp", "Moved.bmp"]),
+            ("EditorKeyDragWorkspaceProbe", [SAMPLE, "Drag.bmp"]),
+            ("EditorDockWorkspaceProbe", [SAMPLE, "Standard.bmp", "Resized.bmp"]),
+            ("EditorInspectorWorkspaceProbe", [SAMPLE, "Scrolled.bmp"]),
+            ("EditorTreeWorkspaceProbe", [SAMPLE, "Filtered.bmp"]),
+            ("EditorStyleWorkspaceProbe", [SAMPLE, "Dark.bmp", "Light.bmp", "Animation.bmp"]),
+            ("EditorGlassWorkspaceProbe", [SAMPLE, "Glass.bmp", "Solid.bmp", "Animation.bmp", "Light.bmp"]),
+        ):
+            binary = self.build(f"tests/{stem}.wang", stem)
+            if binary is None:
+                continue
+            folder = self.work / stem
+            args = [p if p.startswith("examples/") else str(folder / p) for p in param]
+            ok, output = self.run("UI:" + stem, [str(binary), *args], timeout=30)
+            if ok and stem == "EditorGlassWorkspaceProbe" and ("glass cgl sampled=" in output or "glass metal sampled=" in output):
+                self.run("UI:glass-pixels", [sys.executable, "tools/VerifyGlassFrames.py",
+                                            str(folder / "Glass.bmp"), str(folder / "Solid.bmp")])
+        for stem, extra in (("EditorTextureWindowProbe", []), ("EditorMeshTextureWindowProbe", ["--mesh"])):
+            binary = self.build(f"tests/{stem}.wang", stem)
+            if binary is not None:
+                self.run("UI:PNG:" + stem, [sys.executable, "tools/VerifyTexturePreview.py", str(binary), *extra])
+
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--wang", type=Path, required=True, help="exact canonical Wang compiler")
+    parser.add_argument("--gui-tool", type=Path, required=True, help="exact pinned reusable GUI Dev wrapper")
+    parser.add_argument("--timeout", type=int, default=180, help="per-command seconds (30..900)")
+    parser.add_argument("--report", type=Path, help="create a new report JSON, never overwrite")
+    args = parser.parse_args()
+    if not 30 <= args.timeout <= 900:
+        parser.error("--timeout must be 30..900 seconds")
+    wang = args.wang.resolve(strict=True)
+    gui_tool = args.gui_tool.resolve(strict=True)
+    tool_pin = json.loads((ROOT / "profiles/GuiDevTool.json").read_text())
+    if hashlib.sha256(gui_tool.read_bytes()).hexdigest() != tool_pin["sha256"]:
+        parser.error("GUI tool differs from project pin")
+    if args.report is not None and args.report.exists():
+        parser.error("--report already exists")
+    (ROOT / "build").mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="openspine-final-", dir=ROOT / "build") as scratch:
+        compiler_sha = hashlib.sha256(wang.read_bytes()).hexdigest()
+        frozen = Path(scratch) / ("wang-frozen.exe" if os.name == "nt" else "wang-frozen")
+        shutil.copy2(wang, frozen)
+        if hashlib.sha256(frozen.read_bytes()).hexdigest() != compiler_sha or hashlib.sha256(wang.read_bytes()).hexdigest() != compiler_sha:
+            raise RuntimeError("Compiler changed during freeze; refuse mixed candidates")
+        verifier = Verifier(frozen, gui_tool, args.timeout, Path(scratch).relative_to(ROOT))
+        for entry in ("src/Main.wang", "src/EditorMain.wang"):
+            if (ROOT / entry).is_file():
+                verifier.run("strict:" + entry, [str(wang), "check", entry])
+        verifier.run("tests:all-VM", [str(wang), "test", "tests", "--strict", "-j", "1"])
+        verifier.run("tests:all-native", [str(wang), "test", "tests", "--strict", "--native", "-j", "1"], timeout=max(300, args.timeout))
+        verifier.verify_cli()
+        verifier.verify_profiles()
+        verifier.verify_ui()
+        report = {"compilerSha256": compiler_sha, "guiToolSha256": tool_pin["sha256"], "passed": sum(r["passed"] for r in verifier.results),
+                  "total": len(verifier.results), "results": verifier.results}
+        serialized = json.dumps(report, ensure_ascii=False, indent=2)
+        if args.report is not None:
+            with args.report.open("x", encoding="utf-8") as file:
+                file.write(serialized + "\n")
+        print(serialized)
+        if report["passed"] != report["total"]:
+            raise SystemExit(1)
+
+
+if __name__ == "__main__":
+    main()

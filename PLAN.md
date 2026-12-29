@@ -18,7 +18,7 @@ or art was copied.
 
 ## Stage 2: editor
 - [x] Shared independent Apple-inspired theme foundation (not final Liquid Glass material) with dark default and optional light session toggle, semantic palette/segmented IDs, rounded controls and checked native Modeling/Animation framebuffer. Actual M4 1280×800 registered style probe preserves model/layout.
-- [x] Native wang-gui editor integrated; current compact/borrow-safe timeline/viewport/tree/material/masked-glyph locked revision 051ff42.
+- [x] Native wang-gui editor integrated; current compact/borrow-safe timeline/viewport/tree/material/masked-glyph plus optional Dev locked revision 3d10db2.
 - [x] Strict editor/probe checks, state VM/native 3/3 each, macOS M4 OpenGL 1120×760 actual window and readback.
 - [x] Setup/animation modes, selection, transform editing, playback, timeline and key insertion/update (registered controls invoked programmatically).
 - [x] Explicit save/reload and change tracking (native registered-control probe).
@@ -32,7 +32,9 @@ or art was copied.
 - [x] Bounded Inspector scroll with fixed header, visible thumb/track, wheel routing and hit clipping; actual M4 1280×800 registered scrollbar probe verifies lower controls accessible, upper controls clipped, selection reset/exact model.
 - [x] Stable-ID hierarchical Tree with collapse/expand, ancestor-preserving UTF-8 label search, Reveal and independent tab state; max256-bone chain+leaf and edit/Undo rebuild VM/native1/1; actual M4 filtered native workspace and former edit/save/history probe passed.
 - [x] Ordinary Release editor entry has no capture/agent/instance flags or one-frame capture branch; actual native negative arguments4/4 and help1/1.
-- [ ] Separate Dev entry with bounded inspect/action/capture protocol and isolated instance/session packaging, Release protocol exclusion acceptance.
+- [x] Separate ordinary filesystem Dev profile/v3 typed inspector, root/Release v2 exact shared GUI/style; bounded owned source staging, actual native app-mode wrapper Release inspector false and Dev true, external CLI key edit/Undo/capture/stop and dual installed Dev session isolation/auth/stale/ambiguity.
+- [x] Earlier actual installed ordinary Release synthetic open/edit/save + exact SHA and process cleanup; final exact app-mode Launch/listener/argv/protocol negatives verified.
+- [ ] Final exact app-mode physical Save replay timed out at native control access; Windows Dev ACL and other platform/physical acceptance remain open.
 - [x] Real shared GPU-sampled glass material on floating controls with CGL 7 sampled/1 snapshot, reduced 0 snapshot, real dark/light/Animation framebuffer and unchanged model/viewport samples; scoped CGL rigid and weighted PNG exact-color gates passed.
 - [x] Shared transparent alpha-masked glass captions and readable floating badges, real CGL dark/light/Animation 22 masked/0 opaque, 7 sampled/1 snapshot, sampled-vs-solid pixel difference and unchanged viewport/model.
 - [ ] Metal texture parity, reference pixel comparison, floating dock windows, deeper camera parity, persistent bone GUID/rename, Tree visibility/reorder, curve editing and physical input acceptance.

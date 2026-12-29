@@ -783,6 +783,45 @@ pub fn Action(view:gui.Ui,state:editor.State,path:string,key:int64,target:string
         else{state.AdjustSetup(property,delta);}
     }
 }
+// Shared production pointer/keyboard behavior. -1 closes; 0 stays idle;
+// 1 requests redraw. No agent transport or debug command is imported here.
+pub fn HandleInput(view:gui.Ui,state:editor.State,path:string,preview:PreviewSession)->int32{
+    var dirty=false;
+    if(preview.Dock.Active!=0){
+        const cancel=view.close || view.key==27 || !gui.pointer_focused(view);
+        preview.Dock.Update(view);
+        if(view.close){return -1;}
+        if(cancel){return 1;}
+    }
+    else if(state.KeyDragging){
+        if(view.close || view.key==27 || !gui.pointer_focused(view)){state.FinishKeyDrag(false);gui.release_pointer(view);dirty=true;if(view.close){return -1;}return 1;}
+        if(view.key==514){state.UpdateKeyDrag(view.host.x,TimelineTimeAt(view,state,view.host.x));state.FinishKeyDrag(true);gui.release_pointer(view);dirty=true;}
+        else if(!gui.has_capture(view)){state.FinishKeyDrag(false);gui.release_pointer(view);dirty=true;}
+        else if(view.key==512){state.UpdateKeyDrag(view.host.x,TimelineTimeAt(view,state,view.host.x));dirty=true;}
+    }else if(state.CameraDragging){
+        if(view.close || view.key==27 || !gui.pointer_focused(view)){state.FinishCameraPan(false);gui.release_pointer(view);dirty=true;if(view.close){return -1;}return 1;}
+        if(view.key==514){state.UpdateCameraPan(view.host.x,view.host.y);state.FinishCameraPan(true);gui.release_pointer(view);dirty=true;}
+        else if(!gui.has_capture(view)){state.FinishCameraPan(false);gui.release_pointer(view);dirty=true;}
+        else if(view.key==512){state.UpdateCameraPan(view.host.x,view.host.y);dirty=true;}
+    }
+    else if(view.close || (view.key==27 && state.AssetMode==0 && !preview.Hierarchy.Searching)){return -1;}
+    if(state.AssetMode==0 && !state.KeyDragging && !state.CameraDragging && view.key==513 && view.target.StartsWith("dock")){preview.Dock.Begin(view,view.target,state.Animation);}
+    if(preview.Dock.Active==0 && state.AssetMode==0 && !state.KeyDragging && view.key==513 && view.target=="cameraPan" && gui.pointer_focused(view) && !gui.has_capture(view) && gui.capture_pointer(view)){if(!state.BeginCameraPan(view.host.x,view.host.y)){gui.release_pointer(view);}}
+    if(preview.Dock.Active==0 && state.AssetMode==0 && !state.CameraDragging && !state.KeyDragging && view.wheel!=0 && view.host.x>=0 && view.host.x<view.width-Inspector-AnimWidth-4 && view.host.y>=Top && view.host.y<view.height-Bottom){
+        const cx=(view.width-Inspector-AnimWidth-4)/2;const cy=Top+(view.height-Bottom-Top)/2;var factor=1.25;if(view.wheel<0){factor=0.8;}state.ZoomCamera(factor,view.host.x-cx,view.host.y-cy);dirty=true;
+    }
+    if(preview.Dock.Active==0 && state.AssetMode==0 && !state.KeyDragging && !state.CameraDragging && view.wheel!=0 && Bottom>0 && view.host.y>=view.height-Bottom && view.host.x>=Side){var op:int32=3;if(view.ctrl){op=1;}if(view.wheel<0){op+=1;}TimelineChange(view,state,op,view.host.x-Side);dirty=true;}
+    if(preview.Dock.Active==0 && state.AssetMode==0 && !state.KeyDragging && !state.CameraDragging && view.wheel!=0 && view.host.x>=view.width-Inspector && view.host.y>=InspectorTop && view.host.y<InspectorTop+InspectorHeight){
+        state.SetInspectorScroll(state.InspectorScroll-view.wheel*24,InspectorLimit);dirty=true;
+    }
+    if(preview.Dock.Active==0 && state.AssetMode==0 && !state.KeyDragging && !state.CameraDragging && view.wheel!=0 && view.host.x>=view.width-Inspector && view.host.y>=Top && view.host.y<Top+TreeHeight){
+        var visible=Math.Imax(1,(TreeHeight-114)/22);
+        state.SetTreeScroll(Math.Imax(0,Math.Imin(preview.Hierarchy.Visible-visible,state.Scroll-view.wheel)) as int32);
+        dirty=true;
+    }
+    if(preview.Dock.Active==0 && !state.CameraDragging && !state.KeyDragging && (((state.AssetMode!=0 || preview.Hierarchy.Searching) && (view.key!=0 || view.text!="")) || view.key==513 || view.key==32)){Action(view,state,path,view.key,view.target,preview);if(view.key==513 && view.target.StartsWith("timelineKey:") && state.AssetMode==0){BeginKeyPointer(view,state);}dirty=true;}
+    if(dirty){return 1;}return 0;
+}
 pub fn Run(initialPath:string,newFile:bool) {
     var model=project.NewSample();
     if(initialPath!="" && !newFile){
@@ -796,39 +835,7 @@ pub fn Run(initialPath:string,newFile:bool) {
     var previous=os.monotonic_ms();var lastDraw:int64=0;
     while(!view.close){
         gui.poll(view);
-        if(preview.Dock.Active!=0){
-            const cancel=view.close || view.key==27 || !gui.pointer_focused(view);
-            preview.Dock.Update(view);
-            if(view.close){break;}
-            if(cancel){continue;}
-        }
-        else if(state.KeyDragging){
-            if(view.close || view.key==27 || !gui.pointer_focused(view)){state.FinishKeyDrag(false);gui.release_pointer(view);view.dirty=true;if(view.close){break;}continue;}
-            if(view.key==514){state.UpdateKeyDrag(view.host.x,TimelineTimeAt(view,state,view.host.x));state.FinishKeyDrag(true);gui.release_pointer(view);view.dirty=true;}
-            else if(!gui.has_capture(view)){state.FinishKeyDrag(false);gui.release_pointer(view);view.dirty=true;}
-            else if(view.key==512){state.UpdateKeyDrag(view.host.x,TimelineTimeAt(view,state,view.host.x));view.dirty=true;}
-        }else if(state.CameraDragging){
-            if(view.close || view.key==27 || !gui.pointer_focused(view)){state.FinishCameraPan(false);gui.release_pointer(view);view.dirty=true;if(view.close){break;}continue;}
-            if(view.key==514){state.UpdateCameraPan(view.host.x,view.host.y);state.FinishCameraPan(true);gui.release_pointer(view);view.dirty=true;}
-            else if(!gui.has_capture(view)){state.FinishCameraPan(false);gui.release_pointer(view);view.dirty=true;}
-            else if(view.key==512){state.UpdateCameraPan(view.host.x,view.host.y);view.dirty=true;}
-        }
-        else if(view.close || (view.key==27 && state.AssetMode==0 && !preview.Hierarchy.Searching)){break;}
-        if(state.AssetMode==0 && !state.KeyDragging && !state.CameraDragging && view.key==513 && view.target.StartsWith("dock")){preview.Dock.Begin(view,view.target,state.Animation);}
-        if(preview.Dock.Active==0 && state.AssetMode==0 && !state.KeyDragging && view.key==513 && view.target=="cameraPan" && gui.pointer_focused(view) && !gui.has_capture(view) && gui.capture_pointer(view)){if(!state.BeginCameraPan(view.host.x,view.host.y)){gui.release_pointer(view);}}
-        if(preview.Dock.Active==0 && state.AssetMode==0 && !state.CameraDragging && !state.KeyDragging && view.wheel!=0 && view.host.x>=0 && view.host.x<view.width-Inspector-AnimWidth-4 && view.host.y>=Top && view.host.y<view.height-Bottom){
-            const cx=(view.width-Inspector-AnimWidth-4)/2;const cy=Top+(view.height-Bottom-Top)/2;var factor=1.25;if(view.wheel<0){factor=0.8;}state.ZoomCamera(factor,view.host.x-cx,view.host.y-cy);view.dirty=true;
-        }
-        if(preview.Dock.Active==0 && state.AssetMode==0 && !state.KeyDragging && !state.CameraDragging && view.wheel!=0 && Bottom>0 && view.host.y>=view.height-Bottom && view.host.x>=Side){var op:int32=3;if(view.ctrl){op=1;}if(view.wheel<0){op+=1;}TimelineChange(view,state,op,view.host.x-Side);view.dirty=true;}
-        if(preview.Dock.Active==0 && state.AssetMode==0 && !state.KeyDragging && !state.CameraDragging && view.wheel!=0 && view.host.x>=view.width-Inspector && view.host.y>=InspectorTop && view.host.y<InspectorTop+InspectorHeight){
-            state.SetInspectorScroll(state.InspectorScroll-view.wheel*24,InspectorLimit);view.dirty=true;
-        }
-        if(preview.Dock.Active==0 && state.AssetMode==0 && !state.KeyDragging && !state.CameraDragging && view.wheel!=0 && view.host.x>=view.width-Inspector && view.host.y>=Top && view.host.y<Top+TreeHeight){
-            var visible=Math.Imax(1,(TreeHeight-114)/22);
-            state.Scroll=Math.Imax(0,Math.Imin(preview.Hierarchy.Visible-visible,state.Scroll-view.wheel)) as int32;
-            view.dirty=true;
-        }
-        if(preview.Dock.Active==0 && !state.CameraDragging && !state.KeyDragging && (((state.AssetMode!=0 || preview.Hierarchy.Searching) && (view.key!=0 || view.text!="")) || view.key==513 || view.key==32)){Action(view,state,initialPath,view.key,view.target,preview);if(view.key==513 && view.target.StartsWith("timelineKey:") && state.AssetMode==0){BeginKeyPointer(view,state);}view.dirty=true;}
+        const input=HandleInput(view,state,initialPath,preview);if(input<0){break;}if(input==1){view.dirty=true;}
         var now=os.monotonic_ms();
         if(state.Playing && now-lastDraw>=33){state.Tick((now-previous) as float64/1000.0);view.dirty=true;previous=now;}
         if(!state.Playing){previous=now;}

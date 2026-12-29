@@ -1,0 +1,125 @@
+// Explicit Dev-only application. Never imported by EditorMain Release.
+import gui;
+import gui_dev;
+import os;
+import fs;
+import "./Editor.wang" as app;
+import "./EditorState.wang" as editor;
+import "./Project.wang" as project;
+@Version("1")
+
+fn EnvelopeOk(value:json)->bool{return Json.AsBool(Json.Get(value,"ok"));}
+fn PrivatePath(path:string,directory:bool)->bool{
+    const envelope=Sys.FsStat(path,false);if(!EnvelopeOk(envelope)){return false;}
+    const info=Json.Get(envelope,"value");
+    if(Json.AsBool(Json.Get(info,"is_symlink"))){return false;}
+    if(directory){if(!Json.AsBool(Json.Get(info,"is_dir"))){return false;}}
+    else{if(!Json.AsBool(Json.Get(info,"is_file"))){return false;}}
+    // POSIX session root/token must not be accessible to group/others. Windows
+    // permission mapping is not a Unix ACL; package wrapper owns that boundary.
+    if(os.platform()!="windows" && Json.AsI64(Json.Get(info,"permissions"))%64!=0){return false;}
+    return true;
+}
+fn Absent(path:string)->bool{
+    const info=Sys.FsStat(path,false);return !EnvelopeOk(info) && Json.AsString(Json.Get(info,"kind"))=="NotFound";
+}
+fn Context(state:editor.State)->string{
+    const value=Json.Object();
+    Json.Set(value,"project",Json.FromString(state.Model.Name));Json.Set(value,"modelSha256",Json.FromString(Crypto.Sha256(project.Encode(state.Model))));
+    Json.Set(value,"stage",Json.FromI64(state.Stage));Json.Set(value,"dirty",Json.FromBool(state.Dirty));Json.Set(value,"animation",Json.FromBool(state.Animation));
+    Json.Set(value,"time",Json.FromF64(state.Time));Json.Set(value,"status",Json.FromString(state.Status));Json.Set(value,"lightTheme",Json.FromBool(state.LightTheme));Json.Set(value,"reducedTransparency",Json.FromBool(state.ReduceTransparency));
+    var bone="";if(state.Bone>=0 && state.Bone<state.Model.Bones.Len()){bone=state.Model.Bones[state.Bone].Name;}Json.Set(value,"selectedBone",Json.FromString(bone));Json.Set(value,"selectedBoneIndex",Json.FromI64(state.Bone));
+    var clip="";var count:int32=0;if(state.Clip>=0 && state.Clip<state.Model.Clips.Len()){clip=state.Model.Clips[state.Clip].Name;count=state.Model.Clips[state.Clip].Keys.Len();}
+    Json.Set(value,"clip",Json.FromString(clip));Json.Set(value,"keys",Json.FromI64(count));Json.Set(value,"currentKey",Json.FromBool(state.HasCurrentKey()));return Json.Stringify(value);
+}
+fn Publish(session:gui_dev.Session,view:gui.Ui,state:editor.State)->bool{
+    const controls:List<gui_dev.Control> = List.New();
+    for i in 0..view.hits.Len(){
+        const hit=view.hits.Get(i);const left=Math.Imax(0,hit.x);const top=Math.Imax(0,hit.y);
+        const right=Math.Imin(view.width,hit.x+hit.w);const bottom=Math.Imin(view.height,hit.y+hit.h);
+        if(right>left && bottom>top){controls.Push(new gui_dev.Control{Id:hit.id,X:left,Y:top,Width:right-left,Height:bottom-top});}
+    }
+    return session.PublishContext(view.width,view.height,controls,Context(state));
+}
+fn Render(session:gui_dev.Session,view:gui.Ui,state:editor.State,preview:app.PreviewSession,path:string)->bool{
+    if(view.width<1 || view.height<1){return false;}app.Draw(view,state,path,preview);gui.present(view);return Publish(session,view,state);
+}
+fn Ready(session:gui_dev.Session,instance:string)->bool{
+    const data=Json.Object();Json.Set(data,"schema",Json.FromString("openspine-dev/v1"));Json.Set(data,"instance",Json.FromString(instance));Json.Set(data,"address",Json.FromString(session.Address()));Json.Set(data,"frame",Json.FromI64(session.Frame()));Json.Set(data,"fingerprint",Json.FromString(session.Fingerprint()));
+    return EnvelopeOk(Sys.FsWriteTextNewAtomic("ready.json",Json.Stringify(data)));
+}
+fn ReplyCapture(session:gui_dev.Session,state:editor.State,name:string)->bool{
+    const data=Json.Object();Json.Set(data,"capture",Json.FromString(name));Json.Set(data,"context",Json.Parse(Context(state)));
+    return session.Reply(true,"captured",Json.Stringify(data));
+}
+fn Usage(){Io.Println("Usage: OpenSpine Dev --session-root ABSOLUTE --instance ID --address 127.0.0.1:PORT");}
+fn main(){
+    const args=os.args();var root="";var instance="";var address="";var index:int32=0;
+    if(args.Len()==1 && args.Get(0)=="--help"){Usage();return;}
+    if(os.platform()=="windows"){Io.Println("Dev private-session ACL gate is not verified on this platform");os.exit(2);return;}
+    while(index<args.Len()){
+        const flag=args.Get(index);index+=1;if(index>=args.Len()){Usage();os.exit(2);return;}
+        const value=args.Get(index);index+=1;
+        if(flag=="--session-root" && root==""){root=value;}
+        else if(flag=="--instance" && instance==""){instance=value;}
+        else if(flag=="--address" && address==""){address=value;}
+        else{Usage();os.exit(2);return;}
+    }
+    if(root=="" || instance=="" || address=="" || !fs.is_absolute(root)){Usage();os.exit(2);return;}
+    const normal=Sys.FsNormalize(root);const fixed=Sys.FsRoot();
+    if(!EnvelopeOk(normal) || !EnvelopeOk(fixed) || Json.AsString(Json.Get(normal,"value"))!=Json.AsString(Json.Get(fixed,"value")) || !PrivatePath(".",true) || !PrivatePath("data",true) || !PrivatePath("cache",true) || !PrivatePath("tmp",true) || !PrivatePath("token",false) || !Absent("data/Document.spx") || !Absent("ready.json")){
+        Io.Println("Invalid isolated Dev session root");os.exit(2);return;
+    }
+    const tokenRead=fs.read_byte_buf_limited("token",64);
+    if(!tokenRead.ok || tokenRead.data.Len()!=64){Io.Println("Invalid Dev session token");os.exit(2);return;}
+    var session=gui_dev.Open(instance,tokenRead.data.AsString(),address);
+    if(!session.IsOpen()){Io.Println("Dev loopback session could not open");os.exit(2);return;}
+    // Always use an owned synthetic document for the first agent contract.
+    // The Debug protocol never accepts a project path or filesystem command.
+    const path="data/Document.spx";var state=editor.Create();const initial=project.Encode(state.Model);
+    if(!EnvelopeOk(Sys.FsWriteTextNewAtomic(path,initial))){session.Close();Io.Println("Dev document creation failed");os.exit(2);return;}
+    var view=gui.window("OpenSpine Dev ["+instance+"]",1280,800);var preview=app.NewPreview();gui.poll(view);
+    if(!Render(session,view,state,preview,path) || !Ready(session,instance)){preview.Clear(view);gui.shutdown(view);session.Close();Io.Println("Dev frame publication failed");os.exit(2);return;}
+    var captures:int32=0;var previous=os.monotonic_ms();var lastDraw=previous;var failed=false;
+    while(!view.close && session.IsOpen()){
+        gui.poll(view);const input=app.HandleInput(view,state,path,preview);if(input<0){break;}if(input==1){view.dirty=true;}
+        const now=os.monotonic_ms();if(state.Playing && now-lastDraw>=33){state.Tick((now-previous) as float64/1000.0);view.dirty=true;previous=now;}if(!state.Playing){previous=now;}
+        if(view.dirty && view.width>0 && view.height>0){if(!Render(session,view,state,preview,path)){failed=true;break;}lastDraw=now;}
+        const request=session.Poll();
+        if(request.Ready){
+            if(request.Operation=="close"){
+                session.Reply(true,"closed",Context(state));const until=os.monotonic_ms()+1000;while(!session.Flush() && os.monotonic_ms()<until){Time.SleepMs(5);}break;
+            }
+            if(request.Operation=="action"){
+                // This phase invokes registered click actions, not arbitrary
+                // OS pointer drags, keyboard injection or filesystem paths.
+                const unsupported=request.Id=="cameraPan" || request.Id.StartsWith("dock") || request.Id=="assetDraft";
+                if(unsupported || gui.has_capture(view) || state.CameraDragging || state.KeyDragging){
+                    if(!Publish(session,view,state)){failed=true;break;}
+                    if(unsupported){session.Reply(false,"unsupported-interaction",Context(state));}else{session.Reply(false,"busy-ui",Context(state));}
+                }else{
+                    view.host.x=request.X;view.host.y=request.Y;view.text="";
+                    app.Action(view,state,path,513,request.Id,preview);
+                    if(!Render(session,view,state,preview,path)){failed=true;break;}
+                    session.Reply(true,"dispatched",Context(state));lastDraw=os.monotonic_ms();
+                }
+            }else if(request.Operation=="capture"){
+                if(captures>=8 || view.width<1 || view.height<1 || view.width>2048 || view.height>1536 || view.width*view.height>2097152){
+                    session.Reply(false,"capture-limit",Context(state));
+                }else{
+                    captures+=1;const name="Capture"+ToString(captures)+".bmp";
+                    if(!Absent(name)){session.Reply(false,"capture-exists",Context(state));}
+                    else{
+                        view.capture_path=name;
+                        if(!Render(session,view,state,preview,path)){failed=true;break;}
+                        if(!ReplyCapture(session,state,name)){failed=true;break;}
+                        lastDraw=os.monotonic_ms();
+                    }
+                }
+            }
+        }
+        Time.SleepMs(12);
+    }
+    session.Close();preview.Clear(view);gui.shutdown(view);
+    if(failed){Io.Println("Dev session frame failed");os.exit(1);}
+}
