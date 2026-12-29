@@ -33,6 +33,8 @@ origin is approximately (97.78518, 16.82324).
 
 ## Development and evidence
 
+Agent workflow: [OpenSpine skill](.agents/skills/openspine/SKILL.md).
+
 ```sh
 wang test tests/Project.test.wang --strict -j 1
 wang test tests/Project.test.wang --strict --native -j 1
