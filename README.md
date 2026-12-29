@@ -248,7 +248,7 @@ Setup hierarchy now includes transactional add-child, dependency-safe deletion,
 and local-preserving parent selection. See [setup authoring](docs/Editor.md#setup-hierarchy-authoring).
 
 Selected rigid regions have an explicit **Preview PNG** control using a bounded
-sandboxed read (1 MiB, noninterlaced 8-bit RGB/RGBA, up to 1024×1024), a
+sandboxed read (1 MiB, noninterlaced 8-bit RGB/RGBA, up to 4096×4096 and 64 MiB decoded RGBA), a
 private temporary copy for native decode, and one released host-owned texture.
 Actual macOS OpenGL readback proves animated texture pixels, not just upload.
 See [PNG preview](docs/Editor.md#bounded-selected-png-preview); unsupported
@@ -428,3 +428,9 @@ regions within the preview budget are eligible. Unsupported metadata is
 reported; no implicit conversion or atlas/source write. Linear/Nearest page
 filters are recognized for rectangle binding but are not persisted as a
 sampler setting. No claim of complete source-editor rendering fidelity.
+
+The selected PNG budget is 1 MiB compressed input (Wang's bounded file-read
+contract), dimensions up to 4096, and at most 64 MiB decoded RGBA; at most one
+selected native texture. Actual synthetic 2048×1100 atlas compressed to
+12,477 bytes and decoded to 9,011,200 RGBA bytes, both rigid/mesh cropped
+frames and bounds/Undo verified. No large fixture retained.

@@ -191,7 +191,7 @@ profile. One or more records `atlas-rect<TAB>ID<TAB>X<TAB>Y<TAB>WIDTH<TAB>HEIGHT
 follow all other records. Each ID identifies an existing region or mesh whose
 relative AssetPath is a PNG. At most one record per attachment; pixels are
 top-left based canonical decimal integers. X/Y nonnegative, width/height
-positive, right/bottom ≤1024. At least one rect required. Total record cap
+positive, right/bottom ≤4096. At least one rect required. Total record cap
 8,600; unchanged 1 MiB file cap. The actual image is not loaded by the model
 codec; CLI setting checks the bounded PNG candidate relative to OUTPUT, and
 native preview checks the complete decoded texture dimensions before

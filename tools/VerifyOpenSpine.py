@@ -75,7 +75,7 @@ class Verifier:
         for script in (
             "VerifyEditorImport.py", "VerifyEditorInventory.py", "VerifyEditorMember.py",
             "VerifyEditorSelection.py", "VerifyEditorSnapshot.py", "VerifyPersistedIk.py",
-            "VerifySourceProfile.py", "VerifyDrawOrder.py", "VerifyAtlasRect.py", "VerifyAtlasImport.py",
+            "VerifySourceProfile.py", "VerifyDrawOrder.py", "VerifyAtlasRect.py", "VerifyAtlasImport.py", "VerifyLargeAtlas.py",
         ):
             self.run("CLI:" + script, [sys.executable, f"tools/{script}", str(binary)])
 
@@ -129,6 +129,9 @@ class Verifier:
         if binary is not None and core.is_file():
             self.run("UI:AtlasRect", [sys.executable, "tools/VerifyAtlasRect.py", str(core), "--ui", str(binary)], timeout=60)
             self.run("UI:ImportedAtlasRect", [sys.executable, "tools/VerifyAtlasImport.py", str(core), "--ui", str(binary)], timeout=60)
+        binary = self.build("tests/EditorLargeAtlasWindowProbe.wang", "EditorLargeAtlasWindowProbe")
+        if binary is not None and core.is_file():
+            self.run("UI:LargeAtlas", [sys.executable, "tools/VerifyLargeAtlas.py", str(core), "--ui", str(binary)], timeout=60)
         for stem, extra in (("EditorTextureWindowProbe", []), ("EditorMeshTextureWindowProbe", ["--mesh"])):
             binary = self.build(f"tests/{stem}.wang", stem)
             if binary is not None:

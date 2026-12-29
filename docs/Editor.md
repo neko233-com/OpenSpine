@@ -362,7 +362,7 @@ Setup 支持选中骨骼创建子骨、删除无依赖骨骼及切换父节点�
 
 Select a rigid region in a saved/open project and click Preview PNG; this is
 explicit, never automatic. Only canonical relative `.png` references, a
-1 MiB bounded sandbox read, dimensions 1–1024, noninterlaced 8-bit RGB/RGBA,
+1 MiB bounded sandbox read, dimensions 1–4096, max 64 MiB decoded RGBA, noninterlaced 8-bit RGB/RGBA,
 IHDR/IDAT/IEND and bounded selected small ancillary chunks are accepted. This
 structural gate is not a general PNG decoder or a full CRC/metadata validator.
 Native decode reads an owned temporary snapshot of the checked bytes; the

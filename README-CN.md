@@ -106,7 +106,7 @@ SPX/3 加权网格编辑器预览已落地：真实 CPU 蒙皮坐标投影为 GP
 Setup 骨骼树支持事务式创建子骨、依赖保护删除与局部变换保持的父节点切换，
 见[编辑器验收](docs/Editor.md#setup-hierarchy-authoring)。
 
-选中刚性挂件后可显式 Preview PNG，最多 1 MiB／1024×1024、非交错 8-bit RGB/RGBA，
+选中刚性挂件后可显式 Preview PNG，最多 1 MiB／4096×4096、64 MiB 解码 RGBA、非交错 8-bit RGB/RGBA，
 沙箱读入并移除私有暂存文件，仅保留一个宿主纹理。macOS OpenGL 实际像素回读验证
 动画纹理随骨骼移动；不声明图集/网格纹理或其他平台。详见[验收](docs/Editor.md#bounded-selected-png-preview)。
 
@@ -185,3 +185,8 @@ Inspector 预览后可启用裁剪、逐像素微调、清除以及 Undo，刚�
 显式选择唯一名称，图集路径以输出工程为基准，真实 PNG 候选尺寸须与声明
 一致，原工程/图集/PNG 不修改。支持 bounds 和 xy/size；旋转、裁边、序列、
 PMA、repeat 或歧义区域拒绝绑定。仅迁移图集矩形，不保留采样器设置。
+
+选中 PNG 的安全预算：1 MiB 压缩输入（Wang 有界读取契约）、4096 单边、
+64 MiB 解码 RGBA，最多一张选中纹理。实际 2048×1100 合成图集仅 12,477
+字节压缩，解码 9,011,200 字节，刚性 / 加权网格裁剪真实帧、越界与 Undo
+验证通过，不保留大型测试素材。

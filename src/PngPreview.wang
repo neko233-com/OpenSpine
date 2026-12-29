@@ -1,15 +1,16 @@
 // Explicit bounded PNG preview input; no image decode or native file opening.
 import fs;
+import "./TextureLimits.wang" as limits;
 pub class Candidate { Ok:bool; Error:string; Data:bytes; Width:int64; Height:int64; }
 fn Reject(reason:string)->Candidate {return new Candidate{Ok:false,Error:reason,Data:Bytes.New(0),Width:0,Height:0};}
 fn BigEndian(data:bytes,index:int32)->int64 {
     return (data[index] as int64)*16777216+(data[index+1] as int64)*65536+(data[index+2] as int64)*256+(data[index+3] as int64);
 }
 pub fn Inspect(data:bytes)->Candidate {
-    if(data.Len()<45 || data.Len()>1048576 || data[0]!=137 || data[1]!=80 || data[2]!=78 || data[3]!=71 || data[4]!=13 || data[5]!=10 || data[6]!=26 || data[7]!=10){return Reject("Expected bounded PNG");}
+    if(data.Len()<45 || data.Len()>limits.MaxEncodedBytes() || data[0]!=137 || data[1]!=80 || data[2]!=78 || data[3]!=71 || data[4]!=13 || data[5]!=10 || data[6]!=26 || data[7]!=10){return Reject("Expected bounded PNG");}
     if(BigEndian(data,8)!=13 || data.Slice(12,16).AsString()!="IHDR"){return Reject("Invalid PNG header");}
     const w=BigEndian(data,16);const h=BigEndian(data,20);
-    if(w<1 || h<1 || w>1024 || h>1024 || data[24]!=8 || (data[25]!=2 && data[25]!=6) || data[26]!=0 || data[27]!=0 || data[28]!=0){return Reject("Preview requires noninterlaced 8-bit RGB/RGBA PNG up to 1024 x 1024");}
+    if(!limits.DimensionsAllowed(w,h) || data[24]!=8 || (data[25]!=2 && data[25]!=6) || data[26]!=0 || data[27]!=0 || data[28]!=0){return Reject("Preview requires noninterlaced 8-bit RGB/RGBA PNG, 4096 dimension and 64 MiB decoded limit");}
     var offset:int32=33;var imageBytes:int64=0;var chunks:int32=0;var seenData=false;
     while(offset<=data.Len()-12 && chunks<1024){
         const n=BigEndian(data,offset);
@@ -34,7 +35,7 @@ pub fn Read(projectPath:string,assetPath:string)->Candidate {
     const raw=projectPath.AsBytes();var end:int32=0;
     for i in 0..raw.Len(){if(raw[i]==47 || raw[i]==92){end=i+1;}}
     const path=raw.Slice(0,end).AsString()+assetPath;
-    const read=fs.read_byte_buf_limited(path,1048576);
+    const read=fs.read_byte_buf_limited(path,limits.MaxEncodedBytes());
     if(!read.ok){return Reject("PNG read failed: "+read.kind);}
     return Inspect(read.data);
 }
