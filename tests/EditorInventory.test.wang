@@ -1,0 +1,25 @@
+import "../src/EditorImport.wang" as legacy;
+import fs;
+fn Source()->string{return r#"{"format":"spine-editor-x-project","version":1,"activeSkeleton":"B","extensions":{"revision":9007199254740993123456789},"skeletons":[{"name":"A","document":{"bones":[{"name":"Root"}]}},{"name":"B","assetRoot":"Art","previewImages":["image.png"],"document":{"bones":[{"name":"Other"}],"ik":[],"unknown":{"number":1.23000000000000000001}}}]}"#;}
+@Test
+fn MultiMemberInventoryAndExactCompanionDigest(){
+    const folder=fs.temp_dir("openspine-inventory");const path=fs.join(folder,"Original.spx");const source=Source();fs.write_text(path,source);
+    const result=legacy.Inventory(path);Assert(result.Ok);AssertEq(Json.AsString(Json.Get(result.Value,"schema")),"openspine-editor-inventory/1");AssertEq(Json.AsI64(Json.Get(result.Value,"memberCount")),2);AssertEq(Json.AsString(Json.Get(result.Value,"activeSkeleton")),"B");Assert(!Json.AsBool(Json.Get(result.Value,"wholeProjectConvertible")));
+    const members=Json.Get(result.Value,"members");const a=Json.Get(members,"[0]");const b=Json.Get(members,"[1]");Assert(Json.AsBool(Json.Get(a,"standaloneSubsetConvertible")));Assert(!Json.AsBool(Json.Get(b,"standaloneSubsetConvertible")));AssertEq(Json.AsString(Json.Get(b,"assetRoot")),"Art");AssertEq(Json.Len(Json.Get(b,"unsupportedDocumentFields")),2);AssertEq(Json.Len(Json.Get(result.Value,"unsupportedRootFields")),1);
+    const digest=Crypto.Sha256(source);AssertEq(Json.AsString(Json.Get(result.Value,"projectSha256")),digest);AssertEq(Json.AsString(Json.Get(Json.Get(result.Value,"authorCompanion"),"status")),"absent");
+    const side=r#"{"format":"SpineEditorX.authoring","version":1,"projectSha256":""#+digest+r#"","skeletons":{"B":{"opaque":1.000000000000000001}},"privateExtension":2}"#;
+    fs.write_text(path+".spineeditorx.json",side);const matched=legacy.Inventory(path);Assert(matched.Ok);const companion=Json.Get(matched.Value,"authorCompanion");AssertEq(Json.AsString(Json.Get(companion,"status")),"digest-matched");AssertEq(Json.AsI64(Json.Get(companion,"memberStateCount")),1);AssertEq(Json.AsString(Json.Get(companion,"sha256")),Crypto.Sha256(side));
+    AssertEq(fs.read_text(path),source);AssertEq(fs.read_text(path+".spineeditorx.json"),side);Assert(!legacy.ReadLegacy(path).Ok);
+    fs.write_text(path+".spineeditorx.json",side.Replace(digest,"stale"));const stale=legacy.Inventory(path);Assert(stale.Ok);AssertEq(Json.AsString(Json.Get(Json.Get(stale.Value,"authorCompanion"),"status")),"digest-mismatch");
+    fs.write_text(path+".spineeditorx.json",side.Replace(r#""version":1"#,r#""version":9"#));const unsupported=legacy.Inventory(path);Assert(unsupported.Ok);AssertEq(Json.AsString(Json.Get(Json.Get(unsupported.Value,"authorCompanion"),"status")),"unsupported-format-or-version");
+    fs.grant("delete");fs.remove_all(folder);fs.revoke("delete");
+}
+@Test
+fn InvalidMemberIdentityVersionAndDuplicateReject(){
+    const folder=fs.temp_dir("openspine-inventory-invalid");const path=fs.join(folder,"Original.spx");const source=Source();
+    fs.write_text(path,source.Replace(r#""name":"B"#,r#""name":"A"#));Assert(!legacy.Inventory(path).Ok);
+    fs.write_text(path,source.Replace(r#""version":1"#,r#""version":2"#));Assert(!legacy.Inventory(path).Ok);
+    fs.write_text(path,source.Replace(r#""activeSkeleton":"B"#,r#""activeSkeleton":"Missing"#));Assert(!legacy.Inventory(path).Ok);
+    fs.write_text(path,source.Replace(r#""version":1"#,r#""version":1,"version":1"#));Assert(!legacy.Inventory(path).Ok);
+    fs.grant("delete");fs.remove_all(folder);fs.revoke("delete");
+}

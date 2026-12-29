@@ -273,3 +273,22 @@ exact existing output bytes, and removal returns original SPX/1. Persisted IK
 Setup includes the static IK inspector with direct hierarchy/target selection,
 world-coordinate and bend controls, playback preview, persisted save/reload
 and reversible removal. [Native acceptance](docs/Editor.md#static-two-bone-ik-inspector).
+
+### Original editor inventory (read-only)
+
+`wang run src/Main.wang -- inventory-editor-project Original.spx` emits
+`openspine-editor-inventory/1` JSON: exact source SHA-256/bytes, ordered member
+identities and active skeleton, root/member/document field names and unsupported
+field names, collection counts, and strict standalone compatibility checks.
+The latter are temporary candidates only, not whole-project conversion.
+An authoring companion is read boundedly and reported as absent, inaccessible,
+malformed, unsupported, unbound, digest-matched or digest-mismatched; no
+author values are applied. Matched digest is not full companion validation.
+Unknown values and numeric lexemes remain in the untouched original source;
+no lossy edit, extraction or rewrite is attempted. Inventory caps are 1 MiB
+per file, 64 members, 32 nested levels and 8,192 scan tokens, not source-format
+limits. Multi-member/metadata/sidecar conversion remains fail-closed. Actual
+VM/native inventory 2/2 plus a native CLI independent SHA-256 check of Unicode
+CRLF source, unknown large numeric lexemes, two members and matched/stale
+companion; original bytes unchanged and attempted import produced no output.
+Reproduce: `python3 tools/VerifyEditorInventory.py build/cli/openspine`.
