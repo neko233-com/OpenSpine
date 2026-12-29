@@ -28,7 +28,7 @@ candidate executable and receipts; temporary source/caches remain scoped
 and disappear after successful publication. An explicit batch rebuild keeps
 the previous runnable Dev generation if compilation/readiness fails.
 
-All normal profile builds, tests, checks and packaging explicitly use `CWANG=0` (POSIX `export CWANG=0` or PowerShell `$env:CWANG = '0'`). No external C/C++ compiler/SDK environment or silent fallback to `CWANG=1`. External bridge1 is a separate explicit experiment; historical hosted receipts are not stock native evidence.
+All normal profile builds, tests, checks and packaging explicitly use `CWANG=0` (POSIX `export CWANG=0` or PowerShell `$env:CWANG = '0'`). No external C/C++ compiler/SDK environment or silent fallback to `CWANG=1`. All first-party modules, including optional TLS/HTTP2/HTTP3, must ultimately work in mode0. Mode1 is only for explicit user-supplied foreign C ABI/external providers; temporarily supplied archives are migration evidence, not final stock acceptance. Historical hosted receipts are not stock native evidence.
 
 With exact compiler and tool paths, create each package in a new private
 output root. The following commands are an example for a sibling Wang/GUI

@@ -16,10 +16,13 @@ coherent feature wave. No private source or assets in public commits.
   user's external C/C++ compiler, system toolchain/SDK setup, or user-supplied
   toolchain environment. Never silently fall back to `CWANG=1`; an unavailable
   stock backend remains an open platform gate.
-- The optional external bridge mode `CWANG=1` is a separate explicit experiment
-  only if requested, not part of normal CI or a substitute for stock native
-  evidence. Preserve exact historical hosted artifacts/receipts as historical;
-  do not relabel them as stock mode.
+- Final first-party Wang libraries and optional standard modules, including
+  TLS, HTTP/2 and HTTP/3, must all work in `CWANG=0`; an optional official
+  module is not a reason to require external C. External bridge `CWANG=1` is
+  only for explicitly user-supplied foreign C ABI or external providers, not
+  for official libraries or normal CI. Temporarily externally supplied
+  archives during migration are transition evidence only, never final
+  acceptance. Preserve historical hosted receipts; do not relabel them stock.
 - Use the exact verified compiler, bounded build/caches, local incremental
   validation and scoped cleanup. Never kill unrelated Wang or BlackEngine
   processes or use GitHub Actions merely to replace available local checks.
