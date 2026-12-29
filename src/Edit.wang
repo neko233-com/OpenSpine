@@ -180,6 +180,8 @@ pub fn RemoveBone(model: project.Model, index: int32) -> EditResult {
     if (!copy.Ok) { return copy; }
     var m = copy.Value;
     if (index < 0 || index >= m.Bones.Len() || m.Bones.Len() <= 1) { return Failure("unknown or last bone"); }
+    if(project.ScaleIndex(m,index)>=0){return Failure("clear setup bone scale first");}
+    for i in 0..m.ScaleKeys.Len(){if(m.ScaleKeys[i].BoneIndex==index){return Failure("remove scale keys first");}}
     for i in 0..m.Ik.Len(){if(m.Ik[i].Root==index || m.Ik[i].Child==index){return Failure("bone has IK constraint; remove it first");}}
     for i in 0..m.Bones.Len() {
         if (m.Bones[i].Parent == index) { return Failure("bone has children; reparent first"); }
@@ -209,6 +211,7 @@ pub fn RemoveBone(model: project.Model, index: int32) -> EditResult {
         }
     }
     m.Bones = bones;
+    for i in 0..m.BoneScales.Len(){if(m.BoneScales[i].BoneIndex>index){m.BoneScales[i].BoneIndex-=1;}}for i in 0..m.ScaleKeys.Len(){if(m.ScaleKeys[i].BoneIndex>index){m.ScaleKeys[i].BoneIndex-=1;}}
     for i in 0..m.Curves.Len(){if(m.Curves[i].BoneIndex>index){m.Curves[i].BoneIndex-=1;}}
     for i in 0..m.Ik.Len(){if(m.Ik[i].Root>index){m.Ik[i].Root-=1;}if(m.Ik[i].Child>index){m.Ik[i].Child-=1;}}
     for i in 0..m.Meshes.Len() {
@@ -246,6 +249,7 @@ pub fn RemoveClip(model: project.Model, index: int32) -> EditResult {
     var clips: [project.Clip] = [];
     for i in 0..m.Clips.Len() { if (i != index) { clips.Push(m.Clips[i]); } }
     m.Clips = clips;
+    var scaleKeys:[project.ScaleKey]=[];for i in 0..m.ScaleKeys.Len(){var k=m.ScaleKeys[i];if(k.ClipIndex!=index){if(k.ClipIndex>index){k.ClipIndex-=1;}scaleKeys.Push(k);}}m.ScaleKeys=scaleKeys;
     var tintKeys:[project.TintKey]=[];for i in 0..m.TintKeys.Len(){var k=m.TintKeys[i];if(k.ClipIndex!=index){if(k.ClipIndex>index){k.ClipIndex-=1;}tintKeys.Push(k);}}m.TintKeys=tintKeys;
     var skinKeys:[project.SkinKey]=[];for i in 0..m.SkinKeys.Len(){var k=m.SkinKeys[i];if(k.ClipIndex!=index){if(k.ClipIndex>index){k.ClipIndex-=1;}skinKeys.Push(k);}}m.SkinKeys=skinKeys;
     var deform:[project.DeformKey]=[];for i in 0..m.DeformKeys.Len(){var k=m.DeformKeys[i];if(k.ClipIndex!=index){if(k.ClipIndex>index){k.ClipIndex-=1;}deform.Push(k);}}m.DeformKeys=deform;
@@ -371,6 +375,22 @@ fn RemoveVariants(model:project.Model,skin:string,placeholder:string,removeSkin:
 pub fn RemoveSkinVariant(model:project.Model,skin:string,placeholder:string)->EditResult{return RemoveVariants(model,skin,placeholder,false,false);}
 pub fn RemoveSkin(model:project.Model,id:string)->EditResult{return RemoveVariants(model,id,"",true,false);}
 pub fn RemoveSkinPlaceholder(model:project.Model,id:string)->EditResult{return RemoveVariants(model,"",id,false,true);}
+pub fn SetBoneScale(model:project.Model,bone:int32,x:float64,y:float64)->EditResult{
+    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
+    if(bone<0||bone>=m.Bones.Len()||!project.ValidScale(x)||!project.ValidScale(y)){return Failure("invalid bone setup scale");}
+    var out:[project.BoneScale]=[];var found=false;for i in 0..m.BoneScales.Len(){const s=m.BoneScales[i];if(s.BoneIndex==bone){found=true;if(x!=1.0||y!=1.0){out.Push(new project.BoneScale{BoneIndex:bone,X:x,Y:y});}}else{out.Push(s);}}
+    if(!found&&(x!=1.0||y!=1.0)){out.Push(new project.BoneScale{BoneIndex:bone,X:x,Y:y});}m.BoneScales=out;return Checked(m);
+}
+pub fn SetScaleKey(model:project.Model,clip:int32,bone:int32,axis:int32,time:float64,value:float64,source:bool,step:bool)->EditResult{
+    if((Math.Float64ToBits(time)/4503599627370496)%2048==2047||!project.ValidScale(value)||clip<0||clip>=model.Clips.Len()||bone<0||bone>=model.Bones.Len()||axis<0||axis>1||time<0.0||time>model.Clips[clip].Duration){return Failure("invalid scale key");}
+    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;var out:[project.ScaleKey]=[];var inserted=false;
+    for i in 0..m.ScaleKeys.Len(){const k=m.ScaleKeys[i];if(k.ClipIndex==clip&&k.BoneIndex==bone&&k.Axis==axis){if(k.Time>=time&&!inserted){out.Push(new project.ScaleKey{ClipIndex:clip,BoneIndex:bone,Axis:axis,Time:time,Value:value,Source:source,Step:step});inserted=true;}if(k.Time==time){continue;}}out.Push(k);}
+    if(!inserted){out.Push(new project.ScaleKey{ClipIndex:clip,BoneIndex:bone,Axis:axis,Time:time,Value:value,Source:source,Step:step});}m.ScaleKeys=out;return Checked(m);
+}
+pub fn RemoveScaleKey(model:project.Model,clip:int32,bone:int32,axis:int32,time:float64)->EditResult{
+    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;if(project.ScaleKeyIndex(m,clip,bone,axis,time)<0){return Failure("unknown scale key");}
+    var out:[project.ScaleKey]=[];for i in 0..m.ScaleKeys.Len(){const k=m.ScaleKeys[i];if(k.ClipIndex!=clip||k.BoneIndex!=bone||k.Axis!=axis||k.Time!=time){out.Push(k);}}m.ScaleKeys=out;return Checked(m);
+}
 pub fn SetTint(model:project.Model,kind:int32,id:string,color:project.TintColor)->EditResult{
     var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
     const t=new project.TintRecord{Kind:kind,TargetId:id.AsBytes().AsString(),Value:new project.TintColor{R:color.R,G:color.G,B:color.B,A:color.A}};
@@ -792,9 +812,8 @@ fn BindWeights(poses:[project.Pose],bones:[int32],units:[int32],x:float64,y:floa
     var influences:[project.MeshInfluence]=[];
     for b in 0..poses.Len(){
         for j in 0..bones.Len(){if(bones[j]==b){
-            const pose=poses[b];const angle=pose.Rotation*0.017453292519943295;
-            const c=Math.Cos(angle);const s=Math.Sin(angle);const dx=x-pose.X;const dy=y-pose.Y;
-            influences.Push(new project.MeshInfluence{BoneIndex:b,X:dx*c+dy*s,Y:-dx*s+dy*c,WeightUnits:units[j]});
+            const point=skin.InversePoint(poses[b],x,y);if(!point.Ok){return [];}
+            influences.Push(new project.MeshInfluence{BoneIndex:b,X:point.Points[0].X,Y:point.Points[0].Y,WeightUnits:units[j]});
         }}
     }
     return influences;
@@ -884,9 +903,8 @@ pub fn SetVertexBlend(model:project.Model,id:string,vertex:int32,primary:int32,s
         var units:int32=0;
         if(bone==primary){units=1000000-secondaryWeight;}else if(bone==secondary){units=secondaryWeight;}
         if(units==0){continue;}
-        const pose=setup[bone];const angle=pose.Rotation*0.017453292519943295;
-        const c=Math.Cos(angle);const s=Math.Sin(angle);const dx=world.X-pose.X;const dy=world.Y-pose.Y;
-        influences.Push(new project.MeshInfluence{BoneIndex:bone,X:dx*c+dy*s,Y:-dx*s+dy*c,WeightUnits:units});
+        const point=skin.InversePoint(setup[bone],world.X,world.Y);if(!point.Ok){return Failure(point.Error);}
+        influences.Push(new project.MeshInfluence{BoneIndex:bone,X:point.Points[0].X,Y:point.Points[0].Y,WeightUnits:units});
     }
     mesh.Vertices[vertex].Influences=influences;
     return Checked(m);

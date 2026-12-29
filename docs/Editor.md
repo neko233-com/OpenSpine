@@ -752,3 +752,16 @@ texture compositing, solid preview, registered Alpha key edit and exact model/
 viewport Undo: 114,220 pixels before, solid and edited each match the expected
 single-alpha blend and 14,086 for the mesh. This is a synthetic small fixture, not
 original editor pixel parity.
+
+### Normal-inheritance affine scale
+
+Select a bone, open Scale in its Inspector, edit signed X/Y in Setup; in
+Animation this edits the current cursor's independent scale key and retains
+source multiplier semantics. Exact scale timeline markers, outgoing step
+and explicit reset/remove support Undo. Zero-setup source multipliers must
+be authored through CLI since absolute Inspector values cannot invert zero.
+The viewport shows the actual matrix-transformed joint axes, regions, and
+weighted geometry. Native M4 CGL synthetic gate: 25,716 red and 26,529 green
+texture pixels in reflected horizontal order, 4,115 region and 874 mesh mask
+pixels changed by the registered source key edit, exact Save/Undo. No local
+shear or nonnormal inheritance editor claim.

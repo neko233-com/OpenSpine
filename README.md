@@ -179,7 +179,7 @@ perform GPU skinning or validate physical mouse input.
 ### Explicit JSON editor project conversion
 
 Two different project families currently use the `.spx` extension. Native
-OpenSpine SPX/1–19 is tab-separated; JSON editor-project version 1 is a different
+OpenSpine SPX/1–20 is tab-separated; JSON editor-project version 1 is a different
 format. Ordinary open/validate rejects JSON rather than confusing the formats.
 A separately invoked converter accepts a deliberately narrow bind-pose, rigid region, and linear translation/rotation subset:
 
@@ -586,3 +586,9 @@ SPX/19 supports normalized slot and attachment RGBA, native/source linear and
 stepped color animation (full RGBA or independent RGB and alpha), and actual
 straight-alpha texture/solid mesh compositing. Tint Inspector and exact keys
 support Undo. [Tint contract](docs/SPX.md#spx-version-19-slot-and-attachment-tint).
+
+SPX/20 supports signed nonuniform bone scale with normal affine inheritance,
+independent native absolute or original 4.3 relative scale keys (linear/step),
+weighted geometry, reflected textures, exact matrix inspection and Undo. Shear,
+other inheritance modes and scaled IK are explicitly unsupported.
+[Affine scale contract](docs/SPX.md#spx-version-20-affine-bone-scale).

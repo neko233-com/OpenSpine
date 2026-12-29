@@ -95,6 +95,7 @@ The remaining unchecked feature gates below remain open.
 - [x] Selected mesh vertex two-bone weight authoring with exact integer units and inverse-bind setup point preservation; reject existing 3/4 influence vertices, VM/native state 12/12 + 1/1 guard and native registered controls.
 - [x] Native SPX/4 one static world-target contiguous two-bone IK constraint, persisted/validated CLI edit and evaluated animation pose; old SPX/1–3 byte-exact, rejected unsupported chain/translation/cycle, undo and actual native CLI.
 - [x] Setup static two-bone IK inspector: hierarchy/target selection, eligible child creation, world X/Y and bend controls, animation preview, save/reload, deletion/undo; VM/native 14/14 and actual native window.
+- [x] SPX/20 normal-inheritance affine bone scale: signed nonuniform setup, separate x/y native absolute or source 4.3 setup-relative multiplier linear/stepped keys, exact hierarchy matrix/weighted deform and inverse bind, bounded path scale/world center, singular inverse bind and rigid IK/unsupported shear or inheritance refusal. Old SPX remains byte-identical. Actual CGL reflected PNG 25,716 red/26,529 green pixels in reversed horizontal order, registered source scale-key edit changed 4,115 region and 874 mesh mask pixels, Save byte-identical CLI and exact Undo.
 - [ ] General texture/atlas/cache pipeline, skin/mesh free geometry and multi-influence weight painting, clipping, multiple IK constraints/mix/animated target and other constraint types.
 - [x] Native SPX/6 outgoing per-component stepped interpolation with linear default; mixed source translate/rotate time-union import, explicit mask edit and key update/deletion preservation; VM/native focused step1/1, import9/9 and native actual CLI pose.
 - [x] Native SPX/9 exact outgoing per-component monotone-time cubic curves (absolute control values, exact adjacent endpoints), CLI set/remove/inspect, Graph X/Y/rotation channel, exact marker selection, Ease/Linear and numeric handle authoring with Undo. VM/native3/3, native endpoints/midpoint and invalid adjacency/step rejection; actual M4 CGL 972 changed graph-line pixels and exact mask Undo. Source 4.3 sampled mode distinct (next row).
@@ -132,14 +133,14 @@ The remaining unchecked feature gates below remain open.
 
 | Workflow | Current local evidence |
 |---|---|
-| Project lifecycle and format | Native SPX/1–19 save/load; strict selected-member migration, original inventory and immutable source snapshot |
+| Project lifecycle and format | Native SPX/1–20 save/load; strict selected-member migration, original inventory and immutable source snapshot |
 | Skeleton setup | Core/CLI and native viewport |
 | Slots and regions | Rigid regions, preview/edit controls, explicit SPX/7 static and SPX/12 animated layer order, native SPX/13 logical groups and switchable region/mesh alternatives; supported original default-skin alternate region and bounded mesh mapping; bounded multi-skin override/default fallback; SPX/19 setup/linear/step RGBA; cubic/two-color tint and nonnormal blend modes open |
 | Skin and mesh | Weighted mesh persistence, rigid-region conversion, arbitrary bounded indexed topology via CLI, Inspector 1–4 influences and geometry, textured preview; bounded original weighted/unweighted mesh subset; SPX/14 hull/edge/size metadata; SPX/15 native/source linear/step deform; freeform mouse topology and other deform curves open |
 | Images and atlas | Selected sandboxed PNG preview for rigid and weighted geometry; SPX/8 shared PNG nonrotated subrect authoring; atlas packing/rotation/trim and multi-texture cache open |
 | Constraint evaluation | Bounded persisted analytic two-bone IK and evaluated pose |
 | Constraint editing/persistence | SPX/4 persisted IK, native editor target controls, undo/redo; richer constraints open |
-| Animation transform tracks | Native transform keys; conservative relative translate/rotate import, mixed outgoing linear/step SPX/6 |
+| Animation transform tracks | Native transform keys; conservative relative translate/rotate import, mixed outgoing linear/step SPX/6; SPX/20 signed nonuniform normal-inheritance scale and source setup-relative tracks; authored shear and other inheritance modes open |
 | Curve graph and dopesheet | Actual key rows and X/Y/rotation graphs, clicked exact markers, native cubic Ease/Linear/numeric handle editing and Undo, cursor/zoom/pan/snap/time nudge/captured key drag; preserved source 4.3 sampled curve subset and explicit conversion; mixed source interval splitting/free handle dragging/physical input open |
 | Events and richer tracks | SPX/11 native and supported source event definitions/occurrences, inherited/overridden payloads, deterministic forward/wrap dispatch and actual editor event lane; audio/reverse/multi-track richer tracks open |
 | Editor history | Bounded undo/redo |

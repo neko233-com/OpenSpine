@@ -663,3 +663,31 @@ Old untinted SPX wire stays unchanged. Skin cloning preserves independent attach
 color; former standalone slot setup/key color moves explicitly when enabling native
 skins. Removing a tinted standalone geometry requires explicit clear. All edits
 are transactional.
+
+### SPX version 20: affine bone scale
+
+- `set-bone-scale INPUT OUTPUT BONE X Y`: signed setup scale, ±32 inclusive,
+  omitted setup is 1,1. Setting 1,1 removes its record. Zero scale is allowed
+  for render/pose, but ill-conditioned or singular inverse bind refuses.
+- `set-scale-key INPUT OUTPUT CLIP BONE x|y TIME linear|stepped native|source VALUE`,
+  `remove-scale-key INPUT OUTPUT CLIP BONE x|y TIME`, `inspect-bone-scales INPUT`,
+  `inspect-scale-keys INPUT`, `evaluate-matrix INPUT CLIP_OR_- TIME` (setup uses `- 0`).
+  Per-axis native points are absolute; source points retain float32 time/value
+  as setup-relative multipliers, double interpolation and multiplication.
+  Before-first uses setup; outgoing step/linear and held final, no mixed mode
+  within the same axis. Combined original `scale` and independent `scalex`/
+  `scaley` are supported but overlapping combined/independent tracks refuse.
+- Normal inheritance composes local R×diag(scale) matrices and transformed
+  translation parent-first. Nonuniform parent scale and child rotation may
+  produce shear in the world matrix even though authored local shear is not
+  supported. Rigid old evaluations retain the original rotation-only path,
+  and old files encode the same bytes. For affine, `evaluate` reports the
+  angle of the actual world X axis, while `evaluate-matrix` is authoritative.
+- Region local corners, weighted local influence points, source deform offsets
+  and mesh rebind use the full world matrix; no GPU skinning claim. Conservative
+  maximum matrix path norm ≤1,000,000 and center bound ≤990,000,000, cumulative
+  across all clip endpoints/curve handles. Setup scale/keys prevent silent bone
+  removal; index changes remap remaining records, clip removal removes its keys.
+  Original explicit 4.3, normal inheritance, zero shear required. Source
+  sampled cubic scale, region-local scale fields, nonnormal inheritance and
+  any rigid IK plus affine record explicitly refuse.

@@ -1,6 +1,6 @@
 import "./Project.wang" as project;
 
-// Rigid 2D world poses: degrees CCW, +Y up, positions in model units.
+// Rigid or normal-inheritance affine 2D world poses: degrees CCW, +Y up, positions in model units.
 // Influences store a point in each bone's LOCAL coordinates (inverse bind
 // transform must already have been applied). This is not linear blending
 // of the bone angles and does not imply any external file-format support.
@@ -22,15 +22,16 @@ pub class PositionsResult {
     Points: [Point2];
     Error: string;
 }
-class RigidTransform {
+class BoneTransform {
     X: float64;
     Y: float64;
     Cosine: float64;
     Sine: float64;
+    Affine:bool; B:float64; D:float64;
 }
 class TransformResult {
     Ok: bool;
-    Value: [RigidTransform];
+    Value: [BoneTransform];
 }
 fn Fail(message: string) -> PositionsResult {
     return new PositionsResult { Ok: false, Points: [], Error: message };
@@ -47,7 +48,7 @@ fn WorldNumber(v: float64) -> bool {
     return v >= -1000000000.0 && v <= 1000000000.0;
 }
 fn BuildTransforms(poses: [project.Pose]) -> TransformResult {
-    var transforms: [RigidTransform] = [];
+    var transforms: [BoneTransform] = [];
     if (poses.Len() == 0 || poses.Len() > 256) {
         return new TransformResult { Ok: false, Value: [] };
     }
@@ -57,7 +58,9 @@ fn BuildTransforms(poses: [project.Pose]) -> TransformResult {
             return new TransformResult { Ok: false, Value: [] };
         }
         const a = pose.Rotation * 0.017453292519943295;
-        transforms.Push(new RigidTransform { X: pose.X, Y: pose.Y, Cosine: Math.Cos(a), Sine: Math.Sin(a) });
+        if(pose.Affine){if(!WorldNumber(pose.A)||!WorldNumber(pose.B)||!WorldNumber(pose.C)||!WorldNumber(pose.D)){return new TransformResult{Ok:false,Value:[]};}
+            transforms.Push(new BoneTransform{X:pose.X,Y:pose.Y,Cosine:pose.A,Sine:pose.C,Affine:true,B:pose.B,D:pose.D});}
+        else{transforms.Push(new BoneTransform { X: pose.X, Y: pose.Y, Cosine: Math.Cos(a), Sine: Math.Sin(a),Affine:false,B:0.0,D:0.0 });}
     }
     return new TransformResult { Ok: true, Value: transforms };
 }
@@ -102,8 +105,9 @@ pub fn SkinVertices(poses: [project.Pose], vertices: [WeightedVertex]) -> Positi
             const influence = vertex.Influences[j];
             const transform = transforms.Value[influence.BoneIndex];
             const weight = influence.Weight / maximum;
-            x += (transform.X + influence.X * transform.Cosine - influence.Y * transform.Sine) * weight;
-            y += (transform.Y + influence.X * transform.Sine + influence.Y * transform.Cosine) * weight;
+            if(transform.Affine){x+=(transform.X+influence.X*transform.Cosine+influence.Y*transform.B)*weight;y+=(transform.Y+influence.X*transform.Sine+influence.Y*transform.D)*weight;}
+            else{x += (transform.X + influence.X * transform.Cosine - influence.Y * transform.Sine) * weight;
+            y += (transform.Y + influence.X * transform.Sine + influence.Y * transform.Cosine) * weight;}
             sum += weight;
         }
         output.Push(new Point2 { X: x / sum, Y: y / sum });
@@ -131,7 +135,7 @@ pub fn TransformAttachment(poses: [project.Pose], boneIndex: int32, x: float64, 
     if (!transforms.Ok) { return Fail("invalid world poses"); }
     if (boneIndex < 0 || boneIndex >= transforms.Value.Len()) { return Fail("invalid attachment bone index"); }
     const t = transforms.Value[boneIndex];
-    const point = new Point2 { X: t.X+x*t.Cosine-y*t.Sine, Y: t.Y+x*t.Sine+y*t.Cosine };
+    const point = TransformPoint(t,x,y);
     return new PositionsResult { Ok: true, Points: [point], Error: "" };
 }
 // Rectangle attachment centered at (centerX,centerY) in bone-local space,
@@ -152,10 +156,27 @@ pub fn TransformRegion(poses: [project.Pose], boneIndex: int32, centerX: float64
 pub fn TransformRegionPose(pose: project.Pose, centerX: float64, centerY: float64, width: float64, height: float64, rotation: float64) -> PositionsResult {
     if (!WorldNumber(pose.X) || !WorldNumber(pose.Y) || !WorldNumber(pose.Rotation) || !LocalNumber(centerX) || !LocalNumber(centerY) || !LocalNumber(width) || !LocalNumber(height) || !LocalNumber(rotation) || width <= 0.0 || height <= 0.0) { return Fail("invalid region pose or values"); }
     const radians = pose.Rotation*0.017453292519943295;
-    const t = new RigidTransform { X: pose.X, Y: pose.Y, Cosine: Math.Cos(radians), Sine: Math.Sin(radians) };
+    var t = new BoneTransform { X: pose.X, Y: pose.Y, Cosine: Math.Cos(radians), Sine: Math.Sin(radians),Affine:false,B:0.0,D:0.0 };
+    if(pose.Affine){if(!WorldNumber(pose.A)||!WorldNumber(pose.B)||!WorldNumber(pose.C)||!WorldNumber(pose.D)){return Fail("invalid affine matrix");}t=new BoneTransform{X:pose.X,Y:pose.Y,Cosine:pose.A,Sine:pose.C,Affine:true,B:pose.B,D:pose.D};}
     return RegionCorners(t,centerX,centerY,width,height,rotation);
 }
-fn RegionCorners(t: RigidTransform, centerX: float64, centerY: float64, width: float64, height: float64, rotation: float64) -> PositionsResult {
+fn TransformPoint(t:BoneTransform,x:float64,y:float64)->Point2{
+    if(t.Affine){return new Point2{X:t.X+x*t.Cosine+y*t.B,Y:t.Y+x*t.Sine+y*t.D};}
+    return new Point2{X:t.X+x*t.Cosine-y*t.Sine,Y:t.Y+x*t.Sine+y*t.Cosine};
+}
+// Inverse bind used by mesh authoring; singular or ill-conditioned
+// affine setup matrices reject rather than inventing local points.
+pub fn InversePoint(p:project.Pose,x:float64,y:float64)->PositionsResult{
+    const dx=x-p.X;const dy=y-p.Y;if(!WorldNumber(dx)||!WorldNumber(dy)){return Fail("invalid world inverse bind point");}
+    const a=project.PoseA(p);const c=project.PoseC(p);var lx=dx*a+dy*c;var ly=-dx*c+dy*a;
+    if(p.Affine){const det=a*p.D-p.B*c;const maximum=Math.Max(Math.Max(Math.Abs(a),Math.Abs(p.B)),Math.Max(Math.Abs(c),Math.Abs(p.D)));
+        if(maximum==0.0||!WorldNumber(a)||!WorldNumber(p.B)||!WorldNumber(c)||!WorldNumber(p.D)||Math.Abs(det)<=maximum*maximum*0.000000000001){return Fail("singular affine inverse bind");}
+        lx=(dx*p.D-dy*p.B)/det;ly=(dy*a-dx*c)/det;
+    }
+    if(!LocalNumber(lx)||!LocalNumber(ly)){return Fail("inverse bind exceeds local bounds");}
+    return new PositionsResult{Ok:true,Points:[new Point2{X:lx,Y:ly}],Error:""};
+}
+fn RegionCorners(t: BoneTransform, centerX: float64, centerY: float64, width: float64, height: float64, rotation: float64) -> PositionsResult {
     const a = rotation*0.017453292519943295;
     const c = Math.Cos(a);
     const s = Math.Sin(a);
@@ -167,7 +188,7 @@ fn RegionCorners(t: RigidTransform, centerX: float64, centerY: float64, width: f
     for i in 0..4 {
         const lx = centerX + offsetsX[i]*c - offsetsY[i]*s;
         const ly = centerY + offsetsX[i]*s + offsetsY[i]*c;
-        points.Push(new Point2 { X: t.X+lx*t.Cosine-ly*t.Sine, Y: t.Y+lx*t.Sine+ly*t.Cosine });
+        points.Push(TransformPoint(t,lx,ly));
     }
     return new PositionsResult { Ok: true, Points: points, Error: "" };
 }
