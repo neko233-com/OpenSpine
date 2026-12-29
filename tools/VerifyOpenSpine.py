@@ -82,7 +82,7 @@ class Verifier:
         for script in (
             "VerifyEditorImport.py", "VerifyEditorInventory.py", "VerifyEditorMember.py",
             "VerifyEditorSelection.py", "VerifyEditorSnapshot.py", "VerifyPersistedIk.py",
-            "VerifySourceProfile.py", "VerifyDrawOrder.py", "VerifyAtlasRect.py", "VerifyAtlasImport.py", "VerifyLargeAtlas.py", "VerifyCubicCurve.py", "VerifySampledCurve.py", "VerifyEventTimeline.py", "VerifyAnimatedOrder.py", "VerifySlotGroup.py", "VerifySourceSlotGroup.py", "VerifyMeshAuthor.py", "VerifySourceMesh.py", "VerifyMeshMetadata.py", "VerifyDeform.py", "VerifySampledDeform.py", "VerifyAssetCatalog.py", "VerifyMultiSkin.py", "VerifySkinAuthor.py", "VerifyTint.py", "VerifyAffineScale.py", "VerifySceneTextures.py", "VerifyAffineShear.py", "VerifyClipping.py", "VerifyBatch.py", "VerifyVersionFixtures.py",
+            "VerifySourceProfile.py", "VerifyDrawOrder.py", "VerifyAtlasRect.py", "VerifyAtlasImport.py", "VerifyLargeAtlas.py", "VerifyCubicCurve.py", "VerifySampledCurve.py", "VerifyEventTimeline.py", "VerifyAnimatedOrder.py", "VerifySlotGroup.py", "VerifySourceSlotGroup.py", "VerifyMeshAuthor.py", "VerifySourceMesh.py", "VerifyMeshMetadata.py", "VerifyDeform.py", "VerifySampledDeform.py", "VerifyAssetCatalog.py", "VerifyMultiSkin.py", "VerifySkinAuthor.py", "VerifyTint.py", "VerifySampledTint.py", "VerifyAffineScale.py", "VerifySceneTextures.py", "VerifyAffineShear.py", "VerifyClipping.py", "VerifyBatch.py", "VerifyVersionFixtures.py",
         ):
             self.run("CLI:" + script, [sys.executable, f"tools/{script}", str(binary)])
 
@@ -227,6 +227,9 @@ class Verifier:
         binary = select("EditorTintWindowProbe")
         if binary is not None and core.is_file():
             self.run("UI:Tint", [sys.executable, "tools/VerifyTint.py", str(core), "--ui", str(binary)], timeout=60, probe="EditorTintWindowProbe")
+        binary = select("EditorSampledTintWindowProbe")
+        if binary is not None and core.is_file():
+            self.run("UI:SampledTint", [sys.executable, "tools/VerifySampledTint.py", str(core), "--ui", str(binary)], timeout=60, probe="EditorSampledTintWindowProbe")
         binary = select("EditorAffineScaleWindowProbe")
         if binary is not None and core.is_file():
             self.run("UI:AffineScale", [sys.executable, "tools/VerifyAffineScale.py", str(core), "--ui", str(binary)], timeout=60, probe="EditorAffineScaleWindowProbe")

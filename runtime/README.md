@@ -201,3 +201,15 @@ The runtime evaluator uses checked compact indexes internally, but
 game/agent clients should resolve GUIDs rather than persist indexes or
 mutable names. SPXRBIN1 framing unchanged; SPX/27 requires this reader.
 Legacy manifest shape and valid SPX/1–26 bytes stay exact.
+
+### Original sampled tint curves (1.7.0)
+
+SPX/28 adds outgoing RGB, alpha, or RGBA sampled source curves. Each track
+retains exact adjacent float32 key identities plus raw decimal-time numerical
+values, raw channel endpoints and four absolute controls per channel. The
+runtime uses the same nine interior float32 sample nodes / ten linear segments
+as the supported original 4.3 source reader. The shader/host still receives
+effective straight RGBA (including attachment tint); crossfade uses sampled
+endpoint colors. Unsupported overshoot, nonmonotone/collapsed sample times,
+mixed RGBA/partial overlap and unknown channel shapes refuse rather than
+silently flatten. SPXRBIN1 framing is unchanged; SPX/28 needs this reader.

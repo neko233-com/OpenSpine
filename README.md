@@ -716,3 +716,17 @@ through rename/reorder; typed Dev and reviewed Agent operations use exact
 stable IDs. Existing name-based APIs are still explicit; no index/name
 alias in GUID-mode semantic controls. Runtime export retains GUIDs and
 parent GUIDs; no silent private source or sidecar identity migration.
+
+### Sampled original tint curves (SPX/28)
+
+Original 4.3 slot RGB, alpha and RGBA cubic arrays now retain all independent
+channel control values and raw numerical times/endpoints. Playback follows the
+original ten-segment float32 sample cache rather than the native exact cubic
+solver. The editor's tint Inspector shows **Sampled → Linear** at the exact
+outgoing key. This explicit conversion is Undoable; editing or deleting an
+endpoint or inserting a key inside a sampled interval refuses until conversion.
+Agent CLI: `inspect-tint-curves INPUT` and
+`remove-tint-curve INPUT OUTPUT CLIP KIND ID START MASK`. Invalid curve shape,
+out-of-range controls, nonmonotone/collapsed sampled times, unsupported source
+version and overlapping full/partial tracks fail closed. This is not arbitrary
+source curve mixing or two-color shader support. Runtime package 1.7.0.

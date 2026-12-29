@@ -522,7 +522,7 @@ fn SourceSkinTracks(scan:jsonwire.Scan,index:int32,model:project.Model)->SourceS
         }result.Durations.Push(duration);
     }return result;
 }
-class SourceTintImport {Ok:bool;Tints:[project.TintRecord];Keys:[project.TintKey];Durations:[float64];}
+class SourceTintImport {Ok:bool;Tints:[project.TintRecord];Keys:[project.TintKey];Curves:[project.TintCurve];Durations:[float64];}
 fn SlotTintKind(m:project.Model,id:string)->int32{
     if(project.FindSlotGroup(m,id)>=0){return 1;}
     for i in 0..m.Slots.Len(){if(m.Slots[i].Id==id){return 0;}}for i in 0..m.Meshes.Len(){if(m.Meshes[i].Id==id){return 0;}}return -1;
@@ -535,7 +535,7 @@ fn SourceTintGeometry(m:project.Model,skin:string,slot:string,name:string)->stri
     if(name==slot&&SlotTintKind(m,slot)==0){return slot.AsBytes().AsString();}return "";
 }
 fn SourceTints(scan:jsonwire.Scan,slots:int32,skins:int32,animations:int32,m:project.Model)->SourceTintImport{
-    var result=new SourceTintImport{Ok:true,Tints:[],Keys:[],Durations:[]};const failure=new SourceTintImport{Ok:false,Tints:[],Keys:[],Durations:[]};
+    var result=new SourceTintImport{Ok:true,Tints:[],Keys:[],Curves:[],Durations:[]};const failure=new SourceTintImport{Ok:false,Tints:[],Keys:[],Curves:[],Durations:[]};
     if(strictjson.Kind(scan,slots)=="array_start"){
         var i=slots+1;while(strictjson.Kind(scan,i)!="array_end"){
             const f=strictjson.Object(scan,i,"name|bone|attachment|color|blend");const name=strictjson.Text(scan,strictjson.FieldAt(f,"name"));const kind=SlotTintKind(m,name);
@@ -569,20 +569,32 @@ fn SourceTints(scan:jsonwire.Scan,slots:int32,skins:int32,animations:int32,m:pro
         for j in 0..tracks.Value.Len(){
             const row=tracks.Value[j];const kind=SlotTintKind(m,row.Name);const fields=strictjson.Object(scan,row.Value,"attachment|rgba|rgb|alpha");if(kind<0||!fields.Ok){return failure;}
             const names:[string]=["rgb","alpha","rgba"];for n in 0..3{const at=strictjson.FieldAt(fields,names[n]);if(at<0){continue;}
-                if(strictjson.Kind(scan,at)!="array_start"){return failure;}const mask=n+1;var previous:float64=-1.0;var i=at+1;
+                if(strictjson.Kind(scan,at)!="array_start"){return failure;}const mask=n+1;var previous:float64=-1.0;var rawPrevious:float64=-1.0;var priorValues:[float64]=[];var priorControls:[float64]=[];var i=at+1;
                 while(strictjson.Kind(scan,i)!="array_end"){
                     if(result.Keys.Len()>=4096){return failure;}var allowed="time|color|curve";if(mask==2){allowed="time|value|curve";}
                     const key=strictjson.Object(scan,i,allowed);const t=strictjson.Numeric(scan,strictjson.FieldAt(key,"time"),0.0);const time=(t.Value as float32) as float64;
-                    if(!key.Ok||!t.Ok||t.Value<0.0||time<=previous){return failure;}previous=time;if(time>duration){duration=time;}
-                    var value=project.WhiteTint();if(mask==2){const alpha=strictjson.Numeric(scan,strictjson.FieldAt(key,"value"),0.0);if(!alpha.Ok||alpha.Value<0.0||alpha.Value>1.0){return failure;}value=new project.TintColor{R:0.0,G:0.0,B:0.0,A:(alpha.Value as float32) as float64};}
+                    if(!key.Ok||!t.Ok||t.Value<0.0||time<=previous){return failure;}if(time>duration){duration=time;}
+                    var rawValues:[float64]=[];var value=project.WhiteTint();if(mask==2){const alpha=strictjson.Numeric(scan,strictjson.FieldAt(key,"value"),0.0);if(!alpha.Ok||alpha.Value<0.0||alpha.Value>1.0){return failure;}rawValues.Push(alpha.Value);value=new project.TintColor{R:0.0,G:0.0,B:0.0,A:(alpha.Value as float32) as float64};}
                     else{const color=project.ParseTintHex(strictjson.Text(scan,strictjson.FieldAt(key,"color")));if(!color.Ok){return failure;}
-                        var opacity:float64=0.0;if(mask==3){opacity=(color.Value.A as float32) as float64;}
+                        rawValues.Push(color.Value.R);rawValues.Push(color.Value.G);rawValues.Push(color.Value.B);var opacity:float64=0.0;if(mask==3){rawValues.Push(color.Value.A);opacity=(color.Value.A as float32) as float64;}
                         value=new project.TintColor{R:(color.Value.R as float32) as float64,G:(color.Value.G as float32) as float64,B:(color.Value.B as float32) as float64,A:opacity};
                     }
-                    const curve=strictjson.FieldAt(key,"curve");var step=false;if(curve>=0&&strictjson.Kind(scan,curve)!="null"){if(strictjson.Text(scan,curve)!="stepped"){return failure;}step=true;}
+                    if(priorControls.Len()>0){
+                        if(result.Curves.Len()>=1024){return failure;}var channels:[float64]=[];
+                        for c in 0..project.TintChannels(mask){channels.Push(priorValues[c]);channels.Push(rawValues[c]);for k in 0..4{channels.Push(priorControls[c*4+k]);}}
+                        result.Curves.Push(new project.TintCurve{ClipIndex:a,Kind:kind,TargetId:row.Name.AsBytes().AsString(),Mask:mask,Start:previous,End:time,RawStart:rawPrevious,RawEnd:t.Value,Channels:channels});
+                    }
+                    const curve=strictjson.FieldAt(key,"curve");var step=false;var controls:[float64]=[];
+                    if(curve>=0&&strictjson.Kind(scan,curve)!="null"){if(strictjson.Text(scan,curve)=="stepped"){step=true;}else if(strictjson.Kind(scan,curve)=="array_start"){
+                        const count=project.TintChannels(mask)*4;var j=curve+1;while(strictjson.Kind(scan,j)!="array_end"){
+                            const point=strictjson.Numeric(scan,j,0.0);if(!point.Ok||controls.Len()>=count){return failure;}controls.Push(point.Value);j+=1;if(strictjson.Kind(scan,j)=="comma"){j+=1;}else if(strictjson.Kind(scan,j)!="array_end"){return failure;}
+                        }if(controls.Len()!=count){return failure;}
+                    }else{return failure;}}
+                    previous=time;rawPrevious=t.Value;priorValues=rawValues;priorControls=controls;
                     result.Keys.Push(new project.TintKey{ClipIndex:a,Kind:kind,TargetId:row.Name.AsBytes().AsString(),Time:time,Mask:mask,Source:true,Step:step,Value:new project.TintColor{R:value.R,G:value.G,B:value.B,A:value.A}});
                     i=strictjson.Next(scan,i);if(strictjson.Kind(scan,i)=="comma"){i+=1;}else if(strictjson.Kind(scan,i)!="array_end"){return failure;}
                 }
+                if(priorControls.Len()>0){return failure;}
             }
         }result.Durations.Push(duration);
     }return result;
@@ -891,14 +903,14 @@ pub fn ConvertLegacy(text: string) -> ImportResult {
     const deforms=SourceDeforms(scan,strictjson.FieldAt(doc,"animations"),model,regions.Layouts);
     if(!deforms.Ok || (deforms.Keys.Len()>0 && version!="4.3" && !version.StartsWith("4.3."))){return Error("unsupported source deform timeline, target, curve or shape");}
     const skinTracks=SourceSkinTracks(scan,strictjson.FieldAt(doc,"animations"),model);if(!skinTracks.Ok){return Error("unsupported source skin attachment timeline");}
-    const tints=SourceTints(scan,strictjson.FieldAt(doc,"slots"),strictjson.FieldAt(doc,"skins"),strictjson.FieldAt(doc,"animations"),model);if(!tints.Ok){return Error("unsupported source slot/attachment tint or color timeline");}
+    const tints=SourceTints(scan,strictjson.FieldAt(doc,"slots"),strictjson.FieldAt(doc,"skins"),strictjson.FieldAt(doc,"animations"),model);if(!tints.Ok||(tints.Curves.Len()>0&&version!="4.3"&&!version.StartsWith("4.3."))){return Error("unsupported source slot/attachment tint or color timeline");}
     const scales=SourceScales(scan,strictjson.FieldAt(doc,"animations"),model);
     if(!scales.Ok||((model.BoneScales.Len()>0||scales.Keys.Len()>0)&&version!="4.3"&&!version.StartsWith("4.3."))){return Error("unsupported source affine scale timeline or version");}
     const shears=SourceShears(scan,strictjson.FieldAt(doc,"animations"),model);
     if(!shears.Ok||((model.BoneShears.Len()>0||shears.Keys.Len()>0)&&version!="4.3"&&!version.StartsWith("4.3."))){return Error("unsupported source affine shear timeline or version");}
     const animations = ImportAnimations(scan,strictjson.FieldAt(doc,"animations"),model,version=="4.3" || version.StartsWith("4.3."),deforms.Durations,skinTracks.Durations,tints.Durations,scales.Durations,shears.Durations);
     if (animations.Error != "") { return Error(animations.Error); }
-    model.Clips=animations.Clips;model.Curves=animations.Curves;model.EventKeys=animations.EventKeys;model.DrawKeys=animations.DrawKeys;model.AttachmentKeys=animations.AttachmentKeys;model.DeformKeys=deforms.Keys;model.DeformCurves=deforms.Curves;model.SkinKeys=skinTracks.Keys;model.Tints=tints.Tints;model.TintKeys=tints.Keys;model.ScaleKeys=scales.Keys;model.ShearKeys=shears.Keys;
+    model.Clips=animations.Clips;model.Curves=animations.Curves;model.EventKeys=animations.EventKeys;model.DrawKeys=animations.DrawKeys;model.AttachmentKeys=animations.AttachmentKeys;model.DeformKeys=deforms.Keys;model.DeformCurves=deforms.Curves;model.SkinKeys=skinTracks.Keys;model.Tints=tints.Tints;model.TintKeys=tints.Keys;model.TintCurves=tints.Curves;model.ScaleKeys=scales.Keys;model.ShearKeys=shears.Keys;
     const constraints=SourceIkConstraints(scan,strictjson.FieldAt(doc,"constraints"),model,version);if(!constraints.Ok){return Error("unsupported source 4.3 IK constraint setup, flags, target or mix");}
     model.Ik=constraints.Constraints;model.IkBindings=constraints.Bindings;model.IkMixes=constraints.Mixes;
     const validation = project.Validate(model);
