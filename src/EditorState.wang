@@ -161,8 +161,47 @@ pub fn SelectedDrawPosition()->int32{
     var id=self.SlotId;if(id==""){id=self.MeshId;}
     var clip:int32=-1;if(self.Animation){clip=self.Clip;}
     const order=project.AttachmentOrderAt(self.Model,clip,self.Time);
-    for i in 0..order.Len(){if(order[i].Id==id){return i;}}
+    var layer:int32=-1;var last:int32=-2;
+    for i in 0..order.Len(){const group=project.AttachmentGroupIndex(self.Model,order[i].Id);if(group<0 || group!=last){layer+=1;}if(order[i].Id==id){return layer;}last=group;}
     return -1;
+}
+pub fn DrawLayerCount()->int32{
+    var count=self.Model.Slots.Len()+self.Model.Meshes.Len();
+    for i in 0..self.Model.SlotGroups.Len(){count-=self.Model.SlotGroups[i].Members.Len()-1;}return count;
+}
+pub fn SelectedGroup()->int32{
+    var id=self.SlotId;if(id==""){id=self.MeshId;}return project.AttachmentGroupIndex(self.Model,id);
+}
+pub fn GroupActive()->string{
+    const group=self.SelectedGroup();var clip:int32=-1;if(self.Animation){clip=self.Clip;}return project.ActiveAttachment(self.Model,group,clip,self.Time);
+}
+pub fn HasCurrentAttachmentKey()->bool{
+    const group=self.SelectedGroup();return self.Animation && !self.Playing && group>=0 && project.AttachmentKeyIndex(self.Model,self.Clip,self.Time,self.Model.SlotGroups[group].Id)>=0;
+}
+pub fn ActivateSelectedGroup(hide:bool)->bool{
+    const index=self.SelectedGroup();if(index<0 || self.Playing || self.AssetMode!=0){return false;}
+    const group=self.Model.SlotGroups[index];var active=self.SlotId;if(active==""){active=self.MeshId;}if(hide){active="";}
+    var result=new edit.EditResult{Ok:false,Value:project.NewEmpty("Invalid"),Error:"invalid logical slot"};
+    if(self.Animation){result=edit.SetAttachmentKey(self.Model,self.Clip,self.Time,group.Id,active);}
+    else{result=edit.SetSlotGroup(self.Model,group.Id,active,group.Members);}
+    if(!result.Ok){self.Status=result.Error;return false;}
+    const error=edit.Record(self.History,result.Value);if(error!=""){self.Status=error;return false;}
+    self.Model=result.Value;self.UpdateDirty();self.Status="Slot active attachment updated";return true;
+}
+pub fn RemoveSelectedAttachmentKey()->bool{
+    const group=self.SelectedGroup();if(group<0 || !self.HasCurrentAttachmentKey() || self.AssetMode!=0){return false;}
+    const result=edit.RemoveAttachmentKey(self.Model,self.Clip,self.Time,self.Model.SlotGroups[group].Id);
+    if(!result.Ok){self.Status=result.Error;return false;}
+    const error=edit.Record(self.History,result.Value);if(error!=""){self.Status=error;return false;}
+    self.Model=result.Value;self.UpdateDirty();self.Status="Removed attachment switch key";return true;
+}
+pub fn SelectAttachmentKey(index:int32)->bool{
+    if(index<0 || index>=self.Model.AttachmentKeys.Len() || self.Playing){return false;}
+    const key=self.Model.AttachmentKeys[index];if(key.ClipIndex!=self.Clip){return false;}
+    const group=project.FindSlotGroup(self.Model,key.GroupId);if(group<0 || !self.Scrub(key.Time)){return false;}
+    var active=key.Active;if(active==""){active=self.Model.SlotGroups[group].Members[0];}
+    const region=edit.FindSlot(self.Model,active);if(region>=0){return self.SelectSlot(region);}
+    return self.SelectMesh(edit.FindMesh(self.Model,active));
 }
 pub fn AdjustDrawOrder(direction:int32)->bool{
     if(self.Playing || self.AssetMode!=0){return false;}

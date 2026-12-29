@@ -249,6 +249,7 @@ pub fn RemoveClip(model: project.Model, index: int32) -> EditResult {
     var curves:[project.Curve]=[];for i in 0..m.Curves.Len(){var c=m.Curves[i];if(c.ClipIndex!=index){if(c.ClipIndex>index){c.ClipIndex-=1;}curves.Push(c);}}m.Curves=curves;
     var eventKeys:[project.EventKey]=[];for i in 0..m.EventKeys.Len(){var k=m.EventKeys[i];if(k.ClipIndex!=index){if(k.ClipIndex>index){k.ClipIndex-=1;}eventKeys.Push(k);}}m.EventKeys=eventKeys;
     var drawKeys:[project.DrawKey]=[];for i in 0..m.DrawKeys.Len(){var k=m.DrawKeys[i];if(k.ClipIndex!=index){if(k.ClipIndex>index){k.ClipIndex-=1;}drawKeys.Push(k);}}m.DrawKeys=drawKeys;
+    var attachmentKeys:[project.AttachmentKey]=[];for i in 0..m.AttachmentKeys.Len(){var key=m.AttachmentKeys[i];if(key.ClipIndex!=index){if(key.ClipIndex>index){key.ClipIndex-=1;}attachmentKeys.Push(key);}}m.AttachmentKeys=attachmentKeys;
     return Checked(m);
 }
 
@@ -297,6 +298,7 @@ pub fn RemoveRegion(model: project.Model, id: string) -> EditResult {
     var m = copy.Value;
     var index = FindSlot(m,id);
     if (index < 0) { return Failure("unknown slot ID"); }
+    if(project.AttachmentGroupIndex(m,id)>=0){return Failure("remove attachment from logical slot group before deleting");}
     var slots: [project.RegionSlot] = [];
     for i in 0..m.Slots.Len() { if (i != index) { slots.Push(m.Slots[i]); } }
     m.Slots = slots;
@@ -340,6 +342,7 @@ pub fn RemoveMesh(model: project.Model, id: string) -> EditResult {
     var m = copy.Value;
     var index = FindMesh(m,id);
     if (index < 0) { return Failure("unknown mesh ID"); }
+    if(project.AttachmentGroupIndex(m,id)>=0){return Failure("remove attachment from logical slot group before deleting");}
     var meshes: [project.MeshSlot] = [];
     for i in 0..m.Meshes.Len() { if (i != index) { meshes.Push(m.Meshes[i]); } }
     m.Meshes = meshes;
@@ -376,6 +379,58 @@ pub fn RemoveAtlasRect(model:project.Model,id:string)->EditResult{
     if(project.AtlasIndex(m,id)<0){return Failure("unknown atlas rectangle");}
     m.Atlas=WithoutAtlas(m,id);return Checked(m);
 }
+fn CopySlotGroups(model:project.Model)->[project.SlotGroup]{
+    var groups:[project.SlotGroup]=[];for i in 0..model.SlotGroups.Len(){const g=model.SlotGroups[i];var members:[string]=[];for j in 0..g.Members.Len(){members.Push(g.Members[j]);}groups.Push(new project.SlotGroup{Id:g.Id,Setup:g.Setup,Members:members});}return groups;
+}
+fn CopyAttachmentKeys(model:project.Model)->[project.AttachmentKey]{
+    var keys:[project.AttachmentKey]=[];for i in 0..model.AttachmentKeys.Len(){const k=model.AttachmentKeys[i];keys.Push(new project.AttachmentKey{ClipIndex:k.ClipIndex,Time:k.Time,GroupId:k.GroupId,Active:k.Active});}return keys;
+}
+pub fn SetSlotGroup(model:project.Model,id:string,setup:string,members:[string])->EditResult{
+    if(members.Len()==0 || members.Len()>288){return Failure("slot group membership limit");}
+    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
+    var owned:[string]=[];for i in 0..members.Len(){owned.Push(members[i]);}
+    const g=new project.SlotGroup{Id:id,Setup:setup,Members:owned};const index=project.FindSlotGroup(m,id);
+    if(index<0){m.SlotGroups.Push(g);}else{m.SlotGroups[index]=g;}return Checked(m);
+}
+pub fn RemoveSlotGroup(model:project.Model,id:string)->EditResult{
+    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
+    const index=project.FindSlotGroup(m,id);if(index<0){return Failure("unknown slot group");}
+    for i in 0..m.AttachmentKeys.Len(){if(m.AttachmentKeys[i].GroupId==id){return Failure("remove attachment switch keys before ungrouping");}}
+    var groups:[project.SlotGroup]=[];for i in 0..m.SlotGroups.Len(){if(i!=index){groups.Push(m.SlotGroups[i]);}}m.SlotGroups=groups;return Checked(m);
+}
+pub fn SetAttachmentKey(model:project.Model,clip:int32,time:float64,group:string,active:string)->EditResult{
+    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
+    const key=new project.AttachmentKey{ClipIndex:clip,Time:time,GroupId:group,Active:active};const index=project.AttachmentKeyIndex(m,clip,time,group);
+    if(index>=0){m.AttachmentKeys[index]=key;return Checked(m);}
+    var keys:[project.AttachmentKey]=[];var inserted=false;
+    for i in 0..m.AttachmentKeys.Len(){const k=m.AttachmentKeys[i];if(!inserted && (k.ClipIndex>clip || (k.ClipIndex==clip && k.Time>time))){keys.Push(key);inserted=true;}keys.Push(k);}
+    if(!inserted){keys.Push(key);}m.AttachmentKeys=keys;return Checked(m);
+}
+pub fn RemoveAttachmentKey(model:project.Model,clip:int32,time:float64,group:string)->EditResult{
+    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
+    const index=project.AttachmentKeyIndex(m,clip,time,group);if(index<0){return Failure("unknown attachment switch key");}
+    var keys:[project.AttachmentKey]=[];for i in 0..m.AttachmentKeys.Len(){if(i!=index){keys.Push(m.AttachmentKeys[i]);}}m.AttachmentKeys=keys;return Checked(m);
+}
+fn BlockStart(model:project.Model,ids:[string],index:int32)->int32{
+    const group=project.AttachmentGroupIndex(model,ids[index]);var first=index;
+    if(group>=0){while(first>0 && project.AttachmentGroupIndex(model,ids[first-1])==group){first-=1;}}return first;
+}
+fn BlockEnd(model:project.Model,ids:[string],index:int32)->int32{
+    const group=project.AttachmentGroupIndex(model,ids[index]);var end=index+1;
+    if(group>=0){while(end<ids.Len() && project.AttachmentGroupIndex(model,ids[end])==group){end+=1;}}return end;
+}
+fn MoveLayer(model:project.Model,ids:[string],id:string,direction:int32)->[string]{
+    var at:int32=-1;for i in 0..ids.Len(){if(ids[i]==id){at=i;}}if(at<0){return [];}
+    const first=BlockStart(model,ids,at);const end=BlockEnd(model,ids,at);var result:[string]=[];
+    if(direction==-1){
+        if(first==0){return [];}const neighbor=BlockStart(model,ids,first-1);
+        for i in 0..neighbor{result.Push(ids[i]);}for i in first..end{result.Push(ids[i]);}for i in neighbor..first{result.Push(ids[i]);}for i in end..ids.Len(){result.Push(ids[i]);}
+    }else if(direction==1){
+        if(end>=ids.Len()){return [];}const neighbor=BlockEnd(model,ids,end);
+        for i in 0..first{result.Push(ids[i]);}for i in end..neighbor{result.Push(ids[i]);}for i in first..end{result.Push(ids[i]);}for i in neighbor..ids.Len(){result.Push(ids[i]);}
+    }
+    return result;
+}
 fn CopyDrawKeys(model:project.Model)->[project.DrawKey]{
     var keys:[project.DrawKey]=[];
     for i in 0..model.DrawKeys.Len(){const k=model.DrawKeys[i];var ids:[string]=[];for j in 0..k.Ids.Len(){ids.Push(k.Ids[j]);}keys.Push(new project.DrawKey{ClipIndex:k.ClipIndex,Time:k.Time,Ids:ids});}return keys;
@@ -401,10 +456,9 @@ pub fn RemoveDrawKey(model:project.Model,clip:int32,time:float64)->EditResult{
 }
 pub fn MoveDrawKeyOrder(model:project.Model,clip:int32,time:float64,id:string,direction:int32)->EditResult{
     if(direction!=1 && direction!=-1){return Failure("expected draw neighbor direction");}
-    const order=project.AttachmentOrderAt(model,clip,time);var ids:[string]=[];var at:int32=-1;
-    for i in 0..order.Len(){ids.Push(order[i].Id);if(order[i].Id==id){at=i;}}
-    if(at<0 || at+direction<0 || at+direction>=ids.Len()){return Failure("draw neighbor boundary");}
-    const old=ids[at];ids[at]=ids[at+direction];ids[at+direction]=old;return SetDrawKey(model,clip,time,ids);
+    const order=project.AttachmentOrderAt(model,clip,time);var ids:[string]=[];
+    for i in 0..order.Len(){ids.Push(order[i].Id);}
+    const moved=MoveLayer(model,ids,id,direction);if(moved.Len()==0){return Failure("draw layer boundary");}return SetDrawKey(model,clip,time,moved);
 }
 fn WithoutAttachment(m:project.Model,id:string)->[string]{
     var ids:[string]=[];for i in 0..m.DrawOrder.Len(){if(m.DrawOrder[i]!=id){ids.Push(m.DrawOrder[i]);}}return ids;
@@ -417,11 +471,9 @@ pub fn SetDrawOrder(model:project.Model,ids:[string])->EditResult{
 }
 pub fn MoveDrawOrder(model:project.Model,id:string,direction:int32)->EditResult{
     if(direction!=1 && direction!=-1){return Failure("expected earlier or later");}
-    const order=project.AttachmentOrder(model);var at:int32=-1;var ids:[string]=[];
-    for i in 0..order.Len(){ids.Push(order[i].Id);if(order[i].Id==id){at=i;}}
-    if(at<0 || at+direction<0 || at+direction>=ids.Len()){return Failure("draw order boundary or unknown ID");}
-    const neighbor=ids[at+direction];ids[at+direction]=ids[at];ids[at]=neighbor;
-    return SetDrawOrder(model,ids);
+    const order=project.AttachmentOrder(model);var ids:[string]=[];
+    for i in 0..order.Len(){ids.Push(order[i].Id);}
+    const moved=MoveLayer(model,ids,id,direction);if(moved.Len()==0){return Failure("draw layer boundary or unknown ID");}return SetDrawOrder(model,moved);
 }
 // Explicit conversion of a rigid region into a two-triangle rigid-weight mesh.
 // Preserve ID/name/path, binding bone and exact local shape; retain explicit
@@ -440,14 +492,17 @@ pub fn ConvertRegionToMesh(model:project.Model,id:string)->EditResult {
         const x=region.X+xs[i]*c-ys[i]*s;const y=region.Y+xs[i]*s+ys[i]*c;
         vertices.Push(new project.MeshVertex{U:us[i],V:vs[i],Influences:[new project.MeshInfluence{BoneIndex:region.BoneIndex,X:x,Y:y,WeightUnits:1000000}]});
     }
-    const removed=RemoveRegion(model,id);if(!removed.Ok){return removed;}
+    const grouped=project.AttachmentGroupIndex(model,id)>=0;
+    var removed=new EditResult{Ok:false,Value:project.NewEmpty("Invalid"),Error:"conversion failed"};
+    if(grouped){const copy=Copy(model);if(!copy.Ok){return copy;}var working=copy.Value;working.SlotGroups=[];working.AttachmentKeys=[];removed=RemoveRegion(working,id);}
+    else{removed=RemoveRegion(model,id);}if(!removed.Ok){return removed;}
     const converted=SetMesh(removed.Value,new project.MeshSlot{Id:id,Name:region.Name,AssetPath:region.AssetPath,Vertices:vertices,Indices:[0,1,2,0,2,3]});
     if(!converted.Ok){return converted;}
     var result=converted;
-    if(model.DrawOrder.Len()>0){result=SetDrawOrder(result.Value,model.DrawOrder);if(!result.Ok){return result;}}
+    if(model.DrawOrder.Len()>0 || grouped){const order=project.AttachmentOrder(model);var ids:[string]=[];for i in 0..order.Len(){ids.Push(order[i].Id);}result=SetDrawOrder(result.Value,ids);if(!result.Ok){return result;}}
     const at=project.AtlasIndex(model,id);
     if(at>=0){const rect=model.Atlas[at];result=SetAtlasRect(result.Value,id,rect.X,rect.Y,rect.Width,rect.Height);if(!result.Ok){return result;}}
-    if(model.DrawKeys.Len()>0){var convertedModel=result.Value;convertedModel.DrawKeys=CopyDrawKeys(model);return Checked(convertedModel);}
+    if(model.DrawKeys.Len()>0 || grouped){var convertedModel=result.Value;convertedModel.DrawKeys=CopyDrawKeys(model);if(grouped){convertedModel.SlotGroups=CopySlotGroups(model);convertedModel.AttachmentKeys=CopyAttachmentKeys(model);}return Checked(convertedModel);}
     return result;
 }
 pub fn SetIk(model:project.Model,id:string,root:int32,child:int32,targetX:float64,targetY:float64,bend:int32)->EditResult {

@@ -295,7 +295,7 @@ fn Property(view:gui.Ui,state:editor.State,x:int64,y:int64,name:string,value:flo
     }
 }
 fn DrawOrderProperties(view:gui.Ui,state:editor.State,x:int64,y:int64){
-    const at=state.SelectedDrawPosition();const count=state.Model.Slots.Len()+state.Model.Meshes.Len();
+    const at=state.SelectedDrawPosition();const count=state.DrawLayerCount();
     if(at<0){return;}
     var label="Draw: ";if(state.Animation){label="Key draw: ";}CompactLabel(view,x+12,y,112,label+ToString(at+1)+"/"+ToString(count),Ink,Panel);
     if(!state.Playing && state.AssetMode==0){
@@ -318,6 +318,17 @@ fn AtlasProperties(view:gui.Ui,state:editor.State,x:int64,y:int64,preview:Previe
     Property(view,state,x,y+78,"Atlas width",rect.Width as float64,"atlasWidth",enabled && loaded);
     Property(view,state,x,y+104,"Atlas height",rect.Height as float64,"atlasHeight",enabled && loaded);
 }
+fn GroupProperties(view:gui.Ui,state:editor.State,x:int64,y:int64){
+    const index=state.SelectedGroup();if(index<0){return;}
+    const group=state.Model.SlotGroups[index];var member=state.GroupActive();if(member==""){member="(hidden)";}
+    CompactLabel(view,x+12,y,230,"Slot: "+group.Id,Accent,Panel);
+    CompactLabel(view,x+12,y+20,230,"Active: "+member,Muted,Panel);
+    if(!state.Playing && state.AssetMode==0){
+        var label="Activate";if(state.Animation){label="Key active";}
+        CompactButton(view,"groupActivate",x+12,y+41,112,label,Ink,Selected);CompactButton(view,"groupHide",x+132,y+41,112,"Hide",Ink,Surface);
+        if(state.HasCurrentAttachmentKey()){CompactButton(view,"groupRemoveKey",x+12,y+65,232,"Remove switch key",Ink,Surface);}
+    }
+}
 fn RegionProperties(view:gui.Ui,state:editor.State,x:int64,index:int32,preview:PreviewSession) {
     const slot=state.Model.Slots[index];
     CompactLabel(view,x+12,Top+34,120,slot.Name,Accent,Panel);
@@ -334,7 +345,7 @@ fn RegionProperties(view:gui.Ui,state:editor.State,x:int64,index:int32,preview:P
     CompactLabel(view,x+12,Top+242,230,"ID: "+slot.Id,Muted,Panel);
     CompactLabel(view,x+12,Top+259,230,slot.AssetPath,Ink,Panel);
     DrawOrderProperties(view,state,x,Top+281);
-    AtlasProperties(view,state,x,Top+308,preview);
+    AtlasProperties(view,state,x,Top+308,preview);var groupY=Top+334;if(state.SelectedAtlasIndex()>=0){groupY=Top+437;}GroupProperties(view,state,x,groupY);
     if(enabled){CompactButton(view,"regionToMesh",x+12,Top+201,230,"Convert to rigid mesh",Ink,Selected);}
 
     var text="Preview PNG";if(preview.Matches(state)){text="Hide PNG";}
@@ -374,7 +385,7 @@ fn MeshProperties(view:gui.Ui,state:editor.State,x:int64,index:int32,preview:Pre
     CompactLabel(view,x+12,Top+210,230,"ID: "+mesh.Id,Muted,Panel);
     CompactLabel(view,x+12,Top+227,230,mesh.AssetPath,Ink,Panel);
     DrawOrderProperties(view,state,x,Top+249);
-    AtlasProperties(view,state,x,Top+276,preview);
+    AtlasProperties(view,state,x,Top+276,preview);var groupY=Top+302;if(state.SelectedAtlasIndex()>=0){groupY=Top+405;}GroupProperties(view,state,x,groupY);
 }
 fn IkProperties(view:gui.Ui,state:editor.State,x:int64){
     const chain=state.Model.Ik[0];const enabled=state.CanEditIk();
@@ -410,8 +421,8 @@ fn EventProperties(view:gui.Ui,state:editor.State,x:int64,index:int32){
 }
 fn InspectorContentHeight(state:editor.State)->int64{
     if(state.SelectedEvent()>=0){return 283;}
-    if(state.SelectedSlot()>=0){if(state.SelectedAtlasIndex()>=0){return 437;}return 334;}
-    if(state.SelectedMesh()>=0){if(state.SelectedAtlasIndex()>=0){return 405;}return 302;}
+    if(state.SelectedSlot()>=0){var h:int64=334;if(state.SelectedAtlasIndex()>=0){h=437;}if(state.SelectedGroup()>=0){h+=94;}return h;}
+    if(state.SelectedMesh()>=0){var h:int64=302;if(state.SelectedAtlasIndex()>=0){h=405;}if(state.SelectedGroup()>=0){h+=94;}return h;}
     if(state.IkSelected){return 250;}
     if(state.Bone<0 || state.Bone>=state.Model.Bones.Len()){return 60;}
     if(state.Stage==4){if(state.SelectedCurve()>=0){if(state.Model.Curves[state.SelectedCurve()].Source.Len()>0){return 378;}return 464;}return 354;}
@@ -529,7 +540,7 @@ fn Viewport(view:gui.Ui,state:editor.State,height:int64,preview:PreviewSession) 
     gui.line(view,centerX,Top,centerX,Top+height,Rule);
     // Native filled quads; explicit selected PNG preview maps TL/TR/BR/BL
     // using the checked orthographic world corner positions.
-    const order=project.AttachmentOrderAt(state.Model,clip,state.Time);
+    const order=project.VisibleAttachmentOrderAt(state.Model,clip,state.Time);
     for entry in 0..order.Len(){
         const i=order[entry].Index;
         if(!order[entry].Mesh){
@@ -755,6 +766,13 @@ fn Timeline(view:gui.Ui,state:editor.State) {
                     gui.draw_icon(view,x-5,yy+6,10,"diamond",color);const hx=Math.Imax(left,x-6);gui.hit(view,project.DrawKeyIdentity(state.Model,i),hx,yy,Math.Imin(13,left+width-hx),22);
                 }row+=1;
             }
+            if(row<rows && state.Model.AttachmentKeys.Len()>0){
+                const yy=plotTop+row*22;gui.box(view,0,yy,left-2,22,Panel);CompactLabel(view,8,yy+1,left-16,"Attachments",Muted,Panel);gui.line(view,left,yy+21,left+width,yy+21,Rule);
+                for i in 0..state.Model.AttachmentKeys.Len(){const k=state.Model.AttachmentKeys[i];if(k.ClipIndex!=state.Clip){continue;}const at=gui.timeline_pixel(axis,TimeUnit(k.Time));if(at<0){continue;}
+                    const x=left+at;var color:int64=0xB6A0F2;if(k.Time==state.Time){color=0xFFA052;}gui.draw_icon(view,x-5,yy+6,10,"diamond",color);
+                    const hx=Math.Imax(left,x-6);gui.hit(view,project.AttachmentKeyIdentity(state.Model,i),hx,yy,Math.Imin(13,left+width-hx),22);
+                }row+=1;
+            }
             for bone in 0..state.Model.Bones.Len(){if(row>=rows){break;}var keyed=false;for i in 0..clip.Keys.Len(){if(clip.Keys[i].BoneIndex==bone){keyed=true;}}
                 if(!keyed && bone!=state.Bone){continue;}
                 const yy=plotTop+row*22;var bg=Panel;if(bone==state.Bone){bg=Selected;}gui.box(view,0,yy,left-2,22,bg);gui.draw_icon(view,6,yy+5,12,"bone",Muted);CompactLabel(view,23,yy+1,left-26,state.Model.Bones[bone].Name,Ink,bg);gui.hit(view,"timelineBone:"+ToString(bone),0,yy,left-2,22);
@@ -828,6 +846,10 @@ pub fn Action(view:gui.Ui,state:editor.State,path:string,key:int64,target:string
     if(target=="setup"){state.SetWorkspace(0);return;}
     if(target=="meshStage"){state.SetWorkspace(1);return;}
     if(target=="constraintsStage"){state.SetWorkspace(2);return;}
+    if(target=="groupActivate"){state.ActivateSelectedGroup(false);return;}
+    if(target=="groupHide"){state.ActivateSelectedGroup(true);return;}
+    if(target=="groupRemoveKey"){state.RemoveSelectedAttachmentKey();return;}
+    if(target.StartsWith("attachmentKey:")){for i in 0..state.Model.AttachmentKeys.Len(){if(target==project.AttachmentKeyIdentity(state.Model,i)){state.SelectAttachmentKey(i);return;}}}
     if(target=="orderKeyAdd"){state.KeyDrawOrder();return;}
     if(target=="orderKeyRemove"){state.RemoveCurrentDrawKey();return;}
     if(target.StartsWith("drawKey:")){for i in 0..state.Model.DrawKeys.Len(){if(target==project.DrawKeyIdentity(state.Model,i)){state.SelectDrawKey(i);return;}}}
@@ -1569,4 +1591,29 @@ pub fn RunAnimatedDrawOrderSmoke(input:string,output:string,beforeCapture:string
     Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"undo",preview);AssertEq(project.Encode(state.Model),original);AssertEq(state.SelectedDrawPosition(),0);
     Draw(view,state,input,preview);view.capture_path=undoCapture;gui.present(view);
     preview.Clear(view);gui.shutdown(view);Io.Println("native animated layer exact frame, wrap, registered save and undo passed");
+}
+
+pub fn RunSlotGroupSmoke(input:string,output:string,beforeCapture:string,activeCapture:string,hideCapture:string,wrapCapture:string,undoCapture:string){
+    var state=editor.Create();state.Reload(input);const original=project.Encode(state.Model);
+    AssertEq(state.Model.SlotGroups.Len(),1);
+    var view=gui.window("OpenSpine logical slot switching",1280,800);var preview=NewPreview();gui.poll(view);
+    Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"mesh:0",preview);
+    Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"animate",preview);
+    Assert(state.Scrub(0.5));Draw(view,state,input,preview);gui.present(view);state.SetInspectorScroll(InspectorLimit,InspectorLimit);
+    Draw(view,state,input,preview);Assert(HasHit(view,"groupActivate"));AssertEq(state.GroupActive(),"Region");view.capture_path=beforeCapture;gui.present(view);
+    ProbeClick(view,state,input,"groupActivate",preview);AssertEq(state.GroupActive(),"Mesh");AssertEq(state.Model.AttachmentKeys.Len(),1);
+    Assert(state.Scrub(0.499));AssertEq(state.GroupActive(),"Region");Assert(state.Scrub(0.5));AssertEq(state.GroupActive(),"Mesh");
+    Draw(view,state,input,preview);gui.present(view);const marker=project.AttachmentKeyIdentity(state.Model,0);Assert(HasHit(view,marker));ProbeClick(view,state,input,marker,preview);
+    Draw(view,state,input,preview);view.capture_path=activeCapture;gui.present(view);
+    Assert(state.Scrub(0.75));Draw(view,state,input,preview);gui.present(view);state.SetInspectorScroll(InspectorLimit,InspectorLimit);
+    Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"groupHide",preview);AssertEq(state.GroupActive(),"");AssertEq(state.Model.AttachmentKeys.Len(),2);
+    const keyed=project.Encode(state.Model);
+    Draw(view,state,input,preview);view.capture_path=hideCapture;gui.present(view);
+    ProbeClick(view,state,output,"save",preview);const loaded=project.Load(output);Assert(loaded.Ok);AssertEq(project.Encode(loaded.Value),keyed);
+    Assert(state.Scrub(0.9));Assert(state.TogglePlay());state.Tick(0.2);Assert(state.Time>0.09 && state.Time<0.11);AssertEq(state.GroupActive(),"Region");
+    Draw(view,state,input,preview);view.capture_path=wrapCapture;gui.present(view);Assert(state.TogglePlay());
+    Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"undo",preview);Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"undo",preview);
+    AssertEq(project.Encode(state.Model),original);AssertEq(state.GroupActive(),"Region");
+    Draw(view,state,input,preview);view.capture_path=undoCapture;gui.present(view);
+    preview.Clear(view);gui.shutdown(view);Io.Println("native logical slot exact active/hidden switch, wrap, save and undo passed");
 }

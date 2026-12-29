@@ -575,3 +575,18 @@ native overlap gate switched 24,788 pixels at exact time, with all pixels
 restored on wrap and Undo; real registered Save and reopened bytes match
 native CLI output. Source 4.3 offset import is bounded to current supported
 one-region-per-slot subset.
+
+
+### Native logical slot and discrete alternative switching
+
+The independently authored SPX/13 logical slot group owns stable geometry
+membership and setup active/hidden selection. Existing region/mesh rows
+remain selectable even if currently hidden in the viewport; Inspector
+Activate/Hide applies setup selection or an exact animation key. Dedicated
+Attachments lane markers select exact group/time. Full draw-order keys retain
+contiguous group members and Back/Front moves the whole logical layer.
+Actual Mac M4 CGL with GUI 9b08d1b and style f4388fc:
+24,768 overlapping pixels switched region→mesh then hidden; playback-wrap
+and Undo restore every selected overlap pixel. Registered Save reopens
+byte-identically to CLI keys. No claim of original source alternate skin
+mapping or full multi-skin support.

@@ -67,7 +67,8 @@ The remaining unchecked feature gates below remain open.
 - [x] SPX/7 explicit unified back-to-front stable-ID attachment order, CLI permutation/reset/neighbor move; setup region/mesh Inspector Back/Front editing and Undo. VM/native 3/3, native CLI atomic validation/source unchanged, M4 CGL 24,788 overlapping fill pixels change and exact Undo. Older implicit ordering preserved.
 - [x] SPX/8 bounded non-rotated PNG subrects by stable region/mesh ID; CLI image-bound checking, Inspector crop authoring, GPU rect/UV mapping, clear/remove/conversion/history and byte-identical implicit reset. VM/native3/3 each, actual M4 CGL crop 25,200 rigid and 25,021 weighted exact-color pixels, zero wrong-half colors, invalid rect/asset/project unchanged.
 - [x] SPX/12 animated stable-ID complete draw-order keys (exact boundaries, setup fallback, held order, safe add/delete/convert and atlas edits); native animation Inspector Back/Front, timeline key snapshot/removal/marker, CLI and original 4.3 drawOrder slot-offset subset. VM/native targeted 4/4, actual M4 CGL 24,788 overlapping pixels switch at frame, wrap/Undo restored all; registered Save bytes equal native CLI key, source unchanged. Prior atlas/curve/event combined roundtrip.
-- [ ] Project-wide asset GUIDs, drawOrderFolder/mixing, animated attachment switching and general atlas packing/rotation/trim/texture cache pipeline.
+- [x] Native SPX/13 true logical slot groups with stable setup active/hidden and exact discrete switch keys, disjoint region/mesh IDs, contiguous complete draw block movement, unsafe deletion/rebinding rejection and grouped conversion retains position/membership. VM/native3/3; actual M4 CGL GUI9b08d1b/stylef4388fc 24,768 overlap pixels region→mesh then hidden, exact wrap/Undo, actual Save byte-identical to CLI. Old native formats preserved; source alternate skin mapping separate.
+- [ ] Project-wide asset GUIDs, drawOrderFolder/mixing, original default skin alternate attachment mapping/switch tracks, general atlas packing/rotation/trim/texture cache pipeline.
 - [x] Bounded CPU rigid attachments and weighted mesh world positions, VM/native 7/7 each.
 - [x] Bounded analytic rigid two-bone IK solver, VM/native 8/8 each.
 - [x] SPX/3 bounded weighted mesh slots with canonical normalized weights, UV, topology, stable IDs and native CLI creation/inspect/evaluation.
@@ -118,9 +119,9 @@ The remaining unchecked feature gates below remain open.
 
 | Workflow | Current local evidence |
 |---|---|
-| Project lifecycle and format | Native SPX/1–12 save/load; strict selected-member migration, original inventory and immutable source snapshot |
+| Project lifecycle and format | Native SPX/1–13 save/load; strict selected-member migration, original inventory and immutable source snapshot |
 | Skeleton setup | Core/CLI and native viewport |
-| Slots and regions | Rigid regions, preview/edit controls, explicit static SPX/7 and held SPX/12 animated unified region/mesh ordering |
+| Slots and regions | Rigid regions, preview/edit controls, explicit SPX/7 static and SPX/12 animated layer order, native SPX/13 logical groups and switchable region/mesh alternatives; original alternate skin mapping open |
 | Skin and mesh | Weighted mesh persistence, rigid-region conversion, limited two-bone weight editing and textured preview; full topology/skins open |
 | Images and atlas | Selected sandboxed PNG preview for rigid and weighted geometry; SPX/8 shared PNG nonrotated subrect authoring; atlas packing/rotation/trim and multi-texture cache open |
 | Constraint evaluation | Bounded persisted analytic two-bone IK and evaluated pose |

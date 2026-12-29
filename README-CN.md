@@ -80,7 +80,7 @@ SPX/3 加权网格编辑器预览已落地：真实 CPU 蒙皮坐标投影为 GP
 
 ### JSON 编辑器工程转换
 
-两种不同格式共用 .spx 后缀：本工程 SPX/1–12 与 JSON 编辑器工程 v1
+两种不同格式共用 .spx 后缀：本工程 SPX/1–13 与 JSON 编辑器工程 v1
 不可混用，普通打开/验证会拒绝 JSON。显式 inspect-editor-project 检查
 可转换性，import-editor-project 将受限绑定姿势、刚性挂件与线性平移/旋转轨道转换为新的目标文件，不写源文件。
 `wang run src/Main.wang -- import-editor-project Original.spx NewNative.spx`
@@ -234,3 +234,12 @@ Remove order 与稳定标记便于精确编辑。第一帧前 setup、之后保�
 循环恢复起点。支持源 4.3 drawOrder 插槽偏移子集，冲突/越界/重复帧拒绝。
 实际 M4 CGL 重叠 24,788 像素切换，循环与 Undo 全部恢复，真实 Save
 与 CLI 精确一致；drawOrderFolder/混合及动画挂件切换仍待实现。
+
+### SPX/13 逻辑插槽和挂件切换
+
+逻辑 SlotGroup 稳定 ID 与刚性区域/网格 ID 分离，成员只允许一个激活，
+空字符串隐藏。CLI `set-slot-group`、`set-attachment-key`、
+`inspect-visible` 等，Inspector Activate/Hide、时间轴离散切换和 Undo。
+同一插槽的挂件必须连续于所有绘制排列，整体移动，不允许拆散或不安全删除。
+M4 实际重叠 24,768 像素切换、隐藏，循环/Undo 全恢复；真实 Save 精确等于
+CLI。源默认皮肤替代挂件映射、多皮肤仍待实现。

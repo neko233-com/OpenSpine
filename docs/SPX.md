@@ -354,3 +354,36 @@ unmoved slots fill remaining positions in setup order. Missing/empty/null
 offsets restore setup; source frame time f32-narrowed and duplicate/collapsed
 times rejected. Source drawOrderFolder, mixed skin/attachment switching,
 per-track draw-order mixing and other unsupported fields remain separate.
+
+
+## SPX version 13: logical slots with switchable native attachments
+
+After all earlier optional records, add one or more logical slot groups:
+`slot-group<TAB>GROUP_ID<TAB>SETUP_ACTIVE_OR_EMPTY<TAB>ATTACHMENT_ID...`.
+A group ID is stable ASCII; it is a distinct namespace from geometry
+attachment IDs. Members are existing, disjoint stable region/mesh IDs,
+one or more, and groups must be contiguous blocks in every complete setup
+and animated draw order. Exactly one setup member is chosen, or empty hides
+the group. Ungrouped geometry remains independently visible. Group block
+moves preserve internal order; splitting a group permutation is rejected.
+Removing a grouped attachment requires explicit membership change first;
+ungrouping requires removing its switch keys. Region-to-mesh conversion
+preserves the same ID, setup/key membership and explicit layer position.
+
+After groups, optional stepped keys:
+`attachment-key<TAB>CLIP_INDEX<TAB>TIME_HEX<TAB>GROUP_ID<TAB>ACTIVE_ID_OR_EMPTY`.
+One key for each exact clip/time/group; chronological across clips/time.
+Before first key use group setup; hold latest value, empty means hidden.
+At wrap, current playhead start determines visible member. The renderer
+filters the full layer order to active alternatives (or none), rather than
+moving the logical layer. ≤288 groups, ≤4,096 switch keys, line cap 22,600,
+total 1 MiB unchanged. SPX/13 requires at least one group and preserves
+all prior independent geometry/animation records.
+
+Explicit CLI set-slot-group INPUT OUTPUT GROUP ACTIVE_OR_EMPTY ID...,
+remove-slot-group INPUT OUTPUT GROUP, set-attachment-key INPUT OUTPUT CLIP
+TIME GROUP ACTIVE_OR_EMPTY, remove-attachment-key INPUT OUTPUT CLIP TIME
+GROUP, inspect-slot-groups, inspect-attachment-keys, inspect-visible INPUT
+[CLIP SECONDS]. Use empty argument "" for hidden, not a magic attachment
+ID. Native grouping is not yet source skin/attachment timeline import or
+multiple skins.

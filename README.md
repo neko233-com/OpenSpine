@@ -179,7 +179,7 @@ perform GPU skinning or validate physical mouse input.
 ### Explicit JSON editor project conversion
 
 Two different project families currently use the `.spx` extension. Native
-OpenSpine SPX/1–12 is tab-separated; JSON editor-project version 1 is a different
+OpenSpine SPX/1–13 is tab-separated; JSON editor-project version 1 is a different
 format. Ordinary open/validate rejects JSON rather than confusing the formats.
 A separately invoked converter accepts a deliberately narrow bind-pose, rigid region, and linear translation/rotation subset:
 
@@ -509,3 +509,21 @@ drawOrder offset subset recognized, invalid collisions/unknown slots rejected.
 Actual macOS native overlap 24,788 pixels switched, exact wrap and Undo
 restored all; registered Save matches CLI bytes. Folder/mixing and animated
 attachment switching remain open.
+
+### Logical attachment slots (SPX/13)
+
+```sh
+openspine set-slot-group Model.spx Grouped.spx BodySlot BodyA BodyA BodyB
+openspine set-attachment-key Grouped.spx Animated.spx Flap 0.5 BodySlot BodyB
+openspine set-attachment-key Animated.spx Hidden.spx Flap 0.75 BodySlot ""
+openspine inspect-visible Hidden.spx Flap 0.5
+```
+
+Stable logical slot IDs group existing native region/mesh alternatives
+without conflating geometry IDs. One setup active or hidden; discrete
+animation keys hold selected attachment. Members remain contiguous in
+every layer order and move as a whole block; unsafe splits, deletion or
+rebinding refuse. Inspector Activate/Hide, attachment timeline and key
+removal preserve exact Undo. Real native overlap 24,768 pixels switched
+then hidden, wrap/Undo exact and saved bytes match CLI. Current native
+slot model, not yet source alternative skin migration.
