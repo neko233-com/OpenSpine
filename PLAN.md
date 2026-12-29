@@ -1,8 +1,9 @@
 # OpenSpine development plan
 
-Original Wang project. Reference repository OpenSpineEditor under the specified
-owners was not accessible in the initial inventory; no proprietary code, format
-or art was copied. The original SPX schema is intentionally independent.
+Original Wang project. Later compatibility work is guided by the source
+editor's workflow and JSON envelope. This is an independently implemented
+native SPX schema, with original synthetic tests; no proprietary implementation
+or art was copied.
 
 ## Stage 1: core model and CLI
 - [x] Versioned deterministic, bounded SPX/1 codec with strict validation.
@@ -44,14 +45,14 @@ or art was copied. The original SPX schema is intentionally independent.
 ## Stage 4: JSON editor interoperability
 
 - [x] Distinguish JSON editor projects from native SPX/1–3; no implicit conversion.
-- [x] Explicit read-only inspection and stdout-only bounded single-skeleton bind-pose conversion, strict rejected unsupported data and companion state.
+- [x] Explicit read-only inspection and bounded single-skeleton bind-pose conversion, strict rejected unsupported data and companion state.
 - [x] Synthetic VM/native 3/3 each, native Project codec regression 9/9 each, native CLI source digest unchanged and companion rejection.
 - [ ] Lossless JSON envelope/unknown fields/numeric lexemes, multiple skeletons, version handling.
 - [ ] Resource-relative images/audio/atlas, portable packages, import/export fidelity.
 - [ ] Authoring sidecar preservation, revision/digest validation and transactional save/recovery.
 - [x] Bounded relative linear translation timeline import, native absolute key and midpoint pose validation; diagnostics on stderr.
 - [x] Default skin rigid region conversion with explicit relative asset references, unchanged slot identity, dimensions and geometry; reject alternate attachments and unsupported skin fields.
-- [ ] Safe explicit no-overwrite destination; stdout shell redirect is not a safe publisher.
+- [x] Safe explicit no-overwrite destination using Wang atomic new-only publication; VM/native 6/6 and VM-run/native CLI competing writers, hard/symbolic link rejection, source/sidecar preservation and reopen. macOS only; other platforms open.
 - [ ] Full runtime/animation/skin/constraint/mesh compatibility, richer graph/dopesheet and headless workflows.
 - [ ] Independent representative project corpus and source-editor workflow parity acceptance.
 

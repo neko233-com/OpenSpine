@@ -181,15 +181,18 @@ A separately invoked converter accepts a deliberately narrow bind-pose, rigid re
 
 ```sh
 wang run src/Main.wang -- inspect-editor-project Original.spx
-# Choose a NEW filename, never redirect stdout into Original.spx:
-wang run src/Main.wang -- import-editor-project Original.spx > NewNative.spx
+# Choose a new destination; the converter refuses replacement:
+wang run src/Main.wang -- import-editor-project Original.spx NewNative.spx
 wang run src/Main.wang -- validate NewNative.spx
 ```
 
-The shell opens/truncates redirect targets before a command executes. Never
-use the same path (including aliases or links), and check the converter exit
-status before accepting the new file. The converter itself never writes any
-path. No overwrite/roundtrip compatibility is claimed.
+The converter validates the complete encoded native project before using a
+new-only atomic file publication primitive. It refuses an existing destination
+(including aliases to the source); errors go to stderr and success reports the
+new path. Do not use shell redirection. A platform without safe publication must
+return an error rather than replace a file. For resource-bearing models the
+output must use the same literal directory prefix as the input; no resource
+remapping or coordination with a live authoring session is implemented.
 
 Supported input: one JSON skeleton, parent-first named bones, finite bounded
 plain decimal local X/Y/rotation/length (up to six fractional digits); no
@@ -217,3 +220,13 @@ confusion and refused conversion with an author-state companion without
 changing either file. Full source JSON preservation, resource remapping,
 multi-member projects, richer animations, constraints, authoring state, and
 import/export interoperability remain work items.
+
+The explicit destination migration additionally passes six focused VM and
+native tests per lane; the actual macOS VM-run and native CLI acceptance verifies reopening,
+unchanged source/companion/existing destination, one concurrent publication
+winner, hard-link and symlink rejection (including dangling aliases), and no
+leftover staging files. Re-run with `python3 tools/VerifyEditorImport.py
+build/cli/openspine` after building the CLI into `build/cli`. This requires a
+Wang compiler providing `Sys.FsWriteTextNewAtomic` (public Wang core commit
+`f01a2e3831a0dc51ea2b4bb965885cabc49b4324` or later); older compilers cannot
+build the new command. Windows/Linux OpenSpine acceptance remains open.

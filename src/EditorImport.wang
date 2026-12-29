@@ -245,3 +245,23 @@ pub fn ReadLegacy(path: string) -> ImportResult {
     if (!read.ok || utf8.first_error(read.data) >= 0) { return Error("cannot read bounded UTF-8 input"); }
     return ConvertLegacy(read.data.AsString());
 }
+
+// A literal shared parent prefix deliberately rejects alternate spellings.
+// No resource remapping is attempted by the current native project format.
+fn ParentPrefix(path: string) -> string {
+    const raw = path.AsBytes();
+    var end: int32 = 0;
+    for i in 0..raw.Len() { if (raw[i] == 47 || raw[i] == 92) { end = i+1; } }
+    return raw.Slice(0,end).AsString();
+}
+pub fn PublishLegacy(input: string,output: string) -> string {
+    if (!output.EndsWith(".spx") || output.AsBytes().Len() > 4096) { return "expected new .spx destination"; }
+    const imported = ReadLegacy(input);
+    if (!imported.Ok) { return imported.Error; }
+    if (imported.Value.Slots.Len() > 0 && ParentPrefix(input) != ParentPrefix(output)) { return "resource-bearing project requires same source directory spelling"; }
+    const encoded = project.Encode(imported.Value);
+    if (encoded == "" || !project.Decode(encoded).Ok) { return "cannot validate complete encoded project"; }
+    const written = Sys.FsWriteTextNewAtomic(output,encoded);
+    if (!Json.AsBool(Json.Get(written,"ok"))) { return "new output failed: "+Json.AsString(Json.Get(written,"kind")); }
+    return "";
+}
