@@ -515,3 +515,16 @@ preview and retain model/asset bytes. Actual M4 CGL synthetic 32×16 atlas:
 25,200 rigid and 25,021 weighted exact-color pixels, zero colors from the
 other half. Invalid CLI candidates leave source, output and asset intact.
 This is selected preview, not multi-attachment texture caching or packing.
+
+
+### Native cubic Graph authoring
+
+Graph Inspector channel tabs select X, Y or rotation. Select an actual key
+marker with a next key, use Ease cubic or Linear, adjust H1/H2 normalized
+time by 5% and absolute component values by five units. Each valid edit is
+one undoable transaction; invalid endpoint adjacency, conflicting step or
+control order refuses mutation. Graph displays sampled native exact cubic,
+includes control extrema in display range, and exact selected markers are
+registered controls. Actual native M4 CGL changed 972 cyan graph-line
+pixels and exact graph mask returned after Undo. Free pointer handle drag
+and original sampled curve import remain open.

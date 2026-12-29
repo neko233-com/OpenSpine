@@ -80,7 +80,7 @@ SPX/3 加权网格编辑器预览已落地：真实 CPU 蒙皮坐标投影为 GP
 
 ### JSON 编辑器工程转换
 
-两种不同格式共用 .spx 后缀：本工程 SPX/1–8 与 JSON 编辑器工程 v1
+两种不同格式共用 .spx 后缀：本工程 SPX/1–9 与 JSON 编辑器工程 v1
 不可混用，普通打开/验证会拒绝 JSON。显式 inspect-editor-project 检查
 可转换性，import-editor-project 将受限绑定姿势、刚性挂件与线性平移/旋转轨道转换为新的目标文件，不写源文件。
 `wang run src/Main.wang -- import-editor-project Original.spx NewNative.spx`
@@ -190,3 +190,12 @@ PMA、repeat 或歧义区域拒绝绑定。仅迁移图集矩形，不保留采�
 64 MiB 解码 RGBA，最多一张选中纹理。实际 2048×1100 合成图集仅 12,477
 字节压缩，解码 9,011,200 字节，刚性 / 加权网格裁剪真实帧、越界与 Undo
 验证通过，不保留大型测试素材。
+
+### SPX/9 原生三次曲线
+
+`set-curve INPUT OUTPUT CLIP BONE TIME x|y|rotation X1 Y1 X2 Y2`
+针对相邻准确关键帧的出向分量，X 控制为归一化时间，Y 控制是绝对局部值。
+`inspect-curves INPUT` 查询，`remove-curve` 恢复线性；Graph Inspector
+支持 X/Y/Rotation、精确关键帧点击、Ease/Linear 和控制柄数值微调/Undo。
+M4 实际 Graph 线变化 972 像素，Undo 完全恢复；原编辑器 4.3
+十段 float32 采样曲线为不同语义，尚未迁移。

@@ -34,6 +34,8 @@ fn Number(text: string) -> float64 {
     if (digits == 0) { return 1000001.0; }
     return sign*value;
 }
+fn CurveChannel(name:string)->int32{if(name=="x"){return 0;}if(name=="y"){return 1;}if(name=="rotation"){return 2;}return -1;}
+fn CurveName(channel:int32)->string{if(channel==0){return "x";}if(channel==1){return "y";}return "rotation";}
 fn WriteEdit(result: edit.EditResult, path: string) {
     if (!result.Ok) { Fail(result.Error); return; }
     var error = project.Save(result.Value,path);
@@ -63,6 +65,11 @@ fn Edit(model: project.Model, args: List<string>) {
         var length = Number(args.Get(8+shift));
         if (shift == 0) { WriteEdit(edit.AddBone(model,name,parent,x,y,rotation,length),args.Get(2)); }
         else { WriteEdit(edit.SetBone(model,bone,name,parent,x,y,rotation,length),args.Get(2)); }
+    }else if(command=="set-curve" || command=="remove-curve"){
+        const clip=edit.FindClip(model,args.Get(3));const bone=edit.FindBone(model,args.Get(4));const start=Number(args.Get(5));const channel=CurveChannel(args.Get(6));
+        if(clip<0 || bone<0 || channel<0){Fail("unknown clip, bone or curve channel");return;}
+        if(command=="set-curve"){WriteEdit(edit.SetCurve(model,clip,bone,start,channel,Number(args.Get(7)),Number(args.Get(8)),Number(args.Get(9)),Number(args.Get(10))),args.Get(2));}
+        else{WriteEdit(edit.RemoveCurve(model,clip,bone,start,channel),args.Get(2));}
     } else if(command=="bind-atlas-region"){
         WriteEdit(atlas.Bind(model,args.Get(2),args.Get(3),args.Get(4),args.Get(5)),args.Get(2));
     } else if(command=="set-atlas-rect"){
@@ -164,7 +171,7 @@ fn Inspect(model: project.Model) {
 fn main() {
     var args = os.args();
     if (args.Len() == 0 || args.Get(0) == "help") {
-        Io.Println("OpenSpine CLI\ncreate PATH.spx\nnew PATH.spx PROJECT ROOT LENGTH\nvalidate PATH.spx\ninspect PATH.spx\nevaluate PATH.spx CLIP SECONDS\nroundtrip INPUT.spx OUTPUT.spx\nadd-bone INPUT OUTPUT NAME PARENT_OR_- X Y ROT LENGTH\nset-bone INPUT OUTPUT OLD_NAME NAME PARENT_OR_- X Y ROT LENGTH\nadd-clip INPUT OUTPUT NAME DURATION\nset-key INPUT OUTPUT CLIP BONE TIME X Y ROT\nremove-key INPUT OUTPUT CLIP BONE TIME\nset-step INPUT OUTPUT CLIP BONE TIME MASK\nremove-bone INPUT OUTPUT BONE\nset-clip INPUT OUTPUT OLD_NAME NAME DURATION\nremove-clip INPUT OUTPUT CLIP\nset-region INPUT OUTPUT ID NAME BONE RELATIVE_ASSET X Y ROT WIDTH HEIGHT\nremove-region INPUT OUTPUT ID\nevaluate-region INPUT ID CLIP SECONDS\nset-mesh-sample INPUT OUTPUT ID NAME RELATIVE_ASSET FIRST_BONE SECOND_BONE\nremove-mesh INPUT OUTPUT ID\ninspect-draw-order INPUT\nset-draw-order INPUT OUTPUT ID...\nreset-draw-order INPUT OUTPUT\ninspect-atlas PATH.atlas\nbind-atlas-region INPUT OUTPUT RELATIVE_ATLAS ID EXACT_REGION\ninspect-atlas-rects INPUT\nset-atlas-rect INPUT OUTPUT ID X Y WIDTH HEIGHT\nremove-atlas-rect INPUT OUTPUT ID\nmove-draw-order INPUT OUTPUT ID earlier|later\nset-ik INPUT OUTPUT ID ROOT CHILD TARGET_X TARGET_Y BEND\nremove-ik INPUT OUTPUT ID\nevaluate-mesh INPUT ID CLIP SECONDS\ninventory-editor-project INPUT\nsnapshot-editor-project INPUT NEW_OUTPUT.spx.snapshot.json\ninspect-editor-snapshot INPUT\nextract-editor-snapshot INPUT NEW_OUTPUT.payload PART\nselect-editor-skeleton INPUT NEW_OUTPUT MEMBER\nimport-editor-member INPUT NEW_OUTPUT MEMBER\ninspect-editor-project INPUT\nimport-editor-project INPUT NEW_OUTPUT.spx");
+        Io.Println("OpenSpine CLI\ncreate PATH.spx\nnew PATH.spx PROJECT ROOT LENGTH\nvalidate PATH.spx\ninspect PATH.spx\nevaluate PATH.spx CLIP SECONDS\nroundtrip INPUT.spx OUTPUT.spx\nadd-bone INPUT OUTPUT NAME PARENT_OR_- X Y ROT LENGTH\nset-bone INPUT OUTPUT OLD_NAME NAME PARENT_OR_- X Y ROT LENGTH\nadd-clip INPUT OUTPUT NAME DURATION\nset-key INPUT OUTPUT CLIP BONE TIME X Y ROT\nremove-key INPUT OUTPUT CLIP BONE TIME\nset-step INPUT OUTPUT CLIP BONE TIME MASK\nset-curve INPUT OUTPUT CLIP BONE TIME x|y|rotation X1 Y1 X2 Y2\nremove-curve INPUT OUTPUT CLIP BONE TIME x|y|rotation\ninspect-curves INPUT\nremove-bone INPUT OUTPUT BONE\nset-clip INPUT OUTPUT OLD_NAME NAME DURATION\nremove-clip INPUT OUTPUT CLIP\nset-region INPUT OUTPUT ID NAME BONE RELATIVE_ASSET X Y ROT WIDTH HEIGHT\nremove-region INPUT OUTPUT ID\nevaluate-region INPUT ID CLIP SECONDS\nset-mesh-sample INPUT OUTPUT ID NAME RELATIVE_ASSET FIRST_BONE SECOND_BONE\nremove-mesh INPUT OUTPUT ID\ninspect-draw-order INPUT\nset-draw-order INPUT OUTPUT ID...\nreset-draw-order INPUT OUTPUT\ninspect-atlas PATH.atlas\nbind-atlas-region INPUT OUTPUT RELATIVE_ATLAS ID EXACT_REGION\ninspect-atlas-rects INPUT\nset-atlas-rect INPUT OUTPUT ID X Y WIDTH HEIGHT\nremove-atlas-rect INPUT OUTPUT ID\nmove-draw-order INPUT OUTPUT ID earlier|later\nset-ik INPUT OUTPUT ID ROOT CHILD TARGET_X TARGET_Y BEND\nremove-ik INPUT OUTPUT ID\nevaluate-mesh INPUT ID CLIP SECONDS\ninventory-editor-project INPUT\nsnapshot-editor-project INPUT NEW_OUTPUT.spx.snapshot.json\ninspect-editor-snapshot INPUT\nextract-editor-snapshot INPUT NEW_OUTPUT.payload PART\nselect-editor-skeleton INPUT NEW_OUTPUT MEMBER\nimport-editor-member INPUT NEW_OUTPUT MEMBER\ninspect-editor-project INPUT\nimport-editor-project INPUT NEW_OUTPUT.spx");
         return;
     }
     var command = args.Get(0);
@@ -212,7 +219,7 @@ fn main() {
         for i in 0..read.Regions.Len(){const r=read.Regions[i];Io.Println("region\t"+read.Pages[r.PageIndex].Name+"\t"+r.Name+"\t"+ToString(r.X)+"\t"+ToString(r.Y)+"\t"+ToString(r.Width)+"\t"+ToString(r.Height)+"\t"+r.Reason);}
         return;
     }
-    var editing = (command=="bind-atlas-region" && args.Len()==6) || (command=="set-atlas-rect" && args.Len()==8) || (command=="remove-atlas-rect" && args.Len()==4) || (command=="set-draw-order" && args.Len()>=4 && args.Len()<=291) ||
+    var editing = (command=="set-curve" && args.Len()==11) || (command=="remove-curve" && args.Len()==7) || (command=="bind-atlas-region" && args.Len()==6) || (command=="set-atlas-rect" && args.Len()==8) || (command=="remove-atlas-rect" && args.Len()==4) || (command=="set-draw-order" && args.Len()>=4 && args.Len()<=291) ||
         (command=="reset-draw-order" && args.Len()==3) || (command=="move-draw-order" && args.Len()==5) ||
         (command == "add-bone" && args.Len() == 9) ||
         (command == "set-bone" && args.Len() == 10) ||
@@ -227,7 +234,7 @@ fn main() {
         (command == "set-mesh-sample" && args.Len() == 8) ||
         (command == "remove-mesh" && args.Len() == 4) ||
         (command == "set-step" && args.Len() == 7) || (command == "set-ik" && args.Len() == 9) || (command == "remove-ik" && args.Len() == 4);
-    if (!(((command == "validate" || command == "inspect" || command == "inspect-draw-order" || command=="inspect-atlas-rects") && args.Len() == 2) || (command == "roundtrip" && args.Len() == 3) || (command == "evaluate" && args.Len() == 4) || ((command == "evaluate-region" || command == "evaluate-mesh") && args.Len() == 5) || editing)) {
+    if (!(((command == "validate" || command == "inspect" || command == "inspect-draw-order" || command=="inspect-atlas-rects" || command=="inspect-curves") && args.Len() == 2) || (command == "roundtrip" && args.Len() == 3) || (command == "evaluate" && args.Len() == 4) || ((command == "evaluate-region" || command == "evaluate-mesh") && args.Len() == 5) || editing)) {
         Fail("invalid command or argument count; use help"); return;
     }
     var read = project.Load(args.Get(1));
@@ -235,6 +242,9 @@ fn main() {
     var model = read.Value;
     if (editing) { Edit(model,args); return; }
     if (command == "inspect") { Inspect(model); return; }
+    if(command=="inspect-curves"){
+        for i in 0..model.Curves.Len(){const c=model.Curves[i];Io.Println(model.Clips[c.ClipIndex].Name+"\t"+model.Bones[c.BoneIndex].Name+"\t"+ToString(c.Start)+"\t"+ToString(c.End)+"\t"+CurveName(c.Channel)+"\t"+ToString(c.X1)+"\t"+ToString(c.Y1)+"\t"+ToString(c.X2)+"\t"+ToString(c.Y2));}return;
+    }
     if(command=="inspect-atlas-rects"){
         for i in 0..model.Atlas.Len(){const r=model.Atlas[i];Io.Println(r.Id+"\t"+ToString(r.X)+"\t"+ToString(r.Y)+"\t"+ToString(r.Width)+"\t"+ToString(r.Height));}return;
     }

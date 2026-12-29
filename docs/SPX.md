@@ -223,3 +223,30 @@ Current rectangle subset requires unrotated, untrimmed, nonindexed, straight
 alpha, nonrepeating PNG. Linear/Nearest page sampler settings are recognized
 but not transferred to runtime. Full visual/atlas interoperability remains
 a separate gate.
+
+
+## SPX version 9: outgoing component cubic curves
+
+After all other records, one or more `curve<TAB>CLIP_INDEX<TAB>BONE_INDEX<TAB>START<TAB>END<TAB>CHANNEL<TAB>X1<TAB>Y1<TAB>X2<TAB>Y2`
+records. CLIP_INDEX, BONE_INDEX and CHANNEL are canonical decimal indices
+(0 X, 1 Y, 2 rotation); all times and controls are binary64 hex as before.
+START and END identify existing adjacent keys on that bone exactly; no
+duplicate component, step-mask overlap, or IK-child translation. X1/X2
+are normalized time controls, 0 ≤ X1 ≤ X2 ≤ 1; Y1/Y2 are absolute local
+component values, including overshoot within the finite project bounds.
+Curve count ≤4,096; line cap 12,700, byte cap unchanged. SPX/9 retains previous
+optional records and outgoing key masks. Removing the last curve restores
+the lowest applicable native format byte-for-byte.
+
+Evaluation is native mathematical cubic: invert monotone time with 36 fixed
+bisection iterations, evaluate Bernstein cubic value, preserving exact
+key endpoints. It is not the original Spine 4.3 runtime's sampled float32
+ten-segment approximation; that requires a distinct explicit import mode.
+Moving an endpoint updates exact identity while preserving normalized time
+and absolute value handles if adjacency remains valid. Inserting/removing
+a key that invalidates a curve, or applying a conflicting step mask, fails
+closed; explicitly remove the curve first.
+
+CLI: `set-curve INPUT OUTPUT CLIP BONE TIME x|y|rotation X1 Y1 X2 Y2`,
+`remove-curve INPUT OUTPUT CLIP BONE TIME x|y|rotation`,
+`inspect-curves INPUT`. Existing atomic edit/destination validation applies.

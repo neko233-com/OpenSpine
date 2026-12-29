@@ -42,6 +42,7 @@ pub class State {
     CameraDownY:int64;
     CameraBeforeX:int64;
     CameraBeforeY:int64;
+    CurveChannel:int32;
     KeyDragging:bool;
     KeyDragMoved:bool;
     KeyDragStart:int64;
@@ -428,6 +429,42 @@ pub fn AdjustParent(direction:int32)->bool {
 }
 
 // Selected-bone key navigation uses exact stored times, not rounded pixels.
+pub fn SelectCurveChannel(channel:int32)->bool{if(channel<0 || channel>2){return false;}self.CurveChannel=channel;return true;}
+pub fn SelectedCurve()->int32{return project.CurveIndex(self.Model,self.Clip,self.Bone,self.Time,self.CurveChannel);}
+pub fn HasCurveSegment()->bool{return self.HasCurrentKey() && project.NextKeyTime(self.Model,self.Clip,self.Bone,self.Time)>self.Time;}
+fn CurveValue(p:project.Pose)->float64{if(self.CurveChannel==0){return p.X;}if(self.CurveChannel==1){return p.Y;}return p.Rotation;}
+pub fn SetSelectedCurve(x1:float64,y1:float64,x2:float64,y2:float64)->bool{
+    if(!self.HasCurveSegment()){return false;}
+    const result=edit.SetCurve(self.Model,self.Clip,self.Bone,self.Time,self.CurveChannel,x1,y1,x2,y2);
+    if(!result.Ok){self.Status=result.Error;return false;}
+    const error=edit.Record(self.History,result.Value);if(error!=""){self.Status=error;return false;}
+    self.Model=result.Value;self.UpdateDirty();self.Status="Cubic curve updated";return true;
+}
+pub fn EaseSelectedCurve()->bool{
+    if(!self.HasCurveSegment()){return false;}
+    const end=project.NextKeyTime(self.Model,self.Clip,self.Bone,self.Time);
+    const a=project.LocalPose(self.Model,self.Clip,self.Time,self.Bone);const b=project.LocalPose(self.Model,self.Clip,end,self.Bone);
+    return self.SetSelectedCurve(0.25,self.CurveValue(a),0.75,self.CurveValue(b));
+}
+pub fn LinearSelectedCurve()->bool{
+    if(!self.HasCurrentKey()){return false;}
+    var result=new edit.EditResult{Ok:false,Value:project.NewEmpty("Invalid"),Error:"No selected curve"};
+    if(self.SelectedCurve()>=0){result=edit.RemoveCurve(self.Model,self.Clip,self.Bone,self.Time,self.CurveChannel);}
+    else{
+        var bit:int32=1;if(self.CurveChannel==1){bit=2;}else if(self.CurveChannel==2){bit=4;}
+        const keys=self.Model.Clips[self.Clip].Keys;
+        for i in 0..keys.Len(){const k=keys[i];if(k.Time==self.Time && k.BoneIndex==self.Bone && (k.StepMask/bit)%2!=0){result=edit.SetStepMask(self.Model,self.Clip,self.Bone,self.Time,k.StepMask-bit);}}
+    }
+    if(!result.Ok){self.Status=result.Error;return false;}
+    const error=edit.Record(self.History,result.Value);if(error!=""){self.Status=error;return false;}
+    self.Model=result.Value;self.UpdateDirty();self.Status="Linear channel restored";return true;
+}
+pub fn AdjustSelectedCurve(handle:int32,delta:float64)->bool{
+    const index=self.SelectedCurve();if(index<0){return false;}
+    const c=self.Model.Curves[index];var x1=c.X1;var y1=c.Y1;var x2=c.X2;var y2=c.Y2;
+    if(handle==0){x1+=delta;}else if(handle==1){y1+=delta;}else if(handle==2){x2+=delta;}else if(handle==3){y2+=delta;}else{return false;}
+    return self.SetSelectedCurve(x1,y1,x2,y2);
+}
 pub fn JumpKey(direction:int32)->bool {
     if(self.Playing || self.Clip<0 || self.Clip>=self.Model.Clips.Len() || self.Bone<0 || self.Bone>=self.Model.Bones.Len() || (direction!=-1 && direction!=1)){return false;}
     var found=false; var target=self.Time;
@@ -521,5 +558,5 @@ pub fn Create()->State {
     var selected:int32=-1; if(model.Bones.Len()>0){selected=0;}
     var clip:int32=-1; if(model.Clips.Len()>0){clip=0;}
     var history=edit.BeginHistory(model);var saved=project.Encode(model);
-    return new State{Model:model,Bone:selected,SlotId:"",MeshId:"",Clip:clip,Time:0.0,Playing:false,Animation:false,Dirty:false,Scroll:0,InspectorScroll:0,TreeRevision:0,LightTheme:false,ReduceTransparency:false,Status:"Ready",History:history,SavedSnapshot:saved,AssetMode:0,AssetDraft:"",AssetTarget:"",AssetBone:-1,MeshVertex:-1,BlendPrimary:-1,BlendSecondary:-1,IkSelected:false,Stage:0,TreeTab:0,TimelineStart:0,TimelineSpan:0,TimelineSnap:false,CameraX:0,CameraY:0,CameraZoom:1.0,CameraDragging:false,CameraDownX:0,CameraDownY:0,CameraBeforeX:0,CameraBeforeY:0,KeyDragging:false,KeyDragMoved:false,KeyDragStart:0,KeyDragFrom:0.0,KeyDragCandidate:0.0};
+    return new State{Model:model,Bone:selected,SlotId:"",MeshId:"",Clip:clip,Time:0.0,Playing:false,Animation:false,Dirty:false,Scroll:0,InspectorScroll:0,TreeRevision:0,LightTheme:false,ReduceTransparency:false,Status:"Ready",History:history,SavedSnapshot:saved,AssetMode:0,AssetDraft:"",AssetTarget:"",AssetBone:-1,MeshVertex:-1,BlendPrimary:-1,BlendSecondary:-1,IkSelected:false,Stage:0,TreeTab:0,TimelineStart:0,TimelineSpan:0,TimelineSnap:false,CameraX:0,CameraY:0,CameraZoom:1.0,CameraDragging:false,CameraDownX:0,CameraDownY:0,CameraBeforeX:0,CameraBeforeY:0,CurveChannel:2,KeyDragging:false,KeyDragMoved:false,KeyDragStart:0,KeyDragFrom:0.0,KeyDragCandidate:0.0};
 }

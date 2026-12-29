@@ -179,7 +179,7 @@ perform GPU skinning or validate physical mouse input.
 ### Explicit JSON editor project conversion
 
 Two different project families currently use the `.spx` extension. Native
-OpenSpine SPX/1–8 is tab-separated; JSON editor-project version 1 is a different
+OpenSpine SPX/1–9 is tab-separated; JSON editor-project version 1 is a different
 format. Ordinary open/validate rejects JSON rather than confusing the formats.
 A separately invoked converter accepts a deliberately narrow bind-pose, rigid region, and linear translation/rotation subset:
 
@@ -434,3 +434,19 @@ contract), dimensions up to 4096, and at most 64 MiB decoded RGBA; at most one
 selected native texture. Actual synthetic 2048×1100 atlas compressed to
 12,477 bytes and decoded to 9,011,200 RGBA bytes, both rigid/mesh cropped
 frames and bounds/Undo verified. No large fixture retained.
+
+### Native cubic curve authoring (SPX/9)
+
+```sh
+openspine set-curve Model.spx Curved.spx Flap Wing 0 rotation 0.25 -30 0.75 60
+openspine inspect-curves Curved.spx
+openspine remove-curve Curved.spx Linear.spx Flap Wing 0 rotation
+```
+
+Select X/Y/rotation in Graph Inspector, click an exact key marker, apply Ease,
+restore Linear, or nudge normalized handle times and absolute handle values.
+Undo is exact. Curves require adjacent exact keys, monotone time handles and
+no conflicting step channel. Actual M4 native Graph line changed 972 pixels,
+then Undo restored its exact mask; CLI midpoint and endpoints within 1e-6.
+Native cubic is mathematical; original 4.3 sampled-runtime semantics are
+distinct and not yet imported.

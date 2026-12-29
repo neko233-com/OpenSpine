@@ -75,6 +75,19 @@ pub fn SetStepMask(model:project.Model,clip:int32,bone:int32,time:float64,mask:i
     }
     return Failure("unknown key");
 }
+pub fn SetCurve(model:project.Model,clip:int32,bone:int32,start:float64,channel:int32,x1:float64,y1:float64,x2:float64,y2:float64)->EditResult{
+    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
+    const end=project.NextKeyTime(m,clip,bone,start);if(end<0.0){return Failure("curve requires next selected-bone key");}
+    const curve=new project.Curve{ClipIndex:clip,BoneIndex:bone,Start:start,End:end,Channel:channel,X1:x1,Y1:y1,X2:x2,Y2:y2};
+    const index=project.CurveIndex(m,clip,bone,start,channel);
+    if(index<0){m.Curves.Push(curve);}else{m.Curves[index]=curve;}return Checked(m);
+}
+pub fn RemoveCurve(model:project.Model,clip:int32,bone:int32,start:float64,channel:int32)->EditResult{
+    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
+    const index=project.CurveIndex(m,clip,bone,start,channel);if(index<0){return Failure("unknown cubic curve");}
+    var curves:[project.Curve]=[];for i in 0..m.Curves.Len(){if(i!=index){curves.Push(m.Curves[i]);}}m.Curves=curves;
+    return Checked(m);
+}
 // Move one exact key without losing any channel or outgoing interpolation.
 pub fn MoveKey(model:project.Model,clip:int32,bone:int32,from:float64,to:float64)->EditResult {
     var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
@@ -82,7 +95,9 @@ pub fn MoveKey(model:project.Model,clip:int32,bone:int32,from:float64,to:float64
     var found:int32=-1;const c=m.Clips[clip];
     for i in 0..c.Keys.Len(){const k=c.Keys[i];if(k.BoneIndex==bone){if(k.Time==from){found=i;}else if(k.Time==to){return Failure("destination key exists");}}}
     if(found<0){return Failure("unknown key");}
-    c.Keys[found].Time=to;return Checked(m);
+    c.Keys[found].Time=to;
+    for i in 0..m.Curves.Len(){var curve=m.Curves[i];if(curve.ClipIndex==clip && curve.BoneIndex==bone){if(curve.Start==from){curve.Start=to;}else if(curve.End==from){curve.End=to;}}}
+    return Checked(m);
 }
 pub fn RemoveKey(model: project.Model, clip: int32, bone: int32, time: float64) -> EditResult {
     var copy = Copy(model);
@@ -193,6 +208,7 @@ pub fn RemoveBone(model: project.Model, index: int32) -> EditResult {
         }
     }
     m.Bones = bones;
+    for i in 0..m.Curves.Len(){if(m.Curves[i].BoneIndex>index){m.Curves[i].BoneIndex-=1;}}
     for i in 0..m.Ik.Len(){if(m.Ik[i].Root>index){m.Ik[i].Root-=1;}if(m.Ik[i].Child>index){m.Ik[i].Child-=1;}}
     for i in 0..m.Meshes.Len() {
         var mesh = m.Meshes[i];
@@ -229,6 +245,7 @@ pub fn RemoveClip(model: project.Model, index: int32) -> EditResult {
     var clips: [project.Clip] = [];
     for i in 0..m.Clips.Len() { if (i != index) { clips.Push(m.Clips[i]); } }
     m.Clips = clips;
+    var curves:[project.Curve]=[];for i in 0..m.Curves.Len(){var c=m.Curves[i];if(c.ClipIndex!=index){if(c.ClipIndex>index){c.ClipIndex-=1;}curves.Push(c);}}m.Curves=curves;
     return Checked(m);
 }
 
