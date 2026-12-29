@@ -1,0 +1,27 @@
+import "../src/EditorState.wang" as editor;
+import "../src/Edit.wang" as edit;
+import "../runtime/src/Project.wang" as project;
+import "../runtime/src/Skinning.wang" as skin;
+fn Near(a:float64,b:float64){Assert(Math.Abs(a-b)<0.000001);}
+@Test
+fn BrushPreservesGeometryExactWeightsAndSingleHistory(){
+    var state=editor.Create();const m=edit.NewMeshTriangle(state.Model,"Mesh","Triangle","Art/T.png",0,[-50.0,-40.0,50.0,-40.0,0.0,80.0]);Assert(m.Ok);
+    state.Model=m.Value;state.ResetHistory();Assert(state.SetWorkspace(1));Assert(state.SelectMesh(0));Assert(state.ToggleWeightPaint());Assert(state.ConfigureWeightPaint(1));
+    const before=project.Encode(state.Model);const points=skin.EvaluateMesh(state.Model,0,-1,0.0);
+    Assert(state.BeginWeightStroke(100,240,2.0,200,160));Assert(state.UpdateWeightStroke(300,240));AssertEq(state.Paint.Count,2);AssertEq(state.Paint.Amounts[0],250000);AssertEq(state.Paint.Amounts[1],250000);AssertEq(state.Paint.Amounts[2],0);
+    Assert(state.UpdateWeightStroke(100,240));AssertEq(state.Paint.Amounts[0],250000);Assert(!state.CanUndo()&&!state.CanAgentBatch());AssertEq(project.Encode(state.Model),before);Assert(!state.FinishWeightStroke(false));
+    Assert(state.BeginWeightStroke(100,240,2.0,200,160));Assert(state.UpdateWeightStroke(300,240));Assert(state.FinishWeightStroke(true));Assert(state.CanUndo()&&state.Dirty);
+    for i in 0..2{const v=state.Model.Meshes[0].Vertices[i];AssertEq(v.Influences.Len(),2);AssertEq(v.Influences[0].WeightUnits,750000);AssertEq(v.Influences[1].WeightUnits,250000);}
+    const after=project.Encode(state.Model);const next=skin.EvaluateMesh(state.Model,0,-1,0.0);for i in 0..3{Near(points.Points[i].X,next.Points[i].X);Near(points.Points[i].Y,next.Points[i].Y);}
+    Assert(state.Undo());AssertEq(project.Encode(state.Model),before);Assert(!state.CanUndo());Assert(state.Redo());AssertEq(project.Encode(state.Model),after);
+    Assert(state.ConfigureWeightPaint(6));Assert(state.BeginWeightStroke(100,240,2.0,200,160));Assert(state.UpdateWeightStroke(300,240));Assert(state.FinishWeightStroke(true));const restored=skin.EvaluateMesh(state.Model,0,-1,0.0);for i in 0..3{Near(restored.Points[i].X,points.Points[i].X);Near(restored.Points[i].Y,points.Points[i].Y);AssertEq(state.Model.Meshes[0].Vertices[i].Influences.Len(),1);}Assert(state.Undo());AssertEq(project.Encode(state.Model),after);
+}
+@Test
+fn BrushCapacityAndStaleRefusal(){
+    const v=new project.MeshVertex{U:0.0,V:0.0,Influences:[new project.MeshInfluence{BoneIndex:0,X:0.0,Y:0.0,WeightUnits:250000},new project.MeshInfluence{BoneIndex:1,X:0.0,Y:0.0,WeightUnits:250000},new project.MeshInfluence{BoneIndex:2,X:0.0,Y:0.0,WeightUnits:250000},new project.MeshInfluence{BoneIndex:3,X:0.0,Y:0.0,WeightUnits:250000}]};
+    const skipped=edit.PaintInfluenceWeights(v,4,100000,false);Assert(skipped.Ok&&!skipped.Changed);const erased=edit.PaintInfluenceWeights(v,3,250000,true);Assert(erased.Ok&&erased.Changed);AssertEq(erased.Bones.Len(),3);AssertEq(erased.Units[0],500000);AssertEq(edit.PreviewPaintWeight(v,3,250000,true),0);
+    var state=editor.Create();const m=edit.NewMeshTriangle(state.Model,"Mesh","Triangle","Art/T.png",0,[-50.0,-40.0,50.0,-40.0,0.0,80.0]);Assert(m.Ok);state.Model=m.Value;state.ResetHistory();Assert(state.SetWorkspace(1));Assert(state.SelectMesh(0));Assert(state.ToggleWeightPaint());Assert(state.ConfigureWeightPaint(1));
+    Assert(state.BeginWeightStroke(100,240,2.0,200,160));Assert(!state.UpdateWeightStroke(1000001,0));Assert(!state.FinishWeightStroke(true));
+    Assert(state.BeginWeightStroke(100,240,2.0,200,160));const changed=edit.AddClip(state.Model,"Stale",1.0);Assert(changed.Ok);state.Model=changed.Value;const exact=project.Encode(state.Model);Assert(!state.FinishWeightStroke(true));AssertEq(project.Encode(state.Model),exact);
+    const deform=edit.SetDeformKey(state.Model,0,"Mesh",0.5,0,false,[1.0,0.0,0.0,0.0,0.0,0.0]);Assert(deform.Ok);state.Model=deform.Value;Assert(!state.CanWeightPaint());
+}

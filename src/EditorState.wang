@@ -20,6 +20,32 @@ pub class MeshGesture{
     }
 }
 fn NewMeshGesture()->MeshGesture{return new MeshGesture{Active:false,Moved:false,Valid:false,MeshId:"",Vertex:-1,StartX:0,StartY:0,OriginX:0.0,OriginY:0.0,CandidateX:0.0,CandidateY:0.0,Scale:1.0,ModelSha256:""};}
+pub class WeightBrush{
+    Enabled:bool;Bone:int32;Radius:int64;Strength:int32;Erase:bool;Active:bool;Valid:bool;MeshId:string;ModelSha256:string;LastX:int64;LastY:int64;PositionsX:[float64];PositionsY:[float64];Amounts:[int32];Count:int32;
+    pub fn ClearStroke(){self.Active=false;self.Valid=false;self.MeshId="";self.ModelSha256="";self.PositionsX=[];self.PositionsY=[];self.Amounts=[];self.Count=0;}
+    fn Begin(id:string,digest:string,points:[skin.Point2],scale:float64,cx:int64,cy:int64,x:int64,y:int64){
+        self.ClearStroke();self.Active=true;self.Valid=true;self.MeshId=id.AsBytes().AsString();self.ModelSha256=digest.AsBytes().AsString();self.LastX=x;self.LastY=y;
+        for i in 0..points.Len(){self.PositionsX.Push(cx as float64+points[i].X*scale);self.PositionsY.Push(cy as float64-points[i].Y*scale);self.Amounts.Push(0);}
+        self.Touch(x,y);
+    }
+    fn Touch(x:int64,y:int64)->bool{
+        if(!self.Active||!self.Valid){return false;}if(x< -1000000||x>1000000||y< -1000000||y>1000000){self.Valid=false;return false;}
+        const dx=(x-self.LastX) as float64;const dy=(y-self.LastY) as float64;const squared=dx*dx+dy*dy;
+        for i in 0..self.PositionsX.Len(){
+            const px=self.PositionsX[i]-self.LastX as float64;const py=self.PositionsY[i]-self.LastY as float64;var t=0.0;if(squared>0.0){t=Math.Max(0.0,Math.Min(1.0,(px*dx+py*dy)/squared));}
+            const ox=px-dx*t;const oy=py-dy*t;const d=Math.Sqrt(ox*ox+oy*oy);
+            if(d<self.Radius as float64){const amount=((self.Strength as float64)*(1.0-d/(self.Radius as float64))+0.5) as int32;
+                if(amount>self.Amounts[i]){if(self.Amounts[i]==0){self.Count+=1;}self.Amounts[i]=amount;}}
+        }
+        self.LastX=x;self.LastY=y;return true;
+    }
+    fn Toggle(bone:int32){self.Enabled=!self.Enabled;self.Bone=bone;self.ClearStroke();}
+    fn BoneChange(delta:int32,count:int32){self.Bone=Math.Imax(0,Math.Imin(count-1,self.Bone+delta)) as int32;}
+    fn RadiusChange(delta:int64){self.Radius=Math.Imax(12,Math.Imin(120,self.Radius+delta));}
+    fn StrengthChange(delta:int32){self.Strength=Math.Imax(50000,Math.Imin(1000000,self.Strength+delta)) as int32;}
+    fn Flip(){self.Erase=!self.Erase;}
+}
+fn NewWeightBrush()->WeightBrush{return new WeightBrush{Enabled:false,Bone:0,Radius:48,Strength:250000,Erase:false,Active:false,Valid:false,MeshId:"",ModelSha256:"",LastX:0,LastY:0,PositionsX:[],PositionsY:[],Amounts:[],Count:0};}
 pub class State {
     Model:project.Model;
     Bone:int32;
@@ -49,6 +75,7 @@ pub class State {
     AssetBone:int32;
     MeshVertex:int32;
     MeshDrag:MeshGesture;
+    Paint:WeightBrush;
     TintPanel:bool;
     TintAttachment:bool;
     TintChannel:int32;
@@ -88,7 +115,7 @@ pub class State {
 pub fn SetInspectorScroll(offset:int64,limit:int64){self.InspectorScroll=Math.Imax(0,Math.Imin(Math.Imax(0,limit),offset));}
 pub fn SetTimelineWindow(start:int64,span:int64){self.TimelineStart=start;self.TimelineSpan=span;}
 pub fn ToggleTimelineSnap(){self.TimelineSnap=!self.TimelineSnap;}
-pub fn ResetCamera(){self.CameraX=0;self.CameraY=0;self.CameraZoom=1.0;self.CameraDragging=false;self.KeyDragging=false;self.KeyDragMoved=false;self.MeshDrag.Clear();}
+pub fn ResetCamera(){self.CameraX=0;self.CameraY=0;self.CameraZoom=1.0;self.CameraDragging=false;self.KeyDragging=false;self.KeyDragMoved=false;self.MeshDrag.Clear();self.Paint.ClearStroke();}
 pub fn PanCamera(deltaX:int64,deltaY:int64){self.CameraX=Math.Imax(-1000000,Math.Imin(1000000,self.CameraX+Math.Imax(-1000000,Math.Imin(1000000,deltaX))));self.CameraY=Math.Imax(-1000000,Math.Imin(1000000,self.CameraY+Math.Imax(-1000000,Math.Imin(1000000,deltaY))));}
 pub fn ZoomCamera(factor:float64,anchorX:int64,anchorY:int64)->bool {
     if(factor!=factor || factor<=0.0 || factor>8.0 || self.CameraDragging || anchorX < -1000000 || anchorX>1000000 || anchorY < -1000000 || anchorY>1000000){return false;}
@@ -501,7 +528,7 @@ pub fn SelectMeshVertexAt(index:int32)->bool{
     const mesh=self.SelectedMesh();if(self.Stage!=1||self.Animation||self.Playing||self.AssetMode!=0||self.MeshDrag.Active||mesh<0||index<0||index>=self.Model.Meshes[mesh].Vertices.Len()){return false;}
     self.MeshVertex=index;self.ResetBlend();return true;
 }
-pub fn CanMeshDrag()->bool{return self.Stage==1&&self.CanEditVertex()&&!self.CameraDragging&&!self.KeyDragging&&!self.MeshDrag.Active&&!project.HasDeform(self.Model,self.MeshId);}
+pub fn CanMeshDrag()->bool{return self.Stage==1&&self.CanEditVertex()&&!self.Paint.Enabled&&!self.CameraDragging&&!self.KeyDragging&&!self.MeshDrag.Active&&!project.HasDeform(self.Model,self.MeshId);}
 pub fn BeginMeshDrag(x:int64,y:int64,scale:float64)->bool{
     if(!self.CanMeshDrag()||scale!=scale||scale<=0.000001||scale>1000.0||x< -1000000||x>1000000||y< -1000000||y>1000000){return false;}
     const mesh=self.Model.Meshes[self.SelectedMesh()];const p=skin.TransformMeshVertex(project.Evaluate(self.Model,-1,0.0),mesh.Vertices[self.MeshVertex]);if(!p.Ok){return false;}
@@ -516,6 +543,27 @@ pub fn FinishMeshDrag(commit:bool)->bool{
     const changed=edit.SetVertexPosition(self.Model,self.MeshId,self.MeshVertex,x,y,v.U,v.V);if(!changed.Ok){self.Status=changed.Error;return false;}
     const error=edit.Record(self.History,changed.Value);if(error!=""){self.Status=error;return false;}
     self.Model=changed.Value;self.UpdateDirty();self.Status="Moved mesh vertex (one Undo)";return true;
+}
+pub fn CanWeightPaint()->bool{
+    if(self.Stage!=1||!self.CanEditVertex()||self.MeshDrag.Active||self.CameraDragging||self.KeyDragging||project.HasDeform(self.Model,self.MeshId)){return false;}
+    const visible=project.VisibleAttachmentOrderAt(self.Model,-1,0.0);for i in 0..visible.Len(){if(visible[i].Id==self.MeshId&&visible[i].Mesh){return true;}}return false;
+}
+pub fn ToggleWeightPaint()->bool{if(!self.CanWeightPaint()||self.Paint.Active){return false;}var b=self.WeightBone;if(b<0||b>=self.Model.Bones.Len()){b=0;}self.Paint.Toggle(b);return true;}
+pub fn ConfigureWeightPaint(op:int32)->bool{
+    if(!self.CanWeightPaint()||!self.Paint.Enabled||self.Paint.Active){return false;}
+    if(op==0){self.Paint.BoneChange(-1,self.Model.Bones.Len());}else if(op==1){self.Paint.BoneChange(1,self.Model.Bones.Len());}else if(op==2){self.Paint.RadiusChange(-8);}else if(op==3){self.Paint.RadiusChange(8);}else if(op==4){self.Paint.StrengthChange(-50000);}else if(op==5){self.Paint.StrengthChange(50000);}else if(op==6){self.Paint.Flip();}else{return false;}return true;
+}
+pub fn BeginWeightStroke(x:int64,y:int64,scale:float64,cx:int64,cy:int64)->bool{
+    if(!self.CanWeightPaint()||!self.Paint.Enabled||self.Paint.Active||self.Paint.Bone<0||self.Paint.Bone>=self.Model.Bones.Len()||scale!=scale||scale<=0.000001||scale>1000.0||x< -1000000||x>1000000||y< -1000000||y>1000000){return false;}
+    const mesh=self.Model.Meshes[self.SelectedMesh()];const p=skin.TransformMesh(project.Evaluate(self.Model,-1,0.0),mesh);if(!p.Ok||p.Points.Len()>1024){return false;}
+    self.Paint.Begin(self.MeshId,Crypto.Sha256(project.Encode(self.Model)),p.Points,scale,cx,cy,x,y);return true;
+}
+pub fn UpdateWeightStroke(x:int64,y:int64)->bool{return self.Paint.Touch(x,y);}
+pub fn FinishWeightStroke(commit:bool)->bool{
+    if(!self.Paint.Active){return false;}const valid=commit&&self.Paint.Valid&&self.Paint.MeshId==self.MeshId&&self.Paint.ModelSha256==Crypto.Sha256(project.Encode(self.Model))&&self.CanWeightPaint();
+    var amounts:[int32]=[];for i in 0..self.Paint.Amounts.Len(){amounts.Push(self.Paint.Amounts[i]);}self.Paint.ClearStroke();if(!valid){return false;}
+    const r=edit.PaintMeshWeights(self.Model,self.MeshId,self.Paint.Bone,amounts,self.Paint.Erase);if(!r.Ok){self.Status=r.Error;return false;}
+    const error=edit.Record(self.History,r.Value);if(error!=""){self.Status=error;return false;}self.Model=r.Value;self.ResetBlend();self.UpdateDirty();self.Status="Painted weights (one Undo)";return true;
 }
 pub fn SelectMeshVertex(direction:int32)->bool {
     if(self.Animation || self.Playing || self.AssetMode!=0 || (direction!=-1 && direction!=1)){return false;}
@@ -720,7 +768,7 @@ pub fn Tick(seconds:float64) {
     self.Time=next;self.EventStartPending=false;
 }
 pub fn SetSetup() {
-    self.Animation=false;self.Playing=false;self.Stage=0;self.EventId="";
+    self.Animation=false;self.Playing=false;self.Paint.ClearStroke();self.Paint.Enabled=false;self.Stage=0;self.EventId="";
 }
 pub fn SetTreeScroll(rows:int32){self.Scroll=Math.Imax(0,rows) as int32;}
 pub fn SetTreeTab(tab:int32)->bool {if(tab<0 || tab>4){return false;}self.TreeTab=tab;self.Scroll=0;return true;}
@@ -733,7 +781,7 @@ pub fn SetWorkspace(stage:int32)->bool {
 }
 // The history cursor and dirty marker track exact serialized project states,
 // independently of preview selection, play state or current time.
-pub fn CanAgentBatch()->bool{return !self.Playing&&!self.CameraDragging&&!self.KeyDragging&&!self.MeshDrag.Active&&self.AssetMode==0;}
+pub fn CanAgentBatch()->bool{return !self.Playing&&!self.CameraDragging&&!self.KeyDragging&&!self.MeshDrag.Active&&!self.Paint.Active&&self.AssetMode==0;}
 pub fn ReviewAgentBatch(request:string)->batch.PlanResult{return batch.Plan(project.Encode(self.Model),request);}
 pub fn CommitAgentBatch(request:string,expectedPlan:string)->bool{
     if(!self.CanAgentBatch()){self.Status="Batch unavailable while editing or playing";return false;}
@@ -755,10 +803,10 @@ fn UpdateDirty() {
     self.TreeRevision+=1;
     self.Dirty=project.Encode(self.Model)!=self.SavedSnapshot;
 }
-pub fn CanUndo()->bool {return !self.Playing && !self.MeshDrag.Active && edit.CanUndo(self.History);}
-pub fn CanRedo()->bool {return !self.Playing && !self.MeshDrag.Active && edit.CanRedo(self.History);}
+pub fn CanUndo()->bool {return !self.Playing && !self.MeshDrag.Active && !self.Paint.Active && edit.CanUndo(self.History);}
+pub fn CanRedo()->bool {return !self.Playing && !self.MeshDrag.Active && !self.Paint.Active && edit.CanRedo(self.History);}
 fn RestoreSelection() {
-    self.MeshDrag.Clear();self.Playing=false;
+    self.MeshDrag.Clear();self.Paint.ClearStroke();if(self.Paint.Bone>=self.Model.Bones.Len()){self.Paint.Enabled=false;}self.Playing=false;
     if(self.SelectedAsset()<0){self.AssetGuid="";}
     if(self.SelectedEvent()<0){self.EventId="";}else if(self.Model.EventKeys[self.SelectedEvent()].ClipIndex!=self.Clip){self.EventId="";}
     if(self.EventDefinitionIndex>=self.Model.EventDefinitions.Len()){self.EventDefinitionIndex=0;}
@@ -1125,5 +1173,5 @@ pub fn Create()->State {
     var selected:int32=-1; if(model.Bones.Len()>0){selected=0;}
     var clip:int32=-1; if(model.Clips.Len()>0){clip=0;}
     var history=edit.BeginHistory(model);var saved=project.Encode(model);
-    return new State{Model:model,Bone:selected,SlotId:"",MeshId:"",MaskId:"",MaskVertex:0,Clip:clip,Time:0.0,Playing:false,Animation:false,Dirty:false,Scroll:0,InspectorScroll:0,TreeRevision:0,LightTheme:false,ReduceTransparency:false,Status:"Ready",History:history,SavedSnapshot:saved,AssetMode:0,AssetGuid:"",AssetExpectedRevision:0,AssetExpectedPath:"",AssetDraft:"",AssetTarget:"",AssetBone:-1,MeshVertex:-1,MeshDrag:NewMeshGesture(),TintPanel:false,TintAttachment:false,TintChannel:0,ScalePanel:false,ScaleAxis:0,ShearPanel:false,ShearAxis:0,WeightBone:-1,WeightCandidate:-1,BlendPrimary:-1,BlendSecondary:-1,IkSelected:false,Stage:0,TreeTab:0,TimelineStart:0,TimelineSpan:0,TimelineSnap:false,CameraX:0,CameraY:0,CameraZoom:1.0,CameraDragging:false,CameraDownX:0,CameraDownY:0,CameraBeforeX:0,CameraBeforeY:0,CurveChannel:2,EventId:"",EventDefinitionIndex:0,EventStartPending:true,FiredEvents:0,LastEvent:"",KeyDragging:false,KeyDragMoved:false,KeyDragStart:0,KeyDragFrom:0.0,KeyDragCandidate:0.0};
+    return new State{Model:model,Bone:selected,SlotId:"",MeshId:"",MaskId:"",MaskVertex:0,Clip:clip,Time:0.0,Playing:false,Animation:false,Dirty:false,Scroll:0,InspectorScroll:0,TreeRevision:0,LightTheme:false,ReduceTransparency:false,Status:"Ready",History:history,SavedSnapshot:saved,AssetMode:0,AssetGuid:"",AssetExpectedRevision:0,AssetExpectedPath:"",AssetDraft:"",AssetTarget:"",AssetBone:-1,MeshVertex:-1,MeshDrag:NewMeshGesture(),Paint:NewWeightBrush(),TintPanel:false,TintAttachment:false,TintChannel:0,ScalePanel:false,ScaleAxis:0,ShearPanel:false,ShearAxis:0,WeightBone:-1,WeightCandidate:-1,BlendPrimary:-1,BlendSecondary:-1,IkSelected:false,Stage:0,TreeTab:0,TimelineStart:0,TimelineSpan:0,TimelineSnap:false,CameraX:0,CameraY:0,CameraZoom:1.0,CameraDragging:false,CameraDownX:0,CameraDownY:0,CameraBeforeX:0,CameraBeforeY:0,CurveChannel:2,EventId:"",EventDefinitionIndex:0,EventStartPending:true,FiredEvents:0,LastEvent:"",KeyDragging:false,KeyDragMoved:false,KeyDragStart:0,KeyDragFrom:0.0,KeyDragCandidate:0.0};
 }

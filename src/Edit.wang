@@ -959,3 +959,52 @@ pub fn SampleMesh(id: string, name: string, asset: string, firstBone: int32, sec
     var v2 = new project.MeshVertex { U: 0.0, V: 1.0, Influences: [new project.MeshInfluence { BoneIndex: b, X: 0.0, Y: 0.0, WeightUnits: 1000000 }] };
     return new project.MeshSlot { Id: id, Name: name, AssetPath: asset, Vertices: [v0,v1,v2], Indices: [0,1,2] };
 }
+
+// Deterministic setup weight brush. Positive integer millionths are exact;
+// never silently replace a fifth influence or remove the final influence.
+pub class PaintedWeights {Ok:bool;Changed:bool;Bones:[int32];Units:[int32];Target:int32;}
+pub fn PaintInfluenceWeights(vertex:project.MeshVertex,bone:int32,amount:int32,erase:bool)->PaintedWeights{
+    if(bone<0||amount<0||amount>1000000||vertex.Influences.Len()==0||vertex.Influences.Len()>4){return new PaintedWeights{Ok:false,Changed:false,Bones:[],Units:[],Target:0};}
+    var bones:[int32]=[];var units:[int32]=[];var target:int32=-1;var total:int32=0;var previous:int32=-1;
+    for i in 0..vertex.Influences.Len(){const v=vertex.Influences[i];if(v.BoneIndex<=previous||v.WeightUnits<=0||v.WeightUnits>1000000){return new PaintedWeights{Ok:false,Changed:false,Bones:[],Units:[],Target:0};}
+        previous=v.BoneIndex;bones.Push(v.BoneIndex);units.Push(v.WeightUnits);total+=v.WeightUnits;if(v.BoneIndex==bone){target=i;}
+    }
+    if(total!=1000000){return new PaintedWeights{Ok:false,Changed:false,Bones:[],Units:[],Target:0};}
+    var original:int32=0;if(target>=0){original=units[target];}
+    if(amount==0||(erase&&(target<0||bones.Len()==1))||(!erase&&target<0&&bones.Len()==4)||(!erase&&original==1000000)){
+        return new PaintedWeights{Ok:true,Changed:false,Bones:bones,Units:units,Target:original};
+    }
+    if(erase){
+        var other:int32=-1;for i in 0..bones.Len(){if(i!=target&&(other<0||units[i]>units[other]||(units[i]==units[other]&&bones[i]<bones[other]))){other=i;}}
+        if(other<0){return new PaintedWeights{Ok:true,Changed:false,Bones:bones,Units:units,Target:original};}
+        const moved=Math.Imin(amount,units[target]) as int32;units[target]-=moved;units[other]+=moved;
+    }else{
+        if(target<0){target=bones.Len();bones.Push(bone);units.Push(0);}
+        var remaining=Math.Imin(amount,1000000-units[target]) as int32;
+        while(remaining>0){var donor:int32=-1;for i in 0..bones.Len(){if(i!=target&&units[i]>0&&(donor<0||units[i]>units[donor]||(units[i]==units[donor]&&bones[i]<bones[donor]))){donor=i;}}
+            if(donor<0){return new PaintedWeights{Ok:false,Changed:false,Bones:[],Units:[],Target:0};}const moved=Math.Imin(remaining,units[donor]) as int32;units[donor]-=moved;units[target]+=moved;remaining-=moved;}
+    }
+    var finalBones:[int32]=[];var finalUnits:[int32]=[];var previousBone:int32=-1;for k in 0..bones.Len(){var at:int32=-1;for i in 0..bones.Len(){if(units[i]>0&&bones[i]>previousBone&&(at<0||bones[i]<bones[at])){at=i;}}if(at>=0){previousBone=bones[at];finalBones.Push(bones[at]);finalUnits.Push(units[at]);}}
+    return new PaintedWeights{Ok:true,Changed:units[target]!=original,Bones:finalBones,Units:finalUnits,Target:units[target]};
+}
+// The heat-map uses the exact scalar rule without constructing a model or
+// weight arrays on each frame; a fifth/last influence is explicitly skipped.
+pub fn PreviewPaintWeight(vertex:project.MeshVertex,bone:int32,amount:int32,erase:bool)->int32{
+    var target:int32=0;for i in 0..vertex.Influences.Len(){if(vertex.Influences[i].BoneIndex==bone){target=vertex.Influences[i].WeightUnits;}}
+    if(erase){if(vertex.Influences.Len()==1){return target;}return Math.Imax(0,target-amount) as int32;}
+    if(target==0&&vertex.Influences.Len()>=4){return 0;}return Math.Imin(1000000,target+amount) as int32;
+}
+pub fn PaintMeshWeights(model:project.Model,id:string,bone:int32,amounts:[int32],erase:bool)->EditResult{
+    if(project.HasDeform(model,id)||bone<0||bone>=model.Bones.Len()){return Failure("deform lock or invalid brush bone");}
+    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;const index=FindMesh(m,id);
+    if(index<0||amounts.Len()!=m.Meshes[index].Vertices.Len()||amounts.Len()>1024){return Failure("invalid brush mesh/vertex shape");}
+    const setup=project.Evaluate(m,-1,0.0);var mesh=m.Meshes[index];var changed:int32=0;
+    for i in 0..amounts.Len(){
+        if(amounts[i]<0||amounts[i]>1000000){return Failure("invalid brush strength");}if(amounts[i]==0){continue;}
+        const v=mesh.Vertices[i];const weights=PaintInfluenceWeights(v,bone,amounts[i],erase);if(!weights.Ok){return Failure("invalid vertex weights");}if(!weights.Changed){continue;}
+        const p=skin.TransformMeshVertex(setup,v);if(!p.Ok){return Failure(p.Error);}
+        const bound=BindWeights(setup,weights.Bones,weights.Units,p.Points[0].X,p.Points[0].Y);if(bound.Len()==0){return Failure("brush inverse bind refused");}
+        mesh.Vertices[i].Influences=bound;changed+=1;
+    }
+    if(changed==0){return Failure("no eligible brush weights changed");}return Checked(m);
+}

@@ -188,6 +188,9 @@ class Verifier:
         binary = select("EditorMeshVertexDragWindowProbe")
         if core.is_file():
             self.run("UI:MeshVertexDrag", [sys.executable, "tools/VerifyMeshVertexDrag.py", str(core), "--ui", str(binary)], timeout=60, probe="EditorMeshVertexDragWindowProbe")
+        binary = select("EditorMeshWeightPaintWindowProbe")
+        if binary is not None and core.is_file():
+            self.run("UI:MeshWeightPaint", [sys.executable, "tools/VerifyMeshWeightPaint.py", str(core), "--ui", str(binary)], timeout=60, probe="EditorMeshWeightPaintWindowProbe")
         binary = select("EditorMeshMetadataWindowProbe")
         if binary is not None and core.is_file():
             self.run("UI:MeshMetadata", [sys.executable, "tools/VerifyMeshMetadata.py", str(core), "--ui", str(binary)], timeout=60, probe="EditorMeshMetadataWindowProbe")

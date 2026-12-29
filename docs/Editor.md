@@ -864,3 +864,32 @@ coordinates/inverse-bind refuse the move. The Dev registered semantic
 handle action selects only, not remote OS pointer injection. Actual native
 registered handle/coordinate and textured mask acceptance uses synthetic
 geometry; physical focus and mouse movement remain a separate gate.
+
+### Selected-bone setup weight brush
+
+In the Mesh stage select a visible mesh without deform keys and choose Paint
+weights. Pick the target bone, Add/Erase, radius (12–120 viewport pixels),
+and strength (5–100% of one million integer units). Vertices show the
+selected bone's weight, blue at zero to red at full. While a focused pointer
+stroke is captured, each vertex's contribution is the maximum linear
+falloff over swept segments; event frequency does not multiply strength.
+The heatmap changes immediately, while model/UV/geometry/history do not.
+
+Add transfers weight from the largest remaining influence (ties by smallest
+bone index), never introduces a fifth. Erase transfers to the largest other
+influence, never removes the final influence. Zero weights are removed,
+positive weights sum exactly to 1,000,000, and each changed vertex is
+rebound at its original setup-world location (floating evaluation tolerance).
+Singular inverse-bind, changed model/deform or invalid coordinates refuse
+the entire stroke. Pointer release commits all eligible vertices as one
+Undo/Redo, Escape/focus/capture loss discards it. No pressure or topology
+painting, automatic skinning, or physical pointer acceptance is claimed.
+The Dev inspector exposes stable brush configuration controls and context;
+semantic selection is not remote pointer stroke injection. For scripted
+multi-edit use the reviewed Agent batch interface separately.
+
+Actual synthetic M4 CGL native gate used registered controls and swept
+coordinates with an unchanged texture: 207 heatmap pixels, 126 changed,
+preview and committed heatmap exact, Undo exact and saved/reopened model.
+VM/native 2/2 each and adjacent drag VM 2/2. Wang 1.0.10 compiler SHA256
+`be29526469f4c97b73ea3e7dbdd71bb639321d04e621fac9aeaaed30ddd0a042`.

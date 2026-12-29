@@ -285,7 +285,7 @@ fn Toggle(view:gui.Ui,state:editor.State,path:string){
 // Shared bounded logical search edit, not a keyboard or OS event injector.
 pub fn HierarchySearch(preview:PreviewSession)->string{return preview.Hierarchy.Query;}
 pub fn SetHierarchySearch(preview:PreviewSession,state:editor.State,text:string)->bool{
-    if(state.AssetMode!=0 || state.CameraDragging || state.KeyDragging || state.MeshDrag.Active || preview.Dock.Active!=0){return false;}
+    if(state.AssetMode!=0 || state.CameraDragging || state.KeyDragging || state.MeshDrag.Active || state.Paint.Active || preview.Dock.Active!=0){return false;}
     if(!preview.Hierarchy.Replace(text)){return false;}state.SetTreeScroll(0);return true;
 }
 pub fn NewPreview()->PreviewSession{return new PreviewSession{Texture:gui.blank(),SlotId:"",AssetPath:"",CropIdentity:"",CropX:0,CropY:0,CropWidth:0,CropHeight:0,Dock:NewDock(),Hierarchy:NewHierarchy(),Scene:scene.Create(16,67108864),MeshView:NewMeshViewport()};}
@@ -900,12 +900,21 @@ fn Viewport(view:gui.Ui,state:editor.State,height:int64,preview:PreviewSession) 
         if(tx>=x+8 && tx<x+w-8 && ty>=Top+8 && ty<Top+height-8){gui.hit(view,"ikSelect",tx-8,ty-8,17,17);}
     }
     // Topmost registered setup mesh handles are drawn after bones/IK.
+    const canPaint=state.CanWeightPaint();
     for k in 0..handles.Len(){
         const p=handles[k];const px=Pixel(p.X,scale,centerX);const py=Pixel(-p.Y,scale,centerY);
         if(px>=x+8&&px<x+w-8&&py>=Top+8&&py<Top+height-8){
             gui.box(view,px-5,py-5,11,11,0x342A46);var color:int64=0xCBA6FF;if(k==state.MeshVertex){color=0xFFB86C;}
-            gui.box(view,px-3,py-3,7,7,color);gui.hit(view,"meshVertex:"+ToString(k),px-7,py-7,15,15);
+            if(state.Paint.Enabled&&canPaint){
+                var amount:int32=0;if(state.Paint.Active&&state.Paint.Valid&&k<state.Paint.Amounts.Len()){amount=state.Paint.Amounts[k];}
+                const mesh=state.Model.Meshes[state.SelectedMesh()];const units=edit.PreviewPaintWeight(mesh.Vertices[k],state.Paint.Bone,amount,state.Paint.Erase);const red=(units as int64)*255/1000000;
+                color=red*65536+32*256+(255-red);gui.box(view,px-6,py-6,13,13,0xEEEEEE);gui.box(view,px-4,py-4,9,9,color);
+            }else{gui.box(view,px-3,py-3,7,7,color);}gui.hit(view,"meshVertex:"+ToString(k),px-7,py-7,15,15);
         }
+    }
+    if(state.Paint.Active&&state.Paint.Valid){
+        for i in 0..24{const a=(i as float64)*6.283185307179586/24.0;const b=((i+1) as float64)*6.283185307179586/24.0;const r=state.Paint.Radius as float64;
+            gui.line(view,state.Paint.LastX+(r*Math.Cos(a)) as int64,state.Paint.LastY+(r*Math.Sin(a)) as int64,state.Paint.LastX+(r*Math.Cos(b)) as int64,state.Paint.LastY+(r*Math.Sin(b)) as int64,0xF1D49B);}
     }
     gui.clip(view,0,0,0,0);
     var mode="SETUP";if(state.Animation){mode="ANIMATE";}else if(state.Stage==1){mode="MESH";}CompactLabel(view,x+12,Top+8,110,mode,Ink,Background);
@@ -918,6 +927,16 @@ fn Viewport(view:gui.Ui,state:editor.State,height:int64,preview:PreviewSession) 
         RecordGlass(apple.GlassSegmentedIds(view,Style,hx,Top+5,54,28,fitLabels,fitIds,-1,true,-1,"clear",state.ReduceTransparency));
         RecordGlass(apple.GlassSegmentedIds(view,Style,hx+58,Top+5,186,28,cameraLabels,cameraIds,-1,true,-1,"clear",state.ReduceTransparency));
         RecordGlass(apple.GlassLabel(view,Style,hx+248,Top+5,80,28,ToString((state.CameraZoom*100.0) as int64)+"%","clear",state.ReduceTransparency));
+    }
+    if(canPaint&&w>=380){
+        var name="Paint weights";var bg=Surface;if(state.Paint.Enabled){name="Exit brush";bg=Selected;}
+        CompactButton(view,"paintMode",x+12,Top+36,96,name,Ink,bg);
+        if(state.Paint.Enabled){
+            CompactButton(view,"paintBonePrev",x+112,Top+36,26,"<",Ink,Surface);CompactLabel(view,x+140,Top+37,118,state.Model.Bones[state.Paint.Bone].Name,Ink,Panel);
+            CompactButton(view,"paintBoneNext",x+260,Top+36,26,">",Ink,Surface);var op="Add";if(state.Paint.Erase){op="Erase";}CompactButton(view,"paintErase",x+290,Top+36,72,op,Ink,Selected);
+            CompactButton(view,"paintRadius-",x+12,Top+60,24,"-",Ink,Surface);CompactLabel(view,x+38,Top+61,85,"Radius "+ToString(state.Paint.Radius),Ink,Panel);CompactButton(view,"paintRadius+",x+125,Top+60,24,"+",Ink,Surface);
+            CompactButton(view,"paintStrength-",x+155,Top+60,24,"-",Ink,Surface);CompactLabel(view,x+181,Top+61,106,"Strength "+ToString(state.Paint.Strength/10000)+"%",Ink,Panel);CompactButton(view,"paintStrength+",x+289,Top+60,24,"+",Ink,Surface);
+        }
     }
     const hudW=Math.Imin(470,w-24);
     if(hudW>352 && height>180 && state.Stage!=5){
@@ -1153,6 +1172,9 @@ pub fn Action(view:gui.Ui,state:editor.State,path:string,key:int64,target:string
     if(target.StartsWith("treeExpand:")){preview.Hierarchy.Toggle(state,target);return;}
     if(key==32 || target=="play"){state.TogglePlay();return;}
     if(target=="setup"){state.SetWorkspace(0);return;}
+    if(target=="paintMode"){state.ToggleWeightPaint();return;}
+    const paintIds:[string]=["paintBonePrev","paintBoneNext","paintRadius-","paintRadius+","paintStrength-","paintStrength+","paintErase"];
+    for i in 0..paintIds.Len(){if(target==paintIds[i]){state.ConfigureWeightPaint(i);return;}}
     if(target=="meshStage"){state.SetWorkspace(1);return;}
     if(target=="constraintsStage"){state.SetWorkspace(2);return;}
     if(target.StartsWith("groupSelect:")){for i in 0..state.Model.SlotGroups.Len(){const id=state.Model.SlotGroups[i].Id;if(target=="groupSelect:"+id){state.SelectGroup(id);return;}}}
@@ -1367,6 +1389,12 @@ fn BeginMeshPointer(view:gui.Ui,state:editor.State,preview:PreviewSession)->bool
     if(!state.BeginMeshDrag(view.host.x,view.host.y,preview.MeshView.Scale)){gui.release_pointer(view);return false;}
     preview.MeshView.Freeze();return true;
 }
+fn BeginWeightPointer(view:gui.Ui,state:editor.State,preview:PreviewSession)->bool{
+    if(!gui.pointer_focused(view)||gui.has_capture(view)||!state.CanWeightPaint()){return false;}
+    if(!gui.capture_pointer(view)){return false;}
+    if(!state.BeginWeightStroke(view.host.x,view.host.y,preview.MeshView.Scale,preview.MeshView.CenterX,preview.MeshView.CenterY)){gui.release_pointer(view);return false;}
+    preview.MeshView.Freeze();return true;
+}
 pub fn HandleInput(view:gui.Ui,state:editor.State,path:string,preview:PreviewSession)->int32{
     var dirty=false;
     if(preview.Dock.Active!=0){
@@ -1374,6 +1402,12 @@ pub fn HandleInput(view:gui.Ui,state:editor.State,path:string,preview:PreviewSes
         preview.Dock.Update(view);
         if(view.close){return -1;}
         if(cancel){return 1;}
+    }
+    else if(state.Paint.Active){
+        if(view.close||view.key==27||!gui.pointer_focused(view)){state.FinishWeightStroke(false);gui.release_pointer(view);if(view.close){return -1;}return 1;}
+        if(view.key==514){state.UpdateWeightStroke(view.host.x,view.host.y);state.FinishWeightStroke(true);gui.release_pointer(view);return 1;}
+        if(!gui.has_capture(view)){state.FinishWeightStroke(false);return 1;}
+        if(view.key==512){state.UpdateWeightStroke(view.host.x,view.host.y);return 1;}return 0;
     }
     else if(state.MeshDrag.Active){
         if(view.close||view.key==27||!gui.pointer_focused(view)){state.FinishMeshDrag(false);gui.release_pointer(view);if(view.close){return -1;}return 1;}
@@ -1394,6 +1428,9 @@ pub fn HandleInput(view:gui.Ui,state:editor.State,path:string,preview:PreviewSes
     }
     else if(view.close || (view.key==27 && state.AssetMode==0 && !preview.Hierarchy.Searching)){return -1;}
     if(state.AssetMode==0 && !state.KeyDragging && !state.CameraDragging && view.key==513 && view.target.StartsWith("dock")){preview.Dock.Begin(view,view.target,state.Animation);}
+    if(preview.Dock.Active==0&&state.Paint.Enabled&&state.CanWeightPaint()&&view.key==513&&(view.target=="cameraPan"||view.target.StartsWith("meshVertex:")||view.target.StartsWith("mesh:")||view.target.StartsWith("bone:")||view.target.StartsWith("slot:")||view.target=="ikSelect")&&view.host.x<view.width-Inspector-AnimWidth-4&&view.host.y>=Top&&view.host.y<view.height-Bottom){
+        BeginWeightPointer(view,state,preview);return 1;
+    }
     if(preview.Dock.Active==0 && state.AssetMode==0 && !state.KeyDragging && view.key==513 && view.target=="cameraPan" && gui.pointer_focused(view) && !gui.has_capture(view) && gui.capture_pointer(view)){if(!state.BeginCameraPan(view.host.x,view.host.y)){gui.release_pointer(view);}}
     if(preview.Dock.Active==0 && state.AssetMode==0 && !state.CameraDragging && !state.KeyDragging && view.wheel!=0 && view.host.x>=0 && view.host.x<view.width-Inspector-AnimWidth-4 && view.host.y>=Top && view.host.y<view.height-Bottom){
         const cx=(view.width-Inspector-AnimWidth-4)/2;const cy=Top+(view.height-Bottom-Top)/2;var factor=1.25;if(view.wheel<0){factor=0.8;}state.ZoomCamera(factor,view.host.x-cx,view.host.y-cy);dirty=true;
@@ -2318,4 +2355,24 @@ pub fn RunMeshVertexDragSmoke(input:string,beforeCapture:string,previewCapture:s
     ProbeClick(view,state,input,"undo",preview);Io.Println("undo "+Crypto.Sha256(project.Encode(state.Model)));AssertEq(project.Encode(state.Model),original);Assert(!state.CanUndo());Draw(view,state,input,preview);view.capture_path=undoCapture;gui.present(view);
     ProbeClick(view,state,input,"redo",preview);Io.Println("redo "+Crypto.Sha256(project.Encode(state.Model)));AssertEq(project.Encode(state.Model),changed);Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,output,"save",preview);AssertEq(project.Encode(project.Load(output).Value),changed);
     preview.Clear(view);gui.shutdown(view);Io.Println("native registered mesh vertex preview/cancel, weighted inverse bind, one Undo/Redo and Save passed");
+}
+
+pub fn RunMeshWeightPaintSmoke(input:string,beforeCapture:string,previewCapture:string,commitCapture:string,undoCapture:string,output:string){
+    var state=editor.Create();state.Reload(input);const original=project.Encode(state.Model);AssertEq(state.Model.Meshes.Len(),1);Assert(state.SetWorkspace(1));Assert(state.SelectMesh(0));
+    var view=gui.window("OpenSpine weight brush",1280,800);var preview=NewPreview();gui.poll(view);
+    Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"previewTexture",preview);Assert(preview.Texture.width>0);
+    Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"paintMode",preview);
+    Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"paintBoneNext",preview);AssertEq(state.Paint.Bone,1);
+    Draw(view,state,input,preview);var x0:int64=-1;var y0:int64=-1;var x1:int64=-1;var y1:int64=-1;
+    for i in 0..view.hits.Len(){const h=view.hits.Get(i);if(h.id=="meshVertex:0"){x0=h.x+7;y0=h.y+7;}if(h.id=="meshVertex:1"){x1=h.x+7;y1=h.y+7;}}
+    Assert(x0>=0&&y0>=0&&x1>=0&&y1>=0);view.capture_path=beforeCapture;gui.present(view);
+    const scale=preview.MeshView.Scale;const cx=preview.MeshView.CenterX;const cy=preview.MeshView.CenterY;const old=skin.EvaluateMesh(state.Model,0,-1,0.0);
+    Assert(state.BeginWeightStroke(x0,y0,scale,cx,cy));preview.MeshView.Freeze();Assert(state.UpdateWeightStroke(x1,y1));AssertEq(state.Paint.Count,2);
+    Draw(view,state,input,preview);view.capture_path=previewCapture;gui.present(view);AssertEq(project.Encode(state.Model),original);Assert(!state.Dirty&&!state.CanUndo());Assert(!state.FinishWeightStroke(false));
+    Assert(state.BeginWeightStroke(x0,y0,scale,cx,cy));Assert(state.UpdateWeightStroke(x1,y1));Assert(state.FinishWeightStroke(true));
+    const after=skin.EvaluateMesh(state.Model,0,-1,0.0);Assert(after.Ok);for i in 0..old.Points.Len(){Assert(Math.Abs(old.Points[i].X-after.Points[i].X)<0.000001);Assert(Math.Abs(old.Points[i].Y-after.Points[i].Y)<0.000001);}
+    const changed=project.Encode(state.Model);Draw(view,state,input,preview);view.capture_path=commitCapture;gui.present(view);
+    ProbeClick(view,state,input,"undo",preview);AssertEq(project.Encode(state.Model),original);Assert(!state.CanUndo());Draw(view,state,input,preview);view.capture_path=undoCapture;gui.present(view);
+    ProbeClick(view,state,input,"redo",preview);AssertEq(project.Encode(state.Model),changed);Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,output,"save",preview);AssertEq(project.Encode(project.Load(output).Value),changed);
+    preview.Clear(view);gui.shutdown(view);Io.Println("registered brush controls, two-vertex swept preview, exact one Undo/Redo and Save passed");
 }
