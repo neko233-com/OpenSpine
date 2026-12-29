@@ -417,3 +417,65 @@ pub fn Inventory(path:string)->InventoryResult {
     Json.Set(report,"wholeProjectConvertible",Json.FromBool(strict.Ok && companionAbsent));Json.Set(report,"wholeProjectConversionError",Json.FromString(blocker));
     return new InventoryResult{Ok:true,Error:"",Value:report};
 }
+
+class EditorSelection { Ok:bool; Error:string; ActiveToken:int32; RootToken:int32; Names:[string]; }
+fn SelectionError(message:string)->EditorSelection{return new EditorSelection{Ok:false,Error:message,ActiveToken:-1,RootToken:-1,Names:[]};}
+// Validate only the envelope identities required to change activeSkeleton.
+// The entire payload is syntax-scanned but unknown values remain opaque.
+fn Selection(scan:jsonwire.Scan)->EditorSelection {
+    const root=Object(scan,0,"*");
+    if(!root.Ok || Text(scan,FieldAt(root,"format"))!="spine-editor-x-project" || Raw(scan,FieldAt(root,"version"))!="1"){return SelectionError("unsupported or malformed envelope");}
+    const members=FieldAt(root,"skeletons");if(Kind(scan,members)!="array_start"){return SelectionError("missing skeleton array");}
+    var names:[string]=[];var i=members+1;
+    while(Kind(scan,i)!="array_end"){
+        if(names.Len()>=64){return SelectionError("selection member limit");}
+        const member=Object(scan,i,"*");const name=Text(scan,FieldAt(member,"name"));
+        if(!member.Ok || name=="" || Kind(scan,FieldAt(member,"document"))!="object_start"){return SelectionError("invalid member identity or document");}
+        for j in 0..names.Len(){if(names[j]==name){return SelectionError("duplicate member identity");}}
+        names.Push(name);i=Next(scan,i);
+        if(Kind(scan,i)=="comma"){i+=1;}else if(Kind(scan,i)!="array_end"){return SelectionError("malformed member array");}
+    }
+    if(names.Len()==0){return SelectionError("empty skeleton array");}
+    const active=FieldAt(root,"activeSkeleton");
+    if(active>=0){
+        const value=Text(scan,active);var found=false;for j in 0..names.Len(){if(names[j]==value){found=true;}}
+        if(!found){return SelectionError("unknown active skeleton");}
+    }
+    return new EditorSelection{Ok:true,Error:"",ActiveToken:active,RootToken:0,Names:names};
+}
+fn CompanionAbsent(path:string)->bool {
+    const stat=Sys.FsStat(path+".spineeditorx.json",false);
+    return !Json.AsBool(Json.Get(stat,"ok")) && Json.AsString(Json.Get(stat,"kind"))=="NotFound";
+}
+// Explicit new-copy metadata edit. No source rewrites, no companion rebinding,
+// no resource relocation: preserve every byte outside the selected token.
+pub fn SelectActiveToNew(input:string,output:string,name:string)->string {
+    if((!input.EndsWith(".spx") && !input.EndsWith(".spineeditorx")) || !output.EndsWith(".spx") || output.AsBytes().Len()>4096){return "expected original editor project and new .spx destination";}
+    if(ParentPrefix(input)!=ParentPrefix(output)){return "active selection copy requires same literal source directory";}
+    if(!CompanionAbsent(input) || !CompanionAbsent(output)){return "source or destination author companion present or cannot verify absence";}
+    const read=fs.read_byte_buf_limited(input,1048576);
+    if(!read.ok || utf8.first_error(read.data)>=0){return "cannot read bounded UTF-8 project";}
+    const scan=jsonwire.scan_window(read.data,0,read.data.Len(),1048576,32,8192);
+    if(!scan.ok){return "malformed or oversized project";}
+    const selected=Selection(scan);if(!selected.Ok){return selected.Error;}
+    var found=false;for j in 0..selected.Names.Len(){if(selected.Names[j]==name){found=true;}}
+    if(!found){return "unknown requested member";}
+    var text=read.data.AsString();
+    if(selected.ActiveToken<0){
+        const at=scan.tokens.Get(selected.RootToken).end;
+        text=read.data.Slice(0,at).AsString()+r#""activeSkeleton":"#+Json.Stringify(Json.FromString(name))+","+read.data.Slice(at,read.data.Len()).AsString();
+    }else if(Text(scan,selected.ActiveToken)!=name){
+        const token=scan.tokens.Get(selected.ActiveToken);
+        text=read.data.Slice(0,token.start).AsString()+Json.Stringify(Json.FromString(name))+read.data.Slice(token.end,read.data.Len()).AsString();
+    }
+    const bytesOut=text.AsBytes();
+    if(bytesOut.Len()>1048576){return "selected copy exceeds bounded output size";}
+    const checked=jsonwire.scan_window(bytesOut,0,bytesOut.Len(),1048576,32,8192);
+    if(!checked.ok){return "cannot validate selected copy";}
+    const identity=Selection(checked);
+    if(!identity.Ok || identity.ActiveToken<0 || Text(checked,identity.ActiveToken)!=name){return "cannot verify selected member";}
+    if(!CompanionAbsent(input) || !CompanionAbsent(output)){return "author companion changed; selection refused";}
+    const written=Sys.FsWriteTextNewAtomic(output,text);
+    if(!Json.AsBool(Json.Get(written,"ok"))){return "new selection output failed: "+Json.AsString(Json.Get(written,"kind"));}
+    return "";
+}

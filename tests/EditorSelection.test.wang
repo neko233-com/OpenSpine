@@ -1,0 +1,24 @@
+import "../src/EditorImport.wang" as legacy;
+import fs;
+fn Source()->string{return r#"{"#+"\r\n"+r#""format":"spine-editor-x-project","version":1,"activeSkeleton":"A","extensions":{"n":9007199254740993123456789},"skeletons":[{"name":"A","document":{"bones":[{"name":"Root"}]}},{"name":"翼","assetRoot":"Art","document":{"bones":[{"name":"Other"}],"opaque":1.23000000000000000001}}]}"#+"\r\n";}
+@Test
+fn ExactActiveTokenSpliceAndNewOnlyPublication(){
+    const folder=fs.temp_dir("openspine-active-member");const source=fs.join(folder,"Original.spx");const output=fs.join(folder,"Copy.spx");const inserted=fs.join(folder,"Inserted.spx");
+    const raw=Source();fs.write_text(source,raw);AssertEq(legacy.SelectActiveToNew(source,output,"翼"),"");
+    const expected=raw.Replace(r#""activeSkeleton":"A"#,r#""activeSkeleton":"翼"#);AssertEq(fs.read_text(output),expected);AssertEq(fs.read_text(source),raw);
+    const report=legacy.Inventory(output);Assert(report.Ok);AssertEq(Json.AsString(Json.Get(report.Value,"activeSkeleton")),"翼");
+    Assert(legacy.SelectActiveToNew(source,output,"A")!="");AssertEq(fs.read_text(output),expected);
+    Assert(legacy.SelectActiveToNew(source,source,"翼")!="");AssertEq(fs.read_text(source),raw);
+    Assert(legacy.SelectActiveToNew(source,inserted,"Missing")!="");Assert(!Json.AsBool(Json.Get(Sys.FsStat(inserted,false),"ok")));
+    const missing=raw.Replace(r#""activeSkeleton":"A","#,"" );fs.write_text(source,missing);AssertEq(legacy.SelectActiveToNew(source,inserted,"翼"),"");
+    const prefix=r#"{"activeSkeleton":"翼","#;AssertEq(fs.read_text(inserted),prefix+missing.AsBytes().Slice(1,missing.AsBytes().Len()).AsString());AssertEq(fs.read_text(source),missing);
+    fs.grant("delete");fs.remove_all(folder);fs.revoke("delete");
+}
+@Test
+fn CompanionAndDirectoryGuard(){
+    const folder=fs.temp_dir("openspine-active-guard");const source=fs.join(folder,"Original.spx");const output=fs.join(folder,"Copy.spx");const raw=Source();fs.write_text(source,raw);
+    const orphan=output+".spineeditorx.json";fs.write_text(orphan,r#"{}"#);
+    Assert(legacy.SelectActiveToNew(source,output,"翼")!="");AssertEq(fs.read_text(orphan),r#"{}"#);Assert(!Json.AsBool(Json.Get(Sys.FsStat(output,false),"ok")));
+    fs.write_text(source+".spineeditorx.json",r#"{"opaque":1}"#);const different=fs.join(folder,"Moved.spx");Assert(legacy.SelectActiveToNew(source,different,"翼")!="");AssertEq(fs.read_text(source+".spineeditorx.json"),r#"{"opaque":1}"#);AssertEq(fs.read_text(source),raw);
+    fs.grant("delete");fs.remove_all(folder);fs.revoke("delete");
+}

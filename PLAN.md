@@ -57,7 +57,8 @@ or art was copied.
 - [x] Explicit read-only inspection and bounded single-skeleton bind-pose conversion, strict rejected unsupported data and companion state.
 - [x] Synthetic VM/native 3/3 each, native Project codec regression 9/9 each, native CLI source digest unchanged and companion rejection.
 - [x] Versioned read-only JSON inventory of multiple named members, active identity, known and unsupported fields, collection counts, source exact SHA-256 and author companion match/mismatch/unsupported status; VM/native 2/2, native CLI independent digest and preservation check.
-- [ ] Lossless editable JSON envelope/unknown fields/numeric lexemes and multiple-skeleton mutation support; inventory alone is not roundtrip.
+- [x] Explicit activeSkeleton edit to a new same-directory original JSON project: byte-splice only selected token/insertion, preserve all other bytes incl unknown metadata/lexemes/CRLF, refuse source/destination companion and replacement; VM/native 2/2, real native CLI concurrent race acceptance.
+- [ ] Other lossless editable JSON envelope/unknown fields/numeric lexemes and multiple-skeleton mutation support; one metadata operation does not imply full roundtrip.
 - [ ] Resource-relative images/audio/atlas, portable packages, import/export fidelity.
 - [ ] Authoring sidecar preservation, revision/digest validation and transactional save/recovery.
 - [x] Bounded relative linear translation timeline import, native absolute key and midpoint pose validation; diagnostics on stderr.

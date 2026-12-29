@@ -136,3 +136,8 @@ Setup 双骨 IK 检查器：选择连续子骨创建，层级/视口目标选中
 各成员独立候选兼容不等于全工程转换；未知值和数字字面量留在原文件，不写源文件，不应用作者状态。
 局部盘点上限每文件 1MiB／64 成员／32 层／8192 tokens，并非源格式限制。VM/native 各 2/2，
 实际原生 CLI 独立 SHA256 验证 Unicode＋CRLF、多成员、巨型数字和匹配/失配伴随，源文件不变。
+
+无损活动骨架切换：`wang run src/Main.wang -- select-editor-skeleton Original.spx Selected.spx MEMBER`，
+仅替换或插入 activeSkeleton 字符串 token，其他字节（未知字段、数值字面量、CRLF）原样，
+输出仍是原 JSON 工程而非原生 SPX。仅同目录新文件，任一端存在作者伴随、目标已存在、身份不存在均拒绝，
+不重新绑定摘要，不写原文件，不宣称源编辑器事务协调。VM/native 各 2/2，实际原生并发只一份成功。

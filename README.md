@@ -292,3 +292,21 @@ VM/native inventory 2/2 plus a native CLI independent SHA-256 check of Unicode
 CRLF source, unknown large numeric lexemes, two members and matched/stale
 companion; original bytes unchanged and attempted import produced no output.
 Reproduce: `python3 tools/VerifyEditorInventory.py build/cli/openspine`.
+
+### Lossless active-member new copy
+
+`wang run src/Main.wang -- select-editor-skeleton Original.spx Selected.spx MEMBER`
+uses exact case-sensitive identity and creates a new **original JSON** project,
+not a native SPX conversion. It syntax-scans the entire source, validates
+envelope/member identities and revalidates the complete output. Only the
+`activeSkeleton` string token is replaced (or inserted when absent); all other
+bytes, including unknown metadata, exact numeric lexemes, whitespace and CRLF,
+remain unchanged. Existing targets and source aliases reject atomically.
+Source and destination must have the same literal directory prefix and neither
+may have an author companion, even an orphan companion; no digest rebinding
+or resource move is attempted. This is a new snapshot from a closed source,
+not a coordinated source-editor transaction or arbitrary member edit.
+VM/native 2/2 plus real native CLI independent byte comparisons, concurrent
+new-only race (one winner), companion and directory guards. Reopening via
+`inventory-editor-project` confirms the selected identity; source untouched.
+Reproduce: `python3 tools/VerifyEditorSelection.py build/cli/openspine`.
