@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import tempfile
 from VerifyEditorDev import Dev,install_copy,digest
+from StageAgentBatch import stage
 
 GUID="22222222222222222222222222222222"
 IDENTITY="asset:"+GUID
@@ -45,6 +46,21 @@ def run(binary:Path):
             assert digest(a.root/"data/Document.spx")==initial_hash
             assert a.act(a.inspect(),"undo")["modelSha256"]==initial_hash
             assert a.request("query",id=IDENTITY,role="treeitem")["controls"][0]["label"]=="Art/Atlas.png"
+            # Separate actual installed offscreen session: GUID transaction
+            # updates both references and bone/key as one Undo; B unchanged.
+            request=json.dumps({"schema":"openspine-agent-batch/v1","expectedSourceSha256":initial_hash,
+                                "operations":[{"op":"rename-asset-reference","guid":GUID,"revision":revision,"oldPath":"Art/Atlas.png","newPath":"Batch/Atlas.png"},
+                                              {"op":"rename-bone","bone":"Wing","name":"BatchWing"}]},separators=(",",":")).encode()
+            stage(a.root,request)
+            reviewed=a.act(a.inspect(),"devBatchReview");assert reviewed["batchReady"] and reviewed["batchPlan"]["operationCount"]==2
+            result=a.act(a.inspect(),"devBatchApply");assert result["modelSha256"]==reviewed["batchResultSha256"] and result["assetRevision"]==revision+1
+            assert a.request("query",id=IDENTITY,role="treeitem")["controls"][0]["label"]=="Batch/Atlas.png"
+            f=a.inspect();assert all(any(c["id"]=="assetRef:"+ref for c in f["controls"]) for ref in ["Region","Mesh"])
+            assert b.inspect()["state"]["modelSha256"]==initial_hash and digest(a.root/"data/Document.spx")==initial_hash
+            assert a.act(a.inspect(),"undo")["modelSha256"]==initial_hash
+            assert a.act(a.inspect(),"redo")["modelSha256"]==result["modelSha256"]
+            assert a.act(a.inspect(),"undo")["modelSha256"]==initial_hash
+            assert a.request("query",id=IDENTITY,role="treeitem")["controls"][0]["label"]=="Art/Atlas.png"
             f=a.inspect();capture=a.request("capture",**a.ref(f),verified=True)
             assert capture["ok"],capture
             data=json.loads(capture["data"]);shot=a.root/data["capture"];assert shot.is_file() and shot.stat().st_size>1000
@@ -52,7 +68,7 @@ def run(binary:Path):
             assert receipt["name"]==shot.name and receipt["byteLength"]==shot.stat().st_size and shot.read_bytes()[:2]==b"BM"
             assert data["context"]["modelSha256"]==initial_hash
             a.close();b.close()
-            print("Installed dual isolated offscreen Dev actual stable GUID query, filter/reflow, two refs, restricted typed metadata rename/Undo, capture and unchanged second session PASS")
+            print("Installed dual isolated offscreen Dev actual stable GUID query, filter/reflow, two refs, restricted typed metadata rename/Undo, batch GUID two-ref metadata commit/Undo/Redo, capture and unchanged second session PASS")
         finally:
             if a:a.stop()
             if b:b.stop()

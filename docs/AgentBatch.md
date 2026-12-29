@@ -85,3 +85,54 @@ Actual focused native CLI and strict VM/native tests use synthetic inputs,
 verify result hash and exact source/asset preservation, wrong digest, stale
 request, late failure rollback and two competing publishers (exactly one
 success). Run `python3 tools/VerifyBatch.py <built-native-openspine>`.
+
+
+## Live Dev review and one history entry (native macOS gate)
+
+The regular Release executable has no batch review UI or Dev request
+ingress. In an authenticated, isolated Dev session, inspect the current
+canonical `modelSha256`, create the request using that hash, and stage only
+the fixed private `data/BatchRequest.json` under the exact supervisor
+`status.run` directory. The network inspector never accepts a filesystem
+path, file content, arbitrary command or model mutation outside the typed
+op allowlist.
+
+```sh
+python3 tools/StageAgentBatch.py --session-root "$RUN" --request Request.json
+# If intentionally staging a replacement, pass the previous file hash:
+python3 tools/StageAgentBatch.py --session-root "$RUN" --request Revised.json --expected-existing-sha256 "$OLD_BATCH_SHA"
+```
+
+The helper requires the exact ready private POSIX session root and owner
+directory mode, stages a bounded held regular file, no symlink and no-replace
+by default. Explicit replacement checks expected bytes and target identity
+in the single-owner private directory; it does **not** promise a concurrent
+filesystem compare-and-swap. The live editor independently rechecks exact
+source/batch/result plan digest before any commit. The current Python helper
+is POSIX only; actual Windows offscreen batch workflow is not signed off.
+
+Use pinned `gui_dev.py` inspect/query and exact generation/frame/fingerprint
+action for registered `devBatchReview` (visible Agent batch button). In the
+native modal, review operation count, affected identities and full plan
+digest. The successful action response embeds `batchPlan` (complete
+machine-readable plan report); inspector context exposes batchActive,
+batchReady, batchPlanSha256, batchResultSha256, batchOperationCount and
+batchError. Underlying edit controls are disabled while the review is open.
+`devBatchCancel` closes without changes. `devBatchApply` rereads the exact
+private staging file and reevaluates the live model; a changed file or model
+refuses, requiring review again. If all checks pass, the whole candidate
+becomes one ordinary editor history record. One Undo restores the exact
+prior model; one Redo restores the complete result. No implicit Save, no
+asset copy/move, no mutation in another Dev instance. The stage file remains
+in that instance's owned root until explicit replacement or ordinary
+supervisor cleanup. Playing, dragging or another active asset editor
+prevents batch review/commit. Source-native UI overlay is intentionally a
+Dev-only workflow, not a claim of original-editor visual parity.
+
+The actual supervisor gate captures the visible review with a verified
+native frame receipt, refuses a changed staged file after review, cancels,
+re-reviews, commits, asserts exact one Undo/Redo and unchanged unsaved disk,
+and validates independent offscreen GUID references/second Dev untouched.
+Run `tools/VerifyEditorSupervisor.py` with the exact pinned GUI tool and
+compiler; optional `--batch-capture NEW.bmp` preserves the synthetic verified
+modal image. `tools/VerifyStageAgentBatch.py` checks staging guard negatives.

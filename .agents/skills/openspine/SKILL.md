@@ -33,3 +33,5 @@ description: Develop or automate the OpenSpine Wang-native 2D skeleton editor an
 - For a game runtime derivative, consult `runtime/README.md`; use separate new-only `export-runtime` / `export-resources` and match payload SHA. Independent bounded CPU runtime package; no GUI dependency or GPU/engine claim. The editor shares the evaluator and geometry under `runtime/src`.
 
 - For multi-operation edits use `plan-batch` and `apply-batch` as documented in `docs/AgentBatch.md`. Exact raw source/batch/result SHA and reviewed plan, ≤64 ops, same-directory new output. No partial state, arbitrary shell/file move or implicit legacy conversion.
+
+- In isolated Dev inspect exact canonical model SHA, use StageAgentBatch.py to the current supervisor status.run root fixed private request, then registered devBatchReview (full report), devBatchApply or devBatchCancel using exact generation/frame/fingerprint. Apply rereads/revalidates model and request and makes one Undo; no implicit Save. Never send an arbitrary filesystem path via the inspector. POSIX helper/native Mac proven, not Windows batch acceptance.

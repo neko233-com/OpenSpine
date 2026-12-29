@@ -1,3 +1,4 @@
+import "./Batch.wang" as batch;
 import "../runtime/src/Project.wang" as project;
 import "./Edit.wang" as edit;
 import utf8;
@@ -697,6 +698,18 @@ pub fn SetWorkspace(stage:int32)->bool {
 }
 // The history cursor and dirty marker track exact serialized project states,
 // independently of preview selection, play state or current time.
+pub fn CanAgentBatch()->bool{return !self.Playing&&!self.CameraDragging&&!self.KeyDragging&&self.AssetMode==0;}
+pub fn ReviewAgentBatch(request:string)->batch.PlanResult{return batch.Plan(project.Encode(self.Model),request);}
+pub fn CommitAgentBatch(request:string,expectedPlan:string)->bool{
+    if(!self.CanAgentBatch()){self.Status="Batch unavailable while editing or playing";return false;}
+    const planned=self.ReviewAgentBatch(request);if(!planned.Ok){self.Status=planned.Error;return false;}
+    if(planned.PlanSha256!=expectedPlan){self.Status="Reviewed batch changed; review again";return false;}
+    const decoded=project.Decode(planned.ModelText);if(!decoded.Ok){self.Status=decoded.Error;return false;}
+    // Exactly one normal history entry: no intermediate model or selection
+    // is committed; Undo/Redo return complete pre/post transaction snapshots.
+    const error=edit.Record(self.History,decoded.Value);if(error!=""){self.Status=error;return false;}
+    self.Model=decoded.Value;self.RestoreSelection();self.UpdateDirty();self.Status="Applied "+ToString(planned.Operations.Len())+" agent operations (one Undo)";return true;
+}
 pub fn ResetHistory() {
     self.TreeRevision+=1;
     self.History=edit.BeginHistory(self.Model);

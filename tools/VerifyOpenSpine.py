@@ -90,6 +90,7 @@ class Verifier:
                  [sys.executable, "tools/VerifyRuntimeExport.py", str(binary), "--wang", self.wang])
 
     def verify_profiles(self):
+        if os.name=="posix":self.run("Profiles:private-agent-batch-staging-guard",[sys.executable,"tools/VerifyStageAgentBatch.py"])
         # A typed installed dependency requires an ordinary filesystem source
         # package, not the direct single-file scope. Check the exact Dev
         # profile in an owned bounded source stage, then use the reusable

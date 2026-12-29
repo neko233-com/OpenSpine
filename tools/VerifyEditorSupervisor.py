@@ -12,6 +12,7 @@ import sys
 import tempfile
 import tomllib
 import time
+from StageAgentBatch import stage
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -66,7 +67,46 @@ def action(tool: Path, root: Path, frame, identity: str):
     raise AssertionError(f"No interactable occurrence: {identity}")
 
 
-def verify(tool: Path, compiler: Path, output: Path | None, installed_release: Path | None, offscreen=False):
+def verify_batch(tool, root, status, batch_output):
+    frame=control(tool,root,"inspect");before=json.loads(frame["context"])["modelSha256"]
+    run=Path(status["run"]).resolve(strict=True);document=run/"data/Document.spx"
+    original=sha(document);assert original==before
+    raw=json.dumps({"schema":"openspine-agent-batch/v1","expectedSourceSha256":before,
+                    "operations":[{"op":"rename-bone","bone":"Wing","name":"AgentWing"},
+                                  {"op":"set-key","clip":"Flap","bone":"AgentWing","timeHex":"3fe0000000000000","x":35,"y":7,"rotation":93}]},separators=(",",":")).encode()
+    staged=stage(run,raw);assert staged["ok"]
+    review=action(tool,root,frame,"devBatchReview");assert review["batchActive"] and review["batchReady"] and review["modelSha256"]==before and not review["dirty"]
+    plan=review["batchPlan"];assert plan["ok"] and plan["operationCount"]==2 and plan["batchSha256"]==staged["sha256"]
+    exact=hashlib.sha256(("openspine-agent-batch/v1\n"+before+"\n"+plan["batchSha256"]+"\n"+plan["resultSha256"]).encode()).hexdigest()
+    assert exact==plan["planSha256"]==review["batchPlanSha256"]
+    modal=control(tool,root,"inspect");assert not control(tool,root,"action",*ref(modal),"--id","animate",expect=False).get("ok")
+    modal=control(tool,root,"inspect");shot=control(tool,root,"capture","--verified",*ref(modal));assert shot["captureVerified"] is True
+    data=json.loads(shot["data"]);name=Path(data["capture"]);assert name.name==str(name)
+    preview=(run/name).resolve(strict=True);assert preview.parent==run and preview.read_bytes()[:2]==b"BM"
+    receipt=shot["captureReceipt"];assert receipt["sha256"]==sha(preview) and receipt["frame"]==modal["frame"]
+    batch_image=receipt["sha256"]
+    if batch_output is not None:
+        with batch_output.open("xb") as out:out.write(preview.read_bytes())
+    cancelled=action(tool,root,control(tool,root,"inspect"),"devBatchCancel")
+    assert not cancelled["batchActive"] and cancelled["modelSha256"]==before
+    review=action(tool,root,control(tool,root,"inspect"),"devBatchReview");assert review["batchPlanSha256"]==exact
+    replacement=stage(run,raw+b" ",staged["sha256"]);assert replacement["ok"]
+    denied=control(tool,root,"action",*ref(control(tool,root,"inspect")),"--id","devBatchApply",expect=False)
+    assert not denied["ok"] and denied["code"]=="batch-refused"
+    failed=json.loads(denied["data"]);assert failed["modelSha256"]==before and not failed["batchReady"] and sha(document)==original
+    revised=action(tool,root,control(tool,root,"inspect"),"devBatchReview")
+    assert revised["batchReady"] and revised["batchPlanSha256"]!=exact and revised["batchResultSha256"]==plan["resultSha256"]
+    after=action(tool,root,control(tool,root,"inspect"),"devBatchApply")
+    assert after["modelSha256"]==plan["resultSha256"] and after["dirty"] and not after["batchActive"] and sha(document)==original
+    row=control(tool,root,"query","--id","bone:1","--role","treeitem");assert row["controls"][0]["label"]=="AgentWing"
+    undone=action(tool,root,control(tool,root,"inspect"),"undo");assert undone["modelSha256"]==before and not undone["dirty"]
+    redone=action(tool,root,control(tool,root,"inspect"),"redo");assert redone["modelSha256"]==plan["resultSha256"]
+    undone=action(tool,root,control(tool,root,"inspect"),"undo");assert undone["modelSha256"]==before and sha(document)==original
+    print("Installed supervisor batch: modal verified capture, cancel, stale request refusal, reviewed commit, exact one Undo/Redo and unchanged disk")
+    return {"batchPlanSha256":revised["batchPlanSha256"],"batchResultSha256":plan["resultSha256"],"batchCaptureSha256":batch_image,"batchUndoRedo":True}
+
+
+def verify(tool: Path, compiler: Path, output: Path | None, installed_release: Path | None, offscreen=False, batch_output=None):
     # The generic tool owns all candidate generations and per-instance process
     # handles. This verifier chooses only fresh roots and calls stop in finally.
     tool_pin = json.loads((ROOT / "profiles/GuiDevTool.json").read_text())
@@ -83,7 +123,8 @@ def verify(tool: Path, compiler: Path, output: Path | None, installed_release: P
         release = json_command(tool, "build", *flags(compiler, release_root, "release"), timeout=180)
         assert release["profile"] == "release" and release["inspector"] is False and release["mode"] == "app"
         release_exe = Path(release["artifact"]).resolve(strict=True)
-        assert sha(release_exe) == release["sha256"] and b"openspine-dev/v1" not in release_exe.read_bytes()
+        release_bytes=release_exe.read_bytes()
+        assert sha(release_exe)==release["sha256"] and all(marker not in release_bytes for marker in (b"openspine-dev/v1",b"devBatchReview",b"data/BatchRequest.json",b"AGENT BATCH REVIEW"))
         subprocess.run([sys.executable, str(ROOT / "tools/VerifyReleaseBoundary.py"), str(release_exe)], check=True, timeout=15)
         if installed_release is not None:
             with installed_release.open("xb") as out:
@@ -145,6 +186,7 @@ def verify(tool: Path, compiler: Path, output: Path | None, installed_release: P
             assert undone["eventCount"] == 0
             undone = action(tool, dev_root, control(tool, dev_root, "inspect"), "undo")
             assert undone["eventDefinitions"] == 0 and undone["modelSha256"] == before
+            batch_receipt=verify_batch(tool,dev_root,status,batch_output) if os.name=="posix" else {}
             tabs = control(tool, dev_root, "query", "--role", "tab", "--limit", "2")
             assert tabs["total"] >= 6 and len(tabs["controls"]) == 2
             slider = control(tool, dev_root, "query", "--id", "timeline")
@@ -179,7 +221,7 @@ def verify(tool: Path, compiler: Path, output: Path | None, installed_release: P
                       "sharedSourceSha256": release["sourceSha256"], "compilerSha256": sha(compiler),
                       "releaseInspector": False, "devInspector": True, "appMode": True,
                       "supervisorGenerationRejected": True, "supervisorCaptureSha256": image_sha,
-                      "supervisorStopped": True, "independentDevInstances": "passed", "offscreen": offscreen}
+                      "supervisorStopped": True, "independentDevInstances": "passed", "offscreen": offscreen, **batch_receipt}
             print(json.dumps(result, indent=2))
         finally:
             if proc.poll() is None:
@@ -200,15 +242,17 @@ def main():
     parser.add_argument("--gui-tool", type=Path, required=True)
     parser.add_argument("--wang", type=Path, required=True)
     parser.add_argument("--capture-out", type=Path)
+    parser.add_argument("--batch-capture", type=Path)
     parser.add_argument("--offscreen", action="store_true")
     parser.add_argument("--release-out", type=Path, help="optional new executable copy for ordinary UI acceptance")
     args = parser.parse_args()
     capture = args.capture_out.resolve() if args.capture_out else None
     release = args.release_out.resolve() if args.release_out else None
-    for path in (capture, release):
+    batch_capture=args.batch_capture.resolve() if args.batch_capture else None
+    for path in (capture, release, batch_capture):
         if path and path.exists():
             parser.error("explicit output already exists")
-    verify(args.gui_tool.resolve(strict=True), args.wang.resolve(strict=True), capture, release, args.offscreen)
+    verify(args.gui_tool.resolve(strict=True), args.wang.resolve(strict=True), capture, release, args.offscreen, batch_capture)
 
 
 if __name__ == "__main__":

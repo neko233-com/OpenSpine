@@ -316,3 +316,7 @@ SPXRBIN1 包及资源 GUID 清单；与编辑器共享仿射姿态、骨骼蒙�
 使用 `plan-batch` 只读预审，再以计划 SHA-256 调用 `apply-batch`，
 所有受检操作必须全部成功才生成一个同目录新 SPX 文件；旧项目及资源不改动。
 详见 [严格 JSON 事务格式](docs/AgentBatch.md)。
+
+Dev 现有可见原生 Agent batch 窗口：固定私有待审文件、查看受检事务与摘要，
+取消或一次性提交为一个 Undo/Redo，不隐式保存，旧请求及过期模型会拒绝。
+当前实际 macOS 验证，Windows 的批量流程尚未验收；Release 无该调试入口。
