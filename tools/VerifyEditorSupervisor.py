@@ -129,7 +129,12 @@ def verify(tool: Path, compiler: Path, output: Path | None, installed_release: P
             assert changed["dirty"] and changed["modelSha256"] != before
             undo = action(tool, dev_root, control(tool, dev_root, "inspect"), "undo")
             assert not undo["dirty"] and undo["modelSha256"] == before
-            capture = control(tool, dev_root, "capture", *ref(control(tool, dev_root, "inspect")))
+            tabs = control(tool, dev_root, "query", "--role", "tab", "--limit", "2")
+            assert tabs["total"] >= 6 and len(tabs["controls"]) == 2
+            slider = control(tool, dev_root, "query", "--id", "timeline")
+            assert slider["controls"][0]["numeric"]["value"] == 500000
+            capture = control(tool, dev_root, "capture", "--verified", *ref(control(tool, dev_root, "inspect")))
+            assert capture["captureVerified"] is True
             data = json.loads(capture["data"])
             run = Path(capture["run"]).resolve(strict=True)
             name = Path(data["capture"])
@@ -137,6 +142,7 @@ def verify(tool: Path, compiler: Path, output: Path | None, installed_release: P
             frame = (run / name).resolve(strict=True)
             assert frame.parent == run and frame.read_bytes()[:2] == b"BM"
             image_sha = sha(frame)
+            assert capture["captureReceipt"]["sha256"] == image_sha
             if output is not None:
                 with output.open("xb") as copy:
                     copy.write(frame.read_bytes())

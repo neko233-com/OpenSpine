@@ -163,6 +163,24 @@ def run(dev_binary: Path, capture_out: Path | None = None):
             initial_b = frame_b["state"]["modelSha256"]
             assert initial_a == initial_b == digest(a.root / "data/Document.spx") == digest(b.root / "data/Document.spx")
             assert not frame_a["state"]["dirty"] and not frame_b["state"]["dirty"]
+            assert frame_a["verifiedCapture"] is True
+            tabs = a.request("query", role="tab", limit=2)
+            assert tabs["ok"] and tabs["total"] >= 11 and len(tabs["controls"]) == 2 and tabs["nextOffset"] == 2
+            next_tabs = a.request("query", role="tab", offset=2, limit=2, **a.ref(tabs))
+            assert next_tabs["ok"] and len(next_tabs["controls"]) == 2
+            tree = a.request("query", role="treeitem")
+            root_row = next(c for c in tree["controls"] if c["id"] == "bone:0")
+            wing_row = next(c for c in tree["controls"] if c["id"] == "bone:1")
+            assert wing_row["label"] == "Wing"
+            children = a.request("children", id="bone:0", ordinal=root_row["ordinal"], **a.ref(tree))
+            assert children["ok"] and any(c["id"] == "bone:1" and c["ordinal"] == wing_row["ordinal"] for c in children["controls"])
+            typed = a.request("action", **a.ref(frame_a), id="treeSearch", action="set-text", value="Wing")
+            assert typed["ok"] and json.loads(typed["data"])["treeSearchSha256"] == hashlib.sha256(b"Wing").hexdigest()
+            frame_a = a.inspect()
+            typed = a.request("action", **a.ref(frame_a), id="treeSearch", action="set-text", value="")
+            assert typed["ok"] and json.loads(typed["data"])["treeSearchSha256"] == hashlib.sha256(b"").hexdigest()
+            assert b.inspect()["state"]["treeSearchSha256"] == hashlib.sha256(b"").hexdigest()
+            frame_a = a.inspect()
             invalid = b.request("inspect", token=a.token)
             assert invalid == {"ok": False, "code": "unauthorized"}, invalid
             candidates = [c for c in frame_a["controls"] if c["id"] == "bone:1"]
@@ -175,8 +193,20 @@ def run(dev_binary: Path, capture_out: Path | None = None):
             assert not stale["ok"] and stale["code"] == "stale-frame", stale
             anim = a.act(a.inspect(), "animate")
             assert anim["animation"] and anim["clip"] == "Flap"
-            key = a.act(a.inspect(), "timelineKey:1")
+            slider = a.request("query", id="timeline", role="slider")
+            assert slider["ok"] and slider["controls"][0]["numeric"]["minimum"] == 0 and slider["controls"][0]["numeric"]["step"] == 1
+            invalid = a.request("action", **a.ref(slider), id="timeline", action="set-value", value=-1)
+            assert not invalid["ok"]
+            scrub = a.request("action", **a.ref(slider), id="timeline", action="set-value", value=500000)
+            assert scrub["ok"], scrub
+            key = json.loads(scrub["data"])
             assert key["currentKey"] and key["time"] == 0.5 and key["keys"] == 3
+            changed_slider = a.request("query", id="timeline")
+            assert changed_slider["controls"][0]["numeric"]["value"] == 500000
+            toggle = a.request("action", **a.ref(changed_slider), id="timelineSnap", action="toggle")
+            assert toggle["ok"] and json.loads(toggle["data"])["timelineSnap"] is True
+            toggle = a.request("action", **a.ref(a.inspect()), id="timelineSnap", action="toggle")
+            assert toggle["ok"] and json.loads(toggle["data"])["timelineSnap"] is False
             edit = a.act(a.inspect(), "rotation+")
             assert edit["dirty"] and edit["modelSha256"] != initial_a and edit["keys"] == 3
             other = b.inspect()["state"]
@@ -184,8 +214,13 @@ def run(dev_binary: Path, capture_out: Path | None = None):
             undo = a.act(a.inspect(), "undo")
             assert undo["modelSha256"] == initial_a and not undo["dirty"]
             assert digest(a.root / "data/Document.spx") == initial_a
-            snap = a.request("capture", **a.ref(a.inspect()))
+            obsolete = a.request("capture", **a.ref(frame_a), verified=True)
+            assert not obsolete["ok"] and obsolete["code"] == "stale-frame"
+            requested = a.inspect()
+            snap = a.request("capture", **a.ref(requested), verified=True)
             assert snap["ok"] and snap["code"] == "captured", snap
+            receipt = snap["captureReceipt"]
+            assert receipt["schema"] == "wang-gui-capture/v1" and receipt["frame"] == requested["frame"] and receipt["fingerprint"] == requested["fingerprint"]
             data = json.loads(snap["data"])
             name = data["capture"]
             assert name.startswith("Capture") and name.endswith(".bmp") and Path(name).name == name
@@ -194,6 +229,7 @@ def run(dev_binary: Path, capture_out: Path | None = None):
             assert raw[:2] == b"BM" and len(raw) <= 8_400_000
             width, height = struct.unpack_from("<ii", raw, 18)
             assert width >= 840 and abs(height) >= 580
+            assert receipt["name"] == name and receipt["width"] == width and receipt["height"] == abs(height) and receipt["byteLength"] == len(raw)
             assert data["context"]["modelSha256"] == initial_a
             if capture_out is not None:
                 with capture_out.open("xb") as output:
@@ -205,7 +241,7 @@ def run(dev_binary: Path, capture_out: Path | None = None):
                       "captureHeight": abs(height), "independentAddresses": True,
                       "auth": "passed", "ambiguity": "passed", "stale": "passed",
                       "selection": "Wing", "keyEditUndo": "passed", "secondInstance": "unchanged",
-                      "bothClosed": True}
+                      "semanticHierarchy": "passed", "typedSearchSliderToggle": "passed", "verifiedCapture": True, "bothClosed": True}
             print(json.dumps(report, indent=2))
         finally:
             if a is not None:

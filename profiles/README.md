@@ -23,8 +23,7 @@ pin), not an ad hoc
 debug listener or global process-name kill. Its separate Release/Dev receipt
 records source/manifest/lock/compiler and executable SHA-256, native app mode,
 and Dev inspector module retention. The process supervisor is verified on
-POSIX macOS; Windows DACL supervisor admission intentionally fails closed
-until its security path is validated. Package output retains only the published
+POSIX macOS. The shared supervisor's Windows owner-DACL/Job Object adapter has a scoped native proof; this OpenSpine Dev entry still refuses Windows until its own current-compiler app-session proof, and Release remains independent. Package output retains only the published
 candidate executable and receipts; temporary source/caches remain scoped
 and disappear after successful publication. An explicit batch rebuild keeps
 the previous runnable Dev generation if compilation/readiness fails.
@@ -54,14 +53,21 @@ verified; Release is independent.
 python3 "$GUI_TOOL" inspect --output-root build/InstalledDev
 python3 "$GUI_TOOL" status --output-root build/InstalledDev
 # Copy exact generation, frame, fingerprint and occurrence ordinal from inspect.
+python3 "$GUI_TOOL" query --output-root build/InstalledDev --role treeitem --limit 16
+python3 "$GUI_TOOL" children --output-root build/InstalledDev --id bone:0 --ordinal ORDINAL --limit 16
 python3 "$GUI_TOOL" action --output-root build/InstalledDev --generation GENERATION --frame FRAME --fingerprint FINGERPRINT --id bone:1 --ordinal ORDINAL
-python3 "$GUI_TOOL" capture --output-root build/InstalledDev --generation GENERATION --frame FRAME --fingerprint FINGERPRINT
+# Reinspect after every admitted mutation; enter Animation before using timeline.
+python3 "$GUI_TOOL" action --output-root build/InstalledDev --generation GENERATION --frame FRAME --fingerprint FINGERPRINT --id timeline --action set-value --value 500000
+python3 "$GUI_TOOL" action --output-root build/InstalledDev --generation GENERATION --frame FRAME --fingerprint FINGERPRINT --id treeSearch --action set-text --value Wing
+python3 "$GUI_TOOL" action --output-root build/InstalledDev --generation GENERATION --frame FRAME --fingerprint FINGERPRINT --id timelineSnap --action toggle
+python3 "$GUI_TOOL" capture --verified --output-root build/InstalledDev --generation GENERATION --frame FRAME --fingerprint FINGERPRINT
 python3 "$GUI_TOOL" rebuild --output-root build/InstalledDev
 python3 "$GUI_TOOL" stop --output-root build/InstalledDev
 ```
 
-A capture is an actual native framebuffer in the private session root; copy
-only the explicitly requested capture before stop. Dev frame/occurrence
+Semantic queries publish bounded pages of actually visible clipped controls. Stage and hierarchy tabs, tree rows, clip list, viewport markers, and selected model items have app-authored roles/labels/states. Explicit visible row parent links are separate from duplicate viewport marker IDs; a hidden/collapsed/offscreen parent cannot be inferred. Integer slider values are microseconds (500000 = 0.5s), not coordinates; typed search is a bounded non-sensitive field and only its digest appears in context, and snap has explicit checkbox state. No arbitrary text input, OS focus, or hidden controls are advertised.
+
+Capture opt-in returns a verified receipt for the admitted exact frame/fingerprint, after native framebuffer readback and unchanged complete semantic publication. Host checks the private regular BMP, dimensions, size and streams SHA-256 against the returned file. This is a receipt of the drawn frame at capture, not a promise that all earlier visual pixels remained unchanged. Copy only the explicitly requested capture before stop. Dev frame/occurrence
 validation rejects ambiguous, occluded, outside, stale-frame and stale-generation
 actions. Dev is not a public remote service or arbitrary evaluate/file API.
 Release has neither Dev import nor discovery/listener/inspector launch
