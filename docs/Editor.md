@@ -169,3 +169,22 @@ python3 tools/VerifyTexturePreview.py build/mesh-texture-probe/openspine --mesh
 
 No general atlas/cache, UV editing, mesh authoring, GPU skinning, sustained
 large-mesh profiling or other-platform validation.
+
+## Setup attachment authoring
+
+With a bone selected, Add region opens a draft for a project-relative image
+reference. Apply validates the complete trial model and creates a uniquely
+named 40×40 region on that bone. In Setup, selected regions can be deleted or
+assigned a new relative asset path; selected meshes accept asset-path edits
+without altering UVs, topology or weights. Drafts support typed text,
+backspace by UTF-8 code point, Clear, Cancel/Esc and Apply/Enter. Traversal or
+invalid paths leave both bytes and history unchanged; no image bytes are
+written or copied. Successful actions participate in exact snapshot undo/redo.
+
+Focused editor state VM/native 10/10. Actual macOS M4 native registered-control
+probe opened the Add region dialog, injected the normal text-event handler,
+rejected traversal, cleared and accepted a relative path, opened and canceled
+an edit, deleted the region and restored exact original bytes/clean marker.
+Frame SHA-256 `6afabfd2aaeb7b93ba8d00b5f825f7bb29bb1c63883f238f342ad8d5820687a4`.
+Unicode path editing was verified in state tests; physical keyboard, IME,
+mouse, file picker and asset importing/copying are not claimed.

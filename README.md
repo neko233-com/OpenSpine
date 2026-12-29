@@ -251,3 +251,7 @@ backends and formats fall back to solid regions.
 
 The selected weighted mesh can also preview a bounded PNG using persisted UVs,
 CPU-skinned positions and one GPU texture batch. See [mesh texture evidence](docs/Editor.md#selected-weighted-png-preview).
+
+Setup attachment authoring adds a modal relative-asset-path draft, region
+creation/deletion, and region/mesh asset reference editing. See
+[registered-control and state acceptance](docs/Editor.md#setup-attachment-authoring).

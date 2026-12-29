@@ -40,7 +40,8 @@ or art was copied.
 - [x] SPX/3 actual CPU-weighted mesh preview, mesh selection and read-only inspector; state VM/native 7/7, native macOS setup/animated frame probe, region probe regression.
 - [x] Opt-in selected rigid-region PNG texture preview, bounded sandbox bytes and dimensions, one host texture, native M4 OpenGL actual color/animated mask readback; VM/native PNG checks 2/2.
 - [x] Opt-in selected weighted-mesh PNG projection using persisted UV and one GPU texture batch over CPU-skinned positions; actual M4 animated color mask and rigid-region regression.
-- [ ] General texture/atlas/cache pipeline, skin/mesh editor authoring, clipping and persisted/editor/playback IK constraints.
+- [x] Transactional setup region creation/deletion and relative region/mesh asset-path drafting (clear, cancel, Unicode codepoint backspace, validation, undo/redo); VM/native state 10/10 and registered-control native acceptance.
+- [ ] General texture/atlas/cache pipeline, skin/mesh geometry editor authoring, clipping and persisted/editor/playback IK constraints.
 - [ ] Stepped/cubic curves, events, animation blending, root motion and richer timeline.
 - [ ] Versioned export/runtime reader and agent batch inspection/edit workflow.
 - [ ] Windows and Linux native gates, macOS editor interaction acceptance.

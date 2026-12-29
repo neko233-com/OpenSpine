@@ -1,5 +1,6 @@
 import "./Project.wang" as project;
 import "./Edit.wang" as edit;
+import utf8;
 @Version("1")
 
 pub class State {
@@ -16,7 +17,70 @@ pub class State {
     Status:string;
     History:edit.History;
     SavedSnapshot:string;
+    AssetMode:int32;
+    AssetDraft:string;
+    AssetTarget:string;
+    AssetBone:int32;
 pub fn ReportStatus(message:string){self.Status=message;}
+pub fn BeginAssetEdit()->bool {
+    if(self.AssetMode!=0 || self.Animation || self.Playing){return false;}
+    const slot=self.SelectedSlot();const mesh=self.SelectedMesh();
+    if(slot>=0){self.AssetMode=1;self.AssetTarget=self.Model.Slots[slot].Id;self.AssetDraft=self.Model.Slots[slot].AssetPath;}
+    else if(mesh>=0){self.AssetMode=2;self.AssetTarget=self.Model.Meshes[mesh].Id;self.AssetDraft=self.Model.Meshes[mesh].AssetPath;}
+    else{return false;}
+    return true;
+}
+pub fn BeginRegion()->bool {
+    if(self.AssetMode!=0 || !self.CanEditSelectedBone() || self.Model.Slots.Len()>=256){return false;}
+    self.AssetMode=3;self.AssetBone=self.Bone;self.AssetDraft="";return true;
+}
+pub fn AppendAssetText(text:string)->bool {
+    if(self.AssetMode==0){return false;}
+    const raw=text.AsBytes();
+    if(raw.Len()==0 || self.AssetDraft.AsBytes().Len()+raw.Len()>512 || utf8.first_error(raw)>=0){return false;}
+    for i in 0..raw.Len(){if(raw[i]<32 || raw[i]==127){return false;}}
+    self.AssetDraft+=text;return true;
+}
+pub fn BackspaceAsset()->bool {
+    if(self.AssetMode==0 || self.AssetDraft==""){return false;}
+    const raw=self.AssetDraft.AsBytes();var end=raw.Len()-1;
+    while(end>0 && raw[end]>=128 && raw[end]<192){end-=1;}
+    self.AssetDraft=raw.Slice(0,end).AsString();return true;
+}
+pub fn ClearAssetDraft(){if(self.AssetMode!=0){self.AssetDraft="";}}
+pub fn CancelAsset(){self.AssetMode=0;self.AssetDraft="";self.AssetTarget="";self.AssetBone=-1;}
+pub fn CommitAsset()->bool {
+    if(self.AssetMode==0 || self.Animation || self.Playing){return false;}
+    var result=new edit.EditResult{Ok:false,Value:project.NewEmpty("Invalid"),Error:"Invalid asset draft"};
+    var id=self.AssetTarget;
+    var meshMode=false;
+    if(self.AssetMode==1){
+        const index=edit.FindSlot(self.Model,id);if(index<0){return false;}
+        const slot=self.Model.Slots[index];
+        result=edit.SetRegion(self.Model,id,slot.Name,slot.BoneIndex,self.AssetDraft,slot.X,slot.Y,slot.Rotation,slot.Width,slot.Height);
+    }else if(self.AssetMode==2){
+        const index=edit.FindMesh(self.Model,id);if(index<0){return false;}
+        const mesh=self.Model.Meshes[index];
+        result=edit.SetMesh(self.Model,new project.MeshSlot{Id:id,Name:mesh.Name,AssetPath:self.AssetDraft,Vertices:mesh.Vertices,Indices:mesh.Indices});meshMode=true;
+    }else{
+        if(self.AssetBone<0 || self.AssetBone>=self.Model.Bones.Len()){return false;}
+        var suffix:int32=1;id="Region"+ToString(suffix);
+        while((edit.FindSlot(self.Model,id)>=0 || edit.FindMesh(self.Model,id)>=0) && suffix<=288){suffix+=1;id="Region"+ToString(suffix);}
+        result=edit.SetRegion(self.Model,id,id,self.AssetBone,self.AssetDraft,0.0,0.0,0.0,40.0,40.0);
+    }
+    if(!result.Ok){self.Status=result.Error;return false;}
+    const error=edit.Record(self.History,result.Value);if(error!=""){self.Status=error;return false;}
+    self.Model=result.Value;self.CancelAsset();
+    if(meshMode){self.SelectMesh(edit.FindMesh(self.Model,id));}else{self.SelectSlot(edit.FindSlot(self.Model,id));}
+    self.UpdateDirty();self.Status="Asset reference updated";return true;
+}
+pub fn DeleteSelectedRegion()->bool {
+    if(self.Animation || self.Playing || self.AssetMode!=0 || self.SelectedSlot()<0){return false;}
+    const result=edit.RemoveRegion(self.Model,self.SlotId);
+    if(!result.Ok){self.Status=result.Error;return false;}
+    const error=edit.Record(self.History,result.Value);if(error!=""){self.Status=error;return false;}
+    self.Model=result.Value;self.SelectBone(self.Bone);self.UpdateDirty();self.Status="Removed region";return true;
+}
 pub fn SelectBone(index:int32)->bool {
     if(index<0 || index>=self.Model.Bones.Len()){return false;}
     self.Bone=index;self.SlotId="";self.MeshId="";return true;
@@ -128,7 +192,7 @@ pub fn AdjustSetup(property:int32,amount:float64)->bool {
 }
 
 pub fn CanEditSelectedBone()->bool {
-    return !self.Animation && !self.Playing && self.Bone>=0 && self.Bone<self.Model.Bones.Len() && self.SlotId=="" && self.MeshId=="";
+    return self.AssetMode==0 && !self.Animation && !self.Playing && self.Bone>=0 && self.Bone<self.Model.Bones.Len() && self.SlotId=="" && self.MeshId=="";
 }
 pub fn AddChildBone()->bool {
     if(!self.CanEditSelectedBone() || self.Model.Bones.Len()>=256){return false;}
@@ -231,5 +295,5 @@ pub fn Create()->State {
     var selected:int32=-1; if(model.Bones.Len()>0){selected=0;}
     var clip:int32=-1; if(model.Clips.Len()>0){clip=0;}
     var history=edit.BeginHistory(model);var saved=project.Encode(model);
-    return new State{Model:model,Bone:selected,SlotId:"",MeshId:"",Clip:clip,Time:0.0,Playing:false,Animation:false,Dirty:false,Scroll:0,Status:"Ready",History:history,SavedSnapshot:saved};
+    return new State{Model:model,Bone:selected,SlotId:"",MeshId:"",Clip:clip,Time:0.0,Playing:false,Animation:false,Dirty:false,Scroll:0,Status:"Ready",History:history,SavedSnapshot:saved,AssetMode:0,AssetDraft:"",AssetTarget:"",AssetBone:-1};
 }

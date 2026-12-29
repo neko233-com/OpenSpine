@@ -132,8 +132,9 @@ fn RegionProperties(view:gui.Ui,state:editor.State,x:int64,index:int32,preview:P
     const slot=state.Model.Slots[index];
     gui.label(view,x+12,Top+50,120,slot.Name,Accent,Panel);
     var mode="REGION / local geometry";if(state.Animation){mode="REGION / preview only";}
-    gui.label(view,x+12,Top+82,230,mode,Muted,Panel);
     const enabled=!state.Animation && !state.Playing;
+    if(enabled){gui.button(view,"assetEdit",x+12,Top+82,112,"Edit path",Ink,Selected);gui.button(view,"regionDelete",x+132,Top+82,112,"Delete region",Ink,Selected);}
+    else{gui.label(view,x+12,Top+82,230,mode,Muted,Panel);}
     Property(view,state,x,Top+120,"X",slot.X,"regionX",enabled);
     Property(view,state,x,Top+158,"Y",slot.Y,"regionY",enabled);
     Property(view,state,x,Top+196,"Rotation",slot.Rotation,"regionRotation",enabled);
@@ -142,6 +143,7 @@ fn RegionProperties(view:gui.Ui,state:editor.State,x:int64,index:int32,preview:P
     gui.label(view,x+12,Top+314,230,"Bone: "+state.Model.Bones[slot.BoneIndex].Name,Muted,Panel);
     gui.label(view,x+12,Top+339,230,"ID: "+slot.Id,Muted,Panel);
     gui.label(view,x+12,Top+364,230,slot.AssetPath,Ink,Panel);
+
     var text="Preview PNG";if(preview.SlotId==slot.Id && preview.AssetPath==slot.AssetPath){text="Hide PNG";}
     gui.button(view,"previewTexture",x+136,Top+48,106,text,Ink,Selected);
 }
@@ -150,7 +152,8 @@ fn MeshProperties(view:gui.Ui,state:editor.State,x:int64,index:int32,preview:Pre
     gui.label(view,x+12,Top+50,120,mesh.Name,Accent,Panel);
     var text="Preview PNG";if(preview.Matches(state)){text="Hide PNG";}
     gui.button(view,"previewTexture",x+136,Top+48,106,text,Ink,Selected);
-    gui.label(view,x+12,Top+82,230,"WEIGHTED MESH / preview",Muted,Panel);
+    gui.label(view,x+12,Top+82,120,"WEIGHTED MESH",Muted,Panel);
+    if(!state.Animation && !state.Playing){gui.button(view,"assetEdit",x+132,Top+82,112,"Edit path",Ink,Selected);}
     gui.label(view,x+12,Top+116,230,"Vertices: "+ToString(mesh.Vertices.Len()),Ink,Panel);
     gui.label(view,x+12,Top+143,230,"Triangles: "+ToString(mesh.Indices.Len()/3),Ink,Panel);
     var weighted:int32=0;var influences:int32=0;
@@ -165,6 +168,7 @@ fn MeshProperties(view:gui.Ui,state:editor.State,x:int64,index:int32,preview:Pre
     gui.label(view,x+12,Top+278,230,"Normalized UV / PNG",Muted,Panel);
     gui.label(view,x+12,Top+305,230,mesh.AssetPath,Ink,Panel);
     gui.label(view,x+12,Top+350,230,"Geometry inspector read-only",Muted,Panel);
+
 }
 fn Properties(view:gui.Ui,state:editor.State,height:int64,preview:PreviewSession) {
     var x=view.width-Inspector;
@@ -190,7 +194,7 @@ fn Properties(view:gui.Ui,state:editor.State,height:int64,preview:PreviewSession
         gui.label(view,x+12,Top+280,156,"Parent: "+parentName,Muted,Panel);
         if(bone.Parent>=0){gui.button(view,"parentPrevious",x+177,Top+278,30,"-",Ink,Selected);}
         if(bone.Parent+1<state.Bone){gui.button(view,"parentNext",x+211,Top+278,30,"+",Ink,Selected);}
-        gui.label(view,x+12,Top+310,230,"Local transform kept",Muted,Panel);
+        gui.button(view,"regionAdd",x+12,Top+310,230,"Add region",Ink,Selected);
     }else{gui.label(view,x+12,Top+322,230,"Parent: "+ToString(bone.Parent),Muted,Panel);}
     gui.label(view,x+12,Top+350,230,"X/Y: 5 units | angle: 5 deg",Muted,Panel);
 }
@@ -387,8 +391,33 @@ fn Draw(view:gui.Ui,state:editor.State,path:string,preview:PreviewSession){
     if(view.width<840 || view.height<580){gui.label(view,20,30,view.width-40,"Resize window to at least 840 x 580",Ink,Background);return;}
     var height=view.height-Top-Bottom;
     Header(view,state,path);Hierarchy(view,state,height);Viewport(view,state,height,preview);Properties(view,state,height,preview);Timeline(view,state);
+    if(state.AssetMode!=0){
+        const x=(view.width-540)/2;const y=(view.height-190)/2;
+        gui.box(view,x,y,540,190,Panel);gui.box(view,x,y,540,2,Accent);
+        gui.label(view,x+16,y+12,508,"PROJECT-RELATIVE ASSET PATH",Accent,Panel);
+        gui.box(view,x+16,y+48,508,32,Background);
+        gui.label(view,x+22,y+52,496,state.AssetDraft,Ink,Background);
+        gui.label(view,x+16,y+90,508,"Type path | Backspace | Enter to commit | Esc to cancel",Muted,Panel);
+        gui.button(view,"assetClear",x+16,y+124,140,"Clear",Ink,Selected);
+        gui.button(view,"assetCancel",x+194,y+124,140,"Cancel",Ink,Selected);
+        gui.button(view,"assetCommit",x+384,y+124,140,"Apply",Ink,Selected);
+        gui.label(view,x+16,y+160,508,state.Status,Muted,Panel);
+    }
 }
 fn Action(view:gui.Ui,state:editor.State,path:string,key:int64,target:string,preview:PreviewSession) {
+    if(state.AssetMode!=0){
+        if(key==27){state.CancelAsset();return;}
+        if(key==8){state.BackspaceAsset();return;}
+        if(key==13){state.CommitAsset();return;}
+        if(key==513){
+            if(target=="assetClear"){state.ClearAssetDraft();}
+            else if(target=="assetCancel"){state.CancelAsset();}
+            else if(target=="assetCommit"){state.CommitAsset();}
+            return;
+        }
+        if(view.text!=""){state.AppendAssetText(view.text);}
+        return;
+    }
     if(key!=513 && key!=32){return;}
     if(key==32 || target=="play"){state.TogglePlay();}
     else if(target=="setup"){state.SetSetup();}
@@ -411,6 +440,9 @@ fn Action(view:gui.Ui,state:editor.State,path:string,key:int64,target:string,pre
     else if(target=="save"){state.Save(path);}
     else if(target=="load"){preview.Clear(view);state.Reload(path);}
     else if(target=="previewTexture"){preview.Toggle(view,state,path);}
+    else if(target=="assetEdit"){state.BeginAssetEdit();}
+    else if(target=="regionAdd"){state.BeginRegion();}
+    else if(target=="regionDelete"){state.DeleteSelectedRegion();}
     else if(target=="key"){state.SetKey(3,0.0);}
     else{
         for i in 0..state.Model.Meshes.Len(){if(target=="mesh:"+ToString(i)){state.SelectMesh(i);return;}}
@@ -453,13 +485,13 @@ pub fn Run(initialPath:string,newFile:bool,capturePath:string) {
     var previous=os.monotonic_ms();var lastDraw:int64=0;
     while(!view.close){
         gui.poll(view);
-        if(view.close || view.key==27){break;}
-        if(view.wheel!=0 && view.host.x<Side && view.host.y>=Top && view.host.y<view.height-Bottom){
+        if(view.close || (view.key==27 && state.AssetMode==0)){break;}
+        if(state.AssetMode==0 && view.wheel!=0 && view.host.x<Side && view.host.y>=Top && view.host.y<view.height-Bottom){
             var visible=Math.Imax(1,(view.height-Top-Bottom-86)/30);
             state.Scroll=Math.Imax(0,Math.Imin(state.Model.Bones.Len()+state.Model.Slots.Len()+state.Model.Meshes.Len()-visible,state.Scroll-view.wheel)) as int32;
             view.dirty=true;
         }
-        if(view.key==513 || view.key==32){Action(view,state,initialPath,view.key,view.target,preview);view.dirty=true;}
+        if((state.AssetMode!=0 && (view.key!=0 || view.text!="")) || view.key==513 || view.key==32){Action(view,state,initialPath,view.key,view.target,preview);view.dirty=true;}
         var now=os.monotonic_ms();
         if(state.Playing && now-lastDraw>=33){state.Tick((now-previous) as float64/1000.0);view.dirty=true;previous=now;}
         if(!state.Playing){previous=now;}
@@ -533,6 +565,16 @@ pub fn RunSmoke(path:string,capturePath:string) {
     ProbeClick(view,state,path,"parentPrevious",preview);AssertEq(state.Model.Bones[3].Parent,0);
     Draw(view,state,path,preview);gui.present(view);
     ProbeClick(view,state,path,"boneDelete",preview);AssertEq(state.Model.Bones.Len(),3);AssertEq(project.Encode(state.Model),branched);Assert(!state.Dirty);
+    Assert(state.SelectBone(1));Draw(view,state,path,preview);gui.present(view);
+    ProbeClick(view,state,path,"regionAdd",preview);AssertEq(state.AssetMode,3);Draw(view,state,path,preview);gui.present(view);
+    view.text="../Bad.png";Action(view,state,path,1,"",preview);view.text="";
+    ProbeClick(view,state,path,"assetCommit",preview);AssertEq(state.AssetMode,3);AssertEq(project.Encode(state.Model),branched);
+    Draw(view,state,path,preview);gui.present(view);ProbeClick(view,state,path,"assetClear",preview);
+    view.text="Art/New.png";Action(view,state,path,1,"",preview);view.text="";
+    ProbeClick(view,state,path,"assetCommit",preview);AssertEq(state.AssetMode,0);AssertEq(state.Model.Slots.Len(),1);AssertEq(state.Model.Slots[0].AssetPath,"Art/New.png");
+    Draw(view,state,path,preview);gui.present(view);ProbeClick(view,state,path,"assetEdit",preview);AssertEq(state.AssetMode,1);
+    Draw(view,state,path,preview);gui.present(view);ProbeClick(view,state,path,"assetCancel",preview);AssertEq(state.AssetMode,0);
+    Draw(view,state,path,preview);gui.present(view);ProbeClick(view,state,path,"regionDelete",preview);AssertEq(project.Encode(state.Model),branched);Assert(!state.Dirty);
     Assert(state.SelectBone(1));Assert(state.Scrub(time));Draw(view,state,path,preview);view.capture_path=capturePath;gui.present(view);
     preview.Clear(view);gui.shutdown(view);Io.Println("OpenSpine native UI actions passed");
 }
