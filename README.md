@@ -828,3 +828,35 @@ Choose a new parent by enrolled GUID and the expected current parent (`-` means 
 Select a GUID-enrolled bone in Modeling, then drag its green plus handle. The camera stays fixed so the candidate world delta maps to the selected bone's local parent frame; preview evaluates its descendants, attached regions, and weighted mesh without editing the document. Release commits one Undo; Esc, lost capture/focus, resized window, changed source or selection refuse the edit. Reset Fit restores automatic framing. Rigid, single-owner, unconstrained setup only; transform keys on the moved bone/ancestors, affine transforms and IK are explicitly refused.
 
 `openspine move-bone-world INPUT OUTPUT GUID PARENT_GUID_OR_- X Y` accepts bounded signed decimals or `hex:<16 exact float64 hexadecimal digits>` for each world coordinate. Reviewed batch operation `move-bone-world` uses `guid`, `parentGuid`, `xHex`, and `yHex`. Native Dev publishes this handle as pointer-only; Agent uses reviewed batch rather than pretending an activate is a drag.
+
+### Verified local PNG import and region creation
+
+The Modeling **Images** tab supports explicit `Attach verified PNG` after the
+bone and asset GUID catalogs are enabled. Select the target bone, open Images,
+choose an existing registered image or type a canonical project-relative PNG
+path, then Inspect. A real decoded thumbnail, dimensions, stable asset GUID
+and digest are reviewed before a new dimension-sized region is attached.
+Existing catalog paths reuse the same GUID; a new path is deterministically
+enrolled for the current project lineage. One Undo/Redo changes metadata
+only; no file is removed. The original unverified reference path editor
+remains separate.
+
+The strict ingest profile accepts noninterlaced RGBA8 with consecutive
+IDAT chunks, verified CRC, zlib and scanline length/filter; maximum 8 MiB
+encoded, 16 MiB decoded and 250 million decoder work units. The broader
+ordinary texture preview is not this ingest validator. Files are read only
+beneath the selected project folder through checked canonical relative paths
+and the bounded held-file reader. There is no directory scan, external
+chooser or symlink following. A later external file edit is not prevented.
+
+```text
+openspine verify-local-png Project.spx Incoming/Character.png
+openspine copy-local-png Project.spx Incoming/Character.png Art/Character.png EXPECTED_SHA256
+openspine attach-local-png Project.spx NewProject.spx Art/Character.png EXPECTED_SHA256 ASSET_GUID REVISION BONE_GUID REGION_ID
+```
+
+The copy command explicitly publishes a new binary only and never replaces
+a destination or deletes the source. The attach command revalidates exact
+content and creates a new project in the same folder with no replacement.
+These are distinct operations, not a two-file atomic transaction. A native
+Dev typed path and explicit inspect/attach controls use the same file guard.

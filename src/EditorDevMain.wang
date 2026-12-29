@@ -93,6 +93,7 @@ fn Context(state:editor.State,preview:app.PreviewSession,panel:BatchPanel)->stri
     var group="";const selectedGroup=state.SelectedGroup();if(selectedGroup>=0){group=state.Model.SlotGroups[selectedGroup].Id;}Json.Set(value,"selectedGroup",Json.FromString(group));Json.Set(value,"activeAttachment",Json.FromString(state.GroupActive()));Json.Set(value,"attachmentKeys",Json.FromI64(state.Model.AttachmentKeys.Len()));
     Json.Set(value,"activeSkin",Json.FromString(state.Model.ActiveSkin));Json.Set(value,"skinCount",Json.FromI64(state.Model.Skins.Len()));Json.Set(value,"skinKeys",Json.FromI64(state.Model.SkinKeys.Len()));
     Json.Set(value,"assetRevision",Json.FromI64(state.Model.AssetRevision));Json.Set(value,"assetCount",Json.FromI64(state.Model.Assets.Len()));Json.Set(value,"selectedAssetGuid",Json.FromString(state.AssetGuid));Json.Set(value,"assetMode",Json.FromI64(state.AssetMode));
+    if(state.AssetMode==6){Json.Set(value,"verifiedImageSha256",Json.FromString(state.VerifiedSha));Json.Set(value,"verifiedImageGuid",Json.FromString(state.VerifiedGuid));Json.Set(value,"verifiedImageWidth",Json.FromI64(state.VerifiedWidth));Json.Set(value,"verifiedImageHeight",Json.FromI64(state.VerifiedHeight));}
     if(state.AssetMode==5){Json.Set(value,"boneDraftSha256",Json.FromString(Crypto.Sha256(state.AssetDraft)));}
     if(state.AssetMode==4){Json.Set(value,"assetDraftSha256",Json.FromString(Crypto.Sha256(state.AssetDraft)));}
     Json.Set(value,"sceneTextures",Json.FromBool(preview.Scene.Enabled));Json.Set(value,"textureRevision",Json.FromI64(preview.Scene.Revision));Json.Set(value,"textureReady",Json.FromI64(preview.Scene.ReadyCount()));Json.Set(value,"textureRequested",Json.FromI64(preview.Scene.TotalVisible));Json.Set(value,"textureAdmitted",Json.FromI64(preview.Scene.VisibleCount));Json.Set(value,"textureFault",Json.FromBool(preview.Scene.Fault));Json.Set(value,"texturePending",Json.FromI64(preview.Scene.Pending));Json.Set(value,"textureBytes",Json.FromI64(preview.Scene.Bytes));
@@ -115,7 +116,7 @@ fn Publish(session:gui_dev.Session,view:gui.Ui,state:editor.State,preview:app.Pr
         const id=hit.id;var order:int32=0;if(ordinal.Has(id)){order=ordinal.Get(id);}ordinal.Set(id,order+1);
         controls.Push(new gui_dev.Control{Id:id,X:left,Y:top,Width:right-left,Height:bottom-top});
         var role="button";var label=id;var selected=false;var parent="";var isTree=false;
-        var activate=!UnsafeActivation(id)&&!busy&&(!modal||(!panel.Active&&(id=="assetClear"||id=="assetCancel"||id=="assetCommit")));
+        var activate=!UnsafeActivation(id)&&!busy&&(!modal||(!panel.Active&&(id=="assetClear"||id=="assetCancel"||id=="assetCommit"||id=="assetInspect")));
         if(BatchTarget(id)){activate=!busy&&state.CanAgentBatch()&&(id!="devBatchApply"||panel.Ready);if(id=="devBatchReview"){label="Review staged agent batch";if(panel.Active){label="Review staged agent batch again";}}else if(id=="devBatchApply"){label="Apply reviewed batch as one Undo";}else{label="Cancel reviewed batch";}}
         // Stage strip is distinct from Dopesheet/Graph buttons with shared IDs.
         if(hit.y<70){for k in 0..stages.Len(){if(id==stages[k]){role="tab";label=stageLabels[k];selected=state.Stage==k;}}}
@@ -129,7 +130,7 @@ fn Publish(session:gui_dev.Session,view:gui.Ui,state:editor.State,preview:app.Pr
         if(id.StartsWith("dock")){role="splitter";}
         var refactorText=false;
         if(id=="assetDraft"){role="textfield";label="Asset path (manual input)";
-            if(state.AssetMode==4 && !busy){refactorText=true;label="Guarded asset reference path only";capabilities.Push(new gui_dev.SemanticCapability{Id:id,Ordinal:order,Kind:"set-text",MaxBytes:256});}else if(state.AssetMode==5&&!busy){refactorText=true;label="Guarded bone GUID rename";capabilities.Push(new gui_dev.SemanticCapability{Id:id,Ordinal:order,Kind:"set-text",MaxBytes:128});}}
+            if(state.AssetMode==4 && !busy){refactorText=true;label="Guarded asset reference path only";capabilities.Push(new gui_dev.SemanticCapability{Id:id,Ordinal:order,Kind:"set-text",MaxBytes:256});}else if(state.AssetMode==5&&!busy){refactorText=true;label="Guarded bone GUID rename";capabilities.Push(new gui_dev.SemanticCapability{Id:id,Ordinal:order,Kind:"set-text",MaxBytes:128});}else if(state.AssetMode==6&&!busy){refactorText=true;label="Verified project-relative local PNG";capabilities.Push(new gui_dev.SemanticCapability{Id:id,Ordinal:order,Kind:"set-text",MaxBytes:256});}}
         if(id=="timelineSnap"){role="checkbox";label="Snap timeline";if(activate){capabilities.Push(new gui_dev.SemanticCapability{Id:id,Ordinal:order,Kind:"toggle",MaxBytes:0});}}
         if(id=="toggleTheme"){label="Switch light or dark theme";}
         if(id=="toggleGlass"){label="Switch reduced transparency";}
@@ -287,6 +288,7 @@ fn main(){
                 }
             }else if(request.Operation=="set-value"||request.Operation=="set-text"||request.Operation=="toggle"){
                 var changed=false;
+                if(!panel.Active&&!gui.has_capture(view)&&!state.CameraDragging&&!state.KeyDragging&&!state.BoneMove.Active&&!state.MeshDrag.Active&&!state.Paint.Active&&!state.IkDrag.Active&&!state.CurveDrag.Active&&!state.TrackDrag.Active&&state.AssetMode==6&&request.Operation=="set-text"&&request.Id=="assetDraft"){changed=state.SetVerifiedDraft(request.Value);}
                 if(!panel.Active&&!gui.has_capture(view)&&!state.CameraDragging&&!state.KeyDragging&&!state.BoneMove.Active&&!state.MeshDrag.Active&&!state.Paint.Active&&!state.IkDrag.Active&&!state.CurveDrag.Active&&!state.TrackDrag.Active&&state.AssetMode==5&&request.Operation=="set-text"&&request.Id=="assetDraft"){changed=state.SetBoneRenameDraft(request.Value);}
                 if(!panel.Active&&!gui.has_capture(view)&&!state.CameraDragging&&!state.KeyDragging&&!state.BoneMove.Active&&!state.MeshDrag.Active&&!state.Paint.Active&&!state.IkDrag.Active&&!state.CurveDrag.Active&&!state.TrackDrag.Active&&state.AssetMode==4&&request.Operation=="set-text"&&request.Id=="assetDraft"){changed=state.SetAssetRenameDraft(request.Value);}
                 if(!panel.Active&&!gui.has_capture(view)&&!state.CameraDragging&&!state.KeyDragging&&!state.BoneMove.Active&&!state.MeshDrag.Active&&!state.Paint.Active&&!state.IkDrag.Active&&!state.CurveDrag.Active&&!state.TrackDrag.Active&&state.AssetMode==0){

@@ -5,6 +5,7 @@ import os;
 import fs;
 import utf8;
 import "./PngPreview.wang" as png;
+import "./VerifiedImage.wang" as verified;
 import "./SceneTextures.wang" as scene;
 import "../runtime/src/ClipGeometry.wang" as clipgeom;
 import "../runtime/src/Project.wang" as project;
@@ -234,12 +235,18 @@ class MeshViewport{
     fn Reset(){self.Locked=false;}
 }
 fn NewMeshViewport()->MeshViewport{return new MeshViewport{Locked:false,MinX:0.0,MinY:0.0,MaxX:0.0,MaxY:0.0,Scale:1.0,CenterX:0,CenterY:0};}
-pub class PreviewSession { Texture:gui.Texture; SlotId:string; AssetPath:string; CropIdentity:string; CropX:int64; CropY:int64; CropWidth:int64; CropHeight:int64; Dock:DockLayout; Hierarchy:HierarchySession; Scene:scene.Cache; MeshView:MeshViewport;
+pub class PreviewSession { ImportTexture:gui.Texture;Texture:gui.Texture; SlotId:string; AssetPath:string; CropIdentity:string; CropX:int64; CropY:int64; CropWidth:int64; CropHeight:int64; Dock:DockLayout; Hierarchy:HierarchySession; Scene:scene.Cache; MeshView:MeshViewport;
 fn ClearSelected(view:gui.Ui)->bool{
     if(self.Texture.width>0&&!gui.release_texture_for(view,self.Texture)){return false;}
     self.Texture=gui.blank();self.SlotId="";self.AssetPath="";self.CropIdentity="";self.CropX=0;self.CropY=0;self.CropWidth=0;self.CropHeight=0;return true;
 }
-pub fn Clear(view:gui.Ui){self.ClearSelected(view);self.Scene.Disable(view);}
+fn ClearImport(view:gui.Ui)->bool{if(self.ImportTexture.width>0){if(!gui.release_texture_for(view,self.ImportTexture)){return false;}self.ImportTexture=gui.blank();}return true;}
+fn InspectImport(view:gui.Ui,state:editor.State,path:string){
+    if(!self.ClearImport(view)){state.RejectVerified("Prior native preview release failed");return;}const image=verified.Read(path,state.AssetDraft);if(!image.Ok){state.RejectVerified(image.Error);return;}
+    const candidate=png.Inspect(image.Data);self.ImportTexture=scene.Upload(view,candidate);if(self.ImportTexture.width!=image.Width||self.ImportTexture.height!=image.Height){self.ClearImport(view);state.RejectVerified("Native PNG preview decode failed");return;}
+    if(!state.AcceptVerified(image)){self.ClearImport(view);}
+}
+pub fn Clear(view:gui.Ui){self.ClearImport(view);self.ClearSelected(view);self.Scene.Disable(view);}
 pub fn NeedsTextureRedraw(now:int64)->bool{return self.Scene.NeedsDraw(now);}
 fn CropKey(model:project.Model,id:string)->string{
     const i=project.AtlasIndex(model,id);if(i<0){return "full";}
@@ -288,7 +295,7 @@ pub fn SetHierarchySearch(preview:PreviewSession,state:editor.State,text:string)
     if(state.AssetMode!=0 || state.CameraDragging || state.KeyDragging || state.MeshDrag.Active || state.Paint.Active || state.BoneMove.Active || state.IkDrag.Active || state.CurveDrag.Active || state.TrackDrag.Active || preview.Dock.Active!=0){return false;}
     if(!preview.Hierarchy.Replace(text)){return false;}state.SetTreeScroll(0);return true;
 }
-pub fn NewPreview()->PreviewSession{return new PreviewSession{Texture:gui.blank(),SlotId:"",AssetPath:"",CropIdentity:"",CropX:0,CropY:0,CropWidth:0,CropHeight:0,Dock:NewDock(),Hierarchy:NewHierarchy(),Scene:scene.Create(16,67108864),MeshView:NewMeshViewport()};}
+pub fn NewPreview()->PreviewSession{return new PreviewSession{ImportTexture:gui.blank(),Texture:gui.blank(),SlotId:"",AssetPath:"",CropIdentity:"",CropX:0,CropY:0,CropWidth:0,CropHeight:0,Dock:NewDock(),Hierarchy:NewHierarchy(),Scene:scene.Create(16,67108864),MeshView:NewMeshViewport()};}
 
 
 fn Format(value:float64)->string { var n=(value*10.0) as int64; var prefix=""; if(n<0){prefix="-";n=-n;} return prefix+ToString(n/10)+"."+ToString(n%10); }
@@ -330,7 +337,7 @@ fn Hierarchy(view:gui.Ui,state:editor.State,height:int64,preview:PreviewSession)
     apple.TextField(view,Style,"treeSearch",4,Top+60,Side-80,22,preview.Hierarchy.Query,"Search tree",true,preview.Hierarchy.Searching);CompactButton(view,"treeSearchClear",Side-74,Top+60,28,"x",Ink,Surface);CompactButton(view,"treeReveal",Side-42,Top+60,38,"↗",Ink,Surface);
     if(!preview.Hierarchy.Ensure(state)){CompactLabel(view,8,Top+88,Side-16,"Tree projection rejected",0xFF8866,Panel);return;}
     if(state.TreeTab==3 && state.Model.AssetRevision>0){
-        const visible=Math.Imax(0,(height-100)/22);const start=Math.Imax(0,Math.Imin(state.Scroll,Math.Imax(0,preview.Hierarchy.Visible-visible)));
+        var rowSpace:int64=100;if(state.CanBeginVerifiedRegion()){rowSpace=118;}const visible=Math.Imax(0,(height-rowSpace)/22);const start=Math.Imax(0,Math.Imin(state.Scroll,Math.Imax(0,preview.Hierarchy.Visible-visible)));
         for i in start..preview.Hierarchy.Visible{
             if(i>=start+visible){break;}const row=gui.asset_browser_row(preview.Hierarchy.Assets,i,preview.Hierarchy.AssetManifest,preview.Hierarchy.AssetProjection);if(!row.Ok){continue;}
             const y=Top+84+(i-start)*22;var bg=Panel;if(row.Selected){bg=Selected;}gui.box(view,2,y,Side-4,22,bg);
@@ -338,6 +345,7 @@ fn Hierarchy(view:gui.Ui,state:editor.State,height:int64,preview:PreviewSession)
             gui.hit(view,row.SemanticId,2,y,Side-4,22);
         }
         if(preview.Hierarchy.Visible==0){CompactLabel(view,10,Top+88,Side-20,"No matching assets",Muted,Panel);}
+        if(state.CanBeginVerifiedRegion()){CompactButton(view,"assetAttachVerified",8,Top+height-27,Side-16,"Attach verified PNG",Ink,Selected);}
         return;
     }
     const tree=preview.Hierarchy.Trees[state.TreeTab].model;
@@ -1230,6 +1238,7 @@ fn Timeline(view:gui.Ui,state:editor.State) {
     var status=state.Status;if(state.TrackDrag.Active&&state.TrackDrag.Moved&&state.TrackDrag.Multi){status="Translate "+ToString(state.MultiKeys.Len())+" selected keys: "+TimeLabel(TimeUnit(state.TrackDrag.Time))+" → "+TimeLabel(TimeUnit(state.TrackDrag.Candidate))+" s";}else if(state.TrackDrag.Active&&state.TrackDrag.Moved){status="Track key preview: "+TimeLabel(TimeUnit(state.TrackDrag.Time))+" → "+TimeLabel(TimeUnit(state.TrackDrag.Candidate))+" s";}if(state.KeyDragging && state.KeyDragMoved){status="Key preview: "+TimeLabel(TimeUnit(state.KeyDragFrom))+" → "+TimeLabel(TimeUnit(state.KeyDragCandidate))+" s";}CompactLabel(view,8,view.height-18,view.width-16,status,Muted,Frame);
 }
 pub fn Draw(view:gui.Ui,state:editor.State,path:string,preview:PreviewSession){
+    if(state.AssetMode!=6||state.VerifiedPath==""||state.VerifiedPath!=state.AssetDraft){preview.ClearImport(view);}
     if(preview.Texture.width>0 && !preview.Matches(state)){if(!preview.RefreshCrop(state)){preview.ClearSelected(view);}}
     var textureClip:int32=-1;if(state.Animation){textureClip=state.Clip;}preview.Scene.Prepare(view,state.Model,path,textureClip,state.Time);
     ApplyStyle(state.LightTheme);GlassSampleCount=0;GlassFallbackCount=0;GlassErrorCount=0;GlassMaskedCaptionCount=0;GlassOpaqueCaptionCount=0;gui.begin(view);
@@ -1249,7 +1258,25 @@ pub fn Draw(view:gui.Ui,state:editor.State,path:string,preview:PreviewSession){
     gui.splitter_draw(view,preview.Dock.Main,"dockMain",0,Top,height,Rule);
     if(state.Animation){gui.splitter_draw(view,preview.Dock.AnimationTree,"dockTree",view.width-right,Top,right,Rule);gui.splitter_draw(view,preview.Dock.Timeline,"dockTimeline",0,Top,view.width,Rule);}
     else{gui.splitter_draw(view,preview.Dock.ModelTree,"dockTree",view.width-right,Top,right,Rule);}
-    if(state.AssetMode!=0){
+    if(state.AssetMode==6){
+        const x=(view.width-540)/2;const y=(view.height-340)/2;apple.Panel(view,Style,x,y,540,340,"panel");
+        gui.label(view,x+16,y+12,508,"VERIFIED LOCAL PNG / REGION ON "+state.Model.Bones[state.Bone].Name,Accent,Panel);
+        apple.TextField(view,Style,"assetDraft",x+16,y+48,508,32,state.AssetDraft,"Canonical relative .png path",true,true);
+        const usable=state.CanCommitVerified()&&preview.ImportTexture.width>0;
+        if(usable){
+            const width=preview.ImportTexture.width;const height=preview.ImportTexture.height;const scale=Math.Min(170.0/(width as float64),128.0/(height as float64));const w=Math.Imax(1,(width as float64*scale) as int64);const h=Math.Imax(1,(height as float64*scale) as int64);const px=x+24+(170-w)/2;const py=y+100+(128-h)/2;
+            gui.box(view,x+24,y+100,170,128,Surface);TextureRegion(view,preview.ImportTexture,new scene.Crop{Ok:true,X:0,Y:0,Width:width,Height:height},px,py+h,px+w,py+h,px+w,py,px,py,0xFFFFFF,255);
+            gui.label(view,x+214,y+100,300,ToString(width)+" × "+ToString(height)+" RGBA8",Ink,Panel);
+            gui.label(view,x+214,y+128,300,"Asset GUID "+state.VerifiedGuid.Substr(0,16),Muted,Panel);gui.label(view,x+214,y+151,300,state.VerifiedGuid.Substr(16,16),Muted,Panel);
+            gui.label(view,x+214,y+174,300,"Verified SHA "+state.VerifiedSha.Substr(0,16),Muted,Panel);gui.label(view,x+214,y+197,300,"Region dimensions from image",Muted,Panel);
+        }else{gui.label(view,x+24,y+100,490,"Inspect canonical RGBA8 PNG before attachment.",Muted,Panel);}
+        gui.label(view,x+16,y+240,508,"Source file unchanged. Undo changes project metadata only.",Muted,Panel);
+        apple.Button(view,Style,"assetClear",x+16,y+269,104,30,"Clear","normal",false);
+        apple.Button(view,Style,"assetInspect",x+128,y+269,128,30,"Inspect PNG","normal",false);
+        apple.Button(view,Style,"assetCancel",x+264,y+269,120,30,"Cancel","normal",false);
+        if(usable){apple.Button(view,Style,"assetCommit",x+392,y+269,132,30,"Attach image","primary",false);}
+        gui.label(view,x+16,y+307,508,state.Status,Muted,Panel);
+    }else if(state.AssetMode!=0){
         const x=(view.width-540)/2;const y=(view.height-190)/2;
         apple.Panel(view,Style,x,y,540,190,"panel");
         var heading="PROJECT-RELATIVE ASSET PATH";if(state.AssetMode==4){heading="REFACTOR REFERENCES ONLY / FILE MOVE SEPARATE";}else if(state.AssetMode==5){heading="RENAME BONE / GUID PRESERVED";}gui.label(view,x+16,y+12,508,heading,Accent,Panel);
@@ -1266,11 +1293,12 @@ pub fn Action(view:gui.Ui,state:editor.State,path:string,key:int64,target:string
     if(state.AssetMode!=0){
         if(key==27){state.CancelAsset();return;}
         if(key==8){state.BackspaceAsset();return;}
-        if(key==13){state.CommitAsset();return;}
+        if(key==13){if(state.AssetMode==6){if(state.CanCommitVerified()){state.CommitVerified(path);}else{preview.InspectImport(view,state,path);}}else{state.CommitAsset();}return;}
         if(key==513){
             if(target=="assetClear"){state.ClearAssetDraft();}
             else if(target=="assetCancel"){state.CancelAsset();}
-            else if(target=="assetCommit"){state.CommitAsset();}
+            else if(target=="assetInspect"&&state.AssetMode==6){preview.InspectImport(view,state,path);}
+            else if(target=="assetCommit"){if(state.AssetMode==6){state.CommitVerified(path);}else{state.CommitAsset();}}
             return;
         }
         if(view.text!=""){state.AppendAssetText(view.text);}
@@ -1287,6 +1315,7 @@ pub fn Action(view:gui.Ui,state:editor.State,path:string,key:int64,target:string
     if(state.Stage==3&&state.MultiMode){const track=VisibleTrack(state,target);if(track.Ok){if(!state.MultiArmed){state.ToggleMultiKey(track.Id);return;}if(!state.MultiHas(track.Id)){return;}}}
 
     if(target=="assetCatalogEnable"){state.EnableAssetCatalog();return;}
+    if(target=="assetAttachVerified"){state.BeginVerifiedRegion();return;}
     if(target=="assetRefactor"){
         if(preview.Hierarchy.EnsureAssets(state)){
             const index=state.SelectedAsset();if(index>=0){const a=state.Model.Assets[index];const guard=gui.asset_browser_refactor_guard(preview.Hierarchy.Assets,a.Guid,preview.Hierarchy.AssetManifest,a.Path);if(guard.Ok){state.BeginAssetRename(guard.Key);}}
@@ -2774,4 +2803,24 @@ pub fn RunBoneMoveSmoke(input:string,output:string,beforeCapture:string,previewC
     Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"undo",preview);AssertEq(project.Encode(state.Model),initial);AssertEq(state.SelectedBoneGuid,guid);
     Draw(view,state,input,preview);view.capture_path=undoCapture;gui.present(view);preview.Clear(view);gui.shutdown(view);
     Io.Println("world-move-hex "+guid+" "+old+" "+hx+" "+hy);Io.Println("registered stable bone handle, read-only candidate, cancel, one Undo and byte-exact Save");
+}
+
+pub fn RunVerifiedImageSmoke(input:string,output:string,asset:string,thumbCapture:string,regionCapture:string){
+    var state=editor.Create();state.Reload(input);const initial=project.Encode(state.Model);const revision=state.Model.AssetRevision;const bone=project.BoneGuid(state.Model,0);
+    var view=gui.window("OpenSpine verified local image",1280,800);var preview=NewPreview();gui.poll(view);
+    Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"treeTab:3",preview);Draw(view,state,input,preview);gui.present(view);
+    ProbeClick(view,state,input,"assetAttachVerified",preview);AssertEq(state.AssetMode,6);
+    Assert(!state.SetVerifiedDraft("../Outside.png"));Assert(state.SetVerifiedDraft(asset));Draw(view,state,input,preview);gui.present(view);Assert(!HasHit(view,"assetCommit"));
+    ProbeClick(view,state,input,"assetInspect",preview);Assert(state.CanCommitVerified());AssertEq(preview.ImportTexture.width,32);AssertEq(preview.ImportTexture.height,16);AssertEq(project.Encode(state.Model),initial);
+    const guid=state.VerifiedGuid.AsBytes().AsString();const digest=state.VerifiedSha.AsBytes().AsString();
+    Draw(view,state,input,preview);view.capture_path=thumbCapture;gui.present(view);Assert(HasHit(view,"assetCommit"));ProbeClick(view,state,input,"assetCommit",preview);
+    AssertEq(state.AssetMode,0);AssertEq(state.History.Snapshots.Len(),2);AssertEq(state.Model.Slots.Len(),1);AssertEq(state.Model.Assets.Len(),1);AssertEq(state.Model.Slots[0].Width,32.0);AssertEq(state.Model.Slots[0].Height,16.0);AssertEq(project.AttachmentAssetGuid(state.Model,state.Model.Slots[0].Id),guid);
+    const changed=project.Encode(state.Model);Draw(view,state,input,preview);gui.present(view);AssertEq(preview.ImportTexture.width,0);ProbeClick(view,state,input,"previewTexture",preview);Assert(preview.Matches(state));Draw(view,state,input,preview);view.capture_path=regionCapture;gui.present(view);
+    ProbeClick(view,state,output,"save",preview);AssertEq(project.Encode(project.Load(output).Value),changed);
+    Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"undo",preview);AssertEq(project.Encode(state.Model),initial);Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"redo",preview);AssertEq(project.Encode(state.Model),changed);
+    // Existing GUID reuses the record when selecting the image in the browser.
+    Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"treeTab:3",preview);Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"asset:"+guid,preview);Draw(view,state,input,preview);gui.present(view);
+    ProbeClick(view,state,input,"assetAttachVerified",preview);AssertEq(state.AssetDraft,asset);Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"assetInspect",preview);AssertEq(state.VerifiedGuid,guid);Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"assetCommit",preview);
+    AssertEq(state.Model.Assets.Len(),1);AssertEq(state.Model.Slots.Len(),2);AssertEq(project.AttachmentAssetGuid(state.Model,state.Model.Slots[1].Id),guid);Assert(state.Undo());AssertEq(project.Encode(state.Model),changed);
+    preview.Clear(view);gui.shutdown(view);Io.Println("verified-image "+guid+" "+digest+" "+bone+" "+ToString(revision));Io.Println("registered PNG inspection, real texture and region, exact Undo/Redo, same GUID reuse");
 }
