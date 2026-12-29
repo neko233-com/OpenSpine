@@ -236,7 +236,7 @@ fn Properties(view:gui.Ui,state:editor.State,height:int64,preview:PreviewSession
         CompactButton(view,"regionAdd",x+12,Top+218,112,"Add region",Ink,Selected);
         if(state.CanAddIk()){CompactButton(view,"ikAdd",x+132,Top+218,112,"Add IK",Ink,Selected);}
     }else{CompactLabel(view,x+12,Top+218,230,"Parent: "+ToString(bone.Parent),Muted,Panel);}
-    CompactLabel(view,x+12,Top+246,230,"X/Y: 5 units | angle: 5 deg",Muted,Panel);
+    if(height>=270){CompactLabel(view,x+12,Top+246,230,"X/Y: 5 units | angle: 5 deg",Muted,Panel);}
 }
 fn Pixel(value:float64,scale:float64,offset:int64)->int64 {
     return offset+(value*scale) as int64;
@@ -402,6 +402,25 @@ fn AnimationList(view:gui.Ui,state:editor.State,x:int64,height:int64){
     const visible=Math.Imax(0,(height-30)/25);for i in 0..state.Model.Clips.Len(){if(i>=visible){break;}const y=Top+30+i*25;var bg=Panel;if(i==state.Clip){bg=Selected;}
         gui.box(view,x+2,y,AnimWidth-4,25,bg);gui.draw_icon(view,x+7,y+6,12,"play",0xE69D28);CompactLabel(view,x+23,y+2,AnimWidth-66,state.Model.Clips[i].Name,Ink,bg);gui.label_sized(view,x+AnimWidth-42,y+4,40,16,Format(state.Model.Clips[i].Duration),Muted,bg);gui.hit(view,"clip:"+ToString(i),x+2,y,AnimWidth-4,25);}
 }
+fn TimeUnit(seconds:float64)->int64{return Math.Imax(0,(seconds*1000000.0+0.5) as int64);}
+fn SecondsAt(unit:int64,duration:float64)->float64{if(unit>=Math.Imax(1,TimeUnit(duration))){return duration;}return Math.Min(duration,unit as float64/1000000.0);}
+fn TimeLabel(unit:int64)->string{
+    const whole=unit/1000000;var fraction=unit%1000000;
+    if(fraction==0){return ToString(whole);}
+    var digits="";var divisor:int64=100000;while(divisor>0){digits=digits+ToString(fraction/divisor);fraction=fraction%divisor;if(fraction==0){break;}divisor=divisor/10;}
+    return ToString(whole)+"."+digits;
+}
+fn TimelineChange(view:gui.Ui,state:editor.State,operation:int32,anchor:int64){
+    const duration=state.Duration();const width=view.width-Side-20;if(duration<=0.0 || width<2){return;}
+    const units=Math.Imax(1,TimeUnit(duration));const axis=gui.timeline_axis(units,width);
+    if(state.TimelineSpan>0){gui.timeline_view(axis,state.TimelineStart,Math.Imin(units,state.TimelineSpan));}
+    if(operation==0){gui.timeline_view(axis,0,units);}
+    else if(operation==1){gui.timeline_zoom(axis,Math.Imax(1,axis.span/2),anchor);}
+    else if(operation==2){gui.timeline_zoom(axis,Math.Imin(units,axis.span*2),anchor);}
+    else if(operation==3){gui.timeline_pan(axis,-Math.Imax(1,axis.span/4));}
+    else if(operation==4){gui.timeline_pan(axis,Math.Imax(1,axis.span/4));}
+    state.SetTimelineWindow(axis.start,axis.span);
+}
 fn Timeline(view:gui.Ui,state:editor.State) {
     if(Bottom<=0){return;}
     const y=view.height-Bottom;gui.box(view,0,y,view.width,Bottom,Background);gui.box(view,0,y,view.width,24,Panel);gui.box(view,0,y+24,view.width,26,HeaderColor);
@@ -410,32 +429,37 @@ fn Timeline(view:gui.Ui,state:editor.State) {
     var name="No animation";if(state.Clip>=0 && state.Clip<state.Model.Clips.Len()){name=state.Model.Clips[state.Clip].Name;}
     CompactLabel(view,205,y+2,220,name,Muted,Panel);
     CompactButton(view,"play",6,y+26,42,"Play",Ink,Surface);CompactButton(view,"clipPrev",52,y+26,52,"< Clip",Ink,Surface);CompactButton(view,"clipNext",108,y+26,52,"Clip >",Ink,Surface);
-    if(!state.Playing && state.Duration()>0.0){CompactButton(view,"keyPrevious",164,y+26,52,"< Key",Ink,Surface);CompactButton(view,"keyNext",220,y+26,52,"Key >",Ink,Surface);if(state.HasCurrentKey()){CompactButton(view,"keyDelete",276,y+26,60,"Delete",Ink,Surface);}else{CompactLabel(view,279,y+27,56,"Delete",Muted,HeaderColor);}}
-    CompactLabel(view,350,y+27,170,"Time "+Format(state.Time)+" / "+Format(state.Duration())+" s",Ink,HeaderColor);
+    if(!state.Playing && state.Duration()>0.0){CompactButton(view,"keyPrevious",164,y+26,52,"< Key",Ink,Surface);CompactButton(view,"keyNext",220,y+26,52,"Key >",Ink,Surface);if(state.HasCurrentKey()){CompactButton(view,"keyDelete",276,y+26,60,"Delete",Ink,Surface);if(view.width>=980){CompactButton(view,"keyTimeEarlier",777,y+26,82,"Key -10ms",Ink,Surface);CompactButton(view,"keyTimeLater",862,y+26,82,"Key +10ms",Ink,Surface);}}else{CompactLabel(view,279,y+27,56,"Delete",Muted,HeaderColor);}}
+    CompactLabel(view,350,y+27,170,"Time "+TimeLabel(TimeUnit(state.Time))+" / "+TimeLabel(TimeUnit(state.Duration()))+" s",Ink,HeaderColor);
+    CompactButton(view,"timelineZoomIn",525,y+26,42,"+",Ink,Surface);CompactButton(view,"timelineZoomOut",570,y+26,42,"-",Ink,Surface);CompactButton(view,"timelinePanLeft",615,y+26,30,"<",Ink,Surface);CompactButton(view,"timelinePanRight",648,y+26,30,">",Ink,Surface);CompactButton(view,"timelineFit",681,y+26,36,"Fit",Ink,Surface);var snapBg=Surface;if(state.TimelineSnap){snapBg=Selected;}CompactButton(view,"timelineSnap",720,y+26,52,"Snap",Ink,snapBg);
     const left=Side;const width=view.width-left-20;const duration=state.Duration();
     const plotTop=y+74;const plotHeight=Math.Imax(1,Bottom-94);
     gui.box(view,0,y+50,left,Bottom-50,Panel);gui.box(view,left,y+50,width,Bottom-50,Background);
     if(width>1 && duration>0.0){
-        var tick:int64=0;while(tick<=10){const x=left+(width-1)*tick/10;gui.line(view,x,y+56,x,view.height-18,Rule);if(tick<10){gui.label_sized(view,x+3,y+51,Math.Imax(10,width/10-5),16,Format(duration*(tick as float64)/10.0),Muted,Background);}tick+=1;}
+        const units=Math.Imax(1,TimeUnit(duration));const axis=gui.timeline_axis(units,width);
+        if(state.TimelineSpan>0){gui.timeline_view(axis,state.TimelineStart,Math.Imin(units,state.TimelineSpan));}
+        const ticks=gui.timeline_ticks(axis,76,128);
+        for i in 0..ticks.ticks.Len(){const tick=ticks.ticks.Get(i);const x=left+tick.pixel;gui.line(view,x,y+56,x,view.height-18,Rule);if(x<left+width-28){gui.label_sized(view,x+3,y+51,Math.Imin(72,left+width-x-3),16,TimeLabel(tick.unit),Muted,Background);}}
+        gui.hit(view,"timeline",left,y+50,width,Bottom-68);
         const clip=state.Model.Clips[state.Clip];
         if(state.Stage==4){
             CompactLabel(view,8,y+52,left-16,"Rotation / curve preview",Muted,Panel);
             var lo:float64=0.0;var hi:float64=0.0;
             for i in 0..clip.Keys.Len(){const k=clip.Keys[i];if(k.BoneIndex==state.Bone){lo=Math.Min(lo,k.Rotation);hi=Math.Max(hi,k.Rotation);}}
             var previousX=left;var previousY=plotTop+plotHeight/2;
-            for i in 0..49{const t=duration*(i as float64)/48.0;const pose=project.LocalPose(state.Model,state.Clip,t,state.Bone);const x=left+(width-1)*i/48;const py=plotTop+plotHeight-1-((pose.Rotation-lo)/Math.Max(1.0,hi-lo)*(plotHeight-1) as float64) as int64;if(i>0){gui.line(view,previousX,previousY,x,py,0x83D3FF);}previousX=x;previousY=py;}
-            for i in 0..clip.Keys.Len(){const k=clip.Keys[i];if(k.BoneIndex==state.Bone){const x=left+(k.Time/duration*(width-1) as float64) as int64;const py=plotTop+plotHeight-1-((k.Rotation-lo)/Math.Max(1.0,hi-lo)*(plotHeight-1) as float64) as int64;gui.draw_icon(view,x-5,py-5,10,"diamond",Accent);}}
+            for i in 0..49{const t=SecondsAt(axis.start+axis.span*i/48,duration);const pose=project.LocalPose(state.Model,state.Clip,t,state.Bone);const x=left+(width-1)*i/48;const py=plotTop+plotHeight-1-((pose.Rotation-lo)/Math.Max(1.0,hi-lo)*(plotHeight-1) as float64) as int64;if(i>0){gui.line(view,previousX,previousY,x,py,0x83D3FF);}previousX=x;previousY=py;}
+            for i in 0..clip.Keys.Len(){const k=clip.Keys[i];if(k.BoneIndex==state.Bone){const at=gui.timeline_pixel(axis,TimeUnit(k.Time));if(at<0){continue;}const x=left+at;const py=plotTop+plotHeight-1-((k.Rotation-lo)/Math.Max(1.0,hi-lo)*(plotHeight-1) as float64) as int64;gui.draw_icon(view,x-5,py-5,10,"diamond",Accent);}}
         }else{
             const rows=Math.Imax(0,plotHeight/22);var row:int64=0;
             for bone in 0..state.Model.Bones.Len(){if(row>=rows){break;}var keyed=false;for i in 0..clip.Keys.Len(){if(clip.Keys[i].BoneIndex==bone){keyed=true;}}
                 if(!keyed && bone!=state.Bone){continue;}
                 const yy=plotTop+row*22;var bg=Panel;if(bone==state.Bone){bg=Selected;}gui.box(view,0,yy,left-2,22,bg);gui.draw_icon(view,6,yy+5,12,"bone",Muted);CompactLabel(view,23,yy+1,left-26,state.Model.Bones[bone].Name,Ink,bg);gui.hit(view,"timelineBone:"+ToString(bone),0,yy,left-2,22);
                 gui.line(view,left,yy+21,left+width,yy+21,Rule);
-                for j in 0..clip.Keys.Len(){const k=clip.Keys[j];if(k.BoneIndex==bone){const x=left+(k.Time/duration*(width-1) as float64) as int64;var color:int64=0xB2B2B6;if(k.BoneIndex==state.Bone){color=Accent;}gui.draw_icon(view,x-5,yy+6,10,"diamond",color);}}
+                for j in 0..clip.Keys.Len(){const k=clip.Keys[j];if(k.BoneIndex==bone){const at=gui.timeline_pixel(axis,TimeUnit(k.Time));if(at<0){continue;}const x=left+at;var color:int64=0xB2B2B6;if(k.BoneIndex==state.Bone){color=Accent;if(k.Time==state.Time){color=0xFFA052;}}gui.draw_icon(view,x-5,yy+6,10,"diamond",color);gui.hit(view,"timelineKey:"+ToString(j),Math.Imax(left,x-6),yy,Math.Imin(13,left+width-Math.Imax(left,x-6)),22);}}
                 row+=1;
             }
         }
-        const cursor=left+(state.Time/duration*(width-1) as float64) as int64;gui.line(view,cursor,y+50,cursor,view.height-18,0xFFA052);gui.hit(view,"timeline",left,y+50,width,Bottom-68);
+        const position=gui.timeline_pixel(axis,TimeUnit(state.Time));if(position>=0){const cursor=left+position;gui.line(view,cursor,y+50,cursor,view.height-18,0xFFA052);}
     }
     CompactLabel(view,8,view.height-18,view.width-16,state.Status,Muted,Frame);
 }
@@ -498,9 +522,27 @@ fn Action(view:gui.Ui,state:editor.State,path:string,key:int64,target:string,pre
     if(target=="parentPrevious"){state.AdjustParent(-1);return;}
     if(target=="parentNext"){state.AdjustParent(1);return;}
     if(target=="timeline"){
-        var width=view.width-Side-20;
-        if(width>1){state.Scrub((view.host.x-Side) as float64/(width-1) as float64*state.Duration());}
-        return;
+        const width=view.width-Side-20;const duration=state.Duration();
+        if(width>1 && duration>0.0){const units=Math.Imax(1,TimeUnit(duration));const axis=gui.timeline_axis(units,width);
+            if(state.TimelineSpan>0){gui.timeline_view(axis,state.TimelineStart,Math.Imin(units,state.TimelineSpan));}
+            var unit=gui.timeline_unit(axis,view.host.x-Side);
+            if(state.TimelineSnap){unit=gui.timeline_snap(axis,unit,10000);}
+            state.Scrub(SecondsAt(unit,duration));
+        }return;
+    }
+    if(target=="timelineSnap"){state.ToggleTimelineSnap();return;}
+    const anchor=(view.width-Side-20)/2;
+    if(target=="timelineFit"){TimelineChange(view,state,0,anchor);return;}
+    if(target=="timelineZoomIn"){TimelineChange(view,state,1,anchor);return;}
+    if(target=="timelineZoomOut"){TimelineChange(view,state,2,anchor);return;}
+    if(target=="timelinePanLeft"){TimelineChange(view,state,3,anchor);return;}
+    if(target=="timelinePanRight"){TimelineChange(view,state,4,anchor);return;}
+    if(state.Clip>=0 && state.Clip<state.Model.Clips.Len()){
+        for i in 0..state.Model.Clips[state.Clip].Keys.Len(){if(target=="timelineKey:"+ToString(i)){state.SelectKey(i);return;}}
+    }
+    if(target=="keyTimeEarlier" || target=="keyTimeLater"){
+        var delta=0.01;if(target=="keyTimeEarlier"){delta=-delta;}
+        const time=state.Time+delta;state.MoveSelectedKey(time);return;
     }
     if(target=="undo"){state.Undo();return;}
     if(target=="redo"){state.Redo();return;}
@@ -569,6 +611,7 @@ pub fn Run(initialPath:string,newFile:bool,capturePath:string) {
     while(!view.close){
         gui.poll(view);
         if(view.close || (view.key==27 && state.AssetMode==0)){break;}
+        if(state.AssetMode==0 && view.wheel!=0 && Bottom>0 && view.host.y>=view.height-Bottom && view.host.x>=Side){var op:int32=3;if(view.ctrl){op=1;}if(view.wheel<0){op+=1;}TimelineChange(view,state,op,view.host.x-Side);view.dirty=true;}
         if(state.AssetMode==0 && view.wheel!=0 && view.host.x>=view.width-Inspector && view.host.y>=Top && view.host.y<Top+TreeHeight){
             var visible=Math.Imax(1,(TreeHeight-90)/22);
             state.Scroll=Math.Imax(0,Math.Imin(TreeCount(state)-visible,state.Scroll-view.wheel)) as int32;
@@ -828,4 +871,26 @@ pub fn RunWorkspaceSmoke(input:string,modelingCapture:string,animationCapture:st
     Draw(view,state,input,preview);view.capture_path=graphCapture;gui.present(view);
     AssertEq(project.Encode(state.Model),original);Assert(!state.Dirty);
     preview.Clear(view);gui.shutdown(view);Io.Println("workspace layout/control and model-preservation probe passed");
+}
+
+pub fn RunTimelineWorkspaceSmoke(input:string,capturePath:string){
+    var state=editor.Create();state.Reload(input);
+    const original=project.Encode(state.Model);
+    var view=gui.window("OpenSpine timeline workspace",1280,800);var preview=NewPreview();gui.poll(view);
+    Draw(view,state,input,preview);gui.present(view);
+    ProbeClick(view,state,input,"animate",preview);Draw(view,state,input,preview);
+    ProbeClick(view,state,input,"timelineZoomIn",preview);AssertEq(state.TimelineSpan,500000);Assert(state.TimelineStart>=249000 && state.TimelineStart<=251000);
+    Draw(view,state,input,preview);
+    ProbeClick(view,state,input,"timelinePanRight",preview);Assert(state.TimelineStart>=374000 && state.TimelineStart<=376000);
+    Draw(view,state,input,preview);
+    ProbeClick(view,state,input,"timelineSnap",preview);Assert(state.TimelineSnap);view.host.x=Side+(view.width-Side-20-1)/3;ProbeClick(view,state,input,"timeline",preview);AssertEq(TimeUnit(state.Time)%10000,0);
+    Draw(view,state,input,preview);
+    ProbeClick(view,state,input,"timelineKey:1",preview);AssertEq(state.Bone,1);AssertEq(state.Time,0.5);Assert(state.HasCurrentKey());
+    Draw(view,state,input,preview);
+    ProbeClick(view,state,input,"keyTimeLater",preview);AssertEq(state.Time,0.51);Assert(state.Dirty);Assert(state.HasCurrentKey());
+    Draw(view,state,input,preview);ProbeClick(view,state,input,"undo",preview);AssertEq(project.Encode(state.Model),original);Assert(!state.Dirty);
+    Draw(view,state,input,preview);ProbeClick(view,state,input,"timelineKey:1",preview);Draw(view,state,input,preview);
+    view.capture_path=capturePath;gui.present(view);
+    ProbeClick(view,state,input,"timelineFit",preview);AssertEq(state.TimelineStart,0);AssertEq(state.TimelineSpan,1000000);
+    AssertEq(project.Encode(state.Model),original);preview.Clear(view);gui.shutdown(view);Io.Println("timeline zoom/pan/snap/key edit native controls passed");
 }

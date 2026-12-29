@@ -1,6 +1,6 @@
 # OpenSpine editor
 
-The editor is a native Wang desktop application using `wang-gui`. The Wang CLI, project model, and editor share the original open `.spx` format. The checked package dependency uses the `main` selector and a committed exact lock revision, not a floating install: wang-gui commit `4bd764b188e77eb187b2a524dbfe265f0547cabb`. It requires the canonical PascalCase/const-capable Wang compiler. The historic v0.6.0 tag remains unchanged.
+The editor is a native Wang desktop application using `wang-gui`. The Wang CLI, project model, and editor share the original open `.spx` format. The checked package dependency uses the `main` selector and a committed exact lock revision, not a floating install: wang-gui commit `1b3c89afc81738fbc007ae015a452ea9902ca481`. It requires the canonical PascalCase/const-capable Wang compiler. The historic v0.6.0 tag remains unchanged.
 
 ## Launch and editing
 
@@ -35,12 +35,35 @@ bytes are unchanged. It is not a physical pointer test. No reference app
 pixels or private art are included. This is a source-informed layout stage,
 not a pixel comparison or a claim of complete original workflow parity.
 Dock resizing, richer camera interaction, actual tree expansion/visibility
-editing, timeline drag/zoom and editable curve tangents are open.
+editing, timeline captured drag and editable curve tangents are open. Zoom and pan are supported as described below.
 
 ```sh
 wang build tests/EditorWorkspaceWindowProbe.wang -o build/WorkspaceProbe
 ./build/WorkspaceProbe/openspine examples/ClockworkBirdMeshPreview.spx build/WorkspaceProbe/Modeling.bmp build/WorkspaceProbe/Animation.bmp build/WorkspaceProbe/Graph.bmp
 ```
+
+### Timeline axis and key-time editing
+
+The Dopesheet uses the pinned toolkit's bounded integer timeline geometry,
+with microsecond display mapping (existing stored key times are selected
+exactly). Zoom +/- halves/doubles the visible span, pan arrows move by 25%,
+Fit restores the complete clip, and mousewheel pans or Ctrl+wheel zooms
+around the pointer. Snap enables a 10ms grid for cursor scrubbing; it does
+not change existing key times. Click a displayed key marker to select that
+bone and exact time, then use Key -10ms/+10ms or Delete. Time edits preserve
+all three transform channels and outgoing SPX/6 step mask, reject a occupied
+exact destination / out-of-clip time, and create a single undo transaction.
+A tiny sub-microsecond clip can only display one integer unit; its precise
+stored time remains intact. No physical wheel/pointer drag acceptance is
+claimed. Graph sampling follows the visible span but curve tangents remain
+read-only.
+
+Scoped `KeyMove.test.wang` passed VM/native 1/1. Actual macOS M4
+OpenGL 1280×800 `EditorTimelineWorkspaceProbe.wang` verified zoom,
+pan, 10ms snapping, exact 500ms key selection, move to 510ms, Undo exact
+model-byte restoration, selected marker rendering, and Fit. Strict editor
+ownership passed. Ctrl+wheel routing exists but this registered-target
+probe invokes button actions, not physical mouse wheel events.
 
 ## Rigid regions (SPX/2)
 
