@@ -5,6 +5,42 @@ editor's workflow and JSON envelope. This is an independently implemented
 native SPX schema, with original synthetic tests; no proprietary implementation
 or art was copied.
 
+## Current frozen macOS comprehensive receipt (SPX/25, source 69907e3)
+
+One bounded frozen-source `tools/VerifyOpenSpine.py` run exited 0:
+**87/87 gates**, 364.22 aggregate gate seconds, zero timeout or failure.
+Exact source `69907e3780876fce93d25e56ab6ddaf0dc420510`, Wang 1.0.10
+compiler SHA-256 `be29526469f4c97b73ea3e7dbdd71bb639321d04e621fac9aeaaed30ddd0a042`,
+GUI/tool commit `bfa53d5a4f32a102d3aa1e491e6d6aba77d59864`, style
+`f7a6d75fa872e8f268e1c39e72179a38bba38964`, tool SHA
+`28ca4981bc116bdea9226c20b351bf820aeb9fe68599f5b1b6fc1fa202002430`,
+root and Dev lock SHA-256
+`b019d8e978c74aefd4b884ab638e5beffce718ea2a7de993f2465fcf9866a07b`,
+`db2ea32a4bd33ae8cd1e8807d60edd11cda2bba4138bdbcc9167c7bce1f96cf5`.
+Strict CLI/editor/ordinary typed Dev passed. VM **154/154** (88.71s),
+native **154/154** across 47 files (191.93s, zero unsupported). All
+native CLI gates and the independent runtime exporter/consumer passed;
+one native dispatcher build (7.98s) covers all **42** canonical probe
+entries. Actual M4 native registered model/key/brush/atlas/IK UI and
+pixel gates passed. Same-run paired app-mode Release/Dev and external
+supervisor (23.97s): Release inspector false, Dev true, generation
+rejection, independent authenticated sessions/capture and close,
+reviewed live Agent batch plan/apply/Undo/Redo and second independent
+instance unchanged. Actual native capture SHA
+`c019c24e82d2469644ebfd67e2dd33d204c80c25731f9e0505aebe673a3185c9`;
+Release executable SHA
+`3e80e264daf96693d28157984326b338630820e02662724b431481a8206a3889`,
+Dev SHA
+`6323bebf51c393fe34e64a8f9dc8e738561de25d738b91a7734fc1ef3297cf1f`,
+shared source SHA
+`90615eb0fed079b46651e75c8484f9ae63cb8d3778b6841f1e9922fe37a51323`.
+The gate count differs from earlier receipts because the 42 native UI
+entries now share one native compile rather than each counting a build.
+This is actual Mac frozen capability acceptance, not production or
+original/physical/Windows/Linux full parity. Do not repeat the full
+suite until a new coherent feature cohort is ready. Own scratch and
+processes cleaned; keep reusable compiler/package caches separate.
+
 ## Frozen macOS comprehensive receipt (SPX/22, baseline a7e0dc84)
 
 One bounded frozen-source `tools/VerifyOpenSpine.py` run exited 0:
@@ -30,12 +66,12 @@ session unchanged and owned processes closed. Verified native 1280×800
 capture SHA-256 `40e9bf18b66564ecd3cc39c1a8ece5e4476afb03ece51a3a521df4207740e67a`;
 exact Release `8a2bd744d083b4d8f2ca359c498add08645c1973367105b23022003766b58203`,
 Dev `85fb5756f6e5d67d6ab27c96a531f891d526a5a46aa3a3ae9eb86dd24156f72c`.
-This is the current macOS frozen capability wave, not original visual/format
+This is a historical macOS frozen capability wave, not original visual/format
 parity, physical input sign-off, latest Windows/Linux application acceptance,
 large-project SLA or production completion. Remaining unchecked feature rows
 are still open. Do not repeat this full suite during incremental development.
 
-### Future frozen runner compile consolidation
+### Earlier runner compile consolidation evidence
 
 `VerifyOpenSpine.py` now validates and generates one native dispatch entry from
 the 37 canonical Wang probe wrappers, preserving the exact argument-count
@@ -46,7 +82,7 @@ fail closed. All existing verifier assertions remain unchanged. On the same
 1.0.10 frozen compiler, the one dispatch build was 8.31s versus 421.08s
 aggregate for the 37 individual builds in the preceding full run: 37→1
 native compile invocations (observed compile-only reduction about 98%).
-The full runner was **not** repeated. Focused actual M4 CGL tree
+At this earlier commit the full runner was **not** repeated. Focused actual M4 CGL tree
 selection/filter, clipping (same precise 232 changed-pixel/Undo result),
 solo PNG (29,319 changed mask positions), and larger atlas with literal
 2048 bound (actual region 12,684/12,516 and mesh 12,539/12,482 pixels)

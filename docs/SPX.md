@@ -744,3 +744,36 @@ are transactional.
   color/straight alpha; no unclipped fallback after a clipping failure.
   Whole-project conservative generated fan limit 65,536 triangles. No GPU
   stencil, inverse/concave or general clipping performance claim.
+
+### SPX version 23: atlas frame
+`atlas-frame ID X Y PACKED_WIDTH PACKED_HEIGHT ORIGINAL_WIDTH
+ORIGINAL_HEIGHT OFFSET_X OFFSET_Y ROTATION` (tab-separated, canonical
+integers). Rotation 0/90/180/270; 90/270 swap packed physical dimensions
+to recover trimmed original orientation. Offsets are bottom-origin.
+Untransformed full rectangles remain legacy `atlas-rect` rows. Frame
+rows are only necessary for actual rotation or trim; reject invalid
+crop, offset, original size, duplicate or unknown attachment. Shared
+runtime/editor UV-domain transparent trim then packed orientation
+before world clipping. Bind command resolves relative atlas and page
+PNG from output project, no source/asset write. Reader 1.2.0+.
+
+### SPX version 24: independent multi-IK
+Two to 32 existing `ik ID ROOT CHILD TARGET_X TARGET_Y BEND` records
+in insertion order, stable IDs and parent-first contiguous disjoint
+rigid two-bone chains, no constrained ancestor overlap, no affine.
+Single chain still emits prior schema. V24 bone-key rows include the
+outgoing mask like later native versions. Removing only one constraint
+can reduce to earlier wire. Reader 1.3.0+.
+
+### SPX version 25: optional IK mix/keys
+`ik-mix ID FLOAT64_HEX` (nondefault setup 0..1, 1 omitted);
+`ik-key CLIP_INDEX ID CHANNEL FLOAT64_TIME_HEX STEP FLOAT64_VALUE_HEX`.
+Channel 0 world target X, 1 world target Y, 2 mix; independent
+strictly ascending exact times, step0 linear, step1 held. Setup before
+first and hold last. Known constraint ID required, 4096 key cap and
+32 setup mixes. Mix0 exact FK, mix1 rigid solver, partial local-angle
+shortest interpolation with contiguous lengths; target/mix crossfade
+before solve. Remove clip remaps indexes, remove constraint removes
+its own keys/mix. Reader 1.4.0+, unchanged SPXRBIN1 envelope. No
+source target-bone, softness/stretch/ordered constraints or cubic
+IK interpolation in this schema.
