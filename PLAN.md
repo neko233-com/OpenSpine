@@ -18,7 +18,7 @@ or art was copied.
 
 ## Stage 2: editor
 - [x] Shared independent Apple-inspired theme foundation (not final Liquid Glass material) with dark default and optional light session toggle, semantic palette/segmented IDs, rounded controls and checked native Modeling/Animation framebuffer. Actual M4 1280×800 registered style probe preserves model/layout.
-- [x] Native wang-gui editor integrated; current compact/borrow-safe timeline/viewport/tree locked revision ddbe82a.
+- [x] Native wang-gui editor integrated; current compact/borrow-safe timeline/viewport/tree/material locked revision 0b19b25.
 - [x] Strict editor/probe checks, state VM/native 3/3 each, macOS M4 OpenGL 1120×760 actual window and readback.
 - [x] Setup/animation modes, selection, transform editing, playback, timeline and key insertion/update (registered controls invoked programmatically).
 - [x] Explicit save/reload and change tracking (native registered-control probe).
@@ -33,7 +33,8 @@ or art was copied.
 - [x] Stable-ID hierarchical Tree with collapse/expand, ancestor-preserving UTF-8 label search, Reveal and independent tab state; max256-bone chain+leaf and edit/Undo rebuild VM/native1/1; actual M4 filtered native workspace and former edit/save/history probe passed.
 - [x] Ordinary Release editor entry has no capture/agent/instance flags or one-frame capture branch; actual native negative arguments4/4 and help1/1.
 - [ ] Separate Dev entry with bounded inspect/action/capture protocol and isolated instance/session packaging, Release protocol exclusion acceptance.
-- [ ] Sampled GPU liquid-glass material and actual integration, reference pixel comparison, floating dock windows, deeper camera parity, persistent bone GUID/rename, Tree visibility/reorder, curve editing and physical input acceptance.
+- [x] Real shared GPU-sampled glass material on floating controls with CGL 7 sampled/1 snapshot, reduced 0 snapshot, real dark/light/Animation framebuffer and unchanged model/viewport samples; scoped CGL rigid and weighted PNG exact-color gates passed.
+- [ ] Transparent-glyph material polish, Metal texture parity, reference pixel comparison, floating dock windows, deeper camera parity, persistent bone GUID/rename, Tree visibility/reorder, curve editing and physical input acceptance.
 - [x] Registered setup hierarchy controls for child creation, dependency-safe removal and parent-first parent selection preserving local transforms; VM/native 9/9 and native probe.
 - [ ] Physical mouse acceptance, viewport handle drawing/dragging, arbitrary hierarchy reorder and world-preserving reparent.
 
