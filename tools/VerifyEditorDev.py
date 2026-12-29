@@ -27,7 +27,7 @@ def exact_root(path: Path) -> Path:
 
 
 class Dev:
-    def __init__(self, binary: Path, root: Path, identity: str, offscreen=False):
+    def __init__(self, binary: Path, root: Path, identity: str, offscreen=False, asset_fixture=False):
         self.root = exact_root(root)
         self.identity = identity
         for name in ("data", "cache", "tmp"):
@@ -43,7 +43,7 @@ class Dev:
         env["WANG_SANDBOX"] = str(self.root)
         with self.log.open("xb") as log:
             self.process = subprocess.Popen(
-                [str(binary), "--session-root", str(self.root), "--instance", identity, "--address", "127.0.0.1:0"] + (["--offscreen"] if offscreen else []),
+                [str(binary), "--session-root", str(self.root), "--instance", identity, "--address", "127.0.0.1:0"] + (["--offscreen"] if offscreen else []) + (["--asset-fixture"] if asset_fixture else []),
                 cwd=self.root, env=env, stdout=log, stderr=subprocess.STDOUT, **kwargs,
             )
         try:

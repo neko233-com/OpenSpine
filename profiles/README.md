@@ -65,7 +65,7 @@ python3 "$GUI_TOOL" rebuild --output-root build/InstalledDev
 python3 "$GUI_TOOL" stop --output-root build/InstalledDev
 ```
 
-Semantic queries publish bounded pages of actually visible clipped controls. Stage and hierarchy tabs, tree rows, clip list, viewport markers, and selected model items have app-authored roles/labels/states. Explicit visible row parent links are separate from duplicate viewport marker IDs; a hidden/collapsed/offscreen parent cannot be inferred. Integer slider values are microseconds (500000 = 0.5s), not coordinates; typed search is a bounded non-sensitive field and only its digest appears in context, and snap has explicit checkbox state. No arbitrary text input, OS focus, or hidden controls are advertised.
+Semantic queries publish bounded pages of actually visible clipped controls. Stage and hierarchy tabs, tree rows, clip list, viewport markers, and selected model items have app-authored roles/labels/states. Explicit visible row parent links are separate from duplicate viewport marker IDs; a hidden/collapsed/offscreen parent cannot be inferred. Integer slider values are microseconds (500000 = 0.5s), not coordinates; typed search is a bounded non-sensitive field and only its digest appears in context, and snap has explicit checkbox state. No arbitrary OS text input, OS focus, or hidden controls are advertised. A separately scoped, bounded set-text capability is exposed only in an active GUID metadata refactor modal, not general asset path editing; it validates canonical relative path syntax and uses the already captured revision/old-path guard on Apply. It never moves files.
 
 Capture opt-in returns a verified receipt for the admitted exact frame/fingerprint, after native framebuffer readback and unchanged complete semantic publication. Host checks the private regular BMP, dimensions, size and streams SHA-256 against the returned file. This is a receipt of the drawn frame at capture, not a promise that all earlier visual pixels remained unchanged. Copy only the explicitly requested capture before stop. Dev frame/occurrence
 validation rejects ambiguous, occluded, outside, stale-frame and stale-generation
@@ -104,3 +104,24 @@ in the user's public MyGo skill reference (commit
 native toolchain and bounded local tests. Other OS acceptance remains explicit;
 no GitHub Actions, system install or physical input claim is implied by a
 native registered-target probe.
+
+
+### Asset-specific isolated Dev fixture
+
+An explicit packaged Dev-only `--asset-fixture` opt-in creates a deterministic
+synthetic project with two registered asset GUIDs and two distinct attachment
+references to one atlas. It never reads a real project or loads asset files.
+The default Dev fixture is unchanged, and Release rejects this flag.
+`tools/VerifyEditorAssetBrowserDev.py DEV_EXECUTABLE` installs a byte-identical
+copy and launches two fresh private offscreen Mac sessions; it tests actual
+semantic asset row query, search reflow, hidden selection/reveal, strict typed
+path guard, refactor/Undo and verified capture. The final supervisor runner
+invokes this focused gate against its already-built exact Dev artifact on
+Mac. Same-source paired app-mode proof: source 20d100f97d3ab0ef4298e9b6090a9905a8a6a10439c92ccb7ad1cf0e1985c223,
+compiler f9ea0fc28a1f58e8e5eb2f7cd89ec2563f19428b0724673b7f190b3a569d0504,
+Release 574156fe1da944ae5aed0633916e6324ab0c4c90ce94647c9391cc8508f521dc
+(inspector false, six negative flags), Dev
+87869f26bfe0f906a8452c85072c8244b740ceb013dd9619f34cf5086e17c434
+(inspector true). Default installed two-session offscreen regression also
+passed verified capture, semantic tree, typed search/slider/toggle,
+auth/stale/ambiguity and edit/Undo. No new physical input acceptance.

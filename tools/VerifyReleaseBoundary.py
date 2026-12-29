@@ -18,6 +18,8 @@ def main() -> None:
             (["--help"], 0),
             (["--capture", str(capture)], 2),
             (["--agent"], 2),
+            (["--asset-fixture"], 2),
+            (["--offscreen"], 2),
             (["--instance", "dev"], 2),
             (["--new", "--agent"], 2),
         ]
@@ -34,7 +36,7 @@ def main() -> None:
                 raise RuntimeError(f"Unexpected Release argument result: {args!r}, exit={result.returncode}")
         if capture.exists():
             raise RuntimeError("Release created a debug framebuffer")
-    print("Release unknown/debug launch arguments rejected before GUI: 4/4; help 1/1")
+    print("Release unknown/debug launch arguments rejected before GUI: 6/6; help 1/1")
 
 
 if __name__ == "__main__":

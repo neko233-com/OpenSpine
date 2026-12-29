@@ -122,6 +122,10 @@ fn TreeTarget(state:editor.State,id:string)->string{
 }
 class HierarchySession{
     Trees:[gui.TreeControl];
+    Assets:gui.AssetBrowserControl;
+    AssetManifest:int64;
+    AssetProjection:int64;
+    AssetQuery:string;
     Revision:[int64];
     Query:string;
     Searching:bool;
@@ -143,7 +147,26 @@ class HierarchySession{
         if(self.Query==""){return false;}const raw=self.Query.AsBytes();var end=raw.Len()-1;
         while(end>0 && raw[end]>=128 && raw[end]<192){end-=1;}self.Query=raw.Slice(0,end).AsString();return true;
     }
+    fn EnsureAssets(state:editor.State)->bool{
+        if(state.TreeRevision!=self.AssetManifest){
+            const members:List<string> = List.New();const guids:List<string> = List.New();
+            for i in 0..state.Model.Assets.Len(){const a=state.Model.Assets[i];members.Push(a.Path);guids.Push(a.Guid);}
+            if(self.AssetManifest<0){
+                self.Assets=gui.asset_browser_control(".",members,guids,state.TreeRevision,0,4096,2097152,2097152);
+                self.AssetProjection=0;self.AssetQuery="";
+            }else{
+                const updated=gui.asset_browser_replace(self.Assets,".",members,guids,self.AssetManifest,self.AssetProjection,state.TreeRevision,self.AssetProjection+1);
+                if(!updated.Ok){self.Visible=0;return false;}self.AssetProjection+=1;
+            }
+            self.AssetManifest=state.TreeRevision;
+        }
+        if(self.AssetQuery!=self.Query){if(!gui.asset_browser_filter(self.Assets,self.Query,self.AssetManifest,self.AssetProjection,self.AssetProjection+1)){self.Visible=0;return false;}self.AssetProjection+=1;self.AssetQuery=self.Query;}
+        if(!gui.asset_browser_select(self.Assets,state.AssetGuid,self.AssetManifest)){gui.asset_browser_select(self.Assets,"",self.AssetManifest);}
+        self.Visible=gui.asset_browser_count(self.Assets,self.AssetManifest,self.AssetProjection);
+        return self.Visible>=0;
+    }
     fn Ensure(state:editor.State)->bool{
+        if(state.TreeTab==3 && state.Model.AssetRevision>0){return self.EnsureAssets(state);}
         const tab=state.TreeTab;const tree=self.Trees[tab].model;
         if(self.Revision[tab]!=state.TreeRevision){
             gui.tree_reset(tree,true);
@@ -174,17 +197,23 @@ class HierarchySession{
         self.Visible=gui.tree_count(tree);return true;
     }
     fn Toggle(state:editor.State,target:string)->bool{
-        if(self.Query!="" || !self.Ensure(state)){return false;}const tree=self.Trees[state.TreeTab].model;
+        if(self.Query!="" || (state.TreeTab==3 && state.Model.AssetRevision>0) || !self.Ensure(state)){return false;}const tree=self.Trees[state.TreeTab].model;
         for i in 0..self.Visible{const row=gui.tree_row(tree,i);if(row.hasChildren && target=="treeExpand:"+row.id){return gui.tree_expand(tree,row.id,!row.storedExpanded);}}
         return false;
     }
     fn Reveal(state:editor.State,height:int64)->int32{
-        self.Clear();self.Blur();if(!self.Ensure(state)){return 0;}const tree=self.Trees[state.TreeTab].model;const id=SelectedTreeId(state);
+        self.Clear();self.Blur();if(!self.Ensure(state)){return 0;}
+        if(state.TreeTab==3 && state.Model.AssetRevision>0){
+            const row=gui.asset_browser_resolve(self.Assets,state.AssetGuid,self.AssetManifest);if(!row.Ok || row.VisibleIndex<0){return 0;}
+            const visible=Math.Imax(1,(height-114)/22);var start=Math.Imax(0,Math.Imin(state.Scroll,Math.Imax(0,self.Visible-visible)));
+            if(row.VisibleIndex<start){start=row.VisibleIndex;}if(row.VisibleIndex>=start+visible){start=row.VisibleIndex-visible+1;}return start as int32;
+        }
+        const tree=self.Trees[state.TreeTab].model;const id=SelectedTreeId(state);
         if(!gui.tree_reveal(tree,id) || !gui.tree_prepare(tree,"")){return 0;}self.Visible=gui.tree_count(tree);
         const pos=gui.tree_position(tree,id);if(pos<0){return 0;}const visible=Math.Imax(1,(height-114)/22);var start=Math.Imax(0,Math.Imin(state.Scroll,Math.Imax(0,self.Visible-visible)));if(pos<start){start=pos;}if(pos>=start+visible){start=pos-visible+1;}return start as int32;
     }
 }
-fn NewHierarchy()->HierarchySession{return new HierarchySession{Trees:[gui.tree_control(),gui.tree_control(),gui.tree_control(),gui.tree_control(),gui.tree_control()],Revision:[-1,-1,-1,-1,-1],Query:"",Searching:false,Visible:0};}
+fn NewHierarchy()->HierarchySession{const empty:List<string> = List.New();return new HierarchySession{Assets:gui.asset_browser_control(".",empty,empty,0,0,4096,2097152,2097152),AssetManifest:-1,AssetProjection:0,AssetQuery:"",Trees:[gui.tree_control(),gui.tree_control(),gui.tree_control(),gui.tree_control(),gui.tree_control()],Revision:[-1,-1,-1,-1,-1],Query:"",Searching:false,Visible:0};}
 
 pub class PreviewSession { Texture:gui.Texture; SlotId:string; AssetPath:string; CropIdentity:string; CropX:int64; CropY:int64; CropWidth:int64; CropHeight:int64; Dock:DockLayout; Hierarchy:HierarchySession;
 pub fn Clear(view:gui.Ui){
@@ -287,6 +316,17 @@ fn Hierarchy(view:gui.Ui,state:editor.State,height:int64,preview:PreviewSession)
     apple.SegmentedIds(view,Style,3,Top+31,Side-6,24,tabLabels,tabIds,state.TreeTab,true,-1);
     apple.TextField(view,Style,"treeSearch",4,Top+60,Side-80,22,preview.Hierarchy.Query,"Search tree",true,preview.Hierarchy.Searching);CompactButton(view,"treeSearchClear",Side-74,Top+60,28,"x",Ink,Surface);CompactButton(view,"treeReveal",Side-42,Top+60,38,"↗",Ink,Surface);
     if(!preview.Hierarchy.Ensure(state)){CompactLabel(view,8,Top+88,Side-16,"Tree projection rejected",0xFF8866,Panel);return;}
+    if(state.TreeTab==3 && state.Model.AssetRevision>0){
+        const visible=Math.Imax(0,(height-100)/22);const start=Math.Imax(0,Math.Imin(state.Scroll,Math.Imax(0,preview.Hierarchy.Visible-visible)));
+        for i in start..preview.Hierarchy.Visible{
+            if(i>=start+visible){break;}const row=gui.asset_browser_row(preview.Hierarchy.Assets,i,preview.Hierarchy.AssetManifest,preview.Hierarchy.AssetProjection);if(!row.Ok){continue;}
+            const y=Top+84+(i-start)*22;var bg=Panel;if(row.Selected){bg=Selected;}gui.box(view,2,y,Side-4,22,bg);
+            gui.draw_icon(view,10,y+5,12,"image",0x6EC3E8);CompactLabel(view,28,y+1,Side-40,row.Key,Ink,bg);
+            gui.hit(view,row.SemanticId,2,y,Side-4,22);
+        }
+        if(preview.Hierarchy.Visible==0){CompactLabel(view,10,Top+88,Side-20,"No matching assets",Muted,Panel);}
+        return;
+    }
     const tree=preview.Hierarchy.Trees[state.TreeTab].model;
     const visible=Math.Imax(0,(height-114)/22);const start=Math.Imax(0,Math.Imin(state.Scroll,Math.Imax(0,preview.Hierarchy.Visible-visible))) as int32;
     for i in start..preview.Hierarchy.Visible{
@@ -299,6 +339,7 @@ fn Hierarchy(view:gui.Ui,state:editor.State,height:int64,preview:PreviewSession)
         if(row.hasChildren && preview.Hierarchy.Query==""){gui.hit(view,"treeExpand:"+row.id,x-2,y,15,22);}
     }
     if(preview.Hierarchy.Visible==0){CompactLabel(view,10,Top+88,Side-20,"No matching items",Muted,Panel);}
+    if(state.TreeTab==3 && state.Model.AssetRevision==0 && !state.Animation && !state.Playing){CompactButton(view,"assetCatalogEnable",8,Top+height-27,Side-16,"Enable stable asset GUIDs",Ink,Selected);return;}
     if(state.CanEditSelectedBone()){CompactButton(view,"boneAddChild",8,Top+height-27,(Side-20)/2,"Add child",Ink,Surface);CompactButton(view,"boneDelete",Side/2+2,Top+height-27,(Side-20)/2,"Delete bone",Ink,Surface);}
 }
 fn Property(view:gui.Ui,state:editor.State,x:int64,y:int64,name:string,value:float64,id:string,enabled:bool) {
@@ -486,6 +527,8 @@ fn EventProperties(view:gui.Ui,state:editor.State,x:int64,index:int32){
     CompactLabel(view,x+12,Top+257,230,"Text payload: exact CLI edit",Muted,Panel);
 }
 fn InspectorContentHeight(state:editor.State)->int64{
+    if(state.TreeTab==3 && state.SelectedAsset()>=0){var count:int64=0;for i in 0..state.Model.AssetBindings.Len(){if(state.Model.AssetBindings[i].Guid==state.AssetGuid){count+=1;}}return 164+count*24;}
+
     if(state.SelectedEvent()>=0){return 283;}
     if(state.SelectedSlot()>=0){var h:int64=334;if(state.SelectedAtlasIndex()>=0){h=437;}if(state.SelectedGroup()>=0){h+=94;}return h;}
     if(state.SelectedMesh()>=0){var h:int64=302;if(state.SelectedAtlasIndex()>=0){h=405;}if(state.SelectedGroup()>=0){h+=94;}if(project.MeshMetadataIndex(state.Model,state.MeshId)>=0){h+=98;}if(state.CanEditVertex()){h+=264;}if(state.CanEditDeform()){h+=156;}return h;}
@@ -526,8 +569,21 @@ fn CurveProperties(view:gui.Ui,state:editor.State,x:int64,y:int64){
 }
 fn GraphKeyValue(k:project.Key,channel:int32)->float64{if(channel==0){return k.X;}if(channel==1){return k.Y;}return k.Rotation;}
 fn GraphPoseValue(p:project.Pose,channel:int32)->float64{if(channel==0){return p.X;}if(channel==1){return p.Y;}return p.Rotation;}
+fn AssetProperties(view:gui.Ui,state:editor.State,x:int64,index:int32){
+    const a=state.Model.Assets[index];CompactLabel(view,x+12,Top+34,230,"PERSISTENT ASSET GUID",Accent,Panel);
+    CompactLabel(view,x+12,Top+56,230,a.Guid,Ink,Panel);CompactLabel(view,x+12,Top+78,230,a.Path,Muted,Panel);
+    if(!state.Animation && !state.Playing){CompactButton(view,"assetRefactor",x+12,Top+102,230,"Refactor path references",Ink,Selected);}
+    CompactLabel(view,x+12,Top+130,230,"BOUND ATTACHMENTS",Muted,Panel);
+    var row:int64=0;for i in 0..state.Model.AssetBindings.Len(){const b=state.Model.AssetBindings[i];if(b.Guid!=a.Guid){continue;}
+        const y=Top+154+row*24;row+=1;
+        if(y+22<InspectorTop+28 || y>=InspectorTop+InspectorHeight){continue;}
+        CompactButton(view,"assetRef:"+b.AttachmentId,x+12,y,230,b.AttachmentId,Ink,Surface);
+    }
+    if(row==0){CompactLabel(view,x+12,Top+154,230,"No attachment references",Muted,Panel);}
+}
 fn PropertyBody(view:gui.Ui,state:editor.State,height:int64,preview:PreviewSession) {
     const x=view.width-Inspector;
+    if(state.TreeTab==3 && state.SelectedAsset()>=0){AssetProperties(view,state,x,state.SelectedAsset());return;}
     const event=state.SelectedEvent();if(event>=0){EventProperties(view,state,x,event);return;}
     if(state.IkSelected && state.Model.Ik.Len()==1){IkProperties(view,state,x);return;}
     var selectedMesh=state.SelectedMesh();if(selectedMesh>=0){MeshProperties(view,state,x,selectedMesh,preview);return;}
@@ -894,7 +950,7 @@ pub fn Draw(view:gui.Ui,state:editor.State,path:string,preview:PreviewSession){
     if(state.AssetMode!=0){
         const x=(view.width-540)/2;const y=(view.height-190)/2;
         apple.Panel(view,Style,x,y,540,190,"panel");
-        gui.label(view,x+16,y+12,508,"PROJECT-RELATIVE ASSET PATH",Accent,Panel);
+        var heading="PROJECT-RELATIVE ASSET PATH";if(state.AssetMode==4){heading="REFACTOR REFERENCES ONLY / FILE MOVE SEPARATE";}gui.label(view,x+16,y+12,508,heading,Accent,Panel);
         apple.TextField(view,Style,"assetDraft",x+16,y+48,508,32,state.AssetDraft,"Relative PNG path",true,true);
         gui.label(view,x+16,y+90,508,"Type path | Backspace | Enter to commit | Esc to cancel",Muted,Panel);
         apple.Button(view,Style,"assetClear",x+16,y+124,140,30,"Clear","normal",false);
@@ -924,6 +980,18 @@ pub fn Action(view:gui.Ui,state:editor.State,path:string,key:int64,target:string
         if(key!=513){return;}preview.Hierarchy.Blur();
     }
     if(key!=513 && key!=32){return;}
+    if(target=="assetCatalogEnable"){state.EnableAssetCatalog();return;}
+    if(target=="assetRefactor"){
+        if(preview.Hierarchy.EnsureAssets(state)){
+            const index=state.SelectedAsset();if(index>=0){const a=state.Model.Assets[index];const guard=gui.asset_browser_refactor_guard(preview.Hierarchy.Assets,a.Guid,preview.Hierarchy.AssetManifest,a.Path);if(guard.Ok){state.BeginAssetRename(guard.Key);}}
+        }return;
+    }
+    if(target.StartsWith("assetRef:")){for i in 0..state.Model.AssetBindings.Len(){const b=state.Model.AssetBindings[i];if(target=="assetRef:"+b.AttachmentId){state.SelectAssetReference(b.AttachmentId);return;}}return;}
+    if(target.StartsWith("asset:") && state.TreeTab==3 && state.Model.AssetRevision>0){
+        if(preview.Hierarchy.EnsureAssets(state)){for i in 0..state.Model.Assets.Len(){const a=state.Model.Assets[i];if(target=="asset:"+a.Guid){
+            const row=gui.asset_browser_resolve(preview.Hierarchy.Assets,a.Guid,preview.Hierarchy.AssetManifest);
+            if(row.Ok && row.VisibleIndex>=0){state.SelectAsset(a.Guid);}return;}}}return;
+    }
     if(target=="treeSearch"){preview.Hierarchy.Focus();return;}
     if(target=="treeSearchClear"){preview.Hierarchy.Clear();state.SetTreeScroll(0);return;}
     if(target=="treeReveal"){state.SetTreeScroll(preview.Hierarchy.Reveal(state,TreeHeight));return;}
@@ -1845,4 +1913,29 @@ pub fn RunSampledDeformSmoke(input:string,before:string,after:string,restored:st
     ProbeClick(view,state,input,"undo",preview);AssertEq(project.Encode(state.Model),initial);
     Draw(view,state,input,preview);view.capture_path=restored;gui.present(view);
     preview.Clear(view);gui.shutdown(view);Io.Println("source sampled deform progress, explicit linear conversion and Undo passed");
+}
+
+pub fn RunAssetCatalogSmoke(input:string,guid:string,browserCapture:string,regionCapture:string,meshCapture:string){
+    var state=editor.Create();state.Reload(input);const initial=project.Encode(state.Model);
+    AssertEq(state.Model.Assets.Len(),2);AssertEq(project.AttachmentAssetGuid(state.Model,"Region"),guid);AssertEq(project.AttachmentAssetGuid(state.Model,"Mesh"),guid);
+    var view=gui.window("OpenSpine asset GUID browser",1280,800);var preview=NewPreview();gui.poll(view);
+    Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"treeTab:3",preview);Draw(view,state,input,preview);gui.present(view);
+    const id="asset:"+guid;ProbeClick(view,state,input,id,preview);AssertEq(state.AssetGuid,guid);
+    const before=gui.asset_browser_resolve(preview.Hierarchy.Assets,guid,preview.Hierarchy.AssetManifest);Assert(before.Ok);AssertEq(before.VisibleIndex,1);
+    Assert(SetHierarchySearch(preview,state,"Moved"));Draw(view,state,input,preview);gui.present(view);
+    const filtered=gui.asset_browser_resolve(preview.Hierarchy.Assets,guid,preview.Hierarchy.AssetManifest);Assert(filtered.Ok);AssertEq(filtered.VisibleIndex,0);AssertEq(filtered.SemanticId,id);Assert(filtered.Selected);Assert(HasHit(view,id));
+    Assert(SetHierarchySearch(preview,state,"Other"));Draw(view,state,input,preview);gui.present(view);Assert(!HasHit(view,id));AssertEq(state.AssetGuid,guid);
+    ProbeClick(view,state,input,"treeReveal",preview);Draw(view,state,input,preview);view.capture_path=browserCapture;gui.present(view);
+    Assert(HasHit(view,id));Assert(HasHit(view,"assetRef:Region"));Assert(HasHit(view,"assetRef:Mesh"));
+    ProbeClick(view,state,input,"assetRefactor",preview);AssertEq(state.AssetMode,4);
+    Draw(view,state,input,preview);gui.present(view);Assert(state.SetAssetRenameDraft("Moved/Renamed.png"));ProbeClick(view,state,input,"assetCommit",preview);
+    AssertEq(state.AssetGuid,guid);AssertEq(state.Model.Slots[0].AssetPath,"Moved/Renamed.png");AssertEq(state.Model.Meshes[0].AssetPath,"Moved/Renamed.png");
+    Draw(view,state,input,preview);gui.present(view);const moved=gui.asset_browser_resolve(preview.Hierarchy.Assets,guid,preview.Hierarchy.AssetManifest);Assert(moved.Ok);AssertEq(moved.Key,"Moved/Renamed.png");AssertEq(moved.SemanticId,id);Assert(moved.Selected);
+    ProbeClick(view,state,input,"undo",preview);AssertEq(project.Encode(state.Model),initial);AssertEq(state.AssetGuid,guid);
+    Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"assetRef:Region",preview);AssertEq(state.SlotId,"Region");
+    Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"previewTexture",preview);Assert(preview.Matches(state));Draw(view,state,input,preview);view.capture_path=regionCapture;gui.present(view);
+    ProbeClick(view,state,input,"treeTab:3",preview);Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,id,preview);Draw(view,state,input,preview);gui.present(view);
+    ProbeClick(view,state,input,"assetRef:Mesh",preview);AssertEq(state.MeshId,"Mesh");
+    Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"previewTexture",preview);Assert(preview.Matches(state));Draw(view,state,input,preview);view.capture_path=meshCapture;gui.present(view);
+    preview.Clear(view);gui.shutdown(view);Io.Println("asset GUID stable filter/reveal/refactor Undo, distinct bound references used same moved atlas passed");
 }

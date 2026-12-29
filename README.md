@@ -568,3 +568,7 @@ with explicit linearization and Undo rather than silent native substitution.
 SPX/17 offers opt-in persisted asset GUIDs, shared atlas references and exact
 metadata-only refactor guards independent of attachment IDs and paths.
 [Asset catalog commands](docs/SPX.md#spx-version-17-persistent-asset-guid-catalog).
+
+Images now browses persisted GUIDs using stable Agent semantic rows and
+references; filtering/reveal and metadata-only path refactor preserve
+selection, with Undo. [Native/Agent evidence](docs/Editor.md#persistent-asset-guid-browser).

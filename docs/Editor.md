@@ -679,3 +679,26 @@ synthetic samples (including a 0.9 raw endpoint); six checked values match
 within 1e-12. Actual M4 CGL selected mesh at the same t=.5 changed from
 X≈−41.06258 sampled to −40 linear, with 319 real framebuffer mask pixels
 changed and exact Undo restored.
+
+## Persistent asset GUID browser
+
+Enable the catalog from Images on legacy projects (Undo-able explicit
+migration) or with the CLI. The catalog uses the Wang GUI asset browser
+model rather than attachment row ordinals. Select a path-independent
+`asset:<guid>` row, search by GUID or path, Reveal to clear a hiding filter,
+and inspect the asset's stable GUID plus distinct bound attachment IDs.
+Selecting a reference opens that attachment in Slots; two references to one
+atlas retain individual crop rectangles. Refactor path references opens an
+explicit guarded metadata-only dialog, retains GUID/selection, and updates
+all bound attachments while preserving crop data. The action does not move
+files or claim a combined filesystem/project transaction.
+
+Actual native CGL fixture: the same GUID row moved from visible index 1 to
+0 after filtering, remained selected while hidden, and returned after
+Reveal. Registered metadata path change and Undo preserved exact document;
+the independently externally moved two-pixel atlas rendered 69,614 red
+and 34,553 green pixels through its two bound attachments. Actual packaged
+dual isolated offscreen Metal Dev application independently verified semantic
+treeitem query, stable ID, typed guarded refactor field (traversal refused),
+Undo, verified capture, and unchanged second instance. No physical pointer,
+Windows current profile, or production-scale asset corpus claim.

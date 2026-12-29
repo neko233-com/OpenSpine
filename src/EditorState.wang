@@ -1,6 +1,7 @@
 import "./Project.wang" as project;
 import "./Edit.wang" as edit;
 import utf8;
+import fs;
 import "./Skinning.wang" as skin;
 @Version("1")
 
@@ -23,6 +24,9 @@ pub class State {
     History:edit.History;
     SavedSnapshot:string;
     AssetMode:int32;
+    AssetGuid:string;
+    AssetExpectedRevision:int32;
+    AssetExpectedPath:string;
     AssetDraft:string;
     AssetTarget:string;
     AssetBone:int32;
@@ -80,6 +84,28 @@ pub fn FinishCameraPan(commit:bool){if(!self.CameraDragging){return;}if(!commit)
 pub fn ToggleTheme(){self.LightTheme=!self.LightTheme;}
 pub fn ToggleTransparency(){self.ReduceTransparency=!self.ReduceTransparency;}
 pub fn ReportStatus(message:string){self.Status=message;}
+pub fn SelectedAsset()->int32{return project.AssetIndex(self.Model,self.AssetGuid);}
+pub fn SelectAsset(guid:string)->bool{
+    if(self.AssetMode!=0 || self.Playing || project.AssetIndex(self.Model,guid)<0){return false;}
+    if(self.AssetGuid!=guid){self.InspectorScroll=0;}
+    self.AssetGuid=guid;self.SlotId="";self.MeshId="";self.IkSelected=false;self.EventId="";self.MeshVertex=-1;return true;
+}
+pub fn EnableAssetCatalog()->bool{
+    if(self.Animation || self.Playing || self.AssetMode!=0 || self.Model.AssetRevision>0){return false;}
+    const result=edit.EnableAssetCatalog(self.Model);if(!result.Ok){self.Status=result.Error;return false;}
+    const error=edit.Record(self.History,result.Value);if(error!=""){self.Status=error;return false;}
+    self.Model=result.Value;self.UpdateDirty();self.Status="Enabled persistent asset GUID catalog";return true;
+}
+pub fn BeginAssetRename(expected:string)->bool{
+    const i=self.SelectedAsset();if(i<0 || self.Animation || self.Playing || self.AssetMode!=0 || self.Model.Assets[i].Path!=expected){return false;}
+    self.AssetMode=4;self.AssetExpectedRevision=self.Model.AssetRevision;self.AssetExpectedPath=expected;self.AssetDraft=expected;self.AssetTarget=self.AssetGuid;return true;
+}
+pub fn SelectAssetReference(id:string)->bool{
+    if(self.SelectedAsset()<0 || project.AttachmentAssetGuid(self.Model,id)!=self.AssetGuid){return false;}
+    const region=edit.FindSlot(self.Model,id);const mesh=edit.FindMesh(self.Model,id);
+    if(region>=0){self.SetTreeTab(1);return self.SelectSlot(region);}
+    if(mesh>=0){self.SetTreeTab(1);return self.SelectMesh(mesh);}return false;
+}
 pub fn BeginAssetEdit()->bool {
     if(self.AssetMode!=0 || self.Animation || self.Playing){return false;}
     const slot=self.SelectedSlot();const mesh=self.SelectedMesh();
@@ -91,6 +117,12 @@ pub fn BeginAssetEdit()->bool {
 pub fn BeginRegion()->bool {
     if(self.AssetMode!=0 || !self.CanEditSelectedBone() || self.Model.Slots.Len()>=256){return false;}
     self.AssetMode=3;self.AssetBone=self.Bone;self.AssetDraft="";return true;
+}
+pub fn SetAssetRenameDraft(path:string)->bool{
+    if(self.AssetMode!=4 || path.AsBytes().Len()==0 || path.AsBytes().Len()>256 || utf8.first_error(path.AsBytes())>=0){return false;}
+    const raw=path.AsBytes();for i in 0..raw.Len(){if(raw[i]<32 || raw[i]==127 || raw[i]==92 || raw[i]==58){return false;}}
+    const normalized=fs.virtual_path(path);if(!normalized.ok || normalized.value!=path || path=="."){return false;}
+    self.AssetDraft=path;return true;
 }
 pub fn AppendAssetText(text:string)->bool {
     if(self.AssetMode==0){return false;}
@@ -106,9 +138,14 @@ pub fn BackspaceAsset()->bool {
     self.AssetDraft=raw.Slice(0,end).AsString();return true;
 }
 pub fn ClearAssetDraft(){if(self.AssetMode!=0){self.AssetDraft="";}}
-pub fn CancelAsset(){self.AssetMode=0;self.AssetDraft="";self.AssetTarget="";self.AssetBone=-1;}
+pub fn CancelAsset(){self.AssetMode=0;self.AssetDraft="";self.AssetTarget="";self.AssetBone=-1;self.AssetExpectedRevision=0;self.AssetExpectedPath="";}
 pub fn CommitAsset()->bool {
     if(self.AssetMode==0 || self.Animation || self.Playing){return false;}
+    if(self.AssetMode==4){
+        const changed=edit.MoveAssetReference(self.Model,self.AssetTarget,self.AssetExpectedRevision,self.AssetExpectedPath,self.AssetDraft);
+        if(!changed.Ok){self.Status=changed.Error;return false;}const error=edit.Record(self.History,changed.Value);if(error!=""){self.Status=error;return false;}
+        self.Model=changed.Value;self.CancelAsset();self.UpdateDirty();self.Status="Updated asset references only (no file move)";return true;
+    }
     var result=new edit.EditResult{Ok:false,Value:project.NewEmpty("Invalid"),Error:"Invalid asset draft"};
     var id=self.AssetTarget;
     var meshMode=false;
@@ -261,21 +298,21 @@ pub fn DeleteSelectedRegion()->bool {
 pub fn SelectBone(index:int32)->bool {
     if(index>=0 && index<self.Model.Bones.Len() && (self.Bone!=index || self.SlotId!="" || self.MeshId!="" || self.IkSelected)){self.InspectorScroll=0;}
     if(index<0 || index>=self.Model.Bones.Len()){return false;}
-    if(self.EventId!=""){self.InspectorScroll=0;}self.EventId="";self.Bone=index;self.SlotId="";self.MeshId="";self.IkSelected=false;self.MeshVertex=-1;self.BlendPrimary=-1;self.BlendSecondary=-1;return true;
+    if(self.EventId!=""){self.InspectorScroll=0;}self.AssetGuid="";self.EventId="";self.Bone=index;self.SlotId="";self.MeshId="";self.IkSelected=false;self.MeshVertex=-1;self.BlendPrimary=-1;self.BlendSecondary=-1;return true;
 }
 pub fn SelectedSlot()->int32 {if(self.SlotId==""){return -1;}return edit.FindSlot(self.Model,self.SlotId);}
 pub fn SelectSlot(index:int32)->bool {
     if(index>=0 && index<self.Model.Slots.Len() && self.SlotId!=self.Model.Slots[index].Id){self.InspectorScroll=0;}
     if(index<0 || index>=self.Model.Slots.Len()){return false;}
     const slot=self.Model.Slots[index];
-    if(self.EventId!=""){self.InspectorScroll=0;}self.EventId="";self.SlotId=slot.Id;self.MeshId="";self.IkSelected=false;self.Bone=slot.BoneIndex;self.MeshVertex=-1;self.BlendPrimary=-1;self.BlendSecondary=-1;return true;
+    if(self.EventId!=""){self.InspectorScroll=0;}self.AssetGuid="";self.EventId="";self.SlotId=slot.Id;self.MeshId="";self.IkSelected=false;self.Bone=slot.BoneIndex;self.MeshVertex=-1;self.BlendPrimary=-1;self.BlendSecondary=-1;return true;
 }
 pub fn SelectedMesh()->int32 {if(self.MeshId==""){return -1;}return edit.FindMesh(self.Model,self.MeshId);}
 pub fn SelectMesh(index:int32)->bool {
     if(index>=0 && index<self.Model.Meshes.Len() && self.MeshId!=self.Model.Meshes[index].Id){self.InspectorScroll=0;}
     if(index<0 || index>=self.Model.Meshes.Len()){return false;}
     const mesh=self.Model.Meshes[index];
-    if(self.EventId!=""){self.InspectorScroll=0;}self.EventId="";self.MeshId=mesh.Id;self.SlotId="";self.IkSelected=false;
+    if(self.EventId!=""){self.InspectorScroll=0;}self.AssetGuid="";self.EventId="";self.MeshId=mesh.Id;self.SlotId="";self.IkSelected=false;
     if(mesh.Vertices.Len()>0 && mesh.Vertices[0].Influences.Len()>0){self.Bone=mesh.Vertices[0].Influences[0].BoneIndex;}
     self.MeshVertex=0;self.ResetBlend();return true;
 }
@@ -531,6 +568,7 @@ pub fn CanUndo()->bool {return !self.Playing && edit.CanUndo(self.History);}
 pub fn CanRedo()->bool {return !self.Playing && edit.CanRedo(self.History);}
 fn RestoreSelection() {
     self.Playing=false;
+    if(self.SelectedAsset()<0){self.AssetGuid="";}
     if(self.SelectedEvent()<0){self.EventId="";}else if(self.Model.EventKeys[self.SelectedEvent()].ClipIndex!=self.Clip){self.EventId="";}
     if(self.EventDefinitionIndex>=self.Model.EventDefinitions.Len()){self.EventDefinitionIndex=0;}
     if(self.IkSelected && self.Model.Ik.Len()!=1){self.IkSelected=false;}
@@ -611,7 +649,7 @@ pub fn DeleteIk()->bool {
     self.Model=result.Value;self.IkSelected=false;self.UpdateDirty();self.Status="Removed static IK";return true;
 }
 pub fn CanEditSelectedBone()->bool {
-    return !self.IkSelected && self.AssetMode==0 && !self.Animation && !self.Playing && self.Bone>=0 && self.Bone<self.Model.Bones.Len() && self.SlotId=="" && self.MeshId=="";
+    return !self.IkSelected && !(self.TreeTab==3 && self.SelectedAsset()>=0) && self.AssetMode==0 && !self.Animation && !self.Playing && self.Bone>=0 && self.Bone<self.Model.Bones.Len() && self.SlotId=="" && self.MeshId=="";
 }
 pub fn AddChildBone()->bool {
     if(!self.CanEditSelectedBone() || self.Model.Bones.Len()>=256){return false;}
@@ -830,7 +868,7 @@ pub fn Reload(path:string) {
     if(self.Dirty){self.Status="Unsaved changes: save first, reload refused.";return;}
     var loaded=project.Load(path);
     if(!loaded.Ok){self.Status=loaded.Error;return;}
-    self.Model=loaded.Value;self.EventId="";self.EventDefinitionIndex=0;self.EventStartPending=true;self.FiredEvents=0;self.LastEvent="";self.Bone=0;self.SlotId="";self.MeshId="";self.IkSelected=false;self.Clip=-1;
+    self.Model=loaded.Value;self.AssetGuid="";self.EventId="";self.EventDefinitionIndex=0;self.EventStartPending=true;self.FiredEvents=0;self.LastEvent="";self.Bone=0;self.SlotId="";self.MeshId="";self.IkSelected=false;self.Clip=-1;
     if(self.Model.Clips.Len()>0){self.Clip=0;}
     self.ResetCamera();self.Time=0.0;self.TimelineStart=0;self.TimelineSpan=0;self.Playing=false;self.Animation=false;self.Stage=0;self.TreeTab=0;self.Scroll=0;self.InspectorScroll=0;self.ResetHistory();self.Status="Reloaded .spx";
 }
@@ -840,5 +878,5 @@ pub fn Create()->State {
     var selected:int32=-1; if(model.Bones.Len()>0){selected=0;}
     var clip:int32=-1; if(model.Clips.Len()>0){clip=0;}
     var history=edit.BeginHistory(model);var saved=project.Encode(model);
-    return new State{Model:model,Bone:selected,SlotId:"",MeshId:"",Clip:clip,Time:0.0,Playing:false,Animation:false,Dirty:false,Scroll:0,InspectorScroll:0,TreeRevision:0,LightTheme:false,ReduceTransparency:false,Status:"Ready",History:history,SavedSnapshot:saved,AssetMode:0,AssetDraft:"",AssetTarget:"",AssetBone:-1,MeshVertex:-1,WeightBone:-1,WeightCandidate:-1,BlendPrimary:-1,BlendSecondary:-1,IkSelected:false,Stage:0,TreeTab:0,TimelineStart:0,TimelineSpan:0,TimelineSnap:false,CameraX:0,CameraY:0,CameraZoom:1.0,CameraDragging:false,CameraDownX:0,CameraDownY:0,CameraBeforeX:0,CameraBeforeY:0,CurveChannel:2,EventId:"",EventDefinitionIndex:0,EventStartPending:true,FiredEvents:0,LastEvent:"",KeyDragging:false,KeyDragMoved:false,KeyDragStart:0,KeyDragFrom:0.0,KeyDragCandidate:0.0};
+    return new State{Model:model,Bone:selected,SlotId:"",MeshId:"",Clip:clip,Time:0.0,Playing:false,Animation:false,Dirty:false,Scroll:0,InspectorScroll:0,TreeRevision:0,LightTheme:false,ReduceTransparency:false,Status:"Ready",History:history,SavedSnapshot:saved,AssetMode:0,AssetGuid:"",AssetExpectedRevision:0,AssetExpectedPath:"",AssetDraft:"",AssetTarget:"",AssetBone:-1,MeshVertex:-1,WeightBone:-1,WeightCandidate:-1,BlendPrimary:-1,BlendSecondary:-1,IkSelected:false,Stage:0,TreeTab:0,TimelineStart:0,TimelineSpan:0,TimelineSnap:false,CameraX:0,CameraY:0,CameraZoom:1.0,CameraDragging:false,CameraDownX:0,CameraDownY:0,CameraBeforeX:0,CameraBeforeY:0,CurveChannel:2,EventId:"",EventDefinitionIndex:0,EventStartPending:true,FiredEvents:0,LastEvent:"",KeyDragging:false,KeyDragMoved:false,KeyDragStart:0,KeyDragFrom:0.0,KeyDragCandidate:0.0};
 }

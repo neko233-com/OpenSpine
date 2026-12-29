@@ -166,6 +166,9 @@ class Verifier:
         binary = self.build("tests/EditorSampledDeformWindowProbe.wang", "EditorSampledDeformWindowProbe")
         if binary is not None and core.is_file():
             self.run("UI:SampledDeform", [sys.executable, "tools/VerifySampledDeform.py", str(core), "--ui", str(binary)], timeout=60)
+        binary = self.build("tests/EditorAssetCatalogWindowProbe.wang", "EditorAssetCatalogWindowProbe")
+        if binary is not None and core.is_file():
+            self.run("UI:AssetCatalog", [sys.executable, "tools/VerifyAssetCatalog.py", str(core), "--ui", str(binary)], timeout=60)
         for stem, extra in (("EditorTextureWindowProbe", []), ("EditorMeshTextureWindowProbe", ["--mesh"])):
             binary = self.build(f"tests/{stem}.wang", stem)
             if binary is not None:

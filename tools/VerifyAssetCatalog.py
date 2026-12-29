@@ -7,6 +7,7 @@ import struct
 import tempfile
 import zlib
 from VerifyDrawOrder import ROOT,run
+from VerifyGlassFrames import pixels
 
 def png_bytes():
     def chunk(kind,data):
@@ -44,6 +45,17 @@ def main():
         assert run(core,"inspect-atlas-rects",moved)==run(core,"inspect-atlas-rects",catalog)
         print("Exact shared canonical GUID across two attachment IDs, stale/path/case alias refused, metadata-only plan/rename and explicit external tiny PNG move preserved SHA-256")
         if args.ui:
-            # App-specific registered browser gate added by the consumer stage.
-            print(run(args.ui.resolve(),moved,guid).strip())
+            # Deliberately reorder the two synthetic asset manifest rows to
+            # prove selection ID is independent of the row ordinal.
+            lines=moved.read_text().splitlines();indices=[i for i,r in enumerate(lines) if r.startswith("asset\t")]
+            assert len(indices)==2;lines[indices[0]],lines[indices[1]]=lines[indices[1]],lines[indices[0]]
+            moved.write_text("\n".join(lines)+"\n");run(core,"validate",moved);ui_exact=moved.read_bytes()
+            frames=[f/n for n in ("Browser.bmp","Region.bmp","Mesh.bmp")]
+            print(run(args.ui.resolve(),moved,guid,*frames).strip())
+            region,mesh=map(pixels,frames[1:]);red=bytes.fromhex("0000ff");green=bytes.fromhex("00ff00")
+            r=sum(region(x,y)==red for y in range(120,650) for x in range(10,930))
+            g=sum(mesh(x,y)==green for y in range(120,650) for x in range(10,930))
+            assert r>100 and g>100,(r,g)
+            assert moved.read_bytes()==ui_exact and hashlib.sha256(destination.read_bytes()).hexdigest()==digest and not (destination.parent/"Renamed.png").exists()
+            print("Actual browser filtering and GUID refactor/Undo; shared atlas selected crops red",r,"green",g,"pixels")
 if __name__=="__main__":main()
