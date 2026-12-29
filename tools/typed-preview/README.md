@@ -335,3 +335,53 @@ start/close functions. General supervisor generation asset staging/HMR,
 user documents, integrated native window, physical/editing IME and
 Windows ACL profile remain separate. Prior public original editor source
 and dirty legacy rotation work were not modified or used in native build.
+
+### Actual digest-pinned PNG assets in the typed editor
+
+`EditorAssets.wang` replaces fixture-only checker pixels for an explicit resource
+admission path, without duplicating the existing compiler's
+`png_compressed.decode_rgba8`. The caller supplies a permitted canonical relative
+project root, a complete asset-GUID/path/encoded SHA-256 manifest (maximum four
+resources), and the exact sampled runtime resources. Manifest order is irrelevant;
+foreign GUIDs, mismatching paths and duplicate identities are refused. A held
+regular-file read admits at most 1 MiB encoded per resource; strict RGBA8 PNG
+CRC/zlib/scanline decoding admits at most 2 MiB decoded per image, 4 MiB total and
+32 million work units per decoder invocation. No directory enumeration, ambient
+filesystem grant, system codec, unbounded allocation or implicit placeholder.
+The same `Preview.Prepare` preflights actual image dimensions and all sampled
+texture crops before uploading to either CPU surface. No file read is performed
+on subsequent animation scrubs of the accepted immutable texture set.
+
+Run on an exact stock0 compiler and existing licensed font:
+
+```sh
+python3 tools/typed-preview/VerifyEditorAssets.py --compiler /absolute/wang --font /absolute/NotoSansSC-Regular.ttf
+```
+
+Requires the existing Editor profile's installed exact v3 graph (same lock
+`36f7431eac560e8319da13e3aaf96b4b64d98c401e84d82d2fd89133ec2b11be`). The runner
+owns a fresh temporary directory, bounded synthetic fixtures and cleanup; it
+does not read a user project, publish generated screenshots, install an SDK,
+rewrite the lock or fall back to CWANG=1. The two independently authored
+compressed PNGs are 7×5 and 5×3 (200 decoded bytes total). Exact fixture SHA
+and RGBA SHA are pinned in the probe; Region crop (1,1,4,2) actual opaque
+colors occur at 1,800 and 360 pixels, no out-of-crop opaque region source
+color occurs, and a real mesh source color is present. Semi-transparent source
+pixels participate in the real renderer. Independent Python pixels and actual
+Wang full CPU versus dirty tiled RGBA comparison both passed.
+
+Mac stock0 actual compiler
+`b0b70e536c15cfb93a9718e68f0fd65470ee0edc696f9b744ae5f0246e9d0c5e`,
+native artifact `599faf69f6ffb84690341a57a52dbb6d94f136bd3c4ba2e3cd287d5033fc3fe9`,
+strict 28 modules / 945 functions / 200 structs, ownership clean. Modeling,
+Animation at 0 and 0.5 s rendered 800×480 with dirty tiles 28/14/17. Modeling
+RGBA SHA `67ab935cd3822f946200647e64a438fc070394c4aaf6accb88dfd32fd2655909`,
+Animation midpoint `aaf9da80518512240e44eb31b1457e31925d7246b1dec0233daaf5e178f328ef`.
+Source and PNG files remain byte-identical, history empty. Wrong digest/path,
+lexical escape, missing, symlink, bad CRC with correctly pinned bad bytes,
+1 MiB + 1 oversized input, foreign surface and actual out-of-image atlas crop
+refused before accepting a new frame. This is an independent actual PNG editor
+fixture and reusable admission module; the earlier authenticated Dev fixture
+still uses its original deterministic checker set. General project opening,
+live resource reload, wide formats, OS window/IME, Windows typed provider,
+actual physical display and full original editor parity remain open.

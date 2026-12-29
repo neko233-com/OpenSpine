@@ -338,3 +338,7 @@ The remaining unchecked feature gates below remain open.
   foreground launcher/CLI, no user project or raw Ptr reachability,
   Windows private typed ACL and integrated visible host/physical IME
   remain pending. [Receipt](tools/typed-preview/README.md#separate-stock0-typed-dev-profile-and-external-agent-cli).
+
+### Independent typed editor verified PNG texture path
+- [x] Complete bounded digest-pinned stable GUID/path image manifest, held exact project-relative file read (no scans or permission grant), existing strict RGBA8 compressed PNG decoder, decoded limits and actual runtime texture-crop preflight before upload. Real 7×5/5×3 synthetic compressed PNGs and atlas crop, 800×480 actual stock0 Mac typed editor Modeling/Animation 3 frames, full vs dirty tile equality, independent source color/crop checks, source and PNG bytes unchanged. Dirty tiles 28/14/17; strict 28/945/200 ownership clean; wrong path/digest/traversal/missing/symlink/CRC/oversize/foreign/crop rejected. Scoped `VerifyEditorAssets.py`; exact compiler/native/lock/pixel receipts in [typed preview README](tools/typed-preview/README.md#actual-digest-pinned-png-assets-in-the-typed-editor).
+- [ ] General explicitly selected project opening and digest manifest admission in packaged typed Dev/Release, bounded immutable asset refresh/retirement, visible stock0 typed platform window/physical interaction. Earlier synthetic Dev, actual historical editor workflow and standalone typed GPU preview are distinct evidence, not full original parity.
