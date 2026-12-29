@@ -31,6 +31,9 @@ pub class State {
     AssetTarget:string;
     AssetBone:int32;
     MeshVertex:int32;
+    TintPanel:bool;
+    TintAttachment:bool;
+    TintChannel:int32;
     WeightBone:int32;
     WeightCandidate:int32;
     BlendPrimary:int32;
@@ -176,6 +179,69 @@ pub fn ConvertSelectedRegion()->bool {
     if(!result.Ok){self.Status=result.Error;return false;}
     const error=edit.Record(self.History,result.Value);if(error!=""){self.Status=error;return false;}
     self.Model=result.Value;self.SelectMesh(edit.FindMesh(self.Model,id));self.UpdateDirty();self.Status="Converted region to rigid mesh";return true;
+}
+pub fn CanEditTint()->bool{return !self.Playing&&self.AssetMode==0&&(self.SelectedSlot()>=0||self.SelectedMesh()>=0);}
+pub fn ToggleTintPanel()->bool{if(!self.CanEditTint()){return false;}self.TintPanel=!self.TintPanel;return true;}
+pub fn ToggleTintTarget()->bool{if(!self.CanEditTint()||self.Animation){return false;}self.TintAttachment=!self.TintAttachment;return true;}
+pub fn TintKind()->int32{
+    if(self.TintAttachment&&!self.Animation){return 2;}if(self.SelectedGroup()>=0){return 1;}return 0;
+}
+pub fn TintId()->string{
+    if(self.TintKind()==1){return self.Model.SlotGroups[self.SelectedGroup()].Id.AsBytes().AsString();}
+    if(self.SlotId!=""){return self.SlotId.AsBytes().AsString();}return self.MeshId.AsBytes().AsString();
+}
+pub fn CurrentTint()->project.TintColor{
+    if(!self.CanEditTint()){return project.WhiteTint();}
+    if(self.Animation){return project.SampleSlotTint(self.Model,self.TintKind(),self.TintId(),self.Clip,self.Time);}
+    return project.SetupTint(self.Model,self.TintKind(),self.TintId());
+}
+pub fn TintMask(channel:int32)->int32{
+    const kind=self.TintKind();const id=self.TintId();
+    if(project.TintTrackMode(self.Model,self.Clip,kind,id,3)>=0){return 3;}
+    if(project.TintTrackMode(self.Model,self.Clip,kind,id,1)>=0||project.TintTrackMode(self.Model,self.Clip,kind,id,2)>=0){if(channel==3){return 2;}return 1;}
+    return 3;
+}
+fn TintTime(mask:int32)->float64{
+    if(project.TintTrackMode(self.Model,self.Clip,self.TintKind(),self.TintId(),mask)>0){return (self.Time as float32) as float64;}return self.Time;
+}
+pub fn CurrentTintKey()->int32{
+    if(!self.Animation||!self.CanEditTint()){return -1;}const mask=self.TintMask(self.TintChannel);
+    return project.TintKeyIndex(self.Model,self.Clip,self.TintKind(),self.TintId(),self.TintTime(mask),mask);
+}
+pub fn ChangeTint(channel:int32,delta:float64)->bool{
+    if(!self.CanEditTint()||channel<0||channel>3){return false;}
+    const kind=self.TintKind();const id=self.TintId();const c=self.CurrentTint();
+    var r=c.R;var g=c.G;var b=c.B;var a=c.A;
+    if(channel==0){r=Math.Max(0.0,Math.Min(1.0,r+delta));}else if(channel==1){g=Math.Max(0.0,Math.Min(1.0,g+delta));}else if(channel==2){b=Math.Max(0.0,Math.Min(1.0,b+delta));}else{a=Math.Max(0.0,Math.Min(1.0,a+delta));}
+    var result=new edit.EditResult{Ok:false,Value:project.NewEmpty("Invalid"),Error:"invalid tint"};
+    if(self.Animation){
+        const mask=self.TintMask(channel);const time=self.TintTime(mask);const source=project.TintTrackMode(self.Model,self.Clip,kind,id,mask)>0;
+        var step=false;var last:float64=-1.0;for i in 0..self.Model.TintKeys.Len(){const k=self.Model.TintKeys[i];if(k.ClipIndex==self.Clip&&k.Kind==kind&&k.TargetId==id&&k.Mask==mask&&k.Time<=time&&k.Time>last){last=k.Time;step=k.Step;}}
+        if(mask==1){a=0.0;}else if(mask==2){r=0.0;g=0.0;b=0.0;}
+        if(source){r=(r as float32) as float64;g=(g as float32) as float64;b=(b as float32) as float64;a=(a as float32) as float64;}
+        result=edit.SetTintKey(self.Model,self.Clip,kind,id,time,mask,source,step,new project.TintColor{R:r,G:g,B:b,A:a});
+    }else{result=edit.SetTint(self.Model,kind,id,new project.TintColor{R:r,G:g,B:b,A:a});}
+    if(!result.Ok){self.Status=result.Error;return false;}const error=edit.Record(self.History,result.Value);if(error!=""){self.Status=error;return false;}
+    self.Model=result.Value;self.TintChannel=channel;self.UpdateDirty();self.Status="Updated tint";return true;
+}
+pub fn RemoveSelectedTint()->bool{
+    if(!self.CanEditTint()){return false;}const kind=self.TintKind();const id=self.TintId();
+    var result=new edit.EditResult{Ok:false,Value:project.NewEmpty("Invalid"),Error:"unknown tint"};
+    if(self.Animation){const mask=self.TintMask(self.TintChannel);result=edit.RemoveTintKey(self.Model,self.Clip,kind,id,self.TintTime(mask),mask);}
+    else{result=edit.ClearTint(self.Model,kind,id);}
+    if(!result.Ok){self.Status=result.Error;return false;}const error=edit.Record(self.History,result.Value);if(error!=""){self.Status=error;return false;}
+    self.Model=result.Value;self.UpdateDirty();self.Status="Removed tint";return true;
+}
+pub fn ToggleTintStep()->bool{
+    const i=self.CurrentTintKey();if(i<0){return false;}const k=self.Model.TintKeys[i];
+    const result=edit.SetTintKey(self.Model,k.ClipIndex,k.Kind,k.TargetId,k.Time,k.Mask,k.Source,!k.Step,k.Value);
+    if(!result.Ok){self.Status=result.Error;return false;}const error=edit.Record(self.History,result.Value);if(error!=""){self.Status=error;return false;}
+    self.Model=result.Value;self.UpdateDirty();return true;
+}
+pub fn SelectTintKey(index:int32)->bool{
+    if(self.Playing||index<0||index>=self.Model.TintKeys.Len()){return false;}const k=self.Model.TintKeys[index];
+    if(k.ClipIndex!=self.Clip||k.Kind!=self.TintKind()||k.TargetId!=self.TintId()){return false;}
+    self.TintPanel=true;self.TintChannel=0;if(k.Mask==2){self.TintChannel=3;}return self.Scrub(k.Time);
 }
 pub fn SelectedAtlasIndex()->int32{
     var id=self.SlotId;if(id==""){id=self.MeshId;}return project.AtlasIndex(self.Model,id);
@@ -353,14 +419,14 @@ pub fn SelectSlot(index:int32)->bool {
     if(index>=0 && index<self.Model.Slots.Len() && self.SlotId!=self.Model.Slots[index].Id){self.InspectorScroll=0;}
     if(index<0 || index>=self.Model.Slots.Len()){return false;}
     const slot=self.Model.Slots[index];
-    if(self.EventId!=""){self.InspectorScroll=0;}self.AssetGuid="";self.EventId="";self.SlotId=slot.Id;self.MeshId="";self.IkSelected=false;self.Bone=slot.BoneIndex;self.MeshVertex=-1;self.BlendPrimary=-1;self.BlendSecondary=-1;return true;
+    if(self.EventId!=""){self.InspectorScroll=0;}if(self.SlotId!=slot.Id){self.TintPanel=false;self.TintAttachment=false;}self.AssetGuid="";self.EventId="";self.SlotId=slot.Id;self.MeshId="";self.IkSelected=false;self.Bone=slot.BoneIndex;self.MeshVertex=-1;self.BlendPrimary=-1;self.BlendSecondary=-1;return true;
 }
 pub fn SelectedMesh()->int32 {if(self.MeshId==""){return -1;}return edit.FindMesh(self.Model,self.MeshId);}
 pub fn SelectMesh(index:int32)->bool {
     if(index>=0 && index<self.Model.Meshes.Len() && self.MeshId!=self.Model.Meshes[index].Id){self.InspectorScroll=0;}
     if(index<0 || index>=self.Model.Meshes.Len()){return false;}
     const mesh=self.Model.Meshes[index];
-    if(self.EventId!=""){self.InspectorScroll=0;}self.AssetGuid="";self.EventId="";self.MeshId=mesh.Id;self.SlotId="";self.IkSelected=false;
+    if(self.EventId!=""){self.InspectorScroll=0;}if(self.MeshId!=mesh.Id){self.TintPanel=false;self.TintAttachment=false;}self.AssetGuid="";self.EventId="";self.MeshId=mesh.Id;self.SlotId="";self.IkSelected=false;
     if(mesh.Vertices.Len()>0 && mesh.Vertices[0].Influences.Len()>0){self.Bone=mesh.Vertices[0].Influences[0].BoneIndex;}
     self.MeshVertex=0;self.ResetBlend();return true;
 }
@@ -926,5 +992,5 @@ pub fn Create()->State {
     var selected:int32=-1; if(model.Bones.Len()>0){selected=0;}
     var clip:int32=-1; if(model.Clips.Len()>0){clip=0;}
     var history=edit.BeginHistory(model);var saved=project.Encode(model);
-    return new State{Model:model,Bone:selected,SlotId:"",MeshId:"",Clip:clip,Time:0.0,Playing:false,Animation:false,Dirty:false,Scroll:0,InspectorScroll:0,TreeRevision:0,LightTheme:false,ReduceTransparency:false,Status:"Ready",History:history,SavedSnapshot:saved,AssetMode:0,AssetGuid:"",AssetExpectedRevision:0,AssetExpectedPath:"",AssetDraft:"",AssetTarget:"",AssetBone:-1,MeshVertex:-1,WeightBone:-1,WeightCandidate:-1,BlendPrimary:-1,BlendSecondary:-1,IkSelected:false,Stage:0,TreeTab:0,TimelineStart:0,TimelineSpan:0,TimelineSnap:false,CameraX:0,CameraY:0,CameraZoom:1.0,CameraDragging:false,CameraDownX:0,CameraDownY:0,CameraBeforeX:0,CameraBeforeY:0,CurveChannel:2,EventId:"",EventDefinitionIndex:0,EventStartPending:true,FiredEvents:0,LastEvent:"",KeyDragging:false,KeyDragMoved:false,KeyDragStart:0,KeyDragFrom:0.0,KeyDragCandidate:0.0};
+    return new State{Model:model,Bone:selected,SlotId:"",MeshId:"",Clip:clip,Time:0.0,Playing:false,Animation:false,Dirty:false,Scroll:0,InspectorScroll:0,TreeRevision:0,LightTheme:false,ReduceTransparency:false,Status:"Ready",History:history,SavedSnapshot:saved,AssetMode:0,AssetGuid:"",AssetExpectedRevision:0,AssetExpectedPath:"",AssetDraft:"",AssetTarget:"",AssetBone:-1,MeshVertex:-1,TintPanel:false,TintAttachment:false,TintChannel:0,WeightBone:-1,WeightCandidate:-1,BlendPrimary:-1,BlendSecondary:-1,IkSelected:false,Stage:0,TreeTab:0,TimelineStart:0,TimelineSpan:0,TimelineSnap:false,CameraX:0,CameraY:0,CameraZoom:1.0,CameraDragging:false,CameraDownX:0,CameraDownY:0,CameraBeforeX:0,CameraBeforeY:0,CurveChannel:2,EventId:"",EventDefinitionIndex:0,EventStartPending:true,FiredEvents:0,LastEvent:"",KeyDragging:false,KeyDragMoved:false,KeyDragStart:0,KeyDragFrom:0.0,KeyDragCandidate:0.0};
 }

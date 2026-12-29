@@ -162,7 +162,7 @@ fn ReadMeshMeta(scan:jsonwire.Scan,fields:Fields,id:string,count:int32)->SourceM
     return new SourceMeshMeta{Ok:true,Value:r};
 }
 fn ImportMesh(scan:jsonwire.Scan,entry:Field,id:string,bone:int32,boneCount:int32,prefix:string)->MeshImport{
-    const fields=Object(scan,entry.Value,"type|path|uvs|triangles|vertices|hull|edges|width|height");
+    const fields=Object(scan,entry.Value,"type|path|uvs|triangles|vertices|hull|edges|width|height|color");
     if(!fields.Ok || Text(scan,FieldAt(fields,"type"))!="mesh"){return MeshFailure();}
     const path=Text(scan,FieldAt(fields,"path"));const local=fs.virtual_path(path);
     if(path=="" || !local.ok || local.value!=path){return MeshFailure();}
@@ -214,7 +214,7 @@ fn ImportMultiSkins(scan:jsonwire.Scan,slots:int32,skins:int32,model:project.Mod
     if(Kind(scan,slots)!="array_start" || Kind(scan,skins)!="array_start"){return RegionFailure("missing source skin slots");}
     var reserved:Map<string,bool> = Map.New();var i=slots+1;
     while(Kind(scan,i)!="array_end"){
-        const slot=Object(scan,i,"name|bone|attachment");const name=Text(scan,FieldAt(slot,"name"));
+        const slot=Object(scan,i,"name|bone|attachment|color|blend");const name=Text(scan,FieldAt(slot,"name"));
         if(!slot.Ok || name=="" || reserved.Has(name) || reserved.Len()>=256){return RegionFailure("invalid source skin slot");}reserved.Set(name,true);
         i=Next(scan,i);if(Kind(scan,i)=="comma"){i+=1;}else if(Kind(scan,i)!="array_end"){return RegionFailure("invalid source slot array");}
     }
@@ -235,7 +235,7 @@ fn ImportMultiSkins(scan:jsonwire.Scan,slots:int32,skins:int32,model:project.Mod
     if(sourceSkins.Len()<2 || !skinNames.Has("default")){return RegionFailure("multi-skin conversion requires default fallback");}
     var used:Map<string,bool> = Map.New();i=slots+1;
     while(Kind(scan,i)!="array_end"){
-        const slot=Object(scan,i,"name|bone|attachment");const name=Text(scan,FieldAt(slot,"name"));const at=FieldAt(slot,"attachment");var reference="";
+        const slot=Object(scan,i,"name|bone|attachment|color|blend");const name=Text(scan,FieldAt(slot,"name"));const at=FieldAt(slot,"attachment");var reference="";
         if(at>=0 && Kind(scan,at)!="null"){if(Kind(scan,at)!="string"){return RegionFailure("invalid setup placeholder");}reference=Text(scan,at);}
         const boneName=Text(scan,FieldAt(slot,"bone"));var bone:int32=-1;
         for b in 0..model.Bones.Len(){if(model.Bones[b].Name==boneName){bone=b;}}
@@ -257,7 +257,7 @@ fn ImportMultiSkins(scan:jsonwire.Scan,slots:int32,skins:int32,model:project.Mod
                     const mesh=ImportMesh(scan,entry,id,bone,model.Bones.Len(),prefix);if(!mesh.Ok || result.Meshes.Len()>=32){return RegionFailure("unsupported skin mesh");}
                     result.Meshes.Push(mesh.Value);result.Layouts.Push(mesh.Layout);if(mesh.Metadata.Mask>0){result.Metadata.Push(mesh.Metadata);}
                 }else{
-                    const region=Object(scan,entry.Value,"type|path|x|y|rotation|width|height");const kind=FieldAt(region,"type");
+                    const region=Object(scan,entry.Value,"type|path|x|y|rotation|width|height|color");const kind=FieldAt(region,"type");
                     if(!region.Ok || (kind>=0 && Text(scan,kind)!="region") || result.Slots.Len()>=256){return RegionFailure("unsupported skin attachment type");}
                     const path=Text(scan,FieldAt(region,"path"));const local=fs.virtual_path(path);if(path=="" || !local.ok || local.value!=path){return RegionFailure("invalid skin relative asset path");}
                     const x=Numeric(scan,FieldAt(region,"x"),0.0);const y=Numeric(scan,FieldAt(region,"y"),0.0);const rot=Numeric(scan,FieldAt(region,"rotation"),0.0);
@@ -283,7 +283,7 @@ fn ImportRegions(scan:jsonwire.Scan,slots:int32,skins:int32,model:project.Model,
     if(!skin.Ok || Text(scan,FieldAt(skin,"name"))!="default" || !attachments.Ok){return RegionFailure("unsupported skin fields or name");}
     var reserved:Map<string,bool> = Map.New();var slotCount:int32=0;var i=slots+1;
     while(Kind(scan,i)!="array_end"){
-        const slot=Object(scan,i,"name|bone|attachment");const name=Text(scan,FieldAt(slot,"name"));
+        const slot=Object(scan,i,"name|bone|attachment|color|blend");const name=Text(scan,FieldAt(slot,"name"));
         if(!slot.Ok || name=="" || reserved.Has(name) || slotCount>=256){return RegionFailure("invalid/duplicate source slot identity");}
         reserved.Set(name,true);slotCount+=1;i=Next(scan,i);
         if(Kind(scan,i)=="comma"){i+=1;}else if(Kind(scan,i)!="array_end"){return RegionFailure("invalid slot array");}
@@ -291,7 +291,7 @@ fn ImportRegions(scan:jsonwire.Scan,slots:int32,skins:int32,model:project.Model,
     if(slotCount==0 || slotCount!=attachments.Value.Len()){return RegionFailure("unreferenced skin attachments");}
     var used:Map<string,bool> = Map.New();i=slots+1;
     while(Kind(scan,i)!="array_end"){
-        const slot=Object(scan,i,"name|bone|attachment");const name=Text(scan,FieldAt(slot,"name"));
+        const slot=Object(scan,i,"name|bone|attachment|color|blend");const name=Text(scan,FieldAt(slot,"name"));
         const at=FieldAt(slot,"attachment");var reference="";
         if(at>=0 && Kind(scan,at)!="null"){
             if(Kind(scan,at)!="string"){return RegionFailure("invalid setup attachment");}
@@ -320,7 +320,7 @@ fn ImportRegions(scan:jsonwire.Scan,slots:int32,skins:int32,model:project.Model,
                 meshes.Push(mesh.Value);layouts.Push(mesh.Layout);if(mesh.Metadata.Mask>0){metadata.Push(mesh.Metadata);}members.Push(id);order.Push(id);if(entry.Name==reference){setup=id;}continue;
             }
             if(regions.Len()>=256){return RegionFailure("native region count limit");}
-            const region=Object(scan,entry.Value,"type|path|x|y|rotation|width|height");
+            const region=Object(scan,entry.Value,"type|path|x|y|rotation|width|height|color");
             const kind=FieldAt(region,"type");if(!region.Ok || (kind>=0 && Text(scan,kind)!="region")){return RegionFailure("unsupported alternate attachment fields/type");}
             const path=Text(scan,FieldAt(region,"path"));const local=fs.virtual_path(path);
             if(path=="" || !local.ok || local.value!=path){return RegionFailure("invalid region relative asset path");}
@@ -577,7 +577,7 @@ fn SourceSkinTracks(scan:jsonwire.Scan,index:int32,model:project.Model)->SourceS
         const tracks=Object(scan,at,"*");if(!tracks.Ok || tracks.Value.Len()>256){return failure;}
         for j in 0..tracks.Value.Len(){
             const track=tracks.Value[j];if(project.SkinSlotIndex(model,track.Name)<0){return failure;}
-            const section=Object(scan,track.Value,"attachment");const keys=FieldAt(section,"attachment");if(!section.Ok || Kind(scan,keys)!="array_start"){return failure;}
+            const section=Object(scan,track.Value,"attachment|rgba|rgb|alpha");const keys=FieldAt(section,"attachment");if(!section.Ok){return failure;}if(keys<0){continue;}if(Kind(scan,keys)!="array_start"){return failure;}
             var i=keys+1;var previous:float64=-1.0;
             while(Kind(scan,i)!="array_end"){
                 if(result.Keys.Len()>=4096){return failure;}
@@ -595,7 +595,71 @@ fn SourceSkinTracks(scan:jsonwire.Scan,index:int32,model:project.Model)->SourceS
         }result.Durations.Push(duration);
     }return result;
 }
-fn ImportAnimations(scan: jsonwire.Scan,index: int32,model: project.Model,allowSampled:bool,deformDurations:[float64],skinDurations:[float64]) -> AnimationImport {
+class SourceTintImport {Ok:bool;Tints:[project.TintRecord];Keys:[project.TintKey];Durations:[float64];}
+fn SlotTintKind(m:project.Model,id:string)->int32{
+    if(project.FindSlotGroup(m,id)>=0){return 1;}
+    for i in 0..m.Slots.Len(){if(m.Slots[i].Id==id){return 0;}}for i in 0..m.Meshes.Len(){if(m.Meshes[i].Id==id){return 0;}}return -1;
+}
+fn SourceTintGeometry(m:project.Model,skin:string,slot:string,name:string)->string{
+    if(m.Skins.Len()>0){const skinId=SourceSkinId(skin);const placeholder=SourcePlaceholderId(slot,name);
+        for i in 0..m.SkinVariants.Len(){const v=m.SkinVariants[i];if(v.SkinId==skinId&&v.PlaceholderId==placeholder){return v.GeometryId.AsBytes().AsString();}}return "";}
+    if(skin!="default"){return "";}const g=project.FindSlotGroup(m,slot);
+    if(g>=0){return SourceAttachmentId(m,m.SlotGroups[g],name).AsBytes().AsString();}
+    if(name==slot&&SlotTintKind(m,slot)==0){return slot.AsBytes().AsString();}return "";
+}
+fn SourceTints(scan:jsonwire.Scan,slots:int32,skins:int32,animations:int32,m:project.Model)->SourceTintImport{
+    var result=new SourceTintImport{Ok:true,Tints:[],Keys:[],Durations:[]};const failure=new SourceTintImport{Ok:false,Tints:[],Keys:[],Durations:[]};
+    if(Kind(scan,slots)=="array_start"){
+        var i=slots+1;while(Kind(scan,i)!="array_end"){
+            const f=Object(scan,i,"name|bone|attachment|color|blend");const name=Text(scan,FieldAt(f,"name"));const kind=SlotTintKind(m,name);
+            if(!f.Ok||kind<0){return failure;}const blendAt=FieldAt(f,"blend");if(blendAt>=0&&Text(scan,blendAt)!="normal"&&Raw(scan,blendAt)!=r#""""#){return failure;}
+            const at=FieldAt(f,"color");if(at>=0){
+                const color=project.ParseTintHex(Text(scan,at));if(!color.Ok){return failure;}
+                result.Tints.Push(new project.TintRecord{Kind:kind,TargetId:name,Value:new project.TintColor{R:color.Value.R,G:color.Value.G,B:color.Value.B,A:color.Value.A}});
+            }
+            i=Next(scan,i);if(Kind(scan,i)=="comma"){i+=1;}else if(Kind(scan,i)!="array_end"){return failure;}
+        }
+    }
+    if(Kind(scan,skins)=="array_start"){
+        var i=skins+1;while(Kind(scan,i)!="array_end"){
+            const f=Object(scan,i,"*");const name=Text(scan,FieldAt(f,"name"));const at=FieldAt(f,"attachments");
+            if(at>=0&&Kind(scan,at)!="null"){
+                const attachments=Object(scan,at,"*");if(!attachments.Ok){return failure;}
+                for j in 0..attachments.Value.Len(){const row=attachments.Value[j];const entries=Object(scan,row.Value,"*");if(!entries.Ok){return failure;}
+                    for k in 0..entries.Value.Len(){const entry=entries.Value[k];const fields=Object(scan,entry.Value,"*");const colorAt=FieldAt(fields,"color");if(colorAt<0){continue;}
+                        const id=SourceTintGeometry(m,name,row.Name,entry.Name);const color=project.ParseTintHex(Text(scan,colorAt));if(id==""||!color.Ok){return failure;}
+                        result.Tints.Push(new project.TintRecord{Kind:2,TargetId:id,Value:new project.TintColor{R:color.Value.R,G:color.Value.G,B:color.Value.B,A:color.Value.A}});
+                    }}
+            }
+            i=Next(scan,i);if(Kind(scan,i)=="comma"){i+=1;}else if(Kind(scan,i)!="array_end"){return failure;}
+        }
+    }
+    if(animations<0){return result;}const all=Object(scan,animations,"*");if(!all.Ok){return failure;}
+    for a in 0..all.Value.Len(){
+        var duration:float64=0.0;const anim=Object(scan,all.Value[a].Value,"*");const slotsAt=FieldAt(anim,"slots");
+        if(slotsAt<0){result.Durations.Push(duration);continue;}const tracks=Object(scan,slotsAt,"*");if(!tracks.Ok){return failure;}
+        for j in 0..tracks.Value.Len(){
+            const row=tracks.Value[j];const kind=SlotTintKind(m,row.Name);const fields=Object(scan,row.Value,"attachment|rgba|rgb|alpha");if(kind<0||!fields.Ok){return failure;}
+            const names:[string]=["rgb","alpha","rgba"];for n in 0..3{const at=FieldAt(fields,names[n]);if(at<0){continue;}
+                if(Kind(scan,at)!="array_start"){return failure;}const mask=n+1;var previous:float64=-1.0;var i=at+1;
+                while(Kind(scan,i)!="array_end"){
+                    if(result.Keys.Len()>=4096){return failure;}var allowed="time|color|curve";if(mask==2){allowed="time|value|curve";}
+                    const key=Object(scan,i,allowed);const t=Numeric(scan,FieldAt(key,"time"),0.0);const time=(t.Value as float32) as float64;
+                    if(!key.Ok||!t.Ok||t.Value<0.0||time<=previous){return failure;}previous=time;if(time>duration){duration=time;}
+                    var value=project.WhiteTint();if(mask==2){const alpha=Numeric(scan,FieldAt(key,"value"),0.0);if(!alpha.Ok||alpha.Value<0.0||alpha.Value>1.0){return failure;}value=new project.TintColor{R:0.0,G:0.0,B:0.0,A:(alpha.Value as float32) as float64};}
+                    else{const color=project.ParseTintHex(Text(scan,FieldAt(key,"color")));if(!color.Ok){return failure;}
+                        var opacity:float64=0.0;if(mask==3){opacity=(color.Value.A as float32) as float64;}
+                        value=new project.TintColor{R:(color.Value.R as float32) as float64,G:(color.Value.G as float32) as float64,B:(color.Value.B as float32) as float64,A:opacity};
+                    }
+                    const curve=FieldAt(key,"curve");var step=false;if(curve>=0&&Kind(scan,curve)!="null"){if(Text(scan,curve)!="stepped"){return failure;}step=true;}
+                    result.Keys.Push(new project.TintKey{ClipIndex:a,Kind:kind,TargetId:row.Name.AsBytes().AsString(),Time:time,Mask:mask,Source:true,Step:step,Value:new project.TintColor{R:value.R,G:value.G,B:value.B,A:value.A}});
+                    i=Next(scan,i);if(Kind(scan,i)=="comma"){i+=1;}else if(Kind(scan,i)!="array_end"){return failure;}
+                }
+            }
+        }result.Durations.Push(duration);
+    }return result;
+}
+fn ImportAnimations(scan: jsonwire.Scan,index: int32,model: project.Model,allowSampled:bool,deformDurations:[float64],skinDurations:[float64],tintDurations:[float64]) -> AnimationImport {
     var clips:[project.Clip]=[];var curves:[project.Curve]=[];var eventKeys:[project.EventKey]=[];var drawKeys:[project.DrawKey]=[];var drawRefs:int32=0;var attachmentKeys:List<project.AttachmentKey> = List.New();
     if (index < 0) { return new AnimationImport{Error:"",Clips:clips,Curves:curves,EventKeys:eventKeys,DrawKeys:drawKeys,AttachmentKeys:OwnedAttachmentKeys(attachmentKeys)}; }
     const animations = Object(scan,index,"*");
@@ -608,7 +672,7 @@ fn ImportAnimations(scan: jsonwire.Scan,index: int32,model: project.Model,allowS
         var tracks=new Fields{Ok:true,Value:[]};
         const boneAt=FieldAt(fields,"bones");if(boneAt>=0){tracks=Object(scan,boneAt,"*");}
         if (!tracks.Ok || tracks.Value.Len() > 256) { return new AnimationImport{Error:"unsupported oversized animation",Clips:[],Curves:[],EventKeys:[],DrawKeys:[],AttachmentKeys:[]}; }
-        var clip = new project.Clip { Name: animation.Name, Duration: Math.Max(deformDurations[a],skinDurations[a]), Keys: [] };
+        var clip = new project.Clip { Name: animation.Name, Duration: Math.Max(Math.Max(deformDurations[a],skinDurations[a]),tintDurations[a]), Keys: [] };
         for b in 0..tracks.Value.Len() {
             const track = tracks.Value[b];
             var bone: int32 = -1;
@@ -675,8 +739,8 @@ fn ImportAnimations(scan: jsonwire.Scan,index: int32,model: project.Model,allowS
         if(attachments>=0 && model.Skins.Len()==0){
             const tracks=Object(scan,attachments,"*");if(!tracks.Ok || tracks.Value.Len()>256){return new AnimationImport{Error:"invalid source attachment timelines",Clips:[],Curves:[],EventKeys:[],DrawKeys:[],AttachmentKeys:[]};}
             for j in 0..tracks.Value.Len(){
-                const track=tracks.Value[j];const groupIndex=project.FindSlotGroup(model,track.Name);const fields=Object(scan,track.Value,"attachment");
-                const at=FieldAt(fields,"attachment");if(groupIndex<0 || !fields.Ok || Kind(scan,at)!="array_start"){return new AnimationImport{Error:"unsupported source slot timeline or unknown slot",Clips:[],Curves:[],EventKeys:[],DrawKeys:[],AttachmentKeys:[]};}
+                const track=tracks.Value[j];const groupIndex=project.FindSlotGroup(model,track.Name);const fields=Object(scan,track.Value,"attachment|rgba|rgb|alpha");
+                const at=FieldAt(fields,"attachment");if(at<0&&fields.Ok){continue;}if(groupIndex<0 || !fields.Ok || Kind(scan,at)!="array_start"){return new AnimationImport{Error:"unsupported source slot timeline or unknown slot",Clips:[],Curves:[],EventKeys:[],DrawKeys:[],AttachmentKeys:[]};}
                 const group=model.SlotGroups[groupIndex];var i=at+1;var previous:float64=-1.0;
                 while(Kind(scan,i)!="array_end"){
                     if(attachmentKeys.Len()>=4096){return new AnimationImport{Error:"source attachment key limit",Clips:[],Curves:[],EventKeys:[],DrawKeys:[],AttachmentKeys:[]};}
@@ -810,9 +874,10 @@ pub fn ConvertLegacy(text: string) -> ImportResult {
     const deforms=SourceDeforms(scan,FieldAt(doc,"animations"),model,regions.Layouts);
     if(!deforms.Ok || (deforms.Keys.Len()>0 && version!="4.3" && !version.StartsWith("4.3."))){return Error("unsupported source deform timeline, target, curve or shape");}
     const skinTracks=SourceSkinTracks(scan,FieldAt(doc,"animations"),model);if(!skinTracks.Ok){return Error("unsupported source skin attachment timeline");}
-    const animations = ImportAnimations(scan,FieldAt(doc,"animations"),model,version=="4.3" || version.StartsWith("4.3."),deforms.Durations,skinTracks.Durations);
+    const tints=SourceTints(scan,FieldAt(doc,"slots"),FieldAt(doc,"skins"),FieldAt(doc,"animations"),model);if(!tints.Ok){return Error("unsupported source slot/attachment tint or color timeline");}
+    const animations = ImportAnimations(scan,FieldAt(doc,"animations"),model,version=="4.3" || version.StartsWith("4.3."),deforms.Durations,skinTracks.Durations,tints.Durations);
     if (animations.Error != "") { return Error(animations.Error); }
-    model.Clips=animations.Clips;model.Curves=animations.Curves;model.EventKeys=animations.EventKeys;model.DrawKeys=animations.DrawKeys;model.AttachmentKeys=animations.AttachmentKeys;model.DeformKeys=deforms.Keys;model.DeformCurves=deforms.Curves;model.SkinKeys=skinTracks.Keys;
+    model.Clips=animations.Clips;model.Curves=animations.Curves;model.EventKeys=animations.EventKeys;model.DrawKeys=animations.DrawKeys;model.AttachmentKeys=animations.AttachmentKeys;model.DeformKeys=deforms.Keys;model.DeformCurves=deforms.Curves;model.SkinKeys=skinTracks.Keys;model.Tints=tints.Tints;model.TintKeys=tints.Keys;
     const validation = project.Validate(model);
     if (validation != "") { return Error(validation); }
     return new ImportResult { Ok: true, Value: model, Error: "" };

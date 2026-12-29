@@ -246,6 +246,7 @@ pub fn RemoveClip(model: project.Model, index: int32) -> EditResult {
     var clips: [project.Clip] = [];
     for i in 0..m.Clips.Len() { if (i != index) { clips.Push(m.Clips[i]); } }
     m.Clips = clips;
+    var tintKeys:[project.TintKey]=[];for i in 0..m.TintKeys.Len(){var k=m.TintKeys[i];if(k.ClipIndex!=index){if(k.ClipIndex>index){k.ClipIndex-=1;}tintKeys.Push(k);}}m.TintKeys=tintKeys;
     var skinKeys:[project.SkinKey]=[];for i in 0..m.SkinKeys.Len(){var k=m.SkinKeys[i];if(k.ClipIndex!=index){if(k.ClipIndex>index){k.ClipIndex-=1;}skinKeys.Push(k);}}m.SkinKeys=skinKeys;
     var deform:[project.DeformKey]=[];for i in 0..m.DeformKeys.Len(){var k=m.DeformKeys[i];if(k.ClipIndex!=index){if(k.ClipIndex>index){k.ClipIndex-=1;}deform.Push(k);}}m.DeformKeys=deform;
     var deformCurves:[project.DeformCurve]=[];for i in 0..m.DeformCurves.Len(){var c=m.DeformCurves[i];if(c.ClipIndex!=index){if(c.ClipIndex>index){c.ClipIndex-=1;}deformCurves.Push(c);}}m.DeformCurves=deformCurves;
@@ -265,7 +266,10 @@ pub fn EnableNativeSkins(model:project.Model)->EditResult{
     const order=project.AttachmentOrder(m);for i in 0..order.Len(){const id=order[i].Id;
         if(project.AttachmentGroupIndex(m,id)<0){var group=id.AsBytes().AsString();if(project.FindSlotGroup(m,group)>=0){group="G"+Crypto.Sha256(id).AsBytes().Slice(0,63).AsString();}
             if(project.FindSlotGroup(m,group)>=0){return Failure("native skin group ID collision");}
-            m.SlotGroups.Push(new project.SlotGroup{Id:group,Setup:id.AsBytes().AsString(),Members:[id.AsBytes().AsString()]});}
+            m.SlotGroups.Push(new project.SlotGroup{Id:group,Setup:id.AsBytes().AsString(),Members:[id.AsBytes().AsString()]});
+            for j in 0..m.Tints.Len(){if(m.Tints[j].Kind==0&&m.Tints[j].TargetId==id){m.Tints[j].Kind=1;m.Tints[j].TargetId=group.AsBytes().AsString();}}
+            for j in 0..m.TintKeys.Len(){if(m.TintKeys[j].Kind==0&&m.TintKeys[j].TargetId==id){m.TintKeys[j].Kind=1;m.TintKeys[j].TargetId=group.AsBytes().AsString();}}
+        }
     }
     for i in 0..m.SlotGroups.Len(){const g=m.SlotGroups[i];var setup="";
         for j in 0..g.Members.Len(){const id=g.Members[j];const region=FindSlot(m,id);const mesh=FindMesh(m,id);var name="";
@@ -359,6 +363,7 @@ fn RemoveVariants(model:project.Model,skin:string,placeholder:string,removeSkin:
     var meshes:[project.MeshSlot]=[];for i in 0..m.Meshes.Len(){if(!removed.Has(m.Meshes[i].Id)){meshes.Push(m.Meshes[i]);}}m.Meshes=meshes;
     var atlas:[project.AtlasRect]=[];for i in 0..m.Atlas.Len(){if(!removed.Has(m.Atlas[i].Id)){atlas.Push(m.Atlas[i]);}}m.Atlas=atlas;
     var metadata:[project.MeshMetadata]=[];for i in 0..m.MeshMetadata.Len(){if(!removed.Has(m.MeshMetadata[i].Id)){metadata.Push(m.MeshMetadata[i]);}}m.MeshMetadata=metadata;
+    var tints:[project.TintRecord]=[];for i in 0..m.Tints.Len(){const t=m.Tints[i];if(t.Kind!=2||!removed.Has(t.TargetId)){tints.Push(t);}}m.Tints=tints;
     if(removeSkin){var skins:[project.SkinRecord]=[];for i in 0..m.Skins.Len(){if(m.Skins[i].Id!=skin){skins.Push(m.Skins[i]);}}m.Skins=skins;}
     if(removePlaceholder){var placeholders:[project.SkinPlaceholder]=[];for i in 0..m.SkinPlaceholders.Len(){if(m.SkinPlaceholders[i].Id!=placeholder){placeholders.Push(m.SkinPlaceholders[i]);}}m.SkinPlaceholders=placeholders;}
     return Checked(m);
@@ -366,6 +371,27 @@ fn RemoveVariants(model:project.Model,skin:string,placeholder:string,removeSkin:
 pub fn RemoveSkinVariant(model:project.Model,skin:string,placeholder:string)->EditResult{return RemoveVariants(model,skin,placeholder,false,false);}
 pub fn RemoveSkin(model:project.Model,id:string)->EditResult{return RemoveVariants(model,id,"",true,false);}
 pub fn RemoveSkinPlaceholder(model:project.Model,id:string)->EditResult{return RemoveVariants(model,"",id,false,true);}
+pub fn SetTint(model:project.Model,kind:int32,id:string,color:project.TintColor)->EditResult{
+    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
+    const t=new project.TintRecord{Kind:kind,TargetId:id.AsBytes().AsString(),Value:new project.TintColor{R:color.R,G:color.G,B:color.B,A:color.A}};
+    const index=project.TintIndex(m,kind,id);if(index<0){m.Tints.Push(t);}else{m.Tints[index]=t;}return Checked(m);
+}
+pub fn ClearTint(model:project.Model,kind:int32,id:string)->EditResult{
+    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;const index=project.TintIndex(m,kind,id);if(index<0){return Failure("unknown setup tint");}
+    var out:[project.TintRecord]=[];for i in 0..m.Tints.Len(){if(i!=index){out.Push(m.Tints[i]);}}m.Tints=out;return Checked(m);
+}
+pub fn SetTintKey(model:project.Model,clip:int32,kind:int32,id:string,time:float64,mask:int32,source:bool,step:bool,color:project.TintColor)->EditResult{
+    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
+    const key=new project.TintKey{ClipIndex:clip,Kind:kind,TargetId:id.AsBytes().AsString(),Time:time,Mask:mask,Source:source,Step:step,Value:new project.TintColor{R:color.R,G:color.G,B:color.B,A:color.A}};
+    const index=project.TintKeyIndex(m,clip,kind,id,time,mask);if(index>=0){m.TintKeys[index]=key;return Checked(m);}
+    var out:[project.TintKey]=[];var inserted=false;for i in 0..m.TintKeys.Len(){const k=m.TintKeys[i];
+        if(!inserted && (k.ClipIndex>clip||(k.ClipIndex==clip&&k.Kind==kind&&k.TargetId==id&&k.Mask==mask&&k.Time>time))){out.Push(key);inserted=true;}out.Push(k);}
+    if(!inserted){out.Push(key);}m.TintKeys=out;return Checked(m);
+}
+pub fn RemoveTintKey(model:project.Model,clip:int32,kind:int32,id:string,time:float64,mask:int32)->EditResult{
+    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;const index=project.TintKeyIndex(m,clip,kind,id,time,mask);if(index<0){return Failure("unknown tint key");}
+    var out:[project.TintKey]=[];for i in 0..m.TintKeys.Len(){if(i!=index){out.Push(m.TintKeys[i]);}}m.TintKeys=out;return Checked(m);
+}
 pub fn SetActiveSkin(model:project.Model,id:string)->EditResult{
     var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;if(project.FindSkin(m,id)<0){return Failure("unknown skin ID");}
     m.ActiveSkin=id.AsBytes().AsString();return Checked(m);
@@ -486,6 +512,7 @@ pub fn RemoveRegion(model: project.Model, id: string) -> EditResult {
     var m = copy.Value;
     var index = FindSlot(m,id);
     if (index < 0) { return Failure("unknown slot ID"); }
+    if(project.HasGeometryTint(m,id)){return Failure("clear geometry tint and keys before deletion");}
     if(project.AttachmentGroupIndex(m,id)>=0){return Failure("remove attachment from logical slot group before deleting");}
     var slots: [project.RegionSlot] = [];
     for i in 0..m.Slots.Len() { if (i != index) { slots.Push(m.Slots[i]); } }
@@ -548,6 +575,7 @@ pub fn RemoveMesh(model: project.Model, id: string) -> EditResult {
     var m = copy.Value;
     var index = FindMesh(m,id);
     if (index < 0) { return Failure("unknown mesh ID"); }
+    if(project.HasGeometryTint(m,id)){return Failure("clear geometry tint and keys before deletion");}
     if(project.HasDeform(m,id)){return Failure("remove deform keys before deleting mesh");}
     if(project.AttachmentGroupIndex(m,id)>=0){return Failure("remove attachment from logical slot group before deleting");}
     var meshes: [project.MeshSlot] = [];

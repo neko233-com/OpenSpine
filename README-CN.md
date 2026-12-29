@@ -80,7 +80,7 @@ SPX/3 加权网格编辑器预览已落地：真实 CPU 蒙皮坐标投影为 GP
 
 ### JSON 编辑器工程转换
 
-两种不同格式共用 .spx 后缀：本工程 SPX/1–18 与 JSON 编辑器工程 v1
+两种不同格式共用 .spx 后缀：本工程 SPX/1–19 与 JSON 编辑器工程 v1
 不可混用，普通打开/验证会拒绝 JSON。显式 inspect-editor-project 检查
 可转换性，import-editor-project 将受限绑定姿势、刚性挂件与线性平移/旋转轨道转换为新的目标文件，不写源文件。
 `wang run src/Main.wang -- import-editor-project Original.spx NewNative.spx`
@@ -283,3 +283,7 @@ SPX/18 支持受限原版多皮肤区域/网格变体，独立稳定皮肤、挂
 
 原生皮肤支持显式迁移、创建/克隆/改名、挂件占位和变体绑定、引用保护删除。
 Skins/Slots 可完成克隆一套皮肤、独立编辑几何、创建/清除覆盖，支持保存与 Undo。
+
+SPX/19 支持挂件槽与附件 RGBA、线性/阶梯颜色关键帧（完整 RGBA 或独立 RGB/Alpha），
+纹理和网格使用实际直通 Alpha 混合，不重复乘纹理透明度。Tint Inspector 支持编辑、关键帧和 Undo。
+原版三次颜色曲线、双色染色、非普通混合模式仍未支持。

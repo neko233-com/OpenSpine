@@ -23,6 +23,8 @@ pub class Model {
     SkinPlaceholders:[SkinPlaceholder];
     SkinVariants:[SkinVariant];
     SkinKeys:[SkinKey];
+    Tints:[TintRecord];
+    TintKeys:[TintKey];
     Ik: [IkConstraint];
     DrawOrder: [string];
     Atlas: [AtlasRect];
@@ -76,6 +78,7 @@ pub class Model {
             self.Meshes.Push(new MeshSlot{Id:id.AsBytes().AsString(),Name:mesh.Name.AsBytes().AsString(),AssetPath:path.AsBytes().AsString(),Vertices:vertices,Indices:indices});found=true;break;
         }}
         if(!found || !self.BindAssetPath(id,path) || !self.InsertSkinMember(group,id)){return false;}
+        const tint=TintIndex(self,2,source);if(tint>=0){const c=self.Tints[tint].Value;self.Tints.Push(new TintRecord{Kind:2,TargetId:id.AsBytes().AsString(),Value:new TintColor{R:c.R,G:c.G,B:c.B,A:c.A}});}
         const atlas=AtlasIndex(self,source);if(atlas>=0){const a=self.Atlas[atlas];self.Atlas.Push(new AtlasRect{Id:id.AsBytes().AsString(),X:a.X,Y:a.Y,Width:a.Width,Height:a.Height});}
         const metadata=MeshMetadataIndex(self,source);if(metadata>=0){const r=self.MeshMetadata[metadata];var edges:[int32]=[];for j in 0..r.Edges.Len(){edges.Push(r.Edges[j]);}
             self.MeshMetadata.Push(new MeshMetadata{Id:id.AsBytes().AsString(),Mask:r.Mask,Hull:r.Hull,EdgeScale:r.EdgeScale,Edges:edges,Width:r.Width,Height:r.Height});}
@@ -108,6 +111,12 @@ pub class SkinSlot { GroupId:string; SetupPlaceholder:string; }
 pub class SkinPlaceholder { Id:string; GroupId:string; Name:string; }
 pub class SkinVariant { SkinId:string; PlaceholderId:string; GeometryId:string; }
 pub class SkinKey { ClipIndex:int32; Time:float64; GroupId:string; PlaceholderId:string; }
+// Kind 0 standalone slot, 1 logical group, 2 attachment-local static tint.
+// Mask 1 RGB, 2 alpha, 3 RGBA. Source-mode values preserve float32 key data.
+pub class TintColor { R:float64; G:float64; B:float64; A:float64; }
+pub class TintRecord { Kind:int32; TargetId:string; Value:TintColor; }
+pub class TintKey { ClipIndex:int32; Kind:int32; TargetId:string; Time:float64; Mask:int32; Source:bool; Step:bool; Value:TintColor; }
+pub class TintSample { Found:bool; Value:TintColor; }
 pub class SlotGroup { Id:string; Setup:string; Members:[string]; }
 pub class AttachmentKey { ClipIndex:int32; Time:float64; GroupId:string; Active:string; }
 pub class DrawKey { ClipIndex:int32; Time:float64; Ids:[string]; }
@@ -189,7 +198,7 @@ pub class DecodeResult {
     Error: string;
 }
 pub fn NewEmpty(name: string) -> Model {
-    return new Model { Name: name, Bones: [], Clips: [], Slots: [], Meshes: [], MeshMetadata:[], DeformKeys:[], DeformCurves:[], AssetRevision:0, Assets:[], AssetBindings:[], Skins:[], ActiveSkin:"", SkinSlots:[], SkinPlaceholders:[], SkinVariants:[], SkinKeys:[], Ik: [], DrawOrder: [], Atlas: [], Curves: [], EventDefinitions:[], EventKeys:[], DrawKeys:[], SlotGroups:[], AttachmentKeys:[], SourceRoot:"", SourceRootLexeme:"", SourceMetadata:"" };
+    return new Model { Name: name, Bones: [], Clips: [], Slots: [], Meshes: [], MeshMetadata:[], DeformKeys:[], DeformCurves:[], AssetRevision:0, Assets:[], AssetBindings:[], Skins:[], ActiveSkin:"", SkinSlots:[], SkinPlaceholders:[], SkinVariants:[], SkinKeys:[], Tints:[], TintKeys:[], Ik: [], DrawOrder: [], Atlas: [], Curves: [], EventDefinitions:[], EventKeys:[], DrawKeys:[], SlotGroups:[], AttachmentKeys:[], SourceRoot:"", SourceRootLexeme:"", SourceMetadata:"" };
 }
 pub fn NewSample() -> Model {
     var m = NewEmpty("Clockwork Bird");
@@ -681,6 +690,87 @@ fn ValidateSkins(m:Model)->string{
         prior.Set(track,k.Time);
     }return "";
 }
+pub class TintParse { Ok:bool; Value:TintColor; }
+fn TintHexDigit(c:int32)->int32{if(c>=48&&c<=57){return (c as int32)-48;}if(c>=65&&c<=70){return (c as int32)-55;}if(c>=97&&c<=102){return (c as int32)-87;}return -1;}
+pub fn ParseTintHex(text:string)->TintParse{
+    const raw=text.AsBytes();var result=new TintParse{Ok:false,Value:WhiteTint()};
+    if(raw.Len()!=6&&raw.Len()!=8){return result;}var values:[float64]=[];
+    for i in 0..raw.Len()/2{const a=TintHexDigit(raw[i*2]);const b=TintHexDigit(raw[i*2+1]);if(a<0||b<0){return result;}values.Push((a*16+b) as float64/255.0);}
+    var alpha:float64=1.0;if(values.Len()==4){alpha=values[3];}
+    result.Ok=true;result.Value=new TintColor{R:values[0],G:values[1],B:values[2],A:alpha};return result;
+}
+pub fn WhiteTint()->TintColor{return new TintColor{R:1.0,G:1.0,B:1.0,A:1.0};}
+fn ValidTint(c:TintColor)->bool{
+    return ValidNumber(c.R)&&ValidNumber(c.G)&&ValidNumber(c.B)&&ValidNumber(c.A)&&c.R>=0.0&&c.R<=1.0&&c.G>=0.0&&c.G<=1.0&&c.B>=0.0&&c.B<=1.0&&c.A>=0.0&&c.A<=1.0;
+}
+pub fn TintIndex(m:Model,kind:int32,id:string)->int32{for i in 0..m.Tints.Len(){const t=m.Tints[i];if(t.Kind==kind&&t.TargetId==id){return i;}}return -1;}
+pub fn TintKeyIndex(m:Model,clip:int32,kind:int32,id:string,time:float64,mask:int32)->int32{
+    for i in 0..m.TintKeys.Len(){const k=m.TintKeys[i];if(k.ClipIndex==clip&&k.Kind==kind&&k.TargetId==id&&k.Time==time&&k.Mask==mask){return i;}}return -1;
+}
+pub fn TintKeyIdentity(m:Model,index:int32)->string{
+    if(index<0||index>=m.TintKeys.Len()){return "";}const k=m.TintKeys[index];return "tintKey:"+ToString(k.Kind)+":"+k.TargetId+":"+ToString(k.ClipIndex)+":"+FloatHex(k.Time)+":"+ToString(k.Mask);
+}
+pub fn SetupTint(m:Model,kind:int32,id:string)->TintColor{
+    const i=TintIndex(m,kind,id);if(i<0){return WhiteTint();}const c=m.Tints[i].Value;return new TintColor{R:c.R,G:c.G,B:c.B,A:c.A};
+}
+pub fn TintTrackMode(m:Model,clip:int32,kind:int32,id:string,mask:int32)->int32{
+    for i in 0..m.TintKeys.Len(){const k=m.TintKeys[i];if(k.ClipIndex==clip&&k.Kind==kind&&k.TargetId==id&&k.Mask==mask){if(k.Source){return 1;}return 0;}}return -1;
+}
+fn SampleTintTrack(m:Model,clip:int32,kind:int32,id:string,time:float64,mask:int32)->TintSample{
+    var before:int32=-1;var after:int32=-1;
+    if(clip<0||clip>=m.Clips.Len()||!IsFinite(time)){return new TintSample{Found:false,Value:WhiteTint()};}
+    const at=Math.Min(Math.Max(time,0.0),m.Clips[clip].Duration);
+    for i in 0..m.TintKeys.Len(){const k=m.TintKeys[i];if(k.ClipIndex!=clip||k.Kind!=kind||k.TargetId!=id||k.Mask!=mask){continue;}
+        if(k.Time<=at){if(before<0||m.TintKeys[before].Time<k.Time){before=i;}}else if(after<0||m.TintKeys[after].Time>k.Time){after=i;}}
+    if(before<0){return new TintSample{Found:false,Value:WhiteTint()};}
+    const a=m.TintKeys[before];const c=a.Value;
+    if(after<0||a.Step||at==a.Time){return new TintSample{Found:true,Value:new TintColor{R:c.R,G:c.G,B:c.B,A:c.A}};}
+    const b=m.TintKeys[after];const d=b.Value;const p=(at-a.Time)/(b.Time-a.Time);
+    // Original color stores endpoints in float32, interpolation in float64.
+    return new TintSample{Found:true,Value:new TintColor{R:c.R+(d.R-c.R)*p,G:c.G+(d.G-c.G)*p,B:c.B+(d.B-c.B)*p,A:c.A+(d.A-c.A)*p}};
+}
+pub fn SampleSlotTint(m:Model,kind:int32,id:string,clip:int32,time:float64)->TintColor{
+    const full=SampleTintTrack(m,clip,kind,id,time,3);if(full.Found){const c=full.Value;return new TintColor{R:c.R,G:c.G,B:c.B,A:c.A};}
+    const base=SetupTint(m,kind,id);const rgb=SampleTintTrack(m,clip,kind,id,time,1);const alpha=SampleTintTrack(m,clip,kind,id,time,2);
+    var r=base.R;var g=base.G;var b=base.B;var a=base.A;if(rgb.Found){r=rgb.Value.R;g=rgb.Value.G;b=rgb.Value.B;}if(alpha.Found){a=alpha.Value.A;}
+    return new TintColor{R:r,G:g,B:b,A:a};
+}
+pub fn EffectiveTint(m:Model,id:string,clip:int32,time:float64)->TintColor{
+    if(m.Tints.Len()==0&&m.TintKeys.Len()==0){return WhiteTint();}
+    const group=AttachmentGroupIndex(m,id);var kind:int32=0;var target=id.AsBytes().AsString();if(group>=0){kind=1;target=m.SlotGroups[group].Id.AsBytes().AsString();}
+    const slot=SampleSlotTint(m,kind,target,clip,time);const attachment=SetupTint(m,2,id);
+    return new TintColor{R:slot.R*attachment.R,G:slot.G*attachment.G,B:slot.B*attachment.B,A:slot.A*attachment.A};
+}
+pub fn TintByte(value:float64)->int64{return (Math.Max(0.0,Math.Min(1.0,value))*255.0+0.5) as int64;}
+pub fn TintRGB(c:TintColor)->int64{return TintByte(c.R)*65536+TintByte(c.G)*256+TintByte(c.B);}
+pub fn TintedRGB(rgb:int64,c:TintColor)->int64{
+    const r=((rgb/65536)%256) as float64/255.0;const g=((rgb/256)%256) as float64/255.0;const b=(rgb%256) as float64/255.0;
+    return TintByte(r*c.R)*65536+TintByte(g*c.G)*256+TintByte(b*c.B);
+}
+pub fn HasGeometryTint(m:Model,id:string)->bool{
+    if(TintIndex(m,0,id)>=0||TintIndex(m,2,id)>=0){return true;}
+    for i in 0..m.TintKeys.Len(){const k=m.TintKeys[i];if(k.Kind==0&&k.TargetId==id){return true;}}return false;
+}
+fn TintTargetValid(m:Model,kind:int32,id:string)->bool{
+    if(kind==1){return FindSlotGroup(m,id)>=0;}if(kind<0||kind>2){return false;}if(kind==0&&AttachmentGroupIndex(m,id)>=0){return false;}
+    for i in 0..m.Slots.Len(){if(m.Slots[i].Id==id){return true;}}for i in 0..m.Meshes.Len(){if(m.Meshes[i].Id==id){return true;}}return false;
+}
+fn ValidateTints(m:Model)->string{
+    if(m.Tints.Len()>576||m.TintKeys.Len()>4096){return "tint count limit";}
+    var seen:Map<string,bool> = Map.New();for i in 0..m.Tints.Len(){const t=m.Tints[i];const identity=ToString(t.Kind)+"/"+t.TargetId;
+        if(!TintTargetValid(m,t.Kind,t.TargetId)||!ValidTint(t.Value)||seen.Has(identity)){return "invalid or duplicate tint record";}seen.Set(identity,true);}
+    var last:Map<string,float64> = Map.New();var modes:Map<string,bool> = Map.New();var masks:Map<string,int32> = Map.New();
+    for i in 0..m.TintKeys.Len(){const k=m.TintKeys[i];const c=k.Value;
+        if(k.ClipIndex<0||k.ClipIndex>=m.Clips.Len()||k.Kind==2||!TintTargetValid(m,k.Kind,k.TargetId)||!ValidNumber(k.Time)||k.Time<0.0||k.Time>m.Clips[k.ClipIndex].Duration||k.Mask<1||k.Mask>3||!ValidTint(c)){return "invalid tint key identity/value";}
+        if((k.Mask==1&&c.A!=0.0)||(k.Mask==2&&(c.R!=0.0||c.G!=0.0||c.B!=0.0))){return "unused tint key channels must be zero";}
+        if(k.Source&&(Narrow(k.Time)!=k.Time||Narrow(c.R)!=c.R||Narrow(c.G)!=c.G||Narrow(c.B)!=c.B||Narrow(c.A)!=c.A)){return "source tint key must retain float32 data";}
+        const target=ToString(k.ClipIndex)+"/"+ToString(k.Kind)+"/"+k.TargetId;const key=target+"/"+ToString(k.Mask);
+        if(last.Has(key)&&(last.Get(key)>=k.Time||modes.Get(key)!=k.Source)){return "tint key order or mixed source mode";}
+        last.Set(key,k.Time);modes.Set(key,k.Source);
+        if(masks.Has(target)){const prior=masks.Get(target);if((prior==3||k.Mask==3)&&prior!=k.Mask){return "overlapping RGBA and partial color tracks unsupported";}if(prior!=k.Mask){masks.Set(target,4);}}
+        else{masks.Set(target,k.Mask);}
+    }return "";
+}
 pub fn Validate(m: Model) -> string {
     if (!ValidName(m.Name)) { return "invalid project name"; }
     if (m.Bones.Len() == 0 || m.Bones.Len() > 256 || m.Clips.Len() > 32 || m.Slots.Len() > 256 || m.Meshes.Len() > 32) { return "project count limit"; }
@@ -743,6 +833,7 @@ pub fn Validate(m: Model) -> string {
     const deformCurveError=ValidateDeformCurves(m);if(deformCurveError!=""){return deformCurveError;}
     const assetError=ValidateAssets(m);if(assetError!=""){return assetError;}
     const skinError=ValidateSkins(m);if(skinError!=""){return skinError;}
+    const tintError=ValidateTints(m);if(tintError!=""){return tintError;}
     if(m.DrawOrder.Len()>0){
         if(m.DrawOrder.Len()!=m.Slots.Len()+m.Meshes.Len()){return "draw order must list every attachment";}
         if(AttachmentOrder(m).Len()!=m.DrawOrder.Len()){return "unknown draw order attachment ID";}
@@ -919,7 +1010,7 @@ pub fn Encode(m: Model) -> string {
     var lines: List<string> = List.New();
     var stepped=false;for i in 0..m.Clips.Len(){for j in 0..m.Clips[i].Keys.Len(){if(m.Clips[i].Keys[j].StepMask!=0){stepped=true;}}}
     var sampled=false;for i in 0..m.Curves.Len(){if(m.Curves[i].Source.Len()>0){sampled=true;}}
-    if(m.Skins.Len()>0){lines.Push("SPX\t18");}else if(m.AssetRevision>0){lines.Push("SPX\t17");}else if(m.DeformCurves.Len()>0){lines.Push("SPX\t16");}else if(m.DeformKeys.Len()>0){lines.Push("SPX\t15");}else if(m.MeshMetadata.Len()>0){lines.Push("SPX\t14");}else if(m.SlotGroups.Len()>0){lines.Push("SPX\t13");}else if(m.DrawKeys.Len()>0){lines.Push("SPX\t12");}else if(m.EventDefinitions.Len()>0 || m.EventKeys.Len()>0){lines.Push("SPX\t11");}else if(sampled){lines.Push("SPX\t10");}else if(m.Curves.Len()>0){lines.Push("SPX\t9");}else if(m.Atlas.Len()>0){lines.Push("SPX\t8");}else if(m.DrawOrder.Len()>0){lines.Push("SPX\t7");}else if(stepped){lines.Push("SPX\t6");} else if(m.SourceRoot!=""){lines.Push("SPX\t5");} else if (m.Ik.Len()>0){lines.Push("SPX\t4");} else if (m.Meshes.Len() > 0) { lines.Push("SPX\t3"); } else if (m.Slots.Len() > 0) { lines.Push("SPX\t2"); } else { lines.Push("SPX\t1"); }
+    if(m.Tints.Len()>0||m.TintKeys.Len()>0){lines.Push("SPX\t19");}else if(m.Skins.Len()>0){lines.Push("SPX\t18");}else if(m.AssetRevision>0){lines.Push("SPX\t17");}else if(m.DeformCurves.Len()>0){lines.Push("SPX\t16");}else if(m.DeformKeys.Len()>0){lines.Push("SPX\t15");}else if(m.MeshMetadata.Len()>0){lines.Push("SPX\t14");}else if(m.SlotGroups.Len()>0){lines.Push("SPX\t13");}else if(m.DrawKeys.Len()>0){lines.Push("SPX\t12");}else if(m.EventDefinitions.Len()>0 || m.EventKeys.Len()>0){lines.Push("SPX\t11");}else if(sampled){lines.Push("SPX\t10");}else if(m.Curves.Len()>0){lines.Push("SPX\t9");}else if(m.Atlas.Len()>0){lines.Push("SPX\t8");}else if(m.DrawOrder.Len()>0){lines.Push("SPX\t7");}else if(stepped){lines.Push("SPX\t6");} else if(m.SourceRoot!=""){lines.Push("SPX\t5");} else if (m.Ik.Len()>0){lines.Push("SPX\t4");} else if (m.Meshes.Len() > 0) { lines.Push("SPX\t3"); } else if (m.Slots.Len() > 0) { lines.Push("SPX\t2"); } else { lines.Push("SPX\t1"); }
     lines.Push("project\t"+m.Name);
     for i in 0..m.Bones.Len() {
         var b = m.Bones[i];
@@ -930,7 +1021,7 @@ pub fn Encode(m: Model) -> string {
         lines.Push("clip\t"+c.Name+"\t"+FloatHex(c.Duration));
         for j in 0..c.Keys.Len() {
             var k = c.Keys[j];
-            var row="key\t"+ToString(k.BoneIndex)+"\t"+FloatHex(k.Time)+"\t"+FloatHex(k.X)+"\t"+FloatHex(k.Y)+"\t"+FloatHex(k.Rotation);if(stepped || m.DrawOrder.Len()>0 || m.Atlas.Len()>0 || m.Curves.Len()>0 || m.EventDefinitions.Len()>0 || m.DrawKeys.Len()>0 || m.SlotGroups.Len()>0 || m.MeshMetadata.Len()>0 || m.DeformKeys.Len()>0 || m.AssetRevision>0 || m.Skins.Len()>0){row+="\t"+ToString(k.StepMask);}
+            var row="key\t"+ToString(k.BoneIndex)+"\t"+FloatHex(k.Time)+"\t"+FloatHex(k.X)+"\t"+FloatHex(k.Y)+"\t"+FloatHex(k.Rotation);if(stepped || m.DrawOrder.Len()>0 || m.Atlas.Len()>0 || m.Curves.Len()>0 || m.EventDefinitions.Len()>0 || m.DrawKeys.Len()>0 || m.SlotGroups.Len()>0 || m.MeshMetadata.Len()>0 || m.DeformKeys.Len()>0 || m.AssetRevision>0 || m.Skins.Len()>0 || m.Tints.Len()>0 || m.TintKeys.Len()>0){row+="\t"+ToString(k.StepMask);}
             lines.Push(row);
         }
     }
@@ -985,6 +1076,8 @@ pub fn Encode(m: Model) -> string {
         for i in 0..m.SkinVariants.Len(){const v=m.SkinVariants[i];lines.Push("skin-variant\t"+v.SkinId+"\t"+v.PlaceholderId+"\t"+v.GeometryId);}
         for i in 0..m.SkinKeys.Len(){const k=m.SkinKeys[i];lines.Push("skin-key\t"+ToString(k.ClipIndex)+"\t"+FloatHex(k.Time)+"\t"+k.GroupId+"\t"+k.PlaceholderId);}
     }
+    for i in 0..m.Tints.Len(){const t=m.Tints[i];const c=t.Value;lines.Push("tint\t"+ToString(t.Kind)+"\t"+t.TargetId+"\t"+FloatHex(c.R)+"\t"+FloatHex(c.G)+"\t"+FloatHex(c.B)+"\t"+FloatHex(c.A));}
+    for i in 0..m.TintKeys.Len(){const k=m.TintKeys[i];const c=k.Value;var source="0";var step="0";if(k.Source){source="1";}if(k.Step){step="1";}lines.Push("tint-key\t"+ToString(k.ClipIndex)+"\t"+ToString(k.Kind)+"\t"+k.TargetId+"\t"+FloatHex(k.Time)+"\t"+ToString(k.Mask)+"\t"+source+"\t"+step+"\t"+FloatHex(c.R)+"\t"+FloatHex(c.G)+"\t"+FloatHex(c.B)+"\t"+FloatHex(c.A));}
     lines.Push("end");
     var result = lines.Join("\n")+"\n";
     if (result.AsBytes().Len() > 1048576) { return ""; }
@@ -1000,7 +1093,7 @@ pub fn Decode(text: string) -> DecodeResult {
     while (at < raw.Len() && (raw[at] == 32 || raw[at] == 9 || raw[at] == 10 || raw[at] == 13)) { at += 1; }
     if (at < raw.Len() && raw[at] == 123) { return Failure("JSON editor project is not native SPX; use inspect-editor-project or explicit import-editor-project"); }
     var lines = text.Split("\n");
-    if (lines.Len() < 5 || lines.Len() > 34200 || (lines.Len()>29065 && lines.Get(0)!="SPX\t18") || (lines.Len()>24680 && lines.Get(0)!="SPX\t17" && lines.Get(0)!="SPX\t18") || (lines.Len()>23656 && lines.Get(0)!="SPX\t16" && lines.Get(0)!="SPX\t17" && lines.Get(0)!="SPX\t18") || (lines.Len()>22632 && lines.Get(0)!="SPX\t15" && lines.Get(0)!="SPX\t16" && lines.Get(0)!="SPX\t17" && lines.Get(0)!="SPX\t18") || (lines.Len()>22600 && lines.Get(0)!="SPX\t14" && lines.Get(0)!="SPX\t15" && lines.Get(0)!="SPX\t16" && lines.Get(0)!="SPX\t17" && lines.Get(0)!="SPX\t18") || (lines.Len()>18200 && lines.Get(0)!="SPX\t13" && lines.Get(0)!="SPX\t14" && lines.Get(0)!="SPX\t15" && lines.Get(0)!="SPX\t16" && lines.Get(0)!="SPX\t17" && lines.Get(0)!="SPX\t18") || (lines.Len()>17100 && lines.Get(0)!="SPX\t12" && lines.Get(0)!="SPX\t13" && lines.Get(0)!="SPX\t14" && lines.Get(0)!="SPX\t15" && lines.Get(0)!="SPX\t16" && lines.Get(0)!="SPX\t17" && lines.Get(0)!="SPX\t18") || (lines.Len()>12700 && lines.Get(0)!="SPX\t11" && lines.Get(0)!="SPX\t12" && lines.Get(0)!="SPX\t13" && lines.Get(0)!="SPX\t14" && lines.Get(0)!="SPX\t15" && lines.Get(0)!="SPX\t16" && lines.Get(0)!="SPX\t17" && lines.Get(0)!="SPX\t18") || (lines.Len()>8600 && lines.Get(0)!="SPX\t9" && lines.Get(0)!="SPX\t10" && lines.Get(0)!="SPX\t11" && lines.Get(0)!="SPX\t12" && lines.Get(0)!="SPX\t13" && lines.Get(0)!="SPX\t14" && lines.Get(0)!="SPX\t15" && lines.Get(0)!="SPX\t16" && lines.Get(0)!="SPX\t17" && lines.Get(0)!="SPX\t18") || (lines.Len()>8300 && lines.Get(0)!="SPX\t8" && lines.Get(0)!="SPX\t9" && lines.Get(0)!="SPX\t10" && lines.Get(0)!="SPX\t11" && lines.Get(0)!="SPX\t12" && lines.Get(0)!="SPX\t13" && lines.Get(0)!="SPX\t14" && lines.Get(0)!="SPX\t15" && lines.Get(0)!="SPX\t16" && lines.Get(0)!="SPX\t17" && lines.Get(0)!="SPX\t18") || (lines.Len()>8000 && lines.Get(0)!="SPX\t7" && lines.Get(0)!="SPX\t8" && lines.Get(0)!="SPX\t9" && lines.Get(0)!="SPX\t10" && lines.Get(0)!="SPX\t11" && lines.Get(0)!="SPX\t12" && lines.Get(0)!="SPX\t13" && lines.Get(0)!="SPX\t14" && lines.Get(0)!="SPX\t15" && lines.Get(0)!="SPX\t16" && lines.Get(0)!="SPX\t17" && lines.Get(0)!="SPX\t18") || (lines.Get(0) != "SPX\t1" && lines.Get(0) != "SPX\t2" && lines.Get(0) != "SPX\t3" && lines.Get(0) != "SPX\t4" && lines.Get(0) != "SPX\t5" && lines.Get(0) != "SPX\t6" && lines.Get(0) != "SPX\t7" && lines.Get(0) != "SPX\t8" && lines.Get(0) != "SPX\t9" && lines.Get(0) != "SPX\t10" && lines.Get(0) != "SPX\t11" && lines.Get(0) != "SPX\t12" && lines.Get(0) != "SPX\t13" && lines.Get(0) != "SPX\t14" && lines.Get(0) != "SPX\t15" && lines.Get(0) != "SPX\t16" && lines.Get(0) != "SPX\t17" && lines.Get(0) != "SPX\t18") || lines.Get(lines.Len()-1) != "" || lines.Get(lines.Len()-2) != "end") { return Failure("invalid SPX version or termination"); }
+    if (lines.Len() < 5 || lines.Len() > 38872 || (lines.Len()>34200 && lines.Get(0)!="SPX\t19") || (lines.Len()>29065 && lines.Get(0)!="SPX\t18" && lines.Get(0)!="SPX\t19") || (lines.Len()>24680 && lines.Get(0)!="SPX\t17" && lines.Get(0)!="SPX\t18" && lines.Get(0)!="SPX\t19") || (lines.Len()>23656 && lines.Get(0)!="SPX\t16" && lines.Get(0)!="SPX\t17" && lines.Get(0)!="SPX\t18" && lines.Get(0)!="SPX\t19") || (lines.Len()>22632 && lines.Get(0)!="SPX\t15" && lines.Get(0)!="SPX\t16" && lines.Get(0)!="SPX\t17" && lines.Get(0)!="SPX\t18" && lines.Get(0)!="SPX\t19") || (lines.Len()>22600 && lines.Get(0)!="SPX\t14" && lines.Get(0)!="SPX\t15" && lines.Get(0)!="SPX\t16" && lines.Get(0)!="SPX\t17" && lines.Get(0)!="SPX\t18" && lines.Get(0)!="SPX\t19") || (lines.Len()>18200 && lines.Get(0)!="SPX\t13" && lines.Get(0)!="SPX\t14" && lines.Get(0)!="SPX\t15" && lines.Get(0)!="SPX\t16" && lines.Get(0)!="SPX\t17" && lines.Get(0)!="SPX\t18" && lines.Get(0)!="SPX\t19") || (lines.Len()>17100 && lines.Get(0)!="SPX\t12" && lines.Get(0)!="SPX\t13" && lines.Get(0)!="SPX\t14" && lines.Get(0)!="SPX\t15" && lines.Get(0)!="SPX\t16" && lines.Get(0)!="SPX\t17" && lines.Get(0)!="SPX\t18" && lines.Get(0)!="SPX\t19") || (lines.Len()>12700 && lines.Get(0)!="SPX\t11" && lines.Get(0)!="SPX\t12" && lines.Get(0)!="SPX\t13" && lines.Get(0)!="SPX\t14" && lines.Get(0)!="SPX\t15" && lines.Get(0)!="SPX\t16" && lines.Get(0)!="SPX\t17" && lines.Get(0)!="SPX\t18" && lines.Get(0)!="SPX\t19") || (lines.Len()>8600 && lines.Get(0)!="SPX\t9" && lines.Get(0)!="SPX\t10" && lines.Get(0)!="SPX\t11" && lines.Get(0)!="SPX\t12" && lines.Get(0)!="SPX\t13" && lines.Get(0)!="SPX\t14" && lines.Get(0)!="SPX\t15" && lines.Get(0)!="SPX\t16" && lines.Get(0)!="SPX\t17" && lines.Get(0)!="SPX\t18" && lines.Get(0)!="SPX\t19") || (lines.Len()>8300 && lines.Get(0)!="SPX\t8" && lines.Get(0)!="SPX\t9" && lines.Get(0)!="SPX\t10" && lines.Get(0)!="SPX\t11" && lines.Get(0)!="SPX\t12" && lines.Get(0)!="SPX\t13" && lines.Get(0)!="SPX\t14" && lines.Get(0)!="SPX\t15" && lines.Get(0)!="SPX\t16" && lines.Get(0)!="SPX\t17" && lines.Get(0)!="SPX\t18" && lines.Get(0)!="SPX\t19") || (lines.Len()>8000 && lines.Get(0)!="SPX\t7" && lines.Get(0)!="SPX\t8" && lines.Get(0)!="SPX\t9" && lines.Get(0)!="SPX\t10" && lines.Get(0)!="SPX\t11" && lines.Get(0)!="SPX\t12" && lines.Get(0)!="SPX\t13" && lines.Get(0)!="SPX\t14" && lines.Get(0)!="SPX\t15" && lines.Get(0)!="SPX\t16" && lines.Get(0)!="SPX\t17" && lines.Get(0)!="SPX\t18" && lines.Get(0)!="SPX\t19") || (lines.Get(0) != "SPX\t1" && lines.Get(0) != "SPX\t2" && lines.Get(0) != "SPX\t3" && lines.Get(0) != "SPX\t4" && lines.Get(0) != "SPX\t5" && lines.Get(0) != "SPX\t6" && lines.Get(0) != "SPX\t7" && lines.Get(0) != "SPX\t8" && lines.Get(0) != "SPX\t9" && lines.Get(0) != "SPX\t10" && lines.Get(0) != "SPX\t11" && lines.Get(0) != "SPX\t12" && lines.Get(0) != "SPX\t13" && lines.Get(0) != "SPX\t14" && lines.Get(0) != "SPX\t15" && lines.Get(0) != "SPX\t16" && lines.Get(0) != "SPX\t17" && lines.Get(0) != "SPX\t18" && lines.Get(0) != "SPX\t19") || lines.Get(lines.Len()-1) != "" || lines.Get(lines.Len()-2) != "end") { return Failure("invalid SPX version or termination"); }
     var head = lines.Get(1).Split("\t");
     if (head.Len() != 2 || head.Get(0) != "project") { return Failure("missing project"); }
     var m = NewEmpty(head.Get(1));
@@ -1021,7 +1114,8 @@ pub fn Decode(text: string) -> DecodeResult {
     const versionSixteen=lines.Get(0)=="SPX\t16";
     const versionSeventeen=lines.Get(0)=="SPX\t17";
     const versionEighteen=lines.Get(0)=="SPX\t18";
-    const maskFormat=versionSix || versionSeven || versionEight || versionNine || versionTen || versionEleven || versionTwelve || versionThirteen || versionFourteen || versionFifteen || versionSixteen || versionSeventeen || versionEighteen;
+    const versionNineteen=lines.Get(0)=="SPX\t19";
+    const maskFormat=versionSix || versionSeven || versionEight || versionNine || versionTen || versionEleven || versionTwelve || versionThirteen || versionFourteen || versionFifteen || versionSixteen || versionSeventeen || versionEighteen || versionNineteen;
     var hasSampled=false;
     var hasStep=false;
     var profileStarted=false;
@@ -1035,88 +1129,98 @@ pub fn Decode(text: string) -> DecodeResult {
     var total: int32 = 0;
     for i in 2..lines.Len()-2 {
         var fields = lines.Get(i).Split("\t");
-        if(fields.Get(0)=="active-skin" && fields.Len()==2 && versionEighteen && m.ActiveSkin==""){if(fields.Get(1)==""){return Failure("empty active skin identity");}m.ActiveSkin=fields.Get(1);continue;}
-        if(fields.Get(0)=="skin" && fields.Len()==3 && versionEighteen && m.ActiveSkin!="" && m.SkinSlots.Len()==0 && m.SkinPlaceholders.Len()==0 && m.SkinVariants.Len()==0 && m.SkinKeys.Len()==0 && m.Skins.Len()<32){m.Skins.Push(new SkinRecord{Id:fields.Get(1),Name:fields.Get(2)});continue;}
-        if(fields.Get(0)=="skin-slot" && fields.Len()==3 && versionEighteen && m.ActiveSkin!="" && m.SkinPlaceholders.Len()==0 && m.SkinVariants.Len()==0 && m.SkinKeys.Len()==0 && m.SkinSlots.Len()<288){m.SkinSlots.Push(new SkinSlot{GroupId:fields.Get(1),SetupPlaceholder:fields.Get(2)});continue;}
-        if(fields.Get(0)=="skin-placeholder" && fields.Len()==4 && versionEighteen && m.ActiveSkin!="" && m.SkinVariants.Len()==0 && m.SkinKeys.Len()==0 && m.SkinPlaceholders.Len()<288){m.SkinPlaceholders.Push(new SkinPlaceholder{Id:fields.Get(1),GroupId:fields.Get(2),Name:fields.Get(3)});continue;}
-        if(fields.Get(0)=="skin-variant" && fields.Len()==4 && versionEighteen && m.ActiveSkin!="" && m.SkinKeys.Len()==0 && m.SkinVariants.Len()<288){m.SkinVariants.Push(new SkinVariant{SkinId:fields.Get(1),PlaceholderId:fields.Get(2),GeometryId:fields.Get(3)});continue;}
-        if(fields.Get(0)=="skin-key" && fields.Len()==5 && versionEighteen && m.ActiveSkin!="" && m.SkinKeys.Len()<4096){const clip=ParseIndex(fields.Get(1));if(ToString(clip)!=fields.Get(1)){return Failure("invalid skin key clip");}m.SkinKeys.Push(new SkinKey{ClipIndex:clip,Time:ParseFloatHex(fields.Get(2)),GroupId:fields.Get(3),PlaceholderId:fields.Get(4)});continue;}
+        if(fields.Get(0)=="tint" && fields.Len()==7 && versionNineteen && m.TintKeys.Len()==0 && m.Tints.Len()<576){
+            const kind=ParseIndex(fields.Get(1));if(ToString(kind)!=fields.Get(1)){return Failure("noncanonical tint kind");}
+            m.Tints.Push(new TintRecord{Kind:kind,TargetId:fields.Get(2),Value:new TintColor{R:ParseFloatHex(fields.Get(3)),G:ParseFloatHex(fields.Get(4)),B:ParseFloatHex(fields.Get(5)),A:ParseFloatHex(fields.Get(6))}});continue;
+        }
+        if(fields.Get(0)=="tint-key" && fields.Len()==12 && versionNineteen && m.TintKeys.Len()<4096){
+            const clip=ParseIndex(fields.Get(1));const kind=ParseIndex(fields.Get(2));const mask=ParseIndex(fields.Get(5));const source=fields.Get(6);const step=fields.Get(7);
+            if(ToString(clip)!=fields.Get(1)||ToString(kind)!=fields.Get(2)||ToString(mask)!=fields.Get(5)||(source!="0"&&source!="1")||(step!="0"&&step!="1")){return Failure("invalid canonical tint key");}
+            m.TintKeys.Push(new TintKey{ClipIndex:clip,Kind:kind,TargetId:fields.Get(3),Time:ParseFloatHex(fields.Get(4)),Mask:mask,Source:source=="1",Step:step=="1",Value:new TintColor{R:ParseFloatHex(fields.Get(8)),G:ParseFloatHex(fields.Get(9)),B:ParseFloatHex(fields.Get(10)),A:ParseFloatHex(fields.Get(11))}});continue;
+        }
+        if(m.Tints.Len()>0||m.TintKeys.Len()>0){return Failure("tint records must be last");}
+        if(fields.Get(0)=="active-skin" && fields.Len()==2 && (versionEighteen || versionNineteen) && m.ActiveSkin==""){if(fields.Get(1)==""){return Failure("empty active skin identity");}m.ActiveSkin=fields.Get(1);continue;}
+        if(fields.Get(0)=="skin" && fields.Len()==3 && (versionEighteen || versionNineteen) && m.ActiveSkin!="" && m.SkinSlots.Len()==0 && m.SkinPlaceholders.Len()==0 && m.SkinVariants.Len()==0 && m.SkinKeys.Len()==0 && m.Skins.Len()<32){m.Skins.Push(new SkinRecord{Id:fields.Get(1),Name:fields.Get(2)});continue;}
+        if(fields.Get(0)=="skin-slot" && fields.Len()==3 && (versionEighteen || versionNineteen) && m.ActiveSkin!="" && m.SkinPlaceholders.Len()==0 && m.SkinVariants.Len()==0 && m.SkinKeys.Len()==0 && m.SkinSlots.Len()<288){m.SkinSlots.Push(new SkinSlot{GroupId:fields.Get(1),SetupPlaceholder:fields.Get(2)});continue;}
+        if(fields.Get(0)=="skin-placeholder" && fields.Len()==4 && (versionEighteen || versionNineteen) && m.ActiveSkin!="" && m.SkinVariants.Len()==0 && m.SkinKeys.Len()==0 && m.SkinPlaceholders.Len()<288){m.SkinPlaceholders.Push(new SkinPlaceholder{Id:fields.Get(1),GroupId:fields.Get(2),Name:fields.Get(3)});continue;}
+        if(fields.Get(0)=="skin-variant" && fields.Len()==4 && (versionEighteen || versionNineteen) && m.ActiveSkin!="" && m.SkinKeys.Len()==0 && m.SkinVariants.Len()<288){m.SkinVariants.Push(new SkinVariant{SkinId:fields.Get(1),PlaceholderId:fields.Get(2),GeometryId:fields.Get(3)});continue;}
+        if(fields.Get(0)=="skin-key" && fields.Len()==5 && (versionEighteen || versionNineteen) && m.ActiveSkin!="" && m.SkinKeys.Len()<4096){const clip=ParseIndex(fields.Get(1));if(ToString(clip)!=fields.Get(1)){return Failure("invalid skin key clip");}m.SkinKeys.Push(new SkinKey{ClipIndex:clip,Time:ParseFloatHex(fields.Get(2)),GroupId:fields.Get(3),PlaceholderId:fields.Get(4)});continue;}
         if(m.ActiveSkin!=""){return Failure("skin records must be last");}
-        if(fields.Get(0)=="asset-catalog" && fields.Len()==2 && (versionSeventeen || versionEighteen) && m.AssetRevision==0){
+        if(fields.Get(0)=="asset-catalog" && fields.Len()==2 && (versionSeventeen || versionEighteen || versionNineteen) && m.AssetRevision==0){
             const revision=ParseEventInteger(fields.Get(1));if(!revision.Ok || revision.Value<=0 || revision.Value>2147483646){return Failure("invalid asset revision");}m.AssetRevision=revision.Value;continue;
         }
-        if(fields.Get(0)=="asset" && fields.Len()==3 && (versionSeventeen || versionEighteen) && m.AssetRevision>0 && m.AssetBindings.Len()==0 && m.Assets.Len()<4096){
+        if(fields.Get(0)=="asset" && fields.Len()==3 && (versionSeventeen || versionEighteen || versionNineteen) && m.AssetRevision>0 && m.AssetBindings.Len()==0 && m.Assets.Len()<4096){
             m.Assets.Push(new AssetRecord{Guid:fields.Get(1),Path:fields.Get(2)});continue;
         }
-        if(fields.Get(0)=="asset-binding" && fields.Len()==3 && (versionSeventeen || versionEighteen) && m.AssetRevision>0 && m.AssetBindings.Len()<288){
+        if(fields.Get(0)=="asset-binding" && fields.Len()==3 && (versionSeventeen || versionEighteen || versionNineteen) && m.AssetRevision>0 && m.AssetBindings.Len()<288){
             m.AssetBindings.Push(new AssetBinding{AttachmentId:fields.Get(1),Guid:fields.Get(2)});continue;
         }
         if(m.AssetRevision>0){return Failure("asset catalog records must be last");}
-        if(fields.Get(0)=="deform-curve" && fields.Len()==11 && (versionSixteen || versionSeventeen || versionEighteen) && m.DeformCurves.Len()<1024){
+        if(fields.Get(0)=="deform-curve" && fields.Len()==11 && (versionSixteen || versionSeventeen || versionEighteen || versionNineteen) && m.DeformCurves.Len()<1024){
             const clip=ParseIndex(fields.Get(1));if(ToString(clip)!=fields.Get(1)){return Failure("invalid deform curve clip");}
             m.DeformCurves.Push(new DeformCurve{ClipIndex:clip,MeshId:fields.Get(2),Start:ParseFloatHex(fields.Get(3)),End:ParseFloatHex(fields.Get(4)),RawStart:ParseFloatHex(fields.Get(5)),RawEnd:ParseFloatHex(fields.Get(6)),X1:ParseFloatHex(fields.Get(7)),Y1:ParseFloatHex(fields.Get(8)),X2:ParseFloatHex(fields.Get(9)),Y2:ParseFloatHex(fields.Get(10))});continue;
         }
         if(m.DeformCurves.Len()>0){return Failure("deform curve records must be last");}
-        if(fields.Get(0)=="deform-key" && fields.Len()>=12 && fields.Len()<=8198 && (versionFifteen || versionSixteen || versionSeventeen || versionEighteen) && m.DeformKeys.Len()<1024){
+        if(fields.Get(0)=="deform-key" && fields.Len()>=12 && fields.Len()<=8198 && (versionFifteen || versionSixteen || versionSeventeen || versionEighteen || versionNineteen) && m.DeformKeys.Len()<1024){
             const clip=ParseIndex(fields.Get(1));const mode=ParseIndex(fields.Get(4));const step=fields.Get(5);
             if(ToString(clip)!=fields.Get(1) || ToString(mode)!=fields.Get(4) || (step!="0" && step!="1")){return Failure("invalid canonical deform identity");}
             var values:[float64]=[];for j in 6..fields.Len(){values.Push(ParseFloatHex(fields.Get(j)));}
             m.DeformKeys.Push(new DeformKey{ClipIndex:clip,MeshId:fields.Get(2),Time:ParseFloatHex(fields.Get(3)),Mode:mode,Step:step=="1",Values:values});continue;
         }
         if(m.DeformKeys.Len()>0){return Failure("deform records must be last");}
-        if(fields.Get(0)=="mesh-meta" && fields.Len()>=7 && fields.Len()<=6151 && (versionFourteen || versionFifteen || versionSixteen || versionSeventeen || versionEighteen) && m.MeshMetadata.Len()<32){
+        if(fields.Get(0)=="mesh-meta" && fields.Len()>=7 && fields.Len()<=6151 && (versionFourteen || versionFifteen || versionSixteen || versionSeventeen || versionEighteen || versionNineteen) && m.MeshMetadata.Len()<32){
             const mask=ParseIndex(fields.Get(2));const hull=ParseIndex(fields.Get(3));const scale=ParseIndex(fields.Get(4));
             if(ToString(mask)!=fields.Get(2) || ToString(hull)!=fields.Get(3) || ToString(scale)!=fields.Get(4)){return Failure("noncanonical mesh metadata");}
             var edges:[int32]=[];for j in 7..fields.Len(){const n=ParseIndex(fields.Get(j));if(n<0 || ToString(n)!=fields.Get(j)){return Failure("invalid mesh metadata edge");}edges.Push(n);}
             m.MeshMetadata.Push(new MeshMetadata{Id:fields.Get(1),Mask:mask,Hull:hull,EdgeScale:scale,Width:ParseFloatHex(fields.Get(5)),Height:ParseFloatHex(fields.Get(6)),Edges:edges});continue;
         }
         if(m.MeshMetadata.Len()>0){return Failure("mesh metadata records must be last");}
-        if(fields.Get(0)=="slot-group" && fields.Len()>=4 && fields.Len()<=291 && (versionThirteen || versionFourteen || versionFifteen || versionSixteen || versionSeventeen || versionEighteen) && m.AttachmentKeys.Len()==0 && m.SlotGroups.Len()<288){
+        if(fields.Get(0)=="slot-group" && fields.Len()>=4 && fields.Len()<=291 && (versionThirteen || versionFourteen || versionFifteen || versionSixteen || versionSeventeen || versionEighteen || versionNineteen) && m.AttachmentKeys.Len()==0 && m.SlotGroups.Len()<288){
             var members:[string]=[];for j in 3..fields.Len(){members.Push(fields.Get(j));}
             m.SlotGroups.Push(new SlotGroup{Id:fields.Get(1),Setup:fields.Get(2),Members:members});continue;
         }
-        if(fields.Get(0)=="attachment-key" && fields.Len()==5 && (versionThirteen || versionFourteen || versionFifteen || versionSixteen || versionSeventeen || versionEighteen) && m.AttachmentKeys.Len()<4096){
+        if(fields.Get(0)=="attachment-key" && fields.Len()==5 && (versionThirteen || versionFourteen || versionFifteen || versionSixteen || versionSeventeen || versionEighteen || versionNineteen) && m.AttachmentKeys.Len()<4096){
             const clip=ParseIndex(fields.Get(1));if(ToString(clip)!=fields.Get(1)){return Failure("noncanonical attachment clip");}
             m.AttachmentKeys.Push(new AttachmentKey{ClipIndex:clip,Time:ParseFloatHex(fields.Get(2)),GroupId:fields.Get(3),Active:fields.Get(4)});continue;
         }
         if(m.SlotGroups.Len()>0 || m.AttachmentKeys.Len()>0){return Failure("slot group/attachment records must be last");}
-        if(fields.Get(0)=="draw-key" && fields.Len()>=4 && fields.Len()<=291 && (versionTwelve || versionThirteen || versionFourteen || versionFifteen || versionSixteen || versionSeventeen || versionEighteen) && m.DrawKeys.Len()<1024){
+        if(fields.Get(0)=="draw-key" && fields.Len()>=4 && fields.Len()<=291 && (versionTwelve || versionThirteen || versionFourteen || versionFifteen || versionSixteen || versionSeventeen || versionEighteen || versionNineteen) && m.DrawKeys.Len()<1024){
             const clip=ParseIndex(fields.Get(1));if(ToString(clip)!=fields.Get(1)){return Failure("noncanonical draw key clip");}
             var ids:[string]=[];for j in 3..fields.Len(){ids.Push(fields.Get(j));}
             m.DrawKeys.Push(new DrawKey{ClipIndex:clip,Time:ParseFloatHex(fields.Get(2)),Ids:ids});continue;
         }
         if(m.DrawKeys.Len()>0){return Failure("draw-key records must be last");}
-        if(fields.Get(0)=="event-def" && fields.Len()==5 && (versionEleven || versionTwelve || versionThirteen || versionFourteen || versionFifteen || versionSixteen || versionSeventeen || versionEighteen) && m.EventKeys.Len()==0 && m.EventDefinitions.Len()<256){
+        if(fields.Get(0)=="event-def" && fields.Len()==5 && (versionEleven || versionTwelve || versionThirteen || versionFourteen || versionFifteen || versionSixteen || versionSeventeen || versionEighteen || versionNineteen) && m.EventKeys.Len()==0 && m.EventDefinitions.Len()<256){
             const integer=ParseEventInteger(fields.Get(2));const codec=baseenc.base64(true);const text=codec.decode_limited(fields.Get(4),1024);
             if(!integer.Ok || !text.ok || utf8.first_error(text.data)>=0 || !ValidEventText(text.data.AsString())){return Failure("invalid event definition payload");}
             m.EventDefinitions.Push(new EventDefinition{Name:fields.Get(1),Integer:integer.Value,Number:ParseFloatHex(fields.Get(3)),Text:text.data.AsString()});continue;
         }
-        if(fields.Get(0)=="event-key" && fields.Len()==9 && (versionEleven || versionTwelve || versionThirteen || versionFourteen || versionFifteen || versionSixteen || versionSeventeen || versionEighteen) && m.EventKeys.Len()<4096){
+        if(fields.Get(0)=="event-key" && fields.Len()==9 && (versionEleven || versionTwelve || versionThirteen || versionFourteen || versionFifteen || versionSixteen || versionSeventeen || versionEighteen || versionNineteen) && m.EventKeys.Len()<4096){
             const integer=ParseEventInteger(fields.Get(6));const clip=ParseIndex(fields.Get(2));const mask=ParseIndex(fields.Get(5));
             const codec=baseenc.base64(true);const text=codec.decode_limited(fields.Get(8),1024);
             if(!integer.Ok || !text.ok || utf8.first_error(text.data)>=0 || !ValidEventText(text.data.AsString()) || ToString(clip)!=fields.Get(2) || ToString(mask)!=fields.Get(5)){return Failure("invalid event key payload");}
             m.EventKeys.Push(new EventKey{Id:fields.Get(1),ClipIndex:clip,Time:ParseFloatHex(fields.Get(3)),Name:fields.Get(4),OverrideMask:mask,Integer:integer.Value,Number:ParseFloatHex(fields.Get(7)),Text:text.data.AsString()});continue;
         }
         if(m.EventDefinitions.Len()>0 || m.EventKeys.Len()>0){return Failure("event records must be last");}
-        if(fields.Get(0)=="sampled-curve" && fields.Len()==15 && (versionTen || versionEleven || versionTwelve || versionThirteen || versionFourteen || versionFifteen || versionSixteen || versionSeventeen || versionEighteen) && m.Curves.Len()<4096){
+        if(fields.Get(0)=="sampled-curve" && fields.Len()==15 && (versionTen || versionEleven || versionTwelve || versionThirteen || versionFourteen || versionFifteen || versionSixteen || versionSeventeen || versionEighteen || versionNineteen) && m.Curves.Len()<4096){
             const clip=ParseIndex(fields.Get(1));const bone=ParseIndex(fields.Get(2));const channel=ParseIndex(fields.Get(5));
             if(ToString(clip)!=fields.Get(1) || ToString(bone)!=fields.Get(2) || ToString(channel)!=fields.Get(5)){return Failure("noncanonical sampled curve identity");}
             var raw:[float64]=[];for j in 6..15{raw.Push(ParseFloatHex(fields.Get(j)));}
             m.Curves.Push(SourceCurve(clip,bone,ParseFloatHex(fields.Get(3)),ParseFloatHex(fields.Get(4)),channel,raw));hasSampled=true;continue;
         }
-        if(fields.Get(0)=="curve" && fields.Len()==10 && (versionNine || versionTen || versionEleven || versionTwelve || versionThirteen || versionFourteen || versionFifteen || versionSixteen || versionSeventeen || versionEighteen) && m.Curves.Len()<4096){
+        if(fields.Get(0)=="curve" && fields.Len()==10 && (versionNine || versionTen || versionEleven || versionTwelve || versionThirteen || versionFourteen || versionFifteen || versionSixteen || versionSeventeen || versionEighteen || versionNineteen) && m.Curves.Len()<4096){
             const clip=ParseIndex(fields.Get(1));const bone=ParseIndex(fields.Get(2));const channel=ParseIndex(fields.Get(5));
             if(ToString(clip)!=fields.Get(1) || ToString(bone)!=fields.Get(2) || ToString(channel)!=fields.Get(5)){return Failure("noncanonical cubic curve identity");}
             m.Curves.Push(new Curve{ClipIndex:clip,BoneIndex:bone,Start:ParseFloatHex(fields.Get(3)),End:ParseFloatHex(fields.Get(4)),Channel:channel,X1:ParseFloatHex(fields.Get(6)),Y1:ParseFloatHex(fields.Get(7)),X2:ParseFloatHex(fields.Get(8)),Y2:ParseFloatHex(fields.Get(9)),Source:[]});continue;
         }
         if(m.Curves.Len()>0){return Failure("curve records must be last");}
-        if(fields.Get(0)=="atlas-rect" && fields.Len()==6 && (versionEight || versionNine || versionTen || versionEleven || versionTwelve || versionThirteen || versionFourteen || versionFifteen || versionSixteen || versionSeventeen || versionEighteen) && m.Atlas.Len()<288){
+        if(fields.Get(0)=="atlas-rect" && fields.Len()==6 && (versionEight || versionNine || versionTen || versionEleven || versionTwelve || versionThirteen || versionFourteen || versionFifteen || versionSixteen || versionSeventeen || versionEighteen || versionNineteen) && m.Atlas.Len()<288){
             const x=ParseIndex(fields.Get(2));const y=ParseIndex(fields.Get(3));const w=ParseIndex(fields.Get(4));const h=ParseIndex(fields.Get(5));
             if(!ValidAtlasDimensions(x,y,w,h) || ToString(x)!=fields.Get(2) || ToString(y)!=fields.Get(3) || ToString(w)!=fields.Get(4) || ToString(h)!=fields.Get(5)){return Failure("invalid canonical atlas rect");}
             m.Atlas.Push(new AtlasRect{Id:fields.Get(1),X:x,Y:y,Width:w,Height:h});continue;
         }
         if(m.Atlas.Len()>0){return Failure("atlas-rect records must be last");}
-        if(fields.Get(0)=="draw-order" && fields.Len()==2 && (versionSeven || versionEight || versionNine || versionTen || versionEleven || versionTwelve || versionThirteen || versionFourteen || versionFifteen || versionSixteen || versionSeventeen || versionEighteen) && m.DrawOrder.Len()<288){
+        if(fields.Get(0)=="draw-order" && fields.Len()==2 && (versionSeven || versionEight || versionNine || versionTen || versionEleven || versionTwelve || versionThirteen || versionFourteen || versionFifteen || versionSixteen || versionSeventeen || versionEighteen || versionNineteen) && m.DrawOrder.Len()<288){
             m.DrawOrder.Push(fields.Get(1));continue;
         }
         if(m.DrawOrder.Len()>0){return Failure("draw-order records must be last");}
@@ -1129,10 +1233,10 @@ pub fn Decode(text: string) -> DecodeResult {
             var mask:int32=0;if(maskFormat){mask=ParseIndex(fields.Get(6));if(mask!=0){hasStep=true;}}
             m.Clips[clipIndex].Keys.Push(new Key { BoneIndex: ParseIndex(fields.Get(1)), Time: ParseFloatHex(fields.Get(2)), X: ParseFloatHex(fields.Get(3)), Y: ParseFloatHex(fields.Get(4)), Rotation: ParseFloatHex(fields.Get(5)), StepMask:mask });
             total += 1;
-        } else if (fields.Get(0) == "region" && fields.Len() == 10 && (versionTwo || versionThree || versionFour || versionFive || versionSix || versionSeven || versionEight || versionNine || versionTen || versionEleven || versionTwelve || versionThirteen || versionFourteen || versionFifteen || versionSixteen || versionSeventeen || versionEighteen) && !constraintsStarted && meshIndex < 0 && m.Slots.Len() < 256) {
+        } else if (fields.Get(0) == "region" && fields.Len() == 10 && (versionTwo || versionThree || versionFour || versionFive || versionSix || versionSeven || versionEight || versionNine || versionTen || versionEleven || versionTwelve || versionThirteen || versionFourteen || versionFifteen || versionSixteen || versionSeventeen || versionEighteen || versionNineteen) && !constraintsStarted && meshIndex < 0 && m.Slots.Len() < 256) {
             slotsStarted = true;
             m.Slots.Push(new RegionSlot { Id: fields.Get(1), Name: fields.Get(2), BoneIndex: ParseIndex(fields.Get(3)), AssetPath: fields.Get(4), X: ParseFloatHex(fields.Get(5)), Y: ParseFloatHex(fields.Get(6)), Rotation: ParseFloatHex(fields.Get(7)), Width: ParseFloatHex(fields.Get(8)), Height: ParseFloatHex(fields.Get(9)) });
-        } else if (fields.Get(0) == "mesh" && fields.Len() == 4 && (versionThree || versionFour || versionFive || versionSix || versionSeven || versionEight || versionNine || versionTen || versionEleven || versionTwelve || versionThirteen || versionFourteen || versionFifteen || versionSixteen || versionSeventeen || versionEighteen) && !constraintsStarted && m.Meshes.Len() < 32) {
+        } else if (fields.Get(0) == "mesh" && fields.Len() == 4 && (versionThree || versionFour || versionFive || versionSix || versionSeven || versionEight || versionNine || versionTen || versionEleven || versionTwelve || versionThirteen || versionFourteen || versionFifteen || versionSixteen || versionSeventeen || versionEighteen || versionNineteen) && !constraintsStarted && m.Meshes.Len() < 32) {
             slotsStarted = true; meshIndex += 1; trianglesStarted = false;
             m.Meshes.Push(new MeshSlot { Id: fields.Get(1), Name: fields.Get(2), AssetPath: fields.Get(3), Vertices: [], Indices: [] });
         } else if (fields.Get(0) == "vertex" && fields.Len() >= 7 && fields.Len() <= 19 && (fields.Len()-3)%4 == 0 && meshIndex >= 0 && !constraintsStarted && !trianglesStarted && meshVertices < 1024) {
@@ -1146,11 +1250,11 @@ pub fn Decode(text: string) -> DecodeResult {
             trianglesStarted = true;
             for k in 1..4 { m.Meshes[meshIndex].Indices.Push(ParseIndex(fields.Get(k))); }
             meshIndices += 3;
-        } else if(fields.Get(0)=="ik" && fields.Len()==7 && (versionFour || versionFive || versionSix || versionSeven || versionEight || versionNine || versionTen || versionEleven || versionTwelve || versionThirteen || versionFourteen || versionFifteen || versionSixteen || versionSeventeen || versionEighteen) && !constraintsStarted){
+        } else if(fields.Get(0)=="ik" && fields.Len()==7 && (versionFour || versionFive || versionSix || versionSeven || versionEight || versionNine || versionTen || versionEleven || versionTwelve || versionThirteen || versionFourteen || versionFifteen || versionSixteen || versionSeventeen || versionEighteen || versionNineteen) && !constraintsStarted){
             constraintsStarted=true;slotsStarted=true;
             if(fields.Get(6)!="1" && fields.Get(6)!="-1"){return Failure("invalid IK bend");}
             m.Ik.Push(new IkConstraint{Id:fields.Get(1),Root:ParseIndex(fields.Get(2)),Child:ParseIndex(fields.Get(3)),TargetX:ParseFloatHex(fields.Get(4)),TargetY:ParseFloatHex(fields.Get(5)),Bend:ParseIndex(fields.Get(6))});
-        } else if(fields.Get(0)=="source-profile" && fields.Len()==4 && (versionFive || versionSix || versionSeven || versionEight || versionNine || versionTen || versionEleven || versionTwelve || versionThirteen || versionFourteen || versionFifteen || versionSixteen || versionSeventeen || versionEighteen) && !profileStarted){
+        } else if(fields.Get(0)=="source-profile" && fields.Len()==4 && (versionFive || versionSix || versionSeven || versionEight || versionNine || versionTen || versionEleven || versionTwelve || versionThirteen || versionFourteen || versionFifteen || versionSixteen || versionSeventeen || versionEighteen || versionNineteen) && !profileStarted){
             profileStarted=true;constraintsStarted=true;slotsStarted=true;
             const codec=baseenc.base64(true);const root=codec.decode_limited(fields.Get(1),512);const lexeme=codec.decode_limited(fields.Get(2),2048);const metadata=codec.decode_limited(fields.Get(3),8192);
             if(!root.ok || !lexeme.ok || !metadata.ok || utf8.first_error(root.data)>=0 || utf8.first_error(lexeme.data)>=0 || utf8.first_error(metadata.data)>=0){return Failure("invalid encoded source profile");}
@@ -1162,6 +1266,7 @@ pub fn Decode(text: string) -> DecodeResult {
     if(versionFour && m.Ik.Len()!=1){return Failure("SPX/4 requires one IK constraint");}
     if((versionFive || profileStarted) && (!profileStarted || m.SourceRoot=="" || m.SourceMetadata=="")){return Failure("SPX/5 requires one source profile");}
     if(versionSix && !hasStep){return Failure("SPX/6 requires a stepped component");}
+    if(versionNineteen && m.Tints.Len()==0 && m.TintKeys.Len()==0){return Failure("SPX/19 requires tint records");}
     if(versionEighteen && m.Skins.Len()==0){return Failure("SPX/18 requires skin records");}
     if(versionSeventeen && m.AssetRevision==0){return Failure("SPX/17 requires asset catalog");}
     if(versionSixteen && m.DeformCurves.Len()==0){return Failure("SPX/16 requires deform curves");}

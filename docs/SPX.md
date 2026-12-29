@@ -639,3 +639,27 @@ last or referenced default variant, referenced placeholder and geometry
 with deform keys all refuse; deleting a valid alternate override exposes
 default fallback if present. No silent source or asset file mutation,
 no implicit topology/deform remap; Undo restores exact prior model.
+
+### SPX version 19: slot and attachment tint
+
+- `inspect-tints INPUT`, `inspect-tint-keys INPUT`, `evaluate-tint INPUT GEOMETRY [CLIP TIME]`.
+- `set-tint INPUT OUTPUT KIND ID HEX`, `clear-tint INPUT OUTPUT KIND ID`. `KIND`
+  0 is an independent geometry-as-slot, 1 is a logical slot group, 2 is an
+  attachment-local static tint. HEX is RGB/RGBA, six/eight hex digits, default alpha 255.
+- `set-tint-key INPUT OUTPUT CLIP KIND ID TIME MASK linear|stepped native|source R G B A`
+  and `remove-tint-key INPUT OUTPUT CLIP KIND ID TIME MASK`. Mask 1 RGB (A=0),
+  2 alpha (RGB=0), 3 RGBA; channels finite normalized 0..1. Keys are slot/group
+  only, outgoing curves; full RGBA cannot coexist with independent RGB/alpha.
+  Setup values hold before each first channel key and final keys hold after.
+  Source key frames/endpoint values are float32, interpolation float64. Source
+  tint subset preserves original 4.3 setup slot/region/mesh color and linear/step
+  rgba, rgb and alpha tracks; cubic tint, dark/two-color and nonnormal blend
+  modes refuse conversion. No implicit color or mode loss.
+
+Slot tint multiplies attachment RGBA once; texture shader combines straight-alpha
+texture coverage with that opacity once. Debug fills use their base color multiplied
+by RGB and effective opacity; editing outlines/handles remain visible intentionally.
+Old untinted SPX wire stays unchanged. Skin cloning preserves independent attachment
+color; former standalone slot setup/key color moves explicitly when enabling native
+skins. Removing a tinted standalone geometry requires explicit clear. All edits
+are transactional.

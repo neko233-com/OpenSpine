@@ -740,3 +740,15 @@ width independently, Save byte-identical to equivalent CLI, 3,891 changed
 framebuffer mask pixels, exact Undo. Then New skin, registered clone default
 override and remove override restored fallback. No arbitrary physical file
 operations or implicit remapping.
+
+### Slot and attachment tint
+
+Select a region or mesh and expand Tint in the Inspector (scroll if needed).
+Setup supports Slot and Attachment target colors; Animation selects/evaluates
+slot color and changes channels at the current cursor. Exact timeline diamonds,
+outgoing step toggle, remove key and Undo are available. Actual M4 native CGL
+probe verifies half-alpha PNG region compositing and unweighted mesh
+texture compositing, solid preview, registered Alpha key edit and exact model/
+viewport Undo: 114,220 pixels before, solid and edited each match the expected
+single-alpha blend and 14,086 for the mesh. This is a synthetic small fixture, not
+original editor pixel parity.

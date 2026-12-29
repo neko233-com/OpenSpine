@@ -1,0 +1,42 @@
+import "../src/Project.wang" as project;
+import "../src/EditorImport.wang" as legacy;
+import "../src/Edit.wang" as edit;
+fn Fixture()->string{
+    return r#"{"format":"spine-editor-x-project","version":1,"skeletons":[{"name":"Tint","document":{"skeleton":{"spine":"4.3"},"bones":[{"name":"Root","length":60}],"slots":[{"name":"Body","bone":"Root","attachment":"Idle","color":"80FFFFFF","blend":"normal"},{"name":"Overlay","bone":"Root","attachment":"Overlay"}],"skins":[{"name":"default","attachments":{"Body":{"Idle":{"type":"region","path":"Art/White.png","color":"FF80FFFF","width":160,"height":160}},"Overlay":{"Overlay":{"type":"region","path":"Art/Other.png","x":150,"width":60,"height":60}}}}],"animations":{"Move":{"slots":{"Body":{"rgba":[{"time":0.25,"color":"ff000080"},{"time":0.75,"color":"0000ff00"}]},"Overlay":{"rgb":[{"color":"00ff00","curve":"stepped"},{"time":0.75,"color":"ff0000"}],"alpha":[{"time":0.25,"value":0.2},{"time":0.75,"value":0.8}]}}}}}}]}"#;
+}
+fn Target(m:project.Model,group:string)->string{
+    const i=project.FindSlotGroup(m,group);Assert(i>=0);return m.SlotGroups[i].Members[0].AsBytes().AsString();
+}
+@Test
+fn OriginalTintFullAndDisjointPartialTracks(){
+    const imported=legacy.ConvertLegacy(Fixture());Assert(imported.Ok);const m=imported.Value;
+    AssertEq(m.Tints.Len(),2);AssertEq(m.TintKeys.Len(),6);
+    const body=Target(m,"Body");const overlay=Target(m,"Overlay");
+    const setup=project.EffectiveTint(m,body,0,0.0);AssertEq(project.TintByte(setup.R),128);AssertEq(project.TintByte(setup.G),128);AssertEq(project.TintByte(setup.A),255);
+    const c=project.EffectiveTint(m,body,0,0.5);Assert(Math.Abs(c.R-0.5)<0.000000001);Assert(Math.Abs(c.B-0.5)<0.000000001);AssertEq(project.TintByte(c.A),64);
+    const rgb=project.EffectiveTint(m,overlay,0,0.5);AssertEq(project.TintRGB(rgb),65280);AssertEq(project.TintByte(rgb.A),128);
+    const end=project.EffectiveTint(m,overlay,0,0.75);AssertEq(project.TintRGB(end),16711680);AssertEq(project.TintByte(end.A),204);
+    const encoded=project.Encode(m);Assert(encoded.StartsWith("SPX\t19\n"));AssertEq(project.Encode(project.Decode(encoded).Value),encoded);
+    Assert(!legacy.ConvertLegacy(Fixture().Replace(r#""blend":"normal""#,r#""blend":"additive""#)).Ok);
+    Assert(!legacy.ConvertLegacy(Fixture().Replace("80FFFFFF","wrong")).Ok);
+    Assert(!legacy.ConvertLegacy(Fixture().Replace(r#""curve":"stepped""#,r#""curve":[0,0,1,1]"#)).Ok);
+    Assert(!legacy.ConvertLegacy(Fixture().Replace(r#""value":0.8"#,r#""value":1.5"#)).Ok);
+    Assert(!legacy.ConvertLegacy(Fixture().Replace(r#""rgba":[{"time""#,r#""rgb":[{"color":"ffffff"}],"rgba":[{"time""#)).Ok);
+    const editKey=edit.SetTintKey(m,0,1,"Body",0.5,3,true,false,new project.TintColor{R:0.0,G:1.0,B:0.0,A:0.5});Assert(editKey.Ok);
+    AssertEq(project.TintRGB(project.EffectiveTint(editKey.Value,body,0,0.5)),32768);
+    var history=edit.BeginHistory(m);AssertEq(edit.Record(history,editKey.Value),"");AssertEq(project.Encode(edit.Undo(history).Value),encoded);
+}
+@Test
+fn NativeTintMigrationAndGuards(){
+    const a=edit.SetRegion(project.NewSample(),"Body","Body",0,"Art/White.png",0.0,0.0,0.0,40.0,40.0);Assert(a.Ok);
+    const color=project.ParseTintHex("FF000080");Assert(color.Ok);
+    const tinted=edit.SetTint(a.Value,0,"Body",color.Value);Assert(tinted.Ok);
+    const attachment=edit.SetTint(tinted.Value,2,"Body",new project.TintColor{R:1.0,G:0.5,B:1.0,A:0.5});Assert(attachment.Ok);
+    const key=edit.SetTintKey(attachment.Value,0,0,"Body",0.5,2,false,true,new project.TintColor{R:0.0,G:0.0,B:0.0,A:0.5});Assert(key.Ok);
+    const skins=edit.EnableNativeSkins(key.Value);Assert(skins.Ok);Assert(project.TintIndex(skins.Value,1,"Body")>=0);
+    const clone=edit.CloneSkin(skins.Value,"default","Alt","Alt");Assert(clone.Ok);
+    const p=project.SkinPlaceholderForGeometry(clone.Value,"Body");const id=project.ResolveSkinPlaceholder(clone.Value,"Alt",p);
+    Assert(project.TintIndex(clone.Value,2,id)>=0);const c=project.EffectiveTint(clone.Value,id,0,0.5);AssertEq(project.TintByte(c.A),64);
+    Assert(!edit.RemoveRegion(attachment.Value,"Body").Ok);
+    Assert(!edit.SetTintKey(key.Value,0,0,"Body",0.75,3,false,false,project.WhiteTint()).Ok);
+}

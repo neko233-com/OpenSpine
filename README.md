@@ -179,7 +179,7 @@ perform GPU skinning or validate physical mouse input.
 ### Explicit JSON editor project conversion
 
 Two different project families currently use the `.spx` extension. Native
-OpenSpine SPX/1–18 is tab-separated; JSON editor-project version 1 is a different
+OpenSpine SPX/1–19 is tab-separated; JSON editor-project version 1 is a different
 format. Ordinary open/validate rejects JSON rather than confusing the formats.
 A separately invoked converter accepts a deliberately narrow bind-pose, rigid region, and linear translation/rotation subset:
 
@@ -581,3 +581,8 @@ Undo. [Native/source skin contract](docs/SPX.md#spx-version-18-named-skin-varian
 Native skin construction now supports explicit migration, add/rename/clone,
 custom placeholder/variant binding and guarded deletion; Skins and Slots
 offer actual clone/override authoring and Undo. [Native skin commands](docs/SPX.md#native-skin-and-variant-authoring).
+
+SPX/19 supports normalized slot and attachment RGBA, native/source linear and
+stepped color animation (full RGBA or independent RGB and alpha), and actual
+straight-alpha texture/solid mesh compositing. Tint Inspector and exact keys
+support Undo. [Tint contract](docs/SPX.md#spx-version-19-slot-and-attachment-tint).

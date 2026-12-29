@@ -75,7 +75,7 @@ class Verifier:
         for script in (
             "VerifyEditorImport.py", "VerifyEditorInventory.py", "VerifyEditorMember.py",
             "VerifyEditorSelection.py", "VerifyEditorSnapshot.py", "VerifyPersistedIk.py",
-            "VerifySourceProfile.py", "VerifyDrawOrder.py", "VerifyAtlasRect.py", "VerifyAtlasImport.py", "VerifyLargeAtlas.py", "VerifyCubicCurve.py", "VerifySampledCurve.py", "VerifyEventTimeline.py", "VerifyAnimatedOrder.py", "VerifySlotGroup.py", "VerifySourceSlotGroup.py", "VerifyMeshAuthor.py", "VerifySourceMesh.py", "VerifyMeshMetadata.py", "VerifyDeform.py", "VerifySampledDeform.py", "VerifyAssetCatalog.py", "VerifyMultiSkin.py", "VerifySkinAuthor.py",
+            "VerifySourceProfile.py", "VerifyDrawOrder.py", "VerifyAtlasRect.py", "VerifyAtlasImport.py", "VerifyLargeAtlas.py", "VerifyCubicCurve.py", "VerifySampledCurve.py", "VerifyEventTimeline.py", "VerifyAnimatedOrder.py", "VerifySlotGroup.py", "VerifySourceSlotGroup.py", "VerifyMeshAuthor.py", "VerifySourceMesh.py", "VerifyMeshMetadata.py", "VerifyDeform.py", "VerifySampledDeform.py", "VerifyAssetCatalog.py", "VerifyMultiSkin.py", "VerifySkinAuthor.py", "VerifyTint.py",
         ):
             self.run("CLI:" + script, [sys.executable, f"tools/{script}", str(binary)])
 
@@ -175,6 +175,9 @@ class Verifier:
         binary = self.build("tests/EditorSkinAuthorWindowProbe.wang", "EditorSkinAuthorWindowProbe")
         if binary is not None and core.is_file():
             self.run("UI:SkinAuthor", [sys.executable, "tools/VerifySkinAuthor.py", str(core), "--ui", str(binary)], timeout=60)
+        binary = self.build("tests/EditorTintWindowProbe.wang", "EditorTintWindowProbe")
+        if binary is not None and core.is_file():
+            self.run("UI:Tint", [sys.executable, "tools/VerifyTint.py", str(core), "--ui", str(binary)], timeout=60)
         for stem, extra in (("EditorTextureWindowProbe", []), ("EditorMeshTextureWindowProbe", ["--mesh"])):
             binary = self.build(f"tests/{stem}.wang", stem)
             if binary is not None:
@@ -208,9 +211,9 @@ def main():
         verifier = Verifier(frozen, gui_tool, args.timeout, Path(scratch).relative_to(ROOT))
         for entry in ("src/Main.wang", "src/EditorMain.wang"):
             if (ROOT / entry).is_file():
-                verifier.run("strict:" + entry, [str(wang), "check", entry])
-        verifier.run("tests:all-VM", [str(wang), "test", "tests", "--strict", "-j", "1"])
-        verifier.run("tests:all-native", [str(wang), "test", "tests", "--strict", "--native", "-j", "1"], timeout=max(300, args.timeout))
+                verifier.run("strict:" + entry, [str(frozen), "check", entry])
+        verifier.run("tests:all-VM", [str(frozen), "test", "tests", "--strict", "-j", "1"])
+        verifier.run("tests:all-native", [str(frozen), "test", "tests", "--strict", "--native", "-j", "1"], timeout=max(300, args.timeout))
         verifier.verify_cli()
         verifier.verify_profiles()
         verifier.verify_ui()
