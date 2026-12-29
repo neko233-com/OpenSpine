@@ -57,7 +57,7 @@ SHA `454d33da279383ff1a10bf77bdf90ec0e17f8f60696655c9139491e3f5e98a4e`.
 Strict check 15 modules/616 functions/120 structs, ownership0. Native probe
 SHA `fff31947fc8f2362cc7a0f78b5512a15d8dc41e0b0b1ed4e14c19985d2ac3b64`,
 source SHA `d88d431626cea1560058f1af6aeb1a1c6681f390c9dcf7f09800ae4e5a9d2f76`.
-Actual small synthetic Metal readback (SHA of the lowercase RGBA hex encoding):
+Actual small synthetic Metal readback (raw RGBA SHA256):
 
 - Rotated, trimmed V23 atlas: 368 independent interior pixel checks exact;
   surrounding magenta is excluded; transparent mesh does not obscure crop.
@@ -75,3 +75,97 @@ Actual small synthetic Metal readback (SHA of the lowercase RGBA hex encoding):
 This proves only bounded offscreen texture preview on Apple Metal. Visible
 editor/window/input, general image loading/caching, v3 sampled material,
 Windows/Linux provider and physical input remain separate gates.
+
+## Independent typed Editor profile: actual CPU workflow
+
+This separate `profiles/Editor` ordinary staged package does not alter
+the legacy OpenSpine editor, its Dev/Release entrypoints or the exact
+previous preview lock. It uses the same checked `PrepareCanvas` ordered
+scene layer, texture/GUID/path validation and Q8/Q16 UV conversion, with
+owned Wang self-drawn hierarchy/inspector/grid/bone overlay and timeline
+shell. No new triangle/UV implementation, no private editor assets or
+source, no OS widgets/window. Synthetic explicit SPX27 native project
+fixture, three bones and two public synthetic GUID textures. Current
+bounded view accepts up to8 bones/4 resources and explicit Latin/Han
+fixture labels, not full source editor parity or general text segmentation.
+
+![Actual synthetic CPU readback after reviewed bone rename](profiles/Editor/fixtures/After.png)
+
+Actual 800×480 raw CPU framebuffer, not desktop screenshot or UI mockup.
+The selected bone now reads 网格 while its GUID and viewport geometry
+remain exactly unchanged. Hinted custom Noto Sans grayscale masks,
+immutable atlas draw batches, physical label clipping; previous atlas
+references remain live until the new frame commits. Stable semantic
+hits use `boneGuid:<guid>` (tree/viewport separate ordinal), `asset:<guid>`,
+`rename:<guid>`, and enabled Undo/Redo. Exact current view revision and
+source SHA guard pointer/agent activation of the actual registered hit;
+stale frame is refused. Non-interactive tabs/timeline are layout only.
+
+The pure session validates native SPX27/28 and explicit bone/asset GUIDs
+using the shared runtime codec. Rename plan binds exact source SHA,
+monotonic project revision, stable bone GUID, expected old/new names and
+result SHA into PlanSha. Only the validated raw name field is spliced:
+all other source bytes including authoring metadata remain identical.
+Synthetic WGIE preedit/commit UTF8 observations are
+**local draft only**; actual fixture preedit 网, commit 网格. Applying a
+wrong/stale plan refuses, exact reviewed application yields one
+Undo/Redo entry with same selected bone/asset. Old raw bytes and review
+restore exactly, no source overwrite. Explicit scratch output
+`Renamed.spx` is new-only atomic, repeated overwrite refused. No actual
+physical IME, external Agent listener or integrated visible window.
+
+Reproducible exact typed v3 Editor lock SHA256
+`36f7431eac560e8319da13e3aaf96b4b64d98c401e84d82d2fd89133ec2b11be`:
+runtime `27c8cab671beb798fdf6a8b4e0ab937b9172baa3`, GUI drawlist/input/
+presentation/font-engine/atlas all one exact checkout
+`4db1dab82b0002c307ce73fc48542eb6dc5fd077`.
+Install the exact typed packages using `wang get` in an ordinary copied
+profile (do not update a lock); see checked-in manifest, exact
+`--install rig --commit 27c8cab671beb798fdf6a8b4e0ab937b9172baa3`
+and repeat `--install paint|input|presentation|font|atlas --commit
+4db1dab82b0002c307ce73fc48542eb6dc5fd077` separately, with `--reachable`
+for exact historical ancestors. Then from this directory:
+
+```sh
+CWANG=0 pwsh -NoProfile -File RunEditor.ps1 -Compiler /absolute/path/to/wang -Font /absolute/path/to/NotoSansSC-Regular.ttf
+```
+
+The existing OFL font pin is
+`d45f67f0a7c0ca3f256950777ce6a61cc7ce5f9696d02900cbbaac25f8aa7d16`;
+runner verifies and copies it once into private scratch, not vendored
+here. Exact fixture/lock and user-supplied compiler verified, new bounded
+native stock0 artifact, scratch always deleted. Optional
+`-ReceiptDirectory <new-directory>` copies only actual Before/Draft/After
+RGBA and renamed source no overwrite. Actual raw artifact golden hashes
+when using the exact verified compiler are checked automatically.
+
+Actual compiler SHA256
+`b0b70e536c15cfb93a9718e68f0fd65470ee0edc696f9b744ae5f0246e9d0c5e`,
+strict25 modules/910 funcs/197 structs ownership0, native
+`af6990814c49097f612a6534c584cb5b826489bf70d1ef5d9de5179174e34eb1`.
+Actual all1,536,000 direct CPU RGBA bytes correspond to exact dirty tiled
+regions under WGCP/1 reference cursor. Initial28/28 tiles then 12,17,15,15,
+14,14 dirty only. Actual final Redo image equals original applied After
+exact bytes. Per-stage measured ~22–33ms on this small synthetic test
+including actual full CPU reference render, font atlas build/upload,
+tile hashes/pixel validation and commit, not sustained visible FPS.
+
+| Evidence | Raw SHA256 |
+|---|---|
+| Source fixture | `aed6044da58cb487dbacd32b3365a2fb94c152289676d70cd685861850e31e96` |
+| Reviewed rename result | `c23b134d1858ba15113e94cbff1f3279b09dc18d5c9bc96d3902952092cd9c2f` |
+| Reviewed PlanSha | `a06827eee0f0bb4290bdc4866d5e270d88b90fb91504bf504098d0fdb3f962a4` |
+| Runtime scene packet before/after exact | `34cdbd1fa2bd1b0a19ec8a73a9f5b89d40f83a95df326b7bfcf380469c44da05` |
+| Before RGBA | `e770fadd704add4772cb12ab8c574c66f0a432b718f42708a45ed2d96e9b2e6b` |
+| Draft RGBA | `5640abb4b7722ce8e159bac5fbb32c8a0cbf0768ac4260ceb99efbf94c82d7b1` |
+| After/Redo RGBA | `96b33dd6d8cd04f7ac3889f4fc7ac22e817631be667a3617530ca9a5bc199948` |
+| After PNG (lossless raw encoding) | `6dc70d8d86a18a2c194eb188d726999566b2bd1ee18f09c185ac3d88ee02ac7c` |
+
+All central viewport ROI bytes exact before/after rename with selected
+GUID unchanged; old authoring source exact afterward. The original
+separately locked preview packet four SHA values above remain unchanged
+after scene factory extraction, actual offscreen Metal rerun 368 exact
+interior samples and old crop/GUID/Flap frame hashes all identical,
+new native original probe
+`3e8332dbf08f427792702991df65611ed50923aed69179c8dd231ff5f9c6427a`.
+No legacy raw bridge or hosted1 fallback.

@@ -1,0 +1,100 @@
+// Independent typed editor state: no legacy editor imports, no filesystem
+// mutation, exact raw authoring bytes and reviewed stable-GUID rename.
+import rig;
+import input;
+import utf8;
+import binary;
+@Version("1")
+pub class Snapshot { Raw:string;Sha:string;BoneGuid:string;AssetGuid:string; }
+pub class View { Ok:bool;SourceSha:string;ProjectRevision:int64;ViewRevision:int64;SelectedBone:string;SelectedAsset:string;EditingGuid:string;ExpectedName:string;Draft:string;Preedit:string;UndoCount:int32;RedoCount:int32; }
+pub class RenamePlan { Ok:bool;Code:string;SourceSha:string;ResultSha:string;PlanSha:string;ProjectRevision:int64;Guid:string;ExpectedName:string;NewName:string;Candidate:string; }
+fn BadPlan(code:string)->RenamePlan{return new RenamePlan{Ok:false,Code:code,SourceSha:"",ResultSha:"",PlanSha:"",ProjectRevision:0,Guid:"",ExpectedName:"",NewName:"",Candidate:""};}
+fn ValidGuid(g:string)->bool{const b=g.AsBytes();if(b.Len()!=32){return false;}var nonzero=false;for i in 0..32{const c=b[i];if(!((c>=48&&c<=57)||(c>=97&&c<=102))){return false;}if(c!=48){nonzero=true;}}return nonzero;}
+fn ValidName(name:string)->bool{const b=name.AsBytes();if(b.Len()<1||b.Len()>128||utf8.first_error(b)>=0){return false;}for i in 0..b.Len(){if(b[i]<32||b[i]==127){return false;}}return true;}
+fn NativeGuidProject(raw:string)->bool{return raw.StartsWith("SPX\t27\n")||raw.StartsWith("SPX\t28\n");}
+pub fn ReviewedRig(raw:string)->rig.Rig{const packed=rig.PackProject(raw);if(!packed.Ok){return rig.Parse(Bytes.New(0));}return rig.Parse(packed.Data);}
+fn BoneIndex(frame:rig.Frame,guid:string)->int32{if(!frame.Ok||!ValidGuid(guid)){return -1;}for i in 0..frame.Bones.Len(){if(frame.Bones[i].Guid==guid){return i;}}return -1;}
+fn ValidModel(raw:string)->bool{
+    if(!NativeGuidProject(raw)||raw.AsBytes().Len()>1048576){return false;}const model=ReviewedRig(raw);if(!model.Ok){return false;}const frame=model.Sample("",0.0,"");if(!frame.Ok||frame.Bones.Len()<1){return false;}
+    for i in 0..frame.Bones.Len(){if(!ValidGuid(frame.Bones[i].Guid)){return false;}}const resources=model.Resources();for i in 0..resources.Len(){if(!ValidGuid(resources[i].Guid)||resources[i].Key!="g:"+resources[i].Guid){return false;}}return true;
+}
+fn SpliceName(raw:string,index:int32,oldName:string,newName:string)->string{
+    const bytes=raw.AsBytes();const old=oldName.AsBytes();const replacement=newName.AsBytes();var line:int32=0;var bone:int32=0;
+    while(line<bytes.Len()){var end=line;while(end<bytes.Len()&&bytes[end]!=10){end+=1;}
+        if(end-line>=5&&bytes[line]==98&&bytes[line+1]==111&&bytes[line+2]==110&&bytes[line+3]==101&&bytes[line+4]==9){
+            if(bone==index){const start=line+5;var nameEnd=start;while(nameEnd<end&&bytes[nameEnd]!=9){nameEnd+=1;}if(nameEnd==end||nameEnd-start!=old.Len()||bytes.Slice(start,nameEnd).AsString()!=oldName){return "";}
+                const n=bytes.Len()-old.Len()+replacement.Len();if(n<1||n>1048576){return "";}const result=Bytes.New(n);binary.copy(result,0,bytes,0,start);binary.copy(result,start,replacement,0,replacement.Len());binary.copy(result,start+replacement.Len(),bytes,nameEnd,bytes.Len()-nameEnd);return result.AsString();}
+            bone+=1;
+        }line=end+1;
+    }return "";
+}
+fn SameGeometry(a:rig.Frame,b:rig.Frame,guid:string,newName:string)->bool{
+    if(!a.Ok||!b.Ok||a.Bones.Len()!=b.Bones.Len()||a.Surfaces.Len()!=b.Surfaces.Len()){return false;}
+    for i in 0..a.Bones.Len(){const x=a.Bones[i];const y=b.Bones[i];var name=x.Name;if(x.Guid==guid){name=newName;}if(x.Guid!=y.Guid||y.Name!=name||x.Parent!=y.Parent||x.X!=y.X||x.Y!=y.Y||x.A!=y.A||x.B!=y.B||x.C!=y.C||x.D!=y.D||x.Length!=y.Length){return false;}}
+    for i in 0..a.Surfaces.Len(){const x=a.Surfaces[i];const y=b.Surfaces[i];if(x.Id!=y.Id||x.Key!=y.Key||x.Path!=y.Path||x.Crop!=y.Crop||x.CropX!=y.CropX||x.CropY!=y.CropY||x.CropWidth!=y.CropWidth||x.CropHeight!=y.CropHeight||x.RGB!=y.RGB||x.Opacity!=y.Opacity||x.Vertices.Len()!=y.Vertices.Len()){return false;}
+        for j in 0..x.Vertices.Len(){const v=x.Vertices[j];const z=y.Vertices[j];if(v.X!=z.X||v.Y!=z.Y||v.U!=z.U||v.V!=z.V){return false;}}}
+    return true;
+}
+pub fn PreviewRename(raw:string,expectedSha:string,revision:int64,guid:string,oldName:string,newName:string)->RenamePlan{
+    if(revision<=0||Crypto.Sha256(raw)!=expectedSha){return BadPlan("stale_source");}
+    if(!NativeGuidProject(raw)||!ValidGuid(guid)||!ValidName(oldName)||!ValidName(newName)||oldName==newName){return BadPlan("invalid_rename");}
+    const before=ReviewedRig(raw);const first=before.Sample("",0.0,"");const at=BoneIndex(first,guid);if(at<0||first.Bones[at].Name!=oldName){return BadPlan("stale_guid_or_name");}
+    const candidate=SpliceName(raw,at,oldName,newName);if(candidate==""){return BadPlan("invalid_source_splice");}
+    const after=ReviewedRig(candidate);const prepared=after.Sample("",0.0,"");if(!after.Ok||!SameGeometry(first,prepared,guid,newName)){return BadPlan("invalid_candidate");}
+    const resources=before.Resources();const next=after.Resources();if(resources.Len()!=next.Len()){return BadPlan("asset_identity_changed");}for i in 0..resources.Len(){if(resources[i].Key!=next[i].Key||resources[i].Path!=next[i].Path||resources[i].Guid!=next[i].Guid){return BadPlan("asset_identity_changed");}}
+    const resultSha=Crypto.Sha256(candidate);const plan=Crypto.Sha256("openspine-typed-rename/1\n"+expectedSha+"\n"+ToString(revision)+"\n"+guid+"\n"+Crypto.Sha256(oldName)+"\n"+Crypto.Sha256(newName)+"\n"+resultSha);
+    return new RenamePlan{Ok:true,Code:"",SourceSha:expectedSha,ResultSha:resultSha,PlanSha:plan,ProjectRevision:revision,Guid:guid,ExpectedName:oldName,NewName:newName,Candidate:candidate};
+}
+pub class Session {
+    private ReadyValue:bool;private RawValue:string;private Sha:string;private ProjectRevision:int64;private ViewRevision:int64;private BoneGuid:string;private AssetGuid:string;
+    private EditingGuid:string;private ExpectedName:string;private Draft:string;private Preedit:string;private UndoRows:[Snapshot];private RedoRows:[Snapshot];private UndoBytes:int64;private RedoBytes:int64;private Cursor:input.EventCursor;
+    pub fn State()->View{return new View{Ok:self.ReadyValue,SourceSha:self.Sha,ProjectRevision:self.ProjectRevision,ViewRevision:self.ViewRevision,SelectedBone:self.BoneGuid,SelectedAsset:self.AssetGuid,EditingGuid:self.EditingGuid,ExpectedName:self.ExpectedName,Draft:self.Draft,Preedit:self.Preedit,UndoCount:self.UndoRows.Len(),RedoCount:self.RedoRows.Len()};}
+    pub fn Raw()->string{return self.RawValue.AsBytes().AsString();}
+    pub fn Rig()->rig.Rig{return ReviewedRig(self.RawValue);}
+    fn Current(expectedSha:string,expectedView:int64)->bool{return self.ReadyValue&&self.Sha==expectedSha&&self.ViewRevision==expectedView&&self.ViewRevision<9223372036854775807;}
+    fn ClearDraft(){self.EditingGuid="";self.ExpectedName="";self.Draft="";self.Preedit="";}
+    fn Capture()->Snapshot{return new Snapshot{Raw:self.Raw(),Sha:self.Sha,BoneGuid:self.BoneGuid,AssetGuid:self.AssetGuid};}
+    pub fn SelectBone(expectedSha:string,expectedView:int64,guid:string)->bool{
+        if(!self.Current(expectedSha,expectedView)||BoneIndex(self.Rig().Sample("",0.0,""),guid)<0){return false;}self.ClearDraft();self.BoneGuid=guid;self.ViewRevision+=1;return true;
+    }
+    pub fn SelectAsset(expectedSha:string,expectedView:int64,guid:string)->bool{
+        if(!self.Current(expectedSha,expectedView)||!ValidGuid(guid)){return false;}const resources=self.Rig().Resources();var found=false;for i in 0..resources.Len(){if(resources[i].Guid==guid){found=true;break;}}if(!found){return false;}self.ClearDraft();self.AssetGuid=guid;self.ViewRevision+=1;return true;
+    }
+    pub fn BeginRename(expectedSha:string,expectedView:int64)->bool{
+        if(!self.Current(expectedSha,expectedView)){return false;}const frame=self.Rig().Sample("",0.0,"");const at=BoneIndex(frame,self.BoneGuid);if(at<0){return false;}
+        self.EditingGuid=self.BoneGuid;self.ExpectedName=frame.Bones[at].Name;self.Draft="";self.Preedit="";self.ViewRevision+=1;return true;
+    }
+    // WGIE text only updates a local draft. Native host/Dev transport are
+    // separate authority; this pure consumer never injects OS events.
+    pub fn AcceptText(raw:bytes)->bool{
+        if(!self.ReadyValue||self.ViewRevision==9223372036854775807){return false;}const batch=self.Cursor.Accept(raw);if(!batch.Ok){return false;}
+        if(batch.ResetRequired){self.ClearDraft();self.ViewRevision+=1;return self.Cursor.AcknowledgeReset(batch.LastSequence);}
+        var draft=self.Draft;var marked=self.Preedit;var editing=self.EditingGuid;var changed=false;var valid=true;
+        for i in 0..batch.Events.Len(){const e=batch.Events.Get(i);if(e.Kind==10&&e.A==0){editing="";marked="";draft="";changed=true;continue;}if(editing==""){continue;}
+            if(e.Kind==8){if(e.Text!=""&&!ValidName(e.Text)){valid=false;break;}marked=e.Text;changed=true;}
+            if(e.Kind==7){const text=draft+e.Text;if(!ValidName(text)){valid=false;break;}draft=text;marked="";changed=true;}
+            if(e.Kind==9){marked="";changed=true;}}
+        if(!valid){return false;}if(changed){if(editing==""){self.ClearDraft();}else{self.Draft=draft;self.Preedit=marked;}self.ViewRevision+=1;}return true;
+    }
+    pub fn ReviewRename(expectedSha:string,expectedView:int64)->RenamePlan{
+        if(!self.Current(expectedSha,expectedView)||self.EditingGuid==""||self.Preedit!=""){return BadPlan("no_reviewable_draft");}
+        return PreviewRename(self.RawValue,self.Sha,self.ProjectRevision,self.EditingGuid,self.ExpectedName,self.Draft);
+    }
+    pub fn ApplyRename(expectedSha:string,expectedView:int64,planSha:string)->bool{
+        const plan=self.ReviewRename(expectedSha,expectedView);if(!plan.Ok||plan.PlanSha!=planSha||self.ProjectRevision==9223372036854775807||self.UndoRows.Len()>=32||self.UndoBytes+self.RawValue.AsBytes().Len()>8388608){return false;}
+        self.UndoRows.Push(self.Capture());self.UndoBytes+=self.RawValue.AsBytes().Len();self.RedoRows=[];self.RedoBytes=0;self.RawValue=plan.Candidate;self.Sha=plan.ResultSha;self.ProjectRevision+=1;self.ViewRevision+=1;self.ClearDraft();return true;
+    }
+    fn Restore(row:Snapshot){self.RawValue=row.Raw;self.Sha=row.Sha;self.BoneGuid=row.BoneGuid;self.AssetGuid=row.AssetGuid;self.ClearDraft();self.ProjectRevision+=1;self.ViewRevision+=1;}
+    pub fn Undo(expectedSha:string,expectedView:int64)->bool{
+        if(!self.Current(expectedSha,expectedView)||self.ProjectRevision==9223372036854775807||self.UndoRows.Len()==0||self.RedoRows.Len()>=32){return false;}const row=self.UndoRows[self.UndoRows.Len()-1];
+        const size=row.Raw.AsBytes().Len();const current=self.RawValue.AsBytes().Len();if(self.UndoBytes+self.RedoBytes-size+current>8388608){return false;}const saved=self.Capture();const target=new Snapshot{Raw:row.Raw.AsBytes().AsString(),Sha:row.Sha,BoneGuid:row.BoneGuid,AssetGuid:row.AssetGuid};self.UndoRows.Pop();self.UndoBytes-=size;self.RedoRows.Push(saved);self.RedoBytes+=current;self.Restore(target);return true;
+    }
+    pub fn Redo(expectedSha:string,expectedView:int64)->bool{
+        if(!self.Current(expectedSha,expectedView)||self.ProjectRevision==9223372036854775807||self.RedoRows.Len()==0||self.UndoRows.Len()>=32){return false;}const row=self.RedoRows[self.RedoRows.Len()-1];
+        const size=row.Raw.AsBytes().Len();const current=self.RawValue.AsBytes().Len();if(self.UndoBytes+self.RedoBytes-size+current>8388608){return false;}const saved=self.Capture();const target=new Snapshot{Raw:row.Raw.AsBytes().AsString(),Sha:row.Sha,BoneGuid:row.BoneGuid,AssetGuid:row.AssetGuid};self.RedoRows.Pop();self.RedoBytes-=size;self.UndoRows.Push(saved);self.UndoBytes+=current;self.Restore(target);return true;
+    }
+}
+pub fn Open(raw:string,surface:int64)->Session{
+    const ok=surface>0&&ValidModel(raw);var text="";var sha="";if(ok){text=raw.AsBytes().AsString();sha=Crypto.Sha256(text);}
+    return new Session{ReadyValue:ok,RawValue:text,Sha:sha,ProjectRevision:1,ViewRevision:1,BoneGuid:"",AssetGuid:"",EditingGuid:"",ExpectedName:"",Draft:"",Preedit:"",UndoRows:[],RedoRows:[],UndoBytes:0,RedoBytes:0,Cursor:input.CreateCursor(surface)};
+}

@@ -1,0 +1,86 @@
+// Small self-drawn editor consumer: same checked runtime scene adapter,
+// owned stable semantic rows + viewport overlay, actual hinted font atlas.
+import rig;
+import paint;
+import font;
+import atlas;
+import "Preview.wang" as preview;
+import "EditorSession.wang" as editor;
+@Version("1")
+pub class Label { Text:string;Script:string;X:int32;Y:int32;W:int32;H:int32;RGB:int64; }
+pub class TextGlyph { Key:string;Id:int32;PhaseX:int32;PhaseY:int32;X:int64;Y:int64;W:int32;H:int32;Row:int32; }
+pub class LabelAtlas { Selection:paint.GlyphFontSelection;PlanSha:string;Page:atlas.PageData;Glyphs:[paint.GlyphAtlasDraw];Rows:[int32]; }
+pub class RenderPlan { View:editor.View;Scene:rig.Frame;Underlay:paint.DrawList;Overlay:paint.DrawList;Labels:[Label];Text:LabelAtlas; }
+pub class Rendered { Ok:bool;Code:string;SourceSha:string;ViewRevision:int64;Draw:paint.TextureFrame;Packet:paint.DrawPacket; }
+fn Script(text:string)->string{const b=text.AsBytes();for i in 0..b.Len(){if(b[i]>=128){return "Hani";}}return "Latn";}
+// Explicit Latin/Han fixture labels only. General mixed-script segmentation
+// is intentionally separate (see Wang GUI declared-run font proof).
+fn LabelAt(text:string,x:int32,y:int32,w:int32,h:int32,rgb:int64)->Label{return new Label{Text:text,Script:Script(text),X:x,Y:y,W:w,H:h,RGB:rgb};}
+fn Box(p:paint.DrawList,x:int64,y:int64,w:int64,h:int64,color:int64){Assert(p.Rectangle(x,y,w,h,color,255));}
+fn Round(p:paint.DrawList,x:int64,y:int64,w:int64,h:int64,r:int64,color:int64){Assert(p.RoundedRect(x,y,w,h,r,color,255));}
+fn Row(p:paint.DrawList,id:string,x:int64,y:int64,w:int64,h:int64,selected:bool){if(selected){Round(p,x,y,w,h,5,0x324a70);}Assert(p.Hit(id,x,y,w,h));}
+fn Depth(frame:rig.Frame,index:int32)->int32{var parent=frame.Bones[index].Parent;var depth:int32=0;while(parent>=0){Assert(parent<index&&depth<8);depth+=1;parent=frame.Bones[parent].Parent;}return depth;}
+fn BoneLine(p:paint.DrawList,x:int64,y:int64,a:int64,b:int64,color:int64){
+    // Two triangles form a readable physical 3px bone link. Small marker
+    // rectangle remains visible even for zero-length local bone.
+    const dx=(a-x) as float64;const dy=(b-y) as float64;const length=Math.Sqrt(dx*dx+dy*dy);if(length>0.0){const nx=Math.Floor(-dy*2.0/length+0.5) as int64;const ny=Math.Floor(dx*2.0/length+0.5) as int64;
+        Assert(p.Triangle(x+nx,y+ny,a+nx,b+ny,x-nx,y-ny,color,255));Assert(p.Triangle(x-nx,y-ny,a+nx,b+ny,a-nx,b-ny,color,255));}
+    Round(p,x-4,y-4,9,9,3,color);
+}
+fn BuildLabels(labels:[Label],cache:font.CachedFont)->LabelAtlas{
+    const info=cache.Info();Assert(info.Ok);const ppem=font.PhysicalPpemQuarter(12,100);const selection=new paint.GlyphFontSelection{ContentSha256:info.Digest,FaceIndex:info.FaceIndex,DevicePpemQuarter:ppem,HintMode:"NativeNormal",StyleKey:"Regular",VariationSha256:"",FallbackSha256:""};
+    var specs:[atlas.TileSpec]=[];var payloads:[atlas.Payload]=[];var glyphs:[TextGlyph]=[];
+    for row in 0..labels.Len(){const l=labels[row];if(l.Text==""){continue;}var language="en";if(l.Script=="Hani"){language="zh-cn";}const shaped=cache.Shape(l.Text,ppem,font.DirectionLeftToRight(),font.ScriptTag(l.Script),language,Bytes.New(0),font.HintNativeNormal());Assert(shaped.Ok&&shaped.Missing==0);
+        var x=(l.X as int64)*64;var y=((l.Y+14) as int64)*64;for i in 0..shaped.Glyphs.Len(){const g=shaped.Glyphs[i];const px=font.PositionFromQ6(x+g.XOffsetQ6 as int64);const py=font.PositionFromQ6(y-g.YOffsetQ6 as int64);Assert(px.Ok&&py.Ok);x+=g.XAdvanceQ6 as int64;y-=g.YAdvanceQ6 as int64;const mask=cache.Raster(g.Glyph,ppem,px.Phase,py.Phase,font.HintNativeNormal());Assert(mask.Ok);if(mask.Width==0||mask.Height==0){continue;}
+            const key=paint.GlyphAtlasKey(selection,g.Glyph,px.Phase,py.Phase);Assert(key!="");var found=false;for j in 0..specs.Len(){if(specs[j].Id==key){found=true;break;}}
+            if(!found){specs.Push(new atlas.TileSpec{Id:key,Width:mask.Width,Height:mask.Height});const tile=atlas.MakeGlyphTile(key,mask.Width,mask.Height,mask.Alpha);Assert(tile.Ok);payloads.Push(tile);}
+            glyphs.Push(new TextGlyph{Key:key,Id:g.Glyph,PhaseX:px.Phase,PhaseY:py.Phase,X:px.Pixel+mask.OffsetX,Y:py.Pixel+mask.OffsetY,W:mask.Width,H:mask.Height,Row:row});}}
+    const packed=atlas.BuildAtlas(specs,256,256,1,1);Assert(packed.Ok&&packed.Pages.Len()==1);const page=atlas.MaterializePage(packed,0,payloads);Assert(page.Ok);var output:[paint.GlyphAtlasDraw]=[];var rows:[int32]=[];
+    for i in 0..glyphs.Len(){const g=glyphs[i];var found:int32=-1;for j in 0..packed.Placements.Len(){if(packed.Placements[j].Id==g.Key){found=j;break;}}Assert(found>=0);const loc=packed.Placements[found];
+        output.Push(new paint.GlyphAtlasDraw{Key:g.Key,GlyphId:g.Id,PhaseX:g.PhaseX,PhaseY:g.PhaseY,PageIndex:0,AtlasX:loc.X,AtlasY:loc.Y,Width:g.W,Height:g.H,ScreenX:g.X,ScreenY:g.Y,RGB:labels[g.Row].RGB,Opacity:255});rows.Push(g.Row);}
+    return new LabelAtlas{Selection:selection,PlanSha:packed.Fingerprint,Page:page,Glyphs:output,Rows:rows};
+}
+pub fn Build(session:editor.Session,cache:font.CachedFont)->RenderPlan{
+    const view=session.State();Assert(view.Ok);const model=session.Rig();const frame=model.Sample("",0.0,"");Assert(frame.Ok&&frame.Bones.Len()<=8&&model.Resources().Len()<=4);
+    var base=paint.Create(800,480,0x202126,4096,256);var overlay=paint.Create(800,480,0x202126,4096,256);var labels:[Label]=[];
+    Box(base,0,0,800,48,0x303238);Box(base,0,48,180,432,0x292b31);Box(base,622,48,178,432,0x292b31);Box(base,180,364,442,116,0x292b31);
+    Box(base,179,48,1,432,0x111217);Box(base,621,48,1,432,0x111217);Box(base,180,363,442,1,0x111217);
+    Round(base,10,9,86,30,6,0x3d587d);labels.Push(LabelAt("Modeling",23,15,65,20,0xf4f6fa));Round(base,100,9,92,30,6,0x363941);labels.Push(LabelAt("Animation",113,15,75,20,0xa5a9b2));
+    labels.Push(LabelAt("OpenSpine  /  Typed preview",220,15,258,20,0xe6e8eb));
+    if(view.UndoCount>0){Round(base,652,9,60,30,5,0x414650);Assert(base.Hit("undo",652,9,60,30));}else{Round(base,652,9,60,30,5,0x33363d);}labels.Push(LabelAt("Undo",666,15,47,20,0xdbe0e7));
+    if(view.RedoCount>0){Round(base,718,9,70,30,5,0x414650);Assert(base.Hit("redo",718,9,70,30));}else{Round(base,718,9,70,30,5,0x33363d);}labels.Push(LabelAt("Redo",731,15,50,20,0xdbe0e7));
+    labels.Push(LabelAt("Hierarchy",14,57,152,20,0xe6e8eb));Box(base,12,79,156,1,0x41444e);
+    for i in 0..frame.Bones.Len(){const b=frame.Bones[i];const yy=86+i*25;const id="boneGuid:"+b.Guid;Row(base,id,8,yy,162,23,view.SelectedBone==b.Guid);const indent=14+Depth(frame,i)*12;Round(base,indent,yy+6,11,11,3,0xc6ab6e);labels.Push(LabelAt(b.Name,indent+20,yy+2,148-indent,21,0xf0f1f4));}
+    labels.Push(LabelAt("Assets",14,300,150,20,0xe6e8eb));Box(base,12,321,156,1,0x41444e);const resources=model.Resources();
+    for i in 0..resources.Len(){const r=resources[i];const yy=328+i*26;Row(base,"asset:"+r.Guid,8,yy,162,23,view.SelectedAsset==r.Guid);Round(base,14,yy+4,15,15,3,0x78a2cb);labels.Push(LabelAt(r.Path,36,yy+2,130,21,0xd3d7df));}
+    // Real runtime triangle viewport, clipped to this self-drawn pane.
+    Assert(base.PushClip(188,54,426,302));Box(base,188,54,426,302,0x1c1e23);
+    for i in 0..15{Box(base,192+i*28,54,1,302,0x282b31);}for i in 0..11{Box(base,188,58+i*28,426,1,0x282b31);}Box(base,391,54,1,302,0x414650);Box(base,188,205,426,1,0x414650);Assert(base.PopClip());
+    // Bone overlay uses actual sampled world pose (y-up -> y-down).
+    Assert(overlay.PushClip(188,54,426,302));for i in 0..frame.Bones.Len(){const b=frame.Bones[i];const x=Math.Floor(391.0+b.X*3.0+0.5) as int64;const y=Math.Floor(205.0-b.Y*3.0+0.5) as int64;
+        const xx=Math.Floor(391.0+(b.X+b.A*b.Length)*3.0+0.5) as int64;const yy=Math.Floor(205.0-(b.Y+b.C*b.Length)*3.0+0.5) as int64;var color:int64=0xd6b577;if(view.SelectedBone==b.Guid){color=0x7ab7ff;}BoneLine(overlay,x,y,xx,yy,color);Assert(overlay.Hit("boneGuid:"+b.Guid,x-7,y-7,15,15));}
+    Assert(overlay.PopClip());
+    labels.Push(LabelAt("Inspector",636,57,150,20,0xe6e8eb));Box(base,634,79,154,1,0x41444e);var selected="";
+    for i in 0..frame.Bones.Len(){if(frame.Bones[i].Guid==view.SelectedBone){selected=frame.Bones[i].Name;break;}}
+    if(selected!=""){labels.Push(LabelAt("Bone",636,89,152,20,0xaeb4bd));labels.Push(LabelAt(selected,636,112,149,20,0xf0f2f4));Round(base,634,138,154,26,5,0x1e2025);Assert(base.Hit("rename:"+view.SelectedBone,634,138,154,26));
+        var field="Rename bone";if(view.EditingGuid!=""){field=view.Draft+view.Preedit;}labels.Push(LabelAt(field,642,141,139,21,0xf0f2f4));if(view.Preedit!=""){Box(base,641,159,139,1,0x7ab7ff);}
+        if(view.EditingGuid!=""){labels.Push(LabelAt("Review before apply",636,173,152,20,0x9fbde3));}}
+    else{labels.Push(LabelAt("Select a bone",636,89,152,20,0xaeb4bd));}
+    labels.Push(LabelAt("Timeline",190,372,180,20,0xe6e8eb));Box(base,188,396,426,1,0x434650);for i in 0..10{Box(base,194+i*42,397,1,65,0x41444e);labels.Push(LabelAt(ToString(i),197+i*42,398,35,20,0x9da3ae));}
+    const text=BuildLabels(labels,cache);return new RenderPlan{View:view,Scene:frame,Underlay:base,Overlay:overlay,Labels:labels,Text:text};
+}
+fn Failure(code:string)->Rendered{return new Rendered{Ok:false,Code:code,SourceSha:"",ViewRevision:0,Draw:paint.CreateTextureFrame(1,1,0,1,0),Packet:new paint.DrawPacket{Ok:false,Error:code,Data:Bytes.New(0),Sha256:"",HitSha256:"",Commands:0,Hits:0}};}
+pub fn Draw(plan:RenderPlan,bindings:[preview.ResourceBinding],surface:int64,fontHandle:int64)->Rendered{
+    const canvas=preview.PrepareCanvas(plan.Scene,bindings,surface,800,480,391.0,205.0,3.0,0x202126,0,4096,256,plan.Underlay,188,54,426,302);if(!canvas.Ok){return Failure(canvas.Code);}var frame=canvas.Draw;if(!frame.AppendPaint(plan.Overlay)){return Failure("overlay");}
+    const page=plan.Text.Page;const binding=new paint.GlyphPageBinding{PageIndex:0,Width:page.Width,Height:page.Height,ContentSha256:Crypto.Sha256Hex(Crypto.HexEncode(page.Data)),Handle:fontHandle};
+    for r in 0..plan.Labels.Len(){var glyphs:[paint.GlyphAtlasDraw]=[];for i in 0..plan.Text.Glyphs.Len(){if(plan.Text.Rows[i]==r){const g=plan.Text.Glyphs[i];glyphs.Push(new paint.GlyphAtlasDraw{Key:g.Key,GlyphId:g.GlyphId,PhaseX:g.PhaseX,PhaseY:g.PhaseY,PageIndex:g.PageIndex,AtlasX:g.AtlasX,AtlasY:g.AtlasY,Width:g.Width,Height:g.Height,ScreenX:g.ScreenX,ScreenY:g.ScreenY,RGB:g.RGB,Opacity:g.Opacity});}}
+        if(glyphs.Len()==0){continue;}const l=plan.Labels[r];if(!frame.PushClip(l.X,l.Y,l.W,l.H)){return Failure("text_clip");}const receipt=frame.AppendGlyphAtlas(plan.Text.Selection,plan.Text.PlanSha,[binding],glyphs);if(!receipt.Ok||!frame.PopClip()){return Failure("text_atlas");}}
+    const packet=frame.PacketV2();if(!packet.Ok){return Failure(packet.Error);}return new Rendered{Ok:true,Code:"",SourceSha:plan.View.SourceSha,ViewRevision:plan.View.ViewRevision,Draw:frame,Packet:packet};
+}
+pub fn Activate(session:editor.Session,frame:Rendered,id:string,ordinal:int32,x:int64,y:int64)->bool{
+    const view=session.State();if(!frame.Ok||frame.SourceSha!=view.SourceSha||frame.ViewRevision!=view.ViewRevision){return false;}const hit=frame.Draw.TopHit(x,y);if(hit.Id!=id||hit.Ordinal!=ordinal){return false;}
+    if(id.StartsWith("boneGuid:")){return session.SelectBone(view.SourceSha,view.ViewRevision,id.Substr(9,id.Len()-9));}
+    if(id.StartsWith("asset:")){return session.SelectAsset(view.SourceSha,view.ViewRevision,id.Substr(6,id.Len()-6));}
+    if(id=="rename:"+view.SelectedBone){return session.BeginRename(view.SourceSha,view.ViewRevision);}
+    if(id=="undo"){return session.Undo(view.SourceSha,view.ViewRevision);}if(id=="redo"){return session.Redo(view.SourceSha,view.ViewRevision);}return false;
+}

@@ -1,0 +1,55 @@
+// Actual stock0 isolated editor-profile fixture. All inputs/outputs belong
+// to a fresh staged scratch package. No user project or visible OS window.
+import rig;
+import paint;
+import input;
+import presentation;
+import font;
+import fs;
+import binary;
+import "Preview.wang" as preview;
+import "EditorSession.wang" as editor;
+import "EditorRender.wang" as render;
+@Version("1")
+class ResultFrame { Rendered:render.Rendered;Pixels:bytes;Sha:string;FontCpu:int64;FontTile:int64;Revision:int64;ManifestSha:string;Dirty:int32; }
+fn Read(path:string)->string{const r=Sys.FsReadText(path);Assert(Json.AsBool(Json.Get(r,"ok")));return Json.AsString(Json.Get(r,"value"));}
+fn Image(index:int32)->bytes{const raw=Bytes.New(16*16*4);for y in 0..16{for x in 0..16{const i=(y*16+x)*4;const light=((x/4+y/4)%2)==0;if(index==0){raw[i]=219;raw[i+1]=123;if(light){raw[i+2]=108;}else{raw[i+2]=72;}}else{raw[i]=46;if(light){raw[i+1]=142;}else{raw[i+1]=106;}raw[i+2]=164;}raw[i+3]=255;}}return raw;}
+fn Binding(r:rig.Resource,surface:int64,handle:int64,raw:bytes)->preview.ResourceBinding{return new preview.ResourceBinding{Key:r.Key,Path:r.Path,RgbaSha256:Crypto.Sha256Hex(Crypto.HexEncode(raw)),SurfaceHandle:surface,TextureHandle:handle,Width:16,Height:16};}
+fn CompareTile(tile:paint.CpuTileReceipt,data:bytes,full:bytes){for y in 0..tile.Height{const src=(((tile.Y+y)*800+tile.X)*4) as int32;const dst=(y*tile.Width*4) as int32;const count=(tile.Width*4) as int32;for i in 0..count{AssertEq(data[dst+i],full[src+i]);}}}
+fn Roi(full:bytes)->bytes{const out=Bytes.New(426*302*4);for y in 0..302{binary.copy(out,y*426*4,full,((y+54)*800+188)*4,426*4);}return out;}
+fn Present(session:editor.Session,cache:font.CachedFont,cpu:paint.CpuSurface,tiled:paint.CpuTiledSurface,pc:presentation.PresentationCursor,local:[preview.ResourceBinding],tiles:[preview.ResourceBinding],priorCpu:int64,priorTile:int64,previous:int64)->ResultFrame{
+    const start=Time.NowUs();const plan=render.Build(session,cache);const page=plan.Text.Page;const a=cpu.UploadTexture(page.Width,page.Height,page.Data);const b=tiled.UploadTexture(page.Width,page.Height,page.Data);Assert(a.Ok&&b.Ok);
+    const first=render.Draw(plan,local,61,a.Handle);const second=render.Draw(plan,tiles,62,b.Handle);Assert(first.Ok&&second.Ok);AssertEq(first.Packet.HitSha256,second.Packet.HitSha256);
+    if(priorTile>0){Assert(!tiled.CloseTexture(priorTile));}
+    AssertEq(cpu.SubmitV2(first.Packet.Data),"");const pixels=cpu.Readback(1536000);Assert(pixels.Ok&&pixels.Data.Len()==1536000);
+    const batch=tiled.Prepare(second.Packet.Data,previous);Assert(batch.Ok);var dirty:[int32]=[];for i in 0..batch.Tiles{const tile=tiled.Tile(i,batch.Revision);if(tile.Dirty){dirty.Push(i);}}
+    const manifest=presentation.Encode(77,1,previous,batch.Revision,800,480,128,dirty);Assert(manifest.Ok&&pc.Begin(manifest.Data).Ok);if(dirty.Len()>0){Assert(!pc.Commit(1,batch.Revision).Ok);}
+    for i in 0..dirty.Len(){const tile=tiled.Tile(dirty[i],batch.Revision);const px=tiled.Render(dirty[i],batch.Revision,tile.Digest);Assert(px.Ok);CompareTile(tile,px.Data,pixels.Data);Assert(pc.MarkTile(1,batch.Revision,dirty[i],px.Data).Ok);}
+    Assert(pc.Commit(1,batch.Revision).Ok&&tiled.CommitPrepared(batch.Revision));AssertEq(pc.ActiveRevision,batch.Revision);
+    if(priorTile>0){Assert(tiled.CloseTexture(priorTile)&&cpu.CloseTexture(priorCpu));}
+    const sha=Crypto.Sha256Hex(Crypto.HexEncode(pixels.Data));Io.Println("view="+ToString(plan.View.ViewRevision)+" project="+ToString(plan.View.ProjectRevision)+" hits="+ToString(first.Packet.Hits)+" dirty="+ToString(dirty.Len())+"/"+ToString(batch.Tiles)+" WGCP="+manifest.Sha256+" RGBA="+sha+" elapsed_us="+ToString(Time.NowUs()-start));
+    return new ResultFrame{Rendered:first,Pixels:pixels.Data,Sha:sha,FontCpu:a.Handle,FontTile:b.Handle,Revision:batch.Revision,ManifestSha:manifest.Sha256,Dirty:dirty.Len()};
+}
+fn Text(kind:int32,seq:int64,text:string,a:int32,b:int32)->input.InputEvent{return new input.InputEvent{Kind:kind,Flags:0,Modifiers:0,Sequence:seq,TimeMicros:seq,XQ8:0,YQ8:0,A:a,B:b,C:0,D:0,Text:text};}
+fn WriteNew(path:string,data:bytes){const result=fs.write_byte_buf_new_atomic_result(path,data);Assert(Json.AsBool(Json.Get(result,"ok")));}
+fn main(){
+    const sourcePath="Fixtures/TypedEditor.spx";const original=Read(sourcePath);const sourceSha=Crypto.Sha256(original);AssertEq(sourceSha,"aed6044da58cb487dbacd32b3365a2fb94c152289676d70cd685861850e31e96");const guid="bff3d4f7cb78290dfdf4ed067b751140";const asset="a7f1d92a82c848fe834d98558ce2b347";
+    var session=editor.Open(original,77);Assert(session.State().Ok);var cpu=paint.CreateCpuTextureSurface(800,480,8388608,61);var tiled=paint.CreateCpuTiledSurface(800,480,128,1048576,8388608,62);var pc=presentation.CreateCursor(77,1,800,480,128);Assert(cpu.Ok&&tiled.Ok&&pc.Open);
+    const cache=font.OpenCachedFont("Fonts/NotoSansSC-Regular.ttf","d45f67f0a7c0ca3f256950777ce6a61cc7ce5f9696d02900cbbaac25f8aa7d16",0,256,1048576);Assert(cache.Ready());
+    const initialModel=session.Rig();const resources=initialModel.Resources();AssertEq(resources.Len(),2);var local:[preview.ResourceBinding]=[];var tiles:[preview.ResourceBinding]=[];
+    for i in 0..resources.Len(){const raw=Image(i);const a=cpu.UploadTexture(16,16,raw);const b=tiled.UploadTexture(16,16,raw);Assert(a.Ok&&b.Ok);local.Push(Binding(resources[i],61,a.Handle,raw));tiles.Push(Binding(resources[i],62,b.Handle,raw));}
+    const scene=preview.Prepare(initialModel.Sample("",0.0,""),local,61,800,480,391.0,205.0,3.0,0x202126,0,4096);Assert(scene.Ok);
+    var current=Present(session,cache,cpu,tiled,pc,local,tiles,0,0,0);
+    Assert(render.Activate(session,current.Rendered,"asset:"+asset,0,55,338));AssertEq(session.State().SelectedAsset,asset);Assert(!render.Activate(session,current.Rendered,"boneGuid:"+guid,0,65,118));current=Present(session,cache,cpu,tiled,pc,local,tiles,current.FontCpu,current.FontTile,current.Revision);
+    Assert(render.Activate(session,current.Rendered,"boneGuid:"+guid,0,65,118));AssertEq(session.State().SelectedBone,guid);current=Present(session,cache,cpu,tiled,pc,local,tiles,current.FontCpu,current.FontTile,current.Revision);const priorRoi=Roi(current.Pixels);WriteNew("Before.rgba",current.Pixels);
+    Assert(render.Activate(session,current.Rendered,"rename:"+guid,0,660,150));const mark=input.Encode(77,0,0,[Text(8,1,"网",3,0)]);Assert(mark.Ok&&session.AcceptText(mark.Data));AssertEq(session.State().Preedit,"网");AssertEq(session.State().SourceSha,sourceSha);Assert(!session.ReviewRename(sourceSha,session.State().ViewRevision).Ok);
+    current=Present(session,cache,cpu,tiled,pc,local,tiles,current.FontCpu,current.FontTile,current.Revision);WriteNew("Draft.rgba",current.Pixels);
+    const commit=input.Encode(77,1,1,[Text(7,2,"网格",0,0)]);Assert(commit.Ok&&session.AcceptText(commit.Data));AssertEq(session.State().Draft,"网格");AssertEq(session.State().Preedit,"");AssertEq(session.State().SourceSha,sourceSha);
+    const review=session.ReviewRename(sourceSha,session.State().ViewRevision);Assert(review.Ok&&review.Candidate==original.Replace("bone\t骨骼\t","bone\t网格\t"));Assert(!session.ApplyRename(sourceSha,session.State().ViewRevision,"wrong"));AssertEq(session.Raw(),original);const expectedView=session.State().ViewRevision;Assert(session.ApplyRename(sourceSha,expectedView,review.PlanSha));Assert(!session.ApplyRename(sourceSha,expectedView,review.PlanSha));AssertEq(session.State().UndoCount,1);AssertEq(session.State().SelectedBone,guid);AssertEq(session.State().SelectedAsset,asset);
+    const afterScene=preview.Prepare(session.Rig().Sample("",0.0,""),local,61,800,480,391.0,205.0,3.0,0x202126,0,4096);Assert(afterScene.Ok&&afterScene.Sha256==scene.Sha256);
+    current=Present(session,cache,cpu,tiled,pc,local,tiles,current.FontCpu,current.FontTile,current.Revision);const newRoi=Roi(current.Pixels);AssertEq(Crypto.Sha256Hex(Crypto.HexEncode(newRoi)),Crypto.Sha256Hex(Crypto.HexEncode(priorRoi)));WriteNew("After.rgba",current.Pixels);const afterSha=current.Sha;const renamed=session.Raw();WriteNew("Renamed.spx",renamed.AsBytes());Assert(!Json.AsBool(Json.Get(fs.write_byte_buf_new_atomic_result("Renamed.spx",original.AsBytes()),"ok")));AssertEq(Read("Renamed.spx"),renamed);AssertEq(Read(sourcePath),original);
+    Assert(render.Activate(session,current.Rendered,"undo",0,675,20));AssertEq(session.Raw(),original);AssertEq(session.State().SelectedBone,guid);Assert(!session.ApplyRename(sourceSha,session.State().ViewRevision,review.PlanSha));current=Present(session,cache,cpu,tiled,pc,local,tiles,current.FontCpu,current.FontTile,current.Revision);
+    Assert(render.Activate(session,current.Rendered,"redo",0,742,20));AssertEq(session.Raw(),renamed);AssertEq(session.State().SelectedBone,guid);AssertEq(session.State().SelectedAsset,asset);current=Present(session,cache,cpu,tiled,pc,local,tiles,current.FontCpu,current.FontTile,current.Revision);AssertEq(current.Sha,afterSha);
+    Assert(cpu.Close()&&tiled.Close()&&pc.Close());Assert(Result.UnwrapOr(font.CloseCache(cache),false));
+    Io.Println("review source="+review.SourceSha+" result="+review.ResultSha+" plan="+review.PlanSha+" exact scene="+scene.Sha256+" source unchanged, GUID selection/asset/IME-draft/undo/redo/atomic new-only PASS");
+}

@@ -300,3 +300,17 @@ The remaining unchecked feature gates below remain open.
 
 ### Portable compatible selected-key clipboard stage
 - [x] Canonical bounded versioned `openspine-key-clipboard/v1` packet (≤64 keys, 32 KiB), exact source clip/marker IDs/relative float64 hex, typed payload for all ten kinds and complete native cubic pairs. Animation-stripped setup SHA checks compatible stable bone GUID/slot/skin/mesh/IK/affine/resource setup (GUID display rename accepted, structural change refused), no setup rows, asset bytes, source project contents or source metadata embedded. Exact collision preflight before mutation/no silent overwrite, source float32 key identity and complete native cubic controls preserved, sampled-source endpoint/split refusal, deterministic fresh event IDs and co-timed events allowed. One owned working candidate/final codec validation; native internal Multi Copy/Paste across compatible clips, selected new keys and one Undo, no OS clipboard or raw Dev packet exposure. New-only atomic CLI packet/output, reviewed inline Agent batch and runtime export. Focused clipboard VM/native4/4 each and all track storage/clipboard VM/native5/5 each, strict CLI20/760/150/editor39/2265/201/ordinary typed Dev41/2354/214 ownership clean. Actual M4 CGL registered five mixed key Copy/Paste to compatible clip, packet 1,191 bytes, 24,788 same-time overlap pixels changed/exact Undo, actual Save=CLI=reviewed batch bytes; input and packet unchanged, existing output/refused key collision no overwrite. Exact Wang1.0.10 compiler SHA256 `be29526469f4c97b73ea3e7dbdd71bb639321d04e621fac9aeaaed30ddd0a042`. No arbitrary cross-rig mapping, source reparameterization, ripple or physical input claim.
+
+### Independent typed stock0 self-drawn Editor consumer
+- [x] Exact separate `tools/typed-preview/profiles/Editor` installed v3
+  graph, shared checked runtime scene layering, actual hinted font atlas,
+  stable GUID hierarchy/asset/viewport hits, source and view guards,
+  synthetic WGIE draft/preedit local only and exact reviewed SPX27/28
+  name splice preserving all authoring bytes except target name.
+  New-only scratch output, actual one Undo/Redo and Redo image exact.
+  Actual Mac stock0 native af699081, strict25/910/197 ownership0,
+  CPU 800×480 whole-reference vs WGCP dirty tiled exact 28/12/17/15/15/14/14
+  tiles, central viewport exact invariant. Old preview lock/4 packet
+  hashes and actual Metal368 pixels unchanged. Not full original editor,
+  native visible host/physical input/IME or general production acceptance.
+  [Exact receipt and synthetic readback](tools/typed-preview/README.md#independent-typed-editor-profile-actual-cpu-workflow).
