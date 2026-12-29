@@ -135,3 +135,14 @@ fn TransactionalRegionAndMeshAssetReferences(){
     const mesh=project.Encode(state.Model);Assert(state.BeginAssetEdit());state.ClearAssetDraft();Assert(state.AppendAssetText("Art/NewMesh.png"));Assert(state.CommitAsset());AssertEq(state.Model.Meshes[0].AssetPath,"Art/NewMesh.png");AssertEq(state.Model.Meshes[0].Vertices.Len(),3);Assert(state.Undo());AssertEq(project.Encode(state.Model),mesh);
     Assert(state.Scrub(0.5));Assert(!state.BeginAssetEdit());Assert(!state.BeginRegion());
 }
+
+@Test
+fn ConvertRigidRegionToMeshPreservesGeometryAndUndo(){
+    var state=editor.Create();const region=edit.SetRegion(state.Model,"wing","WingArt",1,"Art/Wing.png",25.0,3.0,15.0,65.0,18.0);Assert(region.Ok);state.Model=region.Value;state.ResetHistory();Assert(state.SelectSlot(0));
+    const original=project.Encode(state.Model);const pose=skin.EvaluateRegion(state.Model,0,0,0.5);Assert(pose.Ok);
+    Assert(state.ConvertSelectedRegion());AssertEq(state.Model.Slots.Len(),0);AssertEq(state.Model.Meshes.Len(),1);AssertEq(state.SelectedMesh(),0);AssertEq(state.Model.Meshes[0].Id,"wing");AssertEq(state.Model.Meshes[0].Vertices.Len(),4);AssertEq(state.Model.Meshes[0].Indices.Len(),6);
+    const converted=skin.TransformMesh(project.Evaluate(state.Model,0,0.5),state.Model.Meshes[0]);Assert(converted.Ok);
+    const expected:[int32]=[3,2,1,0];
+    for i in 0..4{Assert(Math.Abs(converted.Points[i].X-pose.Points[expected[i]].X)<0.000001);Assert(Math.Abs(converted.Points[i].Y-pose.Points[expected[i]].Y)<0.000001);AssertEq(state.Model.Meshes[0].Vertices[i].Influences[0].WeightUnits,1000000);}
+    Assert(state.Undo());AssertEq(project.Encode(state.Model),original);Assert(!state.Dirty);Assert(state.Redo());Assert(state.SelectMesh(0));Assert(state.DeleteSelectedMesh());AssertEq(state.Model.Meshes.Len(),0);Assert(state.Undo());AssertEq(state.Model.Meshes.Len(),1);
+}

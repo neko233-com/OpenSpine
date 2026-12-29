@@ -188,3 +188,16 @@ an edit, deleted the region and restored exact original bytes/clean marker.
 Frame SHA-256 `6afabfd2aaeb7b93ba8d00b5f825f7bb29bb1c63883f238f342ad8d5820687a4`.
 Unicode path editing was verified in state tests; physical keyboard, IME,
 mouse, file picker and asset importing/copying are not claimed.
+
+## Create a rigid mesh from a region
+
+Setup Convert to rigid mesh transactionally replaces the selected region with
+four vertices, two triangles, top-left UVs and one full-weight influence per
+vertex on the original bone. ID/name/path and geometric shape are preserved;
+mesh rendering is after regions by native draw-order convention. The action
+is explicit and undoable; selected meshes also support transactional removal.
+State VM/native 11/11 compared all four animated mesh points to the original
+rotated region, verified canonical weights and exact undo. Native M4
+registered-control probe converted, undid, selected the original region and
+deleted it, restoring exact saved source bytes and clean marker. No arbitrary
+triangulation, weight painting or physical drag input claim.

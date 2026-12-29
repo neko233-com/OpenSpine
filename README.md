@@ -255,3 +255,6 @@ CPU-skinned positions and one GPU texture batch. See [mesh texture evidence](doc
 Setup attachment authoring adds a modal relative-asset-path draft, region
 creation/deletion, and region/mesh asset reference editing. See
 [registered-control and state acceptance](docs/Editor.md#setup-attachment-authoring).
+
+Setup regions can now convert into an undoable rigid-weight two-triangle mesh
+with persisted UVs; [acceptance](docs/Editor.md#create-a-rigid-mesh-from-a-region).
