@@ -326,3 +326,15 @@ The remaining unchecked feature gates below remain open.
   four outputs identical. No visible/native editor parity or game
   runtime dispatch claim.
   [Receipt](tools/typed-preview/README.md#actual-typed-animation-tab-clip-selection-scrub-and-owner-tick-playback).
+
+- [x] Independent typed EditorDev exact locked Mac stock0 native app
+  dd098d25 inspector retained, paired ordinary Release e9e1454a inspector
+  absent/debug flag rejects/normal golden exact. Actual two private
+  authenticated loopback CPU sessions, invalid/cross tokens anonymous,
+  stable GUID tree parent/duplicate/stale rejection, typed draft
+  and reviewed exact apply/new-only save/Undo/Redo, external CLI numeric
+  timeline and actual verified BMP/RGBA receipt, second instance exact
+  unchanged, both owned native close/reap/scratch cleaned. Separate
+  foreground launcher/CLI, no user project or raw Ptr reachability,
+  Windows private typed ACL and integrated visible host/physical IME
+  remain pending. [Receipt](tools/typed-preview/README.md#separate-stock0-typed-dev-profile-and-external-agent-cli).

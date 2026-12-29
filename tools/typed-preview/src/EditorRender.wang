@@ -40,7 +40,7 @@ fn BuildLabels(labels:[Label],cache:font.CachedFont)->LabelAtlas{
         output.Push(new paint.GlyphAtlasDraw{Key:g.Key,GlyphId:g.Id,PhaseX:g.PhaseX,PhaseY:g.PhaseY,PageIndex:0,AtlasX:loc.X,AtlasY:loc.Y,Width:g.W,Height:g.H,ScreenX:g.X,ScreenY:g.Y,RGB:labels[g.Row].RGB,Opacity:255});rows.Push(g.Row);}
     return new LabelAtlas{Selection:selection,PlanSha:packed.Fingerprint,Page:page,Glyphs:output,Rows:rows};
 }
-pub fn Build(session:editor.Session,cache:font.CachedFont)->RenderPlan{
+fn BuildCore(session:editor.Session,cache:font.CachedFont,agent:bool,reviewedPlan:string)->RenderPlan{
     const view=session.State();Assert(view.Ok);const model=session.Rig();const clips=model.Clips();const frame=session.Frame();Assert(frame.Ok&&frame.Bones.Len()<=8&&model.Resources().Len()<=4&&clips.Len()<=4&&(view.Stage!="Animation"||frame.Bones.Len()<=4));
     var base=paint.Create(800,480,0x202126,4096,256);var overlay=paint.Create(800,480,0x202126,4096,256);var labels:[Label]=[];
     Box(base,0,0,800,48,0x303238);Box(base,0,48,180,432,0x292b31);Box(base,622,48,178,432,0x292b31);Box(base,180,364,442,116,0x292b31);
@@ -66,8 +66,12 @@ pub fn Build(session:editor.Session,cache:font.CachedFont)->RenderPlan{
     for i in 0..frame.Bones.Len(){if(frame.Bones[i].Guid==view.SelectedBone){selected=frame.Bones[i].Name;break;}}
     if(selected!=""){labels.Push(LabelAt("Bone",636,89,152,20,0xaeb4bd));labels.Push(LabelAt(selected,636,112,149,20,0xf0f2f4));if(view.Stage=="Modeling"){Round(base,634,138,154,26,5,0x1e2025);Assert(base.Hit("rename:"+view.SelectedBone,634,138,154,26));
         var field="Rename bone";if(view.EditingGuid!=""){field=view.Draft+view.Preedit;}labels.Push(LabelAt(field,642,141,139,21,0xf0f2f4));if(view.Preedit!=""){Box(base,641,159,139,1,0x7ab7ff);}
-        if(view.EditingGuid!=""){labels.Push(LabelAt("Review before apply",636,173,152,20,0x9fbde3));}}}
+        if(view.EditingGuid!=""){labels.Push(LabelAt("Review before apply",636,173,152,20,0x9fbde3));
+            if(agent){if(view.Draft!=""&&view.Preedit==""){Round(base,634,197,74,26,5,0x414650);Assert(base.Hit("agent:review-rename",634,197,74,26));labels.Push(LabelAt("Review",643,200,64,20,0xe9edf3));}
+                if(reviewedPlan!=""){Round(base,713,197,75,26,5,0x3d587d);Assert(base.Hit("agent:apply-rename",713,197,75,26));labels.Push(LabelAt("Apply",725,200,62,20,0xf4f6fa));labels.Push(LabelAt("Plan "+reviewedPlan.Substr(0,8),636,228,150,20,0x9fbde3));}
+                Round(base,634,250,75,26,5,0x414650);Assert(base.Hit("agent:cancel-rename",634,250,75,26));labels.Push(LabelAt("Cancel",644,253,64,20,0xe9edf3));}}}}
     else{labels.Push(LabelAt("Select a bone",636,89,152,20,0xaeb4bd));}
+    if(agent&&view.ProjectRevision>1&&view.EditingGuid==""){Round(base,634,290,100,26,5,0x414650);Assert(base.Hit("agent:save-copy",634,290,100,26));labels.Push(LabelAt("Save copy",646,293,85,20,0xe9edf3));}
     labels.Push(LabelAt("Timeline",190,372,180,20,0xe6e8eb));Box(base,188,396,426,1,0x434650);
     if(view.Stage=="Animation"){Assert(view.Duration>0.0&&view.ClipId!="");const caption=view.ClipName+"  "+ToString(Math.Floor(view.Time*1000.0) as int64)+" ms";labels.Push(LabelAt(caption,278,372,245,20,0xaeb7c7));
         Round(base,191,403,53,28,5,0x414650);Assert(base.Hit("play",191,403,53,28));var playText="Play";if(view.Playing){playText="Pause";}labels.Push(LabelAt(playText,200,408,44,20,0xf3f5f8));
@@ -76,6 +80,10 @@ pub fn Build(session:editor.Session,cache:font.CachedFont)->RenderPlan{
     else{for i in 0..10{Box(base,194+i*42,397,1,65,0x41444e);labels.Push(LabelAt(ToString(i),197+i*42,398,35,20,0x9da3ae));}}
     const text=BuildLabels(labels,cache);return new RenderPlan{View:view,Scene:frame,Underlay:base,Overlay:overlay,Labels:labels,Text:text};
 }
+pub fn Build(session:editor.Session,cache:font.CachedFont)->RenderPlan{return BuildCore(session,cache,false,"");}
+// Only explicit Dev entry uses this review overlay; no transport import
+// or debug listener is introduced into normal editor/animation proof.
+pub fn BuildForAgent(session:editor.Session,cache:font.CachedFont,reviewedPlan:string)->RenderPlan{Assert(reviewedPlan==""||reviewedPlan.Len()==64);return BuildCore(session,cache,true,reviewedPlan);}
 fn Failure(code:string)->Rendered{return new Rendered{Ok:false,Code:code,SourceSha:"",ViewRevision:0,Draw:paint.CreateTextureFrame(1,1,0,1,0),Packet:new paint.DrawPacket{Ok:false,Error:code,Data:Bytes.New(0),Sha256:"",HitSha256:"",Commands:0,Hits:0}};}
 pub fn Draw(plan:RenderPlan,bindings:[preview.ResourceBinding],surface:int64,fontHandle:int64)->Rendered{
     const canvas=preview.PrepareCanvas(plan.Scene,bindings,surface,800,480,391.0,205.0,3.0,0x202126,0,4096,256,plan.Underlay,188,54,426,302);if(!canvas.Ok){return Failure(canvas.Code);}var frame=canvas.Draw;if(!frame.AppendPaint(plan.Overlay)){return Failure("overlay");}

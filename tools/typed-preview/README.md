@@ -230,3 +230,108 @@ shared acceptance harness: strict26 modules/919 funcs/197 structs,
 native `6c359aa10160e021d63a61056852ef50f99c289c8cac4d8264a7ce1b722f7d9c`,
 Before/Draft/After RGBA and Renamed.spx all four prior exact goldens
 unchanged. No broad legacy regression or code modification.
+
+## Separate stock0 typed Dev profile and external Agent CLI
+
+The new `profiles/EditorDev` is a distinct ordinary native app package,
+not imported by the normal Editor profile. It pins the same six runtime/
+GUI children plus exact existing `gui_dev` at GUI commit4db1dab; v3 lock
+SHA256 `a3f67466577d6e6d6da9b3acd2f06171ab67228d558c60c72bf4aae5a1b8bf74`.
+No raw pointer calls in the Mac entry; unused historical Windows ACL
+adapter is pruned/not invoked, not whitelisted. Stock0 native Mac only
+for this scope, explicit `--offscreen` CPU frames. Windows native private
+ACL requires compiler-owned typed provider and is refused; no hosted1,
+visible window, physical IME/input or external Agent arbitrary file/eval.
+
+The owned app verifies the fixed Mac POSIX private run root, data/cache/
+tmp directories, exact token and fixture/font pins, no public bind:
+literal loopback only. The external launcher creates 0700 owned roots and
+0600 distinct tokens, checks single-link regular capability files on
+held handles; credentials never printed or passed in argv. Existing
+verified Wang GUI Dev protocol and Python client/capture verification
+are reused, not duplicated. Entire app is a bounded synthetic
+`TypedAnimation.spx` session, no user project path. Default foreground
+session max120s, exact owned child closed/reaped, scratch removed and
+no automatic restart.
+
+```sh
+CWANG=0 python3 RunTypedEditorDev.py --compiler /absolute/path/to/wang --font /absolute/path/to/NotoSansSC-Regular.ttf --gui-tool /absolute/path/to/wang-gui/scripts/gui_dev.py
+```
+
+Use `--install-exact` for initial exact typed graph setup only, or
+`--compiler-sha256` for an independently reviewed immutable compiler.
+The launcher prints only the actual private session root, instance and
+initial frame/fingerprint, not the token. In another local CLI process,
+set ROOT to the printed private root and TOOL to that exact GUI client
+script (SHA256
+`28ca4981bc116bdea9226c20b351bf820aeb9fe68599f5b1b6fc1fa202002430`):
+
+```sh
+python3 TypedEditorDevClient.py --gui-tool "$TOOL" --session-root "$ROOT" inspect
+python3 TypedEditorDevClient.py --gui-tool "$TOOL" --session-root "$ROOT" query --role treeitem
+# Use the freshly returned exact FRAME/FINGERPRINT and actual ID/ordinal.
+python3 TypedEditorDevClient.py --gui-tool "$TOOL" --session-root "$ROOT" action --frame FRAME --fingerprint FINGERPRINT --id 'boneGuid:GUID' --ordinal 0
+python3 TypedEditorDevClient.py --gui-tool "$TOOL" --session-root "$ROOT" capture --frame FRAME --fingerprint FINGERPRINT
+python3 TypedEditorDevClient.py --gui-tool "$TOOL" --session-root "$ROOT" close --frame FRAME --fingerprint FINGERPRINT
+```
+
+Exact ordered, clipped semantic hits and parent links from the actual
+self-drawn CPU frame; bone GUID tree/viewport duplicate ordinals retain
+their real geometry instead of guessing. `rename:<guid>` activation
+opens the local editable draft with explicit typed `set-text` ≤128
+UTF8 bytes, no synthetic keyboard/IME. `agent:review-rename` returns
+full exact PlanSha/ResultSha while source unchanged. Apply control only
+exists after review and current source/view match; current authenticated
+frame fingerprint includes review receipt, app recomputes reviewed
+plan before one Undoable commit. `agent:cancel-rename` cancels,
+`agent:save-copy` writes only fixed private `data/Reviewed.spx` new-only
+and refuses any later overwrite. Undo/Redo stable GUID selections.
+Actual animation timeline slider advertises exact representable integer
+microsecond `set-value`; no arbitrary floats or stale frame replay.
+CPU capture holds actual accepted RGBA pixels, writes one bounded owned
+BGRA BMP new-only, returns exact requested-frame receipt. Existing
+external capture verifier independently streams file/header/SHA and
+the acceptance additionally decodes BMP back to exact RGBA. No
+physical screen or GPU capture claim.
+
+Reproduce the actual paired installed native gate:
+
+```sh
+CWANG=0 python3 VerifyTypedEditorDev.py --compiler /absolute/path/to/wang --font /absolute/path/to/NotoSansSC-Regular.ttf --gui-tool /absolute/path/to/wang-gui/scripts/gui_dev.py
+```
+
+Actual compiler b0b70e53 (full SHA above), two separate native Mac
+offscreen Dev processes at once from installed app artifact
+`dd098d2518075e70ee2613ecb4c9dc6bd7de870910341cb3c446b463076e8c2a`,
+strict29 modules/1019 funcs/210 structs ownership0,
+inspector retained, only libSystem/libc++ imported. Ordinary installed
+Release artifact
+`e9e1454a9ff5248367b9320b664811ec3aca6218fb9d30c9b5ad6cd5e576fbf7`,
+strict27/938/197 ownership0, exact original Editor profile lock,
+inspector absent, actual `--agent` rejected before IO, normal rename
+golden exact source/image and no readiness or listener.
+
+Actual external auth invalid/cross-instance anonymous response;
+tree query/parent link, duplicate-ID refusal, stale frame/replay,
+actual asset and bone hit selection, typed draft, review and exact apply,
+new-only save/retry refusal, Undo/Redo and **separate external CLI**
+inspect/numeric timeline scrub0.5/verified CPU capture passed. Second
+instance exact original snapshot/fingerprint and no saved file while
+first changed. Both exact authenticated close and native child reaped,
+all private synthetic roots and captures deleted. No token or private
+user project included in public proof.
+
+| Actual Dev proof | SHA256 |
+|---|---|
+| Exact plan (synthetic animation fixture rename) | `d273a645c12ef297e43029f0b0b8f9a43405e75cdbb8b8e1ce8f400830597b5a` |
+| Renamed new source | `c365676d02a2f69a7ace82fac7d18be02feef00a5bd649b154c92281f5df3f38` |
+| Reviewed rename actual capture BMP | `cd7cef56af2a941b32f674d3a7e6d82c42ae40d54846de2ae21b6870a11f966d` |
+| Decoded exact CPU RGBA | `2953160272b817569eae74514029f372a5e188c262b48566f171e3f36bd1bc83` |
+| Timeline scrub0.5 actual verified BMP | `43ffc9fe4d9182d18e9e41b22d88e4da5d0725077580b4deae762f7dd39112e4` |
+| Decoded exact CPU RGBA | `56fc33c4cb38d08dc50c8fc0e888913562f08f78bb76ffca22814b7796659b56` |
+
+The explicit Asset-staged launcher uses the same existing tested build/
+start/close functions. General supervisor generation asset staging/HMR,
+user documents, integrated native window, physical/editing IME and
+Windows ACL profile remain separate. Prior public original editor source
+and dirty legacy rotation work were not modified or used in native build.
