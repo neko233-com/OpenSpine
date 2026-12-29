@@ -40,7 +40,7 @@ def flags(compiler: Path, folder: Path, profile: str) -> list[str]:
         "--profile", profile, "--manifest", "profiles/Dev/wang.toml" if dev else "profiles/Release/wang.toml",
         "--lock", "profiles/Dev/wang.lock" if dev else "wang.lock",
         "--entry", "src/EditorDevMain.wang" if dev else "src/EditorMain.wang",
-        "--source", "src", "--output-root", str(folder), "--mode", "app",
+        "--source", "src", "--source", "runtime/src", "--output-root", str(folder), "--mode", "app",
     ]
 
 

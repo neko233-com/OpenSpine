@@ -1,3 +1,4 @@
+import "../runtime/src/Geometry.wang" as geometry;
 import gui;
 import apple;
 import os;
@@ -5,9 +6,9 @@ import fs;
 import utf8;
 import "./PngPreview.wang" as png;
 import "./SceneTextures.wang" as scene;
-import "./ClipGeometry.wang" as clipgeom;
-import "./Project.wang" as project;
-import "./Skinning.wang" as skin;
+import "../runtime/src/ClipGeometry.wang" as clipgeom;
+import "../runtime/src/Project.wang" as project;
+import "../runtime/src/Skinning.wang" as skin;
 import "./Edit.wang" as edit;
 import "./EditorState.wang" as editor;
 @Version("1")
@@ -695,17 +696,6 @@ fn TextureMesh(view:gui.Ui,texture:gui.Texture,crop:scene.Crop,mesh:project.Mesh
         }rendered.Push(ok);j+=3;
     }gui.regions_end(view);return rendered;
 }
-fn MaskWorld(poses:[project.Pose],mask:project.Clipping)->clipgeom.Polygon{
-    if(mask.BoneIndex<0||mask.BoneIndex>=poses.Len()){return clipgeom.Empty();}const p=poses[mask.BoneIndex];const a=project.PoseA(p);const b=project.PoseB(p);const c=project.PoseC(p);const d=project.PoseD(p);var points:[float64]=[];
-    for i in 0..mask.Points.Len()/2{const x=mask.Points[i*2];const y=mask.Points[i*2+1];points.Push(p.X+a*x+b*y);points.Push(p.Y+c*x+d*y);}return clipgeom.WorldPolygon(points);
-}
-fn MaskVertex(point:skin.Point2,u:float64,v:float64)->clipgeom.Vertex{return new clipgeom.Vertex{X:point.X,Y:point.Y,U:u,V:v};}
-fn RegionFaces(r:skin.PositionsResult)->[clipgeom.Vertex]{
-    return [MaskVertex(r.Points[0],0.0,1.0),MaskVertex(r.Points[1],1.0,1.0),MaskVertex(r.Points[2],1.0,0.0),MaskVertex(r.Points[0],0.0,1.0),MaskVertex(r.Points[2],1.0,0.0),MaskVertex(r.Points[3],0.0,0.0)];
-}
-fn MeshFaces(mesh:project.MeshSlot,r:skin.PositionsResult)->[clipgeom.Vertex]{
-    var result:[clipgeom.Vertex]=[];for i in 0..mesh.Indices.Len(){const at=mesh.Indices[i];if(at<0||at>=r.Points.Len()){return [];}const v=mesh.Vertices[at];result.Push(MaskVertex(r.Points[at],v.U,v.V));}return result;
-}
 fn MaskedDraw(view:gui.Ui,mask:clipgeom.Polygon,faces:[clipgeom.Vertex],texture:gui.Texture,crop:scene.Crop,fill:int64,rgb:int64,opacity:int64,scale:float64,centerX:int64,centerY:int64){
     if(mask.Empty||!mask.Ok||opacity<=0){return;}const textured=texture.width>0&&crop.Ok;var fallback:[int64]=[];if(textured){gui.regions_begin(view,texture,true);}
     for i in 0..faces.Len()/3{const polygon=clipgeom.Triangle(mask,faces[i*3],faces[i*3+1],faces[i*3+2]);if(!polygon.Ok||polygon.Vertices.Len()<3){continue;}
@@ -759,7 +749,7 @@ fn Viewport(view:gui.Ui,state:editor.State,height:int64,preview:PreviewSession) 
             }
         }
     }
-    for i in 0..state.Model.Clippings.Len(){const mask=MaskWorld(setup,state.Model.Clippings[i]);for j in 0..mask.Points.Len()/2{const px=mask.Points[j*2];const py=mask.Points[j*2+1];minX=Math.Min(minX,px);maxX=Math.Max(maxX,px);minY=Math.Min(minY,py);maxY=Math.Max(maxY,py);}}
+    for i in 0..state.Model.Clippings.Len(){const mask=geometry.MaskWorld(setup,state.Model.Clippings[i]);for j in 0..mask.Points.Len()/2{const px=mask.Points[j*2];const py=mask.Points[j*2+1];minX=Math.Min(minX,px);maxX=Math.Max(maxX,px);minY=Math.Min(minY,py);maxY=Math.Max(maxY,py);}}
     var scale=Math.Min((w as float64)*0.72/Math.Max(1.0,maxX-minX),(height as float64)*0.72/Math.Max(1.0,maxY-minY));
     scale=Math.Min(scale,4.0)*state.CameraZoom;
     centerX+=state.CameraX;centerY+=state.CameraY;
@@ -773,7 +763,7 @@ fn Viewport(view:gui.Ui,state:editor.State,height:int64,preview:PreviewSession) 
     var activeIds:Map<string,bool> = Map.New();if(state.Model.Clippings.Len()>0){for i in 0..order.Len(){activeIds.Set(order[i].Id,true);}order=project.AttachmentOrderAt(state.Model,clip,state.Time);}
     var maskActive=false;var mask=clipgeom.Empty();for entry in 0..order.Len(){
         const item=order[entry];const i=item.Index;
-        if(item.Mask){maskActive=true;mask=MaskWorld(poses,state.Model.Clippings[i]);
+        if(item.Mask){maskActive=true;mask=geometry.MaskWorld(poses,state.Model.Clippings[i]);
             if(state.Stage!=5){const attachment=state.Model.Clippings[i];var color:int64=0xF4BD68;if(attachment.Color!=""){const tint=project.ParseTintHex(attachment.Color);if(tint.Ok){color=project.TintRGB(tint.Value);}}
                 for j in 0..mask.Points.Len()/2{const next=(j+1)%(mask.Points.Len()/2);const px=Pixel(mask.Points[j*2],scale,centerX);const py=Pixel(-mask.Points[j*2+1],scale,centerY);gui.line(view,px,py,Pixel(mask.Points[next*2],scale,centerX),Pixel(-mask.Points[next*2+1],scale,centerY),color);var vertexColor=color;if(state.MaskId==attachment.Id&&state.MaskVertex==j){vertexColor=0xFFB86C;}gui.box(view,px-3,py-3,7,7,vertexColor);gui.hit(view,"clipMask:"+attachment.Id,px-7,py-7,15,15);}
             }continue;}
@@ -795,7 +785,7 @@ fn Viewport(view:gui.Ui,state:editor.State,height:int64,preview:PreviewSession) 
             if(slot.Id==state.SlotId){fill=0x3B665E;edge=Accent;}fill=project.TintedRGB(fill,tint);
             var textured=false;
             const resident=preview.Scene.Lookup(state.Model,slot.Id,slot.AssetPath);
-            if(clipped){MaskedGeometry(view,state,preview,mask,RegionFaces(region),slot.Id,slot.AssetPath,fill,project.TintRGB(tint),opacity,scale,centerX,centerY);textured=true;}
+            if(clipped){MaskedGeometry(view,state,preview,mask,geometry.RegionFaces(region),slot.Id,slot.AssetPath,fill,project.TintRGB(tint),opacity,scale,centerX,centerY);textured=true;}
             else if(resident>=0){const item=preview.Scene.Items[resident];const crop=scene.TextureCrop(state.Model,slot.Id,item.Texture.width,item.Texture.height);
                 textured=TextureRegion(view,item.Texture,crop,ax,ay,bx,by,cx,cy,dx,dy,project.TintRGB(tint),opacity);
             }else if(preview.SlotId==slot.Id && preview.AssetPath==slot.AssetPath && preview.Texture.width>0){
@@ -822,7 +812,7 @@ fn Viewport(view:gui.Ui,state:editor.State,height:int64,preview:PreviewSession) 
         if(mesh.Id==state.MeshId){fill=0x765E9B;edge=0xF1C9FF;}fill=project.TintedRGB(fill,tint);
         var rendered:[bool]=[];
         const resident=preview.Scene.Lookup(state.Model,mesh.Id,mesh.AssetPath);
-        if(clipped){MaskedGeometry(view,state,preview,mask,MeshFaces(mesh,result),mesh.Id,mesh.AssetPath,fill,project.TintRGB(tint),opacity,scale,centerX,centerY);}
+        if(clipped){MaskedGeometry(view,state,preview,mask,geometry.MeshFaces(mesh,result),mesh.Id,mesh.AssetPath,fill,project.TintRGB(tint),opacity,scale,centerX,centerY);}
         else if(resident>=0){const item=preview.Scene.Items[resident];const crop=scene.TextureCrop(state.Model,mesh.Id,item.Texture.width,item.Texture.height);rendered=TextureMesh(view,item.Texture,crop,mesh,result,scale,centerX,centerY,project.TintRGB(tint),opacity);}
         else if(preview.Texture.width>0 && preview.SlotId==mesh.Id && preview.AssetPath==mesh.AssetPath){const crop=scene.TextureCrop(state.Model,mesh.Id,preview.Texture.width,preview.Texture.height);rendered=TextureMesh(view,preview.Texture,crop,mesh,result,scale,centerX,centerY,project.TintRGB(tint),opacity);}
         var offset:int32=0;

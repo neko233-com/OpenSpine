@@ -1,0 +1,115 @@
+# OpenSpine headless Wang runtime
+
+`openspine_runtime` is an independently consumable Wang package under this
+repository's `runtime/` subdirectory. It uses the same checked model codec,
+affine pose, skinning, event collection and clipping geometry as the editor,
+without a GUI dependency. No file loading, image decoding, network access or
+renderer is performed by the public runtime API. The host owns these services.
+
+## Reproduce a pinned dependency
+
+In your game's own ordinary `wang.toml`:
+
+```toml
+[dependencies]
+openspine_runtime = { git_package = { origin = "https://github.com/neko233-com/OpenSpine", branch = "main", subdir = "runtime" } }
+```
+
+Install a reviewed full commit ID explicitly with a Wang compiler supporting
+typed Git packages: `wang get . --install openspine_runtime --commit <full-commit>`.
+Keep the generated `wang.lock`; do not silently refresh it. A development
+checkout can use a local `path` dependency targeting the `runtime` directory.
+
+```wang
+import openspine_runtime as runtime;
+
+fn DrawOne(binary: bytes) {
+    const rig=runtime.Parse(binary);
+    if (!rig.Ok) { Io.Println(rig.Error); return; }
+    const frame=rig.Sample("", 0.0, "");
+    if (!frame.Ok) { Io.Println(frame.Error); return; }
+    for i in 0..frame.Surfaces.Len() {
+        const surface=frame.Surfaces[i];
+        // Host submits triangle-list XY, normalized UV, texture resource.
+        Io.Println(surface.Id+" "+surface.Key);
+    }
+}
+```
+
+`Rig.Sample(clipName, seconds, skinId)`: empty clip selects setup at time
+0; empty skin selects persisted default. Explicit skin and clip names are
+checked; out-of-range times refuse (no hidden clamp/wrap). Returns an owned
+bone snapshot with affine matrix [A B; C D], translation X/Y, and a draw-order
+triangle list per visible surface. Each surface reports attachment ID, stable
+resource key, relative path, full image or integer atlas rect, straight RGBA
+tint and byte RGB/opacity. UV is normalized within the reported crop; when
+`Crop=false`, UV is normalized across the full image. Host uses the actual
+image size and crop bounds, checks decode budgets and resolves paths relative
+to the intended asset root without following untrusted redirects. Host
+combines texture RGBA with tint once, uses a blending-appropriate GPU pipeline,
+and does not render the mask itself. Clipping already modifies model-space
+triangles and UV. A budget of 196,608 generated triangle-list vertices
+(65,536 triangles) per frame produces an explicit failure rather than partial
+output. Snapshot arrays are ordinary owned records, not a streaming or GPU
+palette API.
+
+`Rig.Resources()`, `Clips()`, `Skins()`, `Manifest()` return independent
+data; `EventsBetween(clip, from, to, wraps)` returns bounded chronological
+forward/wrapped occurrence snapshots. Game/engine controls time and dispatch.
+The internal model field is implementation-only and not a stable mutation or
+reflection API; callers must not construct/fabricate or mutate the private
+logical state of a parsed rig.
+
+## Export and wire v1
+
+```sh
+openspine export-runtime Character.spx NewCharacter.spxr
+openspine export-resources Character.spx NewCharacter.json
+```
+
+Each command is a separate, exclusive new-file atomic publication. Existing
+destinations/links fail; two competing same-path publishers cannot replace one
+another. This requires the canonical Wang binary no-replace API introduced in
+core commit `090eaf2987b3d6d4fb599a79d82e02e745c201cf`. Source project and assets
+are unchanged; no automatic asset copy or atomic pair transaction is promised.
+Verify the resource manifest's `payloadSha256` against the binary's digest.
+The host can instead obtain `PackProject(nativeSPXText)` with bytes and the
+matching manifest in memory. Explicit export rejects JSON editor input; first
+use the checked native conversion.
+
+The bounded byte envelope is **not an optimized binary skeletal codec**:
+
+| Offset | Encoding |
+| --- | --- |
+| 0..7 | ASCII `SPXRBIN1` |
+| 8..11 | Unsigned big-endian canonical payload byte length, 1..1,048,576 |
+| 12..75 | 64 lowercase ASCII hex SHA-256 of payload |
+| 76..end | Canonical UTF-8 native SPX/1–22 runtime-only payload |
+
+No trailing bytes; invalid magic/length/UTF-8/digest/schema,
+noncanonical re-encoding, author records and unused asset GUID records refuse.
+Source-import metadata/asset-root spelling, artist clipping display color,
+mesh author hull/edge/size metadata, unused catalog entries and editor revision
+counter are removed or normalized only in the derivative. Semantic geometry,
+weights, resource paths/GUID bindings, retained source timing/curve data,
+active skin/default, IK/affine/clip/event data remain. A resource key is
+`g:<canonical32hex>` when a stable catalog GUID exists, otherwise
+`p:<canonical relative path>`. Multiple attachments can share a resource
+key while retaining distinct attachment IDs/crops. Manifest records
+`schema="openspine-runtime/v1"`, `payloadSha256`, resources and attachment
+bindings/crops; no implicit file contents, integrity proof of external image
+bytes or AOT GPU pipeline is included.
+
+Actual independent VM/native package acceptance, original synthetic source,
+export fixtures and consumer are exercised by
+`python3 tools/VerifyRuntimeExport.py <built-openspine> --wang <exact-compiler>`
+from repository root. The optional `--runtime-commit <full-commit>` exercises
+exact public Git subpackage installation rather than local source.
+
+This is a bounded CPU runtime for the implemented source subset (normal affine
+scale/shear, region and weighted meshes/deform, logical order/skin, one convex
+mask, RGBA and forward events). The app's supported SPX subset is authoritative;
+unsupported source constraints, clipping variants, mixed animations, broader
+texture formats, compact zero-copy packed data, GPU skinning, multithreaded
+renderer integration, web/mobile/native performance and external engine
+integration remain separate gates.

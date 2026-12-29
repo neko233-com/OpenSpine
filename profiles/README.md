@@ -36,8 +36,8 @@ checkout; substitute existing exact paths and compute the actual compiler SHA.
 WANG=../wang/target/debug/wang
 GUI_TOOL=../wang-gui/scripts/gui_dev.py
 COMPILER_SHA=$(shasum -a 256 "$WANG" | cut -d ' ' -f 1)
-python3 "$GUI_TOOL" build --project . --compiler "$WANG" --compiler-sha256 "$COMPILER_SHA" --profile release --manifest profiles/Release/wang.toml --lock wang.lock --entry src/EditorMain.wang --source src --output-root build/InstalledRelease
-python3 "$GUI_TOOL" dev --project . --compiler "$WANG" --compiler-sha256 "$COMPILER_SHA" --profile dev --manifest profiles/Dev/wang.toml --lock profiles/Dev/wang.lock --entry src/EditorDevMain.wang --source src --output-root build/InstalledDev --instance editor-a
+python3 "$GUI_TOOL" build --project . --compiler "$WANG" --compiler-sha256 "$COMPILER_SHA" --profile release --manifest profiles/Release/wang.toml --lock wang.lock --entry src/EditorMain.wang --source src --source runtime/src --output-root build/InstalledRelease
+python3 "$GUI_TOOL" dev --project . --compiler "$WANG" --compiler-sha256 "$COMPILER_SHA" --profile dev --manifest profiles/Dev/wang.toml --lock profiles/Dev/wang.lock --entry src/EditorDevMain.wang --source src --source runtime/src --output-root build/InstalledDev --instance editor-a
 # Explicit native no-window Dev (required on Windows, optional on Mac): append --offscreen to the above dev command, with a separate owned output root.
 ```
 

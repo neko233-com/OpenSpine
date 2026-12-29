@@ -1,0 +1,119 @@
+// Headless OpenSpine runtime package. Public APIs consume only owned bytes and
+// return independent snapshots; no GUI, image decoder or network/file I/O.
+import utf8;
+import "./Project.wang" as core;
+import "./Skinning.wang" as skin;
+import "./ClipGeometry.wang" as clipping;
+import "./Geometry.wang" as geometry;
+
+pub class Resource { Key:string; Guid:string; Path:string; }
+pub class ClipInfo { Name:string; Duration:float64; }
+pub class SkinInfo { Id:string; Name:string; }
+pub class Vertex { X:float64; Y:float64; U:float64; V:float64; }
+pub class BonePose { Name:string; Parent:int32; X:float64; Y:float64; A:float64; B:float64; C:float64; D:float64; Length:float64; }
+// Triangle-list vertices with UV normalized to the reported atlas crop (or
+// the entire image); texture loading/size validation and blending are host-owned.
+pub class Surface { Id:string; Key:string; Path:string; Crop:bool; CropX:int32; CropY:int32; CropWidth:int32; CropHeight:int32; R:float64; G:float64; B:float64; A:float64; RGB:int64; Opacity:int64; Vertices:[Vertex]; }
+pub class Frame { Ok:bool; Error:string; Bones:[BonePose]; Surfaces:[Surface]; }
+pub class Event { Id:string; Name:string; Time:float64; Loop:int32; Integer:int32; Number:float64; Text:string; }
+pub class Events { Ok:bool; Error:string; Values:[Event]; }
+pub class PackResult { Ok:bool; Error:string; Data:bytes; Manifest:string; PayloadSha256:string; }
+fn Finite(v:float64)->bool{return (Math.Float64ToBits(v)/4503599627370496)%2048!=2047;}
+pub fn Schema()->string{return "openspine-runtime/v1";}
+fn Magic()->string{return "SPXRBIN1";}
+fn HeaderBytes()->int32{return 76;}
+fn PayloadLimit()->int32{return 1048576;}
+fn PackFailure(message:string)->PackResult{return new PackResult{Ok:false,Error:message,Data:Bytes.New(0),Manifest:"",PayloadSha256:""};}
+fn FrameFailure(message:string)->Frame{return new Frame{Ok:false,Error:message,Bones:[],Surfaces:[]};}
+fn EventFailure(message:string)->Events{return new Events{Ok:false,Error:message,Values:[]};}
+fn ResourceKey(m:core.Model,id:string,path:string)->string{const guid=core.AttachmentAssetGuid(m,id);if(guid!=""){return "g:"+guid;}return "p:"+path;}
+fn ResourcesOf(m:core.Model)->[Resource]{
+    var out:[Resource]=[];var seen:Map<string,bool> = Map.New();for i in 0..m.Slots.Len()+m.Meshes.Len(){var id="";var path="";
+        if(i<m.Slots.Len()){id=m.Slots[i].Id;path=m.Slots[i].AssetPath;}else{const mesh=m.Meshes[i-m.Slots.Len()];id=mesh.Id;path=mesh.AssetPath;}
+        const key=ResourceKey(m,id,path);if(!seen.Has(key)){seen.Set(key,true);out.Push(new Resource{Key:key.AsBytes().AsString(),Guid:core.AttachmentAssetGuid(m,id).AsBytes().AsString(),Path:path.AsBytes().AsString()});}
+    }return out;
+}
+fn ManifestOf(m:core.Model,digest:string)->string{
+    const root=Json.Object();Json.Set(root,"schema",Json.FromString(Schema()));Json.Set(root,"payloadSha256",Json.FromString(digest));
+    const resources=Json.Array();const list=ResourcesOf(m);for i in 0..list.Len(){const r=list[i];const item=Json.Object();Json.Set(item,"key",Json.FromString(r.Key));Json.Set(item,"guid",Json.FromString(r.Guid));Json.Set(item,"path",Json.FromString(r.Path));Json.Push(resources,item);}Json.Set(root,"resources",resources);
+    const attachments=Json.Array();for i in 0..m.Slots.Len()+m.Meshes.Len(){var id="";var path="";var kind="region";if(i<m.Slots.Len()){id=m.Slots[i].Id;path=m.Slots[i].AssetPath;}else{const mesh=m.Meshes[i-m.Slots.Len()];id=mesh.Id;path=mesh.AssetPath;kind="mesh";}
+        const item=Json.Object();Json.Set(item,"id",Json.FromString(id));Json.Set(item,"kind",Json.FromString(kind));Json.Set(item,"resource",Json.FromString(ResourceKey(m,id,path)));const index=core.AtlasIndex(m,id);
+        if(index>=0){const crop=m.Atlas[index];const rect=Json.Object();Json.Set(rect,"x",Json.FromI64(crop.X));Json.Set(rect,"y",Json.FromI64(crop.Y));Json.Set(rect,"width",Json.FromI64(crop.Width));Json.Set(rect,"height",Json.FromI64(crop.Height));Json.Set(item,"crop",rect);}
+        Json.Push(attachments,item);
+    }Json.Set(root,"attachments",attachments);return Json.Stringify(root);
+}
+fn RuntimeOnly(m:core.Model)->bool{
+    if(m.AssetRevision>1){return false;}
+    if(m.SourceRoot!=""||m.SourceRootLexeme!=""||m.SourceMetadata!=""||m.MeshMetadata.Len()>0){return false;}
+    for i in 0..m.Clippings.Len(){if(m.Clippings[i].Color!=""){return false;}}
+    // The asset GUID registry may contain editor-only unused entries; all
+    // retained resources must have an actual attachment binding.
+    for i in 0..m.Assets.Len(){var bound=false;for j in 0..m.AssetBindings.Len(){if(m.AssetBindings[j].Guid==m.Assets[i].Guid){bound=true;}}if(!bound){return false;}}
+    return true;
+}
+// Export from the shared checked native codec. Explicit creator metadata is
+// discarded only in the runtime derivative; source bytes remain untouched.
+pub fn PackProject(native:string)->PackResult{
+    var decoded=core.Decode(native);if(!decoded.Ok){return PackFailure(decoded.Error);}var m=decoded.Value;
+    m.SourceRoot="";m.SourceRootLexeme="";m.SourceMetadata="";m.MeshMetadata=[];for i in 0..m.Clippings.Len(){m.Clippings[i].Color="";}
+    var assets:[core.AssetRecord]=[];for i in 0..m.Assets.Len(){const a=m.Assets[i];var bound=false;for j in 0..m.AssetBindings.Len(){if(m.AssetBindings[j].Guid==a.Guid){bound=true;}}if(bound){assets.Push(new core.AssetRecord{Guid:a.Guid.AsBytes().AsString(),Path:a.Path.AsBytes().AsString()});}}m.Assets=assets;if(m.AssetRevision>0){m.AssetRevision=1;}
+    const payload=core.Encode(m);const bytes=payload.AsBytes();if(bytes.Len()==0||bytes.Len()>PayloadLimit()||!RuntimeOnly(m)){return PackFailure("invalid runtime model or bounded payload");}
+    const digest=Crypto.Sha256(payload);const hash=digest.AsBytes();const magic=Magic().AsBytes();const n=bytes.Len();var data=Bytes.New(HeaderBytes()+n);
+    for i in 0..8{data[i]=magic[i];}data[8]=(n/16777216) as int32;data[9]=(n/65536%256) as int32;data[10]=(n/256%256) as int32;data[11]=(n%256) as int32;
+    for i in 0..64{data[12+i]=hash[i];}for i in 0..n{data[HeaderBytes()+i]=bytes[i];}
+    return new PackResult{Ok:true,Error:"",Data:data,Manifest:ManifestOf(m,digest),PayloadSha256:digest};
+}
+fn ClipIndex(m:core.Model,name:string)->int32{for i in 0..m.Clips.Len(){if(m.Clips[i].Name==name){return i;}}return -1;}
+fn CopyVertex(v:clipping.Vertex)->Vertex{return new Vertex{X:v.X,Y:v.Y,U:v.U,V:v.V};}
+class Fan {Ok:bool; Vertices:[Vertex];}
+fn TriangleList(faces:[clipping.Vertex],masked:bool,mask:clipping.Polygon)->Fan{
+    var result=new Fan{Ok:true,Vertices:[]};if(!masked){for i in 0..faces.Len(){result.Vertices.Push(CopyVertex(faces[i]));}return result;}
+    if(!mask.Ok){return new Fan{Ok:false,Vertices:[]};}if(mask.Empty){return result;}
+    for i in 0..faces.Len()/3{const p=clipping.Triangle(mask,faces[i*3],faces[i*3+1],faces[i*3+2]);if(!p.Ok){return new Fan{Ok:false,Vertices:[]};}if(p.Vertices.Len()<3){continue;}
+        const a=p.Vertices[0];for j in 1..p.Vertices.Len()-1{const b=p.Vertices[j];const c=p.Vertices[j+1];if(!clipping.Nondegenerate(a,b,c)){continue;}
+            if(result.Vertices.Len()+3>196608){return new Fan{Ok:false,Vertices:[]};}result.Vertices.Push(CopyVertex(a));result.Vertices.Push(CopyVertex(b));result.Vertices.Push(CopyVertex(c));}
+    }return result;
+}
+fn SurfaceOf(m:core.Model,id:string,path:string,clip:int32,time:float64,vertices:[Vertex])->Surface{
+    const color=core.EffectiveTint(m,id,clip,time);const index=core.AtlasIndex(m,id);var x:int32=0;var y:int32=0;var w:int32=0;var h:int32=0;if(index>=0){const c=m.Atlas[index];x=c.X;y=c.Y;w=c.Width;h=c.Height;}
+    var owned:[Vertex]=[];for i in 0..vertices.Len(){const v=vertices[i];owned.Push(new Vertex{X:v.X,Y:v.Y,U:v.U,V:v.V});}
+    return new Surface{Id:id.AsBytes().AsString(),Key:ResourceKey(m,id,path),Path:path.AsBytes().AsString(),Crop:index>=0,CropX:x,CropY:y,CropWidth:w,CropHeight:h,R:color.R,G:color.G,B:color.B,A:color.A,RGB:core.TintRGB(color),Opacity:core.TintByte(color.A),Vertices:owned};
+}
+pub class Rig{
+    readonly Ok:bool; readonly Error:string; readonly model:core.Model; readonly PayloadSha256:string;
+    pub fn Name()->string{if(!self.Ok){return "";}return self.model.Name.AsBytes().AsString();}
+    pub fn Clips()->[ClipInfo]{var out:[ClipInfo]=[];if(self.Ok){for i in 0..self.model.Clips.Len(){const c=self.model.Clips[i];out.Push(new ClipInfo{Name:c.Name.AsBytes().AsString(),Duration:c.Duration});}}return out;}
+    pub fn Skins()->[SkinInfo]{var out:[SkinInfo]=[];if(self.Ok){for i in 0..self.model.Skins.Len(){const s=self.model.Skins[i];out.Push(new SkinInfo{Id:s.Id.AsBytes().AsString(),Name:s.Name.AsBytes().AsString()});}}return out;}
+    pub fn Resources()->[Resource]{if(!self.Ok){return [];}return ResourcesOf(self.model);}
+    pub fn Manifest()->string{if(!self.Ok){return "";}return ManifestOf(self.model,self.PayloadSha256);}
+    pub fn Sample(name:string,time:float64,skinId:string)->Frame{
+        if(!self.Ok||!Finite(time)){return FrameFailure("invalid runtime rig or time");}var clip:int32=-1;if(name!=""){clip=ClipIndex(self.model,name);if(clip<0){return FrameFailure("unknown clip");}}
+        if(time<0.0||(clip<0&&time!=0.0)||(clip>=0&&time>self.model.Clips[clip].Duration)){return FrameFailure("sample outside exact clip time bounds");}
+        var selected=skinId;if(selected==""){selected=self.model.ActiveSkin.AsBytes().AsString();}if(self.model.Skins.Len()>0&&core.FindSkin(self.model,selected)<0){return FrameFailure("unknown skin");}if(self.model.Skins.Len()==0&&selected!=""&&selected!="default"){return FrameFailure("unknown implicit skin");}
+        const poses=core.Evaluate(self.model,clip,time);if(poses.Len()!=self.model.Bones.Len()){return FrameFailure("invalid evaluated world pose");}
+        var out=new Frame{Ok:true,Error:"",Bones:[],Surfaces:[]};for i in 0..poses.Len(){const p=poses[i];const bone=self.model.Bones[i];out.Bones.Push(new BonePose{Name:bone.Name.AsBytes().AsString(),Parent:bone.Parent,X:p.X,Y:p.Y,A:core.PoseA(p),B:core.PoseB(p),C:core.PoseC(p),D:core.PoseD(p),Length:p.Length});}
+        var order=core.VisibleAttachmentOrderAtSkin(self.model,selected,clip,time);var active:Map<string,bool> = Map.New();if(self.model.Clippings.Len()>0){for i in 0..order.Len(){active.Set(order[i].Id,true);}order=core.AttachmentOrderAt(self.model,clip,time);}
+        var masked=false;var mask=clipping.Empty();var total:int32=0;
+        for i in 0..order.Len(){const item=order[i];if(item.Mask){masked=true;mask=geometry.MaskWorld(poses,self.model.Clippings[item.Index]);continue;}
+            const clipped=masked;if(masked&&core.ClippingEndsAt(self.model,self.model.Clippings[0],order,i)){masked=false;}if(self.model.Clippings.Len()>0&&!active.Has(item.Id)){continue;}
+            var faces:[clipping.Vertex]=[];var path="";if(item.Mesh){const mesh=self.model.Meshes[item.Index];path=mesh.AssetPath.AsBytes().AsString();const p=skin.TransformMeshDeformed(poses,mesh,core.SampleDeform(self.model,mesh.Id,clip,time));if(!p.Ok){return FrameFailure(p.Error);}faces=geometry.MeshFaces(mesh,p);}
+            else{const region=self.model.Slots[item.Index];path=region.AssetPath.AsBytes().AsString();const p=skin.TransformRegionPose(poses[region.BoneIndex],region.X,region.Y,region.Width,region.Height,region.Rotation);if(!p.Ok){return FrameFailure(p.Error);}faces=geometry.RegionFaces(p);}
+            const fan=TriangleList(faces,clipped,mask);if(!fan.Ok){return FrameFailure("invalid or oversized clipped fan");}total+=fan.Vertices.Len();if(total>196608){return FrameFailure("runtime frame triangle budget exceeded");}
+            if(fan.Vertices.Len()>0){out.Surfaces.Push(SurfaceOf(self.model,item.Id,path,clip,time,fan.Vertices));}
+        }return out;
+    }
+    pub fn EventsBetween(name:string,from:float64,to:float64,wraps:int32)->Events{
+        if(!self.Ok){return EventFailure("invalid runtime rig");}const clip=ClipIndex(self.model,name);if(clip<0){return EventFailure("unknown event clip");}const batch=core.CollectEvents(self.model,clip,from,to,wraps);if(!batch.Ok){return EventFailure(batch.Error);}var out=new Events{Ok:true,Error:"",Values:[]};
+        for i in 0..batch.Events.Len(){const e=batch.Events[i];out.Values.Push(new Event{Id:e.Id.AsBytes().AsString(),Name:e.Name.AsBytes().AsString(),Time:e.Time,Loop:e.Loop,Integer:e.Integer,Number:e.Number,Text:e.Text.AsBytes().AsString()});}return out;
+    }
+}
+fn Failure(error:string)->Rig{return new Rig{Ok:false,Error:error,model:core.NewEmpty("Invalid"),PayloadSha256:""};}
+pub fn Parse(data:bytes)->Rig{
+    if(data.Len()<HeaderBytes()||data.Len()>HeaderBytes()+PayloadLimit()||data.Slice(0,8).AsString()!=Magic()){return Failure("invalid runtime binary magic or length");}
+    const n=(data[8] as int64)*16777216+(data[9] as int64)*65536+(data[10] as int64)*256+data[11] as int64;
+    if(n<=0||n>PayloadLimit()||n+HeaderBytes()!=data.Len()){return Failure("invalid runtime binary payload length");}
+    const hash=data.Slice(12,76).AsString();const payload=data.Slice(HeaderBytes(),data.Len());if(utf8.first_error(payload)>=0){return Failure("runtime payload is not UTF-8");}
+    const text=payload.AsString();if(Crypto.Sha256(text)!=hash){return Failure("runtime payload SHA-256 mismatch");}
+    const decoded=core.Decode(text);if(!decoded.Ok){return Failure(decoded.Error);}if(!RuntimeOnly(decoded.Value)||core.Encode(decoded.Value)!=text){return Failure("noncanonical or authoring runtime payload");}
+    return new Rig{Ok:true,Error:"",model:decoded.Value,PayloadSha256:hash.AsBytes().AsString()};
+}

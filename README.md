@@ -74,7 +74,7 @@ invalid hierarchy and malformed time without changing the destination bytes.
 
 ### Runtime geometry primitives
 
-`src/Skinning.wang` provides rigid point/rectangular region attachments and
+`runtime/src/Skinning.wang` provides rigid point/rectangular region attachments and
 CPU weighted mesh positions using evaluated world poses. Inputs are bounded to
 16,384 vertices, at most four distinct bone influences each and 98,304 triangle
 indices; positive weights are normalized by relative scaling. Invalid inputs
@@ -611,3 +611,11 @@ and straight-alpha tint for regions and weighted meshes; Tree, validated
 vertex edits, create/remove and Undo. One unweighted convex mask is supported;
 weighted/concave/inverse/nested and animated mask switching remain explicit
 unsupported cases. [Clipping contract](docs/SPX.md#spx-version-22-convex-clipping-attachment).
+
+## Headless game runtime
+
+Use the independent [Wang runtime package](runtime/README.md) and explicit
+`export-runtime INPUT.spx NEW.spxr` / `export-resources INPUT.spx NEW.json`
+for a versioned canonical bounded SPXRBIN1 envelope, resource GUID manifest,
+affine CPU bone/triangle snapshots and events. It uses the editor's same checked
+model/geometry; no GUI dependency, image loader or GPU API.

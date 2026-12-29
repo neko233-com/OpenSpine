@@ -86,6 +86,9 @@ class Verifier:
         ):
             self.run("CLI:" + script, [sys.executable, f"tools/{script}", str(binary)])
 
+        self.run("CLI:runtime-export-and-independent-consumer",
+                 [sys.executable, "tools/VerifyRuntimeExport.py", str(binary), "--wang", self.wang])
+
     def verify_profiles(self):
         # A typed installed dependency requires an ordinary filesystem source
         # package, not the direct single-file scope. Check the exact Dev
@@ -95,6 +98,7 @@ class Verifier:
         local = ROOT / stage
         local.mkdir()
         shutil.copytree(ROOT / "src", local / "src")
+        shutil.copytree(ROOT / "runtime/src", local / "runtime/src")
         shutil.copy2(ROOT / "profiles/Dev/wang.toml", local / "wang.toml")
         shutil.copy2(ROOT / "profiles/Dev/wang.lock", local / "wang.lock")
         self.run("strict:Dev-ordinary-profile", [self.wang, "check", str(stage)])

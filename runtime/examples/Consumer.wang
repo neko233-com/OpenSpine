@@ -1,0 +1,34 @@
+import openspine_runtime as runtime;
+import fs;
+import os;
+@Version("1")
+fn Near(a:float64,b:float64){Assert(Math.Abs(a-b)<0.000001);}
+fn Clone(data:bytes)->bytes{var out=Bytes.New(data.Len());for i in 0..data.Len(){out[i]=data[i];}return out;}
+fn Envelope(payload:string)->bytes{
+    const raw=payload.AsBytes();const hash=Crypto.Sha256(payload).AsBytes();const magic="SPXRBIN1".AsBytes();const n=raw.Len();var out=Bytes.New(76+n);
+    for i in 0..8{out[i]=magic[i];}out[8]=(n/16777216) as int32;out[9]=(n/65536%256) as int32;out[10]=(n/256%256) as int32;out[11]=(n%256) as int32;
+    for i in 0..64{out[12+i]=hash[i];}for i in 0..n{out[76+i]=raw[i];}return out;
+}
+fn main(){
+    const args=os.args();AssertEq(args.Len(),3);const native=fs.read_byte_buf_limited_large(args.Get(0),1048576);const binary=fs.read_byte_buf_limited_large(args.Get(1),1048652);const resource=fs.read_byte_buf_limited_large(args.Get(2),1048576);
+    Assert(native.ok&&binary.ok&&resource.ok);const packed=runtime.PackProject(native.data.AsString());Assert(packed.Ok);AssertEq(Crypto.HexEncode(packed.Data),Crypto.HexEncode(binary.data));AssertEq(packed.Manifest,resource.data.AsString());
+    const rig=runtime.Parse(binary.data);Assert(rig.Ok);AssertEq(rig.Name(),"Clipping");AssertEq(runtime.Schema(),"openspine-runtime/v1");AssertEq(rig.Manifest(),packed.Manifest);
+    const resources=rig.Resources();AssertEq(resources.Len(),4);for i in 0..resources.Len(){AssertEq(resources[i].Guid.AsBytes().Len(),32);Assert(resources[i].Key.StartsWith("g:"));Assert(resources[i].Path.StartsWith("Art/"));}
+    const clips=rig.Clips();AssertEq(clips.Len(),1);AssertEq(clips[0].Name,"Move");AssertEq(clips[0].Duration,1.0);
+    const setup=rig.Sample("",0.0,"");Assert(setup.Ok);AssertEq(setup.Bones.Len(),2);Near(setup.Bones[0].A,-1.732050807568877);Near(setup.Bones[0].C,-1.0);Near(setup.Bones[0].D,3.0);
+    const frame=rig.Sample("Move",0.5,"");Assert(frame.Ok);AssertEq(frame.Surfaces.Len(),3);var front=false;var mesh=false;var outside=false;
+    for i in 0..frame.Surfaces.Len(){const s=frame.Surfaces[i];Assert(s.Id!="Mask"&&s.Id!="End");Assert(s.Key.StartsWith("g:"));Assert(s.Vertices.Len()>0&&s.Vertices.Len()%3==0);
+        if(s.Id=="Front"){front=true;Assert(s.Crop);AssertEq(s.CropWidth,2);for j in 0..s.Vertices.Len(){const v=s.Vertices[j];Assert(v.U<=0.500001);}}
+        if(s.Id=="Mesh"){mesh=true;AssertEq(s.Opacity,128);}
+        if(s.Id=="Outside"){outside=true;AssertEq(s.Vertices.Len(),6);}
+    }Assert(front&&mesh&&outside);
+    var owned=rig.Sample("Move",0.5,"");const oldX=owned.Surfaces[0].Vertices[0].X;owned.Surfaces[0].Vertices[0].X=oldX+1000.0;Near(rig.Sample("Move",0.5,"").Surfaces[0].Vertices[0].X,oldX);
+    const events=rig.EventsBetween("Move",0.0,0.5,0);Assert(events.Ok);AssertEq(events.Values.Len(),1);AssertEq(events.Values[0].Name,"Hit");AssertEq(events.Values[0].Integer,17);
+    const wrapped=rig.EventsBetween("Move",0.75,0.5,1);Assert(wrapped.Ok);AssertEq(wrapped.Values.Len(),1);AssertEq(wrapped.Values[0].Name,"Hit");
+    Assert(!runtime.Parse(Envelope(native.data.AsString())).Ok); // valid hash, but author records
+    Assert(!runtime.Parse(Envelope("not SPX")).Ok);
+    Assert(!runtime.PackProject("not SPX").Ok);
+    Assert(!rig.Sample("unknown",0.0,"").Ok);Assert(!rig.Sample("Move",1.1,"").Ok);Assert(!rig.Sample("Move",0.0,"unknown").Ok);
+    var bad=Clone(binary.data);bad[0]=0;Assert(!runtime.Parse(bad).Ok);bad=Clone(binary.data);bad[12]=0;Assert(!runtime.Parse(bad).Ok);bad=Clone(binary.data);bad[11]=0;Assert(!runtime.Parse(bad).Ok);Assert(!runtime.Parse(binary.data.Slice(0,binary.data.Len()-1)).Ok);
+    Io.Println("independent runtime binary/resources affine/UV/clip/alpha/events OK");
+}

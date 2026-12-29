@@ -27,7 +27,7 @@ Agent CLI 已支持 add-bone、set-bone、add-clip、set-key、remove-key；
 最多 8 MiB 序列化数据的内存撤销/重做（不持久化）；定向 VM/native 各 4/4，
 原生 CLI 骨骼、动画片段、关键帧编辑及失败保留原文件已验证。
 
-`src/Skinning.wang` 提供刚性点/矩形挂件与 CPU 蒙皮顶点计算：最多 16,384
+`runtime/src/Skinning.wang` 提供刚性点/矩形挂件与 CPU 蒙皮顶点计算：最多 16,384
 顶点、每顶点四个不同骨骼影响、98,304 三角形索引；权重归一化并拒绝非有限数、
 零权重和非法索引，不返回部分结果。定向 VM/native 各 7/7。当前是几何计算，
 不包括贴图、GPU 渲染、SPX 蒙皮存储、缩放与剪切及编辑器创作流程。
@@ -303,3 +303,10 @@ SPX/21 支持 Normal 继承下 X/Y 独立局部剪切角度、原生绝对值或
 SPX/22 支持真正独立的凸多边形裁剪附件，即使结束 Slot 的附件被隐藏，
 仍会准确结束裁剪。CPU 裁剪保留区域/加权网格 UV 与直通 Alpha 染色，
 支持树选择、顶点修改、创建/删除和 Undo；暂不支持加权/凹多边形/反向/嵌套裁剪及动态切换裁剪。
+
+## 无界面游戏运行时
+
+独立 [Wang 运行时库](runtime/README.md)，使用 `export-runtime INPUT.spx NEW.spxr`
+和 `export-resources INPUT.spx NEW.json` 显式导出带版本、长度和 SHA-256 校验的
+SPXRBIN1 包及资源 GUID 清单；与编辑器共享仿射姿态、骨骼蒙皮、裁剪和事件求值。
+纯 CPU 快照，不依赖 GUI，不自动复制资源，也不代表已完成 GPU 蒙皮或外部引擎集成。
