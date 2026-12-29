@@ -306,6 +306,28 @@ pub fn RemoveEventKey(model:project.Model,id:string)->EditResult{
     const index=project.FindEventKey(m,id);if(index<0){return Failure("unknown event key");}
     var keys:[project.EventKey]=[];for i in 0..m.EventKeys.Len(){if(i!=index){keys.Push(m.EventKeys[i]);}}m.EventKeys=keys;return Checked(m);
 }
+pub fn EnableAssetCatalog(model:project.Model)->EditResult{
+    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
+    if(m.AssetRevision!=0){return Failure("asset catalog already enabled");}m.AssetRevision=1;
+    for i in 0..m.Slots.Len(){const s=m.Slots[i];if(!m.BindAssetPath(s.Id,s.AssetPath)){return Failure("asset catalog migration refused");}}
+    for i in 0..m.Meshes.Len(){const s=m.Meshes[i];if(!m.BindAssetPath(s.Id,s.AssetPath)){return Failure("asset catalog migration refused");}}
+    return Checked(m);
+}
+pub fn RegisterAsset(model:project.Model,guid:string,path:string,revision:int32)->EditResult{
+    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
+    if(m.AssetRevision<=0 || m.AssetRevision!=revision || revision>=2147483646 || m.Assets.Len()>=4096 || !project.CanonicalGuid(guid) || project.AssetIndex(m,guid)>=0){return Failure("stale/disabled asset catalog or invalid GUID");}
+    m.Assets.Push(new project.AssetRecord{Guid:guid,Path:path});m.AssetRevision+=1;return Checked(m);
+}
+pub fn MoveAssetReference(model:project.Model,guid:string,revision:int32,expected:string,target:string)->EditResult{
+    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;const index=project.AssetIndex(m,guid);
+    if(m.AssetRevision<=0 || m.AssetRevision!=revision || revision>=2147483646 || index<0 || m.Assets[index].Path!=expected || target==expected){return Failure("stale asset catalog or expected path mismatch");}
+    m.Assets[index].Path=target;
+    for i in 0..m.AssetBindings.Len(){const b=m.AssetBindings[i];if(b.Guid!=guid){continue;}
+        const region=FindSlot(m,b.AttachmentId);const mesh=FindMesh(m,b.AttachmentId);
+        if(region>=0){m.Slots[region].AssetPath=target;}else if(mesh>=0){m.Meshes[mesh].AssetPath=target;}else{return Failure("missing bound attachment");}
+    }
+    m.AssetRevision+=1;return Checked(m);
+}
 pub fn FindSlot(model: project.Model, id: string) -> int32 {
     for i in 0..model.Slots.Len() { if (model.Slots[i].Id == id) { return i; } }
     return -1;
@@ -319,6 +341,7 @@ pub fn SetRegion(model: project.Model, id: string, name: string, bone: int32, as
     var region = new project.RegionSlot { Id: id, Name: name, BoneIndex: bone, AssetPath: asset, X: x, Y: y, Rotation: rotation, Width: width, Height: height };
     if (index < 0) { m.Slots.Push(region); if(m.DrawOrder.Len()>0){m.DrawOrder.Push(id);}for i in 0..m.DrawKeys.Len(){m.DrawKeys[i].Ids.Push(id);} }
     else { if(project.AtlasIndex(m,id)>=0 && m.Slots[index].AssetPath!=asset){return Failure("remove atlas rectangle before changing PNG path");} m.Slots[index] = region; }
+    if(!m.BindAssetPath(id,asset)){return Failure("asset catalog binding refused");}
     return Checked(m);
 }
 pub fn RemoveRegion(model: project.Model, id: string) -> EditResult {
@@ -331,6 +354,7 @@ pub fn RemoveRegion(model: project.Model, id: string) -> EditResult {
     var slots: [project.RegionSlot] = [];
     for i in 0..m.Slots.Len() { if (i != index) { slots.Push(m.Slots[i]); } }
     m.Slots = slots;
+    if(!m.UnbindAsset(id)){return Failure("asset catalog unbind refused");}
     m.DrawOrder=WithoutAttachment(m,id);
     m.Atlas=WithoutAtlas(m,id);
     m.DrawKeys=WithoutDrawAttachment(m,id);
@@ -377,6 +401,7 @@ pub fn SetMesh(model: project.Model, mesh: project.MeshSlot) -> EditResult {
             for j in 0..prior.Indices.Len(){if(prior.Indices[j]!=owned.Indices[j]){return Failure("clear mesh topology metadata before changing topology");}}
         }
         if(project.AtlasIndex(m,mesh.Id)>=0 && m.Meshes[index].AssetPath!=mesh.AssetPath){return Failure("remove atlas rectangle before changing PNG path");} m.Meshes[index] = owned; }
+    if(!m.BindAssetPath(mesh.Id,mesh.AssetPath)){return Failure("asset catalog binding refused");}
     return Checked(m);
 }
 pub fn RemoveMesh(model: project.Model, id: string) -> EditResult {
@@ -390,6 +415,7 @@ pub fn RemoveMesh(model: project.Model, id: string) -> EditResult {
     var meshes: [project.MeshSlot] = [];
     for i in 0..m.Meshes.Len() { if (i != index) { meshes.Push(m.Meshes[i]); } }
     m.Meshes = meshes;
+    if(!m.UnbindAsset(id)){return Failure("asset catalog unbind refused");}
     m.MeshMetadata=WithoutMeshMetadata(m,id);
     m.DrawOrder=WithoutAttachment(m,id);
     m.Atlas=WithoutAtlas(m,id);
@@ -433,6 +459,7 @@ pub fn BindAtlasRect(model:project.Model,id:string,asset:string,x:int32,y:int32,
     const region=FindSlot(m,id);const mesh=FindMesh(m,id);
     if(region>=0){m.Slots[region].AssetPath=asset;}
     else if(mesh>=0){m.Meshes[mesh].AssetPath=asset;}else{return Failure("unknown atlas attachment");}
+    if(!m.BindAssetPath(id,asset)){return Failure("asset catalog binding refused");}
     const r=new project.AtlasRect{Id:id,X:x,Y:y,Width:w,Height:h};
     const i=project.AtlasIndex(m,id);if(i>=0){m.Atlas[i]=r;}else{m.Atlas.Push(r);}
     return Checked(m);

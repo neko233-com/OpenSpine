@@ -75,7 +75,7 @@ class Verifier:
         for script in (
             "VerifyEditorImport.py", "VerifyEditorInventory.py", "VerifyEditorMember.py",
             "VerifyEditorSelection.py", "VerifyEditorSnapshot.py", "VerifyPersistedIk.py",
-            "VerifySourceProfile.py", "VerifyDrawOrder.py", "VerifyAtlasRect.py", "VerifyAtlasImport.py", "VerifyLargeAtlas.py", "VerifyCubicCurve.py", "VerifySampledCurve.py", "VerifyEventTimeline.py", "VerifyAnimatedOrder.py", "VerifySlotGroup.py", "VerifySourceSlotGroup.py", "VerifyMeshAuthor.py", "VerifySourceMesh.py", "VerifyMeshMetadata.py", "VerifyDeform.py", "VerifySampledDeform.py",
+            "VerifySourceProfile.py", "VerifyDrawOrder.py", "VerifyAtlasRect.py", "VerifyAtlasImport.py", "VerifyLargeAtlas.py", "VerifyCubicCurve.py", "VerifySampledCurve.py", "VerifyEventTimeline.py", "VerifyAnimatedOrder.py", "VerifySlotGroup.py", "VerifySourceSlotGroup.py", "VerifyMeshAuthor.py", "VerifySourceMesh.py", "VerifyMeshMetadata.py", "VerifyDeform.py", "VerifySampledDeform.py", "VerifyAssetCatalog.py",
         ):
             self.run("CLI:" + script, [sys.executable, f"tools/{script}", str(binary)])
 

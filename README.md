@@ -179,7 +179,7 @@ perform GPU skinning or validate physical mouse input.
 ### Explicit JSON editor project conversion
 
 Two different project families currently use the `.spx` extension. Native
-OpenSpine SPX/1–16 is tab-separated; JSON editor-project version 1 is a different
+OpenSpine SPX/1–17 is tab-separated; JSON editor-project version 1 is a different
 format. Ordinary open/validate rejects JSON rather than confusing the formats.
 A separately invoked converter accepts a deliberately narrow bind-pose, rigid region, and linear translation/rotation subset:
 
@@ -564,3 +564,7 @@ Inspector edits local per-influence X/Y with Undo and exact timeline selection.
 SPX/16 retains original sampled cubic deform progress and exact raw timing,
 with explicit linearization and Undo rather than silent native substitution.
 [Sampled deform contract](docs/SPX.md#spx-version-16-source-sampled-cubic-deform-progress).
+
+SPX/17 offers opt-in persisted asset GUIDs, shared atlas references and exact
+metadata-only refactor guards independent of attachment IDs and paths.
+[Asset catalog commands](docs/SPX.md#spx-version-17-persistent-asset-guid-catalog).

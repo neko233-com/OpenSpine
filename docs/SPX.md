@@ -535,3 +535,35 @@ CLI `inspect-deform-curves INPUT`,
 `remove-deform-curve INPUT OUTPUT CLIP MESH START`.
 Explicit remove linearizes the segment and restores SPX/15 if the last
 sampled curve; previous format bytes remain unchanged without curves.
+
+## SPX version 17: persistent asset GUID catalog
+
+Opt in with `enable-asset-catalog INPUT OUTPUT`. Existing SPX/1–16 bytes
+remain unchanged without migration; the catalog persists even if empty.
+Each canonical 32 lowercase hexadecimal nonzero GUID identifies an asset,
+not a relative path, region/mesh ID, row ordinal or skin. Migration allocates
+one GUID per distinct existing path and creates a binding for every
+attachment. Two attachments using the same atlas share one GUID but retain
+distinct attachment IDs and crop rectangles. Catalog rows (`asset-catalog
+REVISION`, `asset GUID PATH`, `asset-binding ATTACHMENT_ID GUID`) follow
+existing records. All binding paths must match their referenced catalog
+record. Maximum 4,096 assets, native model attachment limit 288, original
+1 MiB file budget. Wang's lexical index rejects path aliases, ASCII case
+inconsistency and file/directory-prefix collisions; no filesystem scan or
+automatic moves. New attachments bind an existing matching path or allocate
+a new GUID; removing attachment leaves its asset registered.
+
+CLI `inspect-assets INPUT`, `resolve-asset INPUT GUID`,
+`register-asset INPUT OUTPUT GUID PATH EXPECTED_REVISION`,
+`plan-asset-refactor INPUT GUID EXPECTED_REVISION OLD_PATH NEW_PATH`, and
+`rename-asset-reference INPUT OUTPUT GUID EXPECTED_REVISION OLD_PATH NEW_PATH`.
+The read-only plan validates the candidate, reports exact affected attachment
+IDs and old revision. Apply updates catalog path and every bound attachment
+in that project snapshot, preserving stable GUID/crops, and increments
+catalog revision. It does not move a filesystem path or inspect file bytes;
+a separately authorized move is required. A stale revision, old path mismatch,
+unknown GUID, path collision or invalid reference refuses before publication.
+Undo restores the previous exact snapshot and revision; revision is a
+persisted snapshot guard, not an external monotonic clock. External agents
+must use their current document/frame identity where simultaneous writers
+matter.

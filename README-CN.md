@@ -80,7 +80,7 @@ SPX/3 加权网格编辑器预览已落地：真实 CPU 蒙皮坐标投影为 GP
 
 ### JSON 编辑器工程转换
 
-两种不同格式共用 .spx 后缀：本工程 SPX/1–16 与 JSON 编辑器工程 v1
+两种不同格式共用 .spx 后缀：本工程 SPX/1–17 与 JSON 编辑器工程 v1
 不可混用，普通打开/验证会拒绝 JSON。显式 inspect-editor-project 检查
 可转换性，import-editor-project 将受限绑定姿势、刚性挂件与线性平移/旋转轨道转换为新的目标文件，不写源文件。
 `wang run src/Main.wang -- import-editor-project Original.spx NewNative.spx`
@@ -270,3 +270,6 @@ SPX/15 支持原生及受限原版 4.3 网格形变关键帧，区分无权重�
 
 SPX/16 保留原版受限采样三次贝塞尔形变插值和原始时间控制点，支持显式线性化、
 Undo，并拒绝静默拆分采样曲线。
+
+SPX/17 支持显式启用持久化资产 GUID，同一图集由不同附件共享一个资产 GUID，
+路径重构需匹配原路径和版本号；仅修改工程引用，不会擅自移动实际文件。
