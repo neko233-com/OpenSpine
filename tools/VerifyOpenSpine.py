@@ -282,6 +282,9 @@ def main():
     parser.add_argument("--timeout", type=int, default=180, help="per-command seconds (30..900)")
     parser.add_argument("--report", type=Path, help="create a new report JSON, never overwrite")
     args = parser.parse_args()
+    if os.environ.get("CWANG", "0") != "0":
+        parser.error("normal comprehensive verification requires CWANG=0; external bridge is a separate explicit experiment")
+    os.environ["CWANG"] = "0"
     if not 30 <= args.timeout <= 900:
         parser.error("--timeout must be 30..900 seconds")
     wang = args.wang.resolve(strict=True)

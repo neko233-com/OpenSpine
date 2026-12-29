@@ -28,6 +28,8 @@ candidate executable and receipts; temporary source/caches remain scoped
 and disappear after successful publication. An explicit batch rebuild keeps
 the previous runnable Dev generation if compilation/readiness fails.
 
+All normal profile builds, tests, checks and packaging explicitly use `CWANG=0` (POSIX `export CWANG=0` or PowerShell `$env:CWANG = '0'`). No external C/C++ compiler/SDK environment or silent fallback to `CWANG=1`. External bridge1 is a separate explicit experiment; historical hosted receipts are not stock native evidence.
+
 With exact compiler and tool paths, create each package in a new private
 output root. The following commands are an example for a sibling Wang/GUI
 checkout; substitute existing exact paths and compute the actual compiler SHA.
