@@ -650,3 +650,21 @@ is an explicit Undo-able action. Actual CGL framebuffer readback: 618
 cyan edge pixels disappeared on Clear, and exact Undo restored the mask
 and encoded model. For arbitrary metadata values or edge editing use CLI;
 topology changes fail closed until explicit clearing.
+
+### Mesh deform timeline editing
+
+Select an active mesh in Animation mode, scrub to the desired time, scroll
+the Inspector to Deform, select a vertex and its local bone influence, then
+adjust X/Y in five-unit increments. The edit creates or replaces one key;
+source mode and outgoing interpolation are retained, with explicit linear/
+stepped toggle and removal on a keyed frame. The selected mesh has a timeline
+lane with exact stable key IDs for scrubbing. Setup experience remains
+separate; geometry/influence edits fail while deform keys reference the
+layout. Inactive alternatives do not author through the visible Inspector.
+No physical-pointer or cubic/automatic deform editing claim.
+
+Native M4 CGL synthetic original-source test independently verified
+weighted source sparse remap, CPU world X=-40 at t=.5, followed by a
+registered local X+5 key edit changing the weighted world point by +1.25.
+The same-time GPU selected-mesh mask changed 336 pixels. Stable timeline
+hit, registered Undo, exact original encoded model/mask all verified.

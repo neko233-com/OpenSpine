@@ -450,7 +450,7 @@ for arbitrary weight decimals. Nonunit totals are refused instead of
 renormalized and silently altering source shape. Mesh groups, setup and
 animated active/hidden choice, and mixed region/mesh draw order are preserved
 with the existing SPX/3–13 representation as appropriate; optional metadata uses SPX/14. No implicit image
-or atlas loads. Hull, edges, width/height metadata use the SPX/14 extension below. Linked mesh, deform,
+or atlas loads. Hull, edges, width/height metadata use the SPX/14 extension below. Linear/stepped mesh deform is described in SPX/15 below. Linked mesh,
 animated color, multi-skin and unrecognized fields are rejected rather than
 discarded. Original source/companion never changed; new output only.
 
@@ -478,3 +478,39 @@ Topology edits are intentionally blocked while metadata remains, rather than
 silently remapping original authoring intent. Vertex positions/UV/weights may
 change without changing vertex indexing. Explicit clear is required before
 topology changes. Deleting a mesh also deletes its attached metadata.
+
+## SPX version 15: deform key tracks
+
+Each `deform-key CLIP_INDEX MESH_ID TIME_HEX MODE STEP VALUE_HEX...`
+stores an exact key with one pair of local components per canonical mesh
+influence (including one rigid influence per unweighted vertex). Clip/mesh
+stable identity and strictly increasing times per track; a track cannot mix
+representations. Mode 0 is native float64 local additive offsets. Mode 1 is
+source unweighted absolute local float32 values (source adds sparse offsets
+to setup values at key construction). Mode 2 is source weighted per-influence
+float32 additive offsets, reordered from the source record's original bone
+order to native canonical order. Source time and values preserve float32
+identity; linear interpolation uses float32 in source modes and float64 in
+native mode. Before first key use setup; exact key/outgoing stepped or
+linear segment and final held key. CPU skinning adds offsets in local space
+before bone transform/weighting; no arbitrary GPU skinning or original
+renderer bit-identical claim. Source original weighted geometry/weight
+storage remains subject to the bounded mesh conversion contract.
+
+Original JSON uses
+`animations.<clip>.attachments.default.<slot>.<mesh>.deform`.
+Sparse `offset` (scalar index) and `vertices` are expanded with zero
+relative offsets, including omitted vertices at setup. Out-of-bounds shapes,
+collapsed times, unknown/mixed targets, non-linear/stepped curves and
+other attachment timeline types refuse. Source unweighted keys are expanded
+to absolute local positions, not treated as weighted offsets. At most 1,024
+keys and 32,768 values per project; original 1 MiB encoded file cap.
+
+CLI: `set-deform-key INPUT OUTPUT CLIP MESH TIME MODE linear|stepped VALUES...`,
+`remove-deform-key INPUT OUTPUT CLIP MESH TIME`, `inspect-deform-keys INPUT`.
+Modes 1/2 use float32 narrowed values. Geometry, topology, influence edits
+and mesh deletion refuse while deform keys reference the mesh. Explicit clip
+deletion removes its attached keys and remaps remaining clip indices. Clear
+all deform keys to return to the appropriate previous SPX format; old
+SPX/1–14 encode unchanged. No automatic deform remap, cubic source curves,
+linked/shared attachment interpolation or multi-track blending.

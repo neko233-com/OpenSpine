@@ -293,7 +293,7 @@ fn ResetBlend(){
     else if(self.BlendPrimary!=0){self.BlendSecondary=0;}else{self.BlendSecondary=1;}
 }
 pub fn CanEditBlend()->bool {
-    return !self.Animation && !self.Playing && self.AssetMode==0 && self.SelectedMesh()>=0 && self.MeshVertex>=0 && self.BlendPrimary>=0 && self.BlendSecondary>=0;
+    return !self.Animation && !self.Playing && self.AssetMode==0 && !project.HasDeform(self.Model,self.MeshId) && self.SelectedMesh()>=0 && self.MeshVertex>=0 && self.BlendPrimary>=0 && self.BlendSecondary>=0;
 }
 pub fn BlendWeight()->int32 {
     const index=self.SelectedMesh();if(index<0 || self.MeshVertex<0 || self.MeshVertex>=self.Model.Meshes[index].Vertices.Len()){return 0;}
@@ -374,6 +374,58 @@ pub fn ChangeInfluence(operation:int32)->bool{
     var from=active;var to=other;if(operation==3){from=other;to=active;}
     const amount=Math.Imin(100000,units[from]-1) as int32;if(amount<=0){return false;}
     units[from]-=amount;units[to]+=amount;return self.ApplyWeightEdit(bones,units,self.WeightBone);
+}
+pub fn CanEditDeform()->bool{
+    const index=self.SelectedMesh();
+    if(!self.Animation || self.Playing || self.AssetMode!=0 || self.Clip<0 || self.Clip>=self.Model.Clips.Len() || index<0 || self.MeshVertex<0 || self.MeshVertex>=self.Model.Meshes[index].Vertices.Len()){return false;}
+    const order=project.VisibleAttachmentOrderAt(self.Model,self.Clip,self.Time);for i in 0..order.Len(){if(order[i].Id==self.MeshId){return true;}}return false;
+}
+pub fn DeformTime()->float64{if(project.DeformMode(self.Model,self.Clip,self.MeshId)>0){return (self.Time as float32) as float64;}return self.Time;}
+pub fn DeformIndex()->int32{
+    if(!self.CanEditDeform()){return -1;}const mesh=self.Model.Meshes[self.SelectedMesh()];var offset:int32=0;
+    for i in 0..self.MeshVertex{offset+=mesh.Vertices[i].Influences.Len()*2;}
+    const v=mesh.Vertices[self.MeshVertex];for j in 0..v.Influences.Len(){if(v.Influences[j].BoneIndex==self.WeightBone){return offset+j*2;}}return -1;
+}
+pub fn SelectDeformVertex(direction:int32)->bool{
+    if(!self.CanEditDeform() || (direction!=-1 && direction!=1)){return false;}
+    const n=self.MeshVertex+direction;if(n<0 || n>=self.Model.Meshes[self.SelectedMesh()].Vertices.Len()){return false;}
+    self.MeshVertex=n;self.ResetBlend();return true;
+}
+pub fn SelectDeformBone(direction:int32)->bool{
+    if(!self.CanEditDeform() || (direction!=-1 && direction!=1)){return false;}
+    const v=self.Model.Meshes[self.SelectedMesh()].Vertices[self.MeshVertex];for i in 0..v.Influences.Len(){if(v.Influences[i].BoneIndex==self.WeightBone){self.WeightBone=v.Influences[(i+direction+v.Influences.Len())%v.Influences.Len()].BoneIndex;return true;}}return false;
+}
+pub fn DeformValues()->project.DeformValue{
+    if(!self.CanEditDeform()){return new project.DeformValue{Mode:0,Values:[]};}
+    var mode=project.DeformMode(self.Model,self.Clip,self.MeshId);if(mode<0){mode=0;}
+    const sampled=project.SampleDeform(self.Model,self.MeshId,self.Clip,self.DeformTime());
+    const mesh=self.Model.Meshes[self.SelectedMesh()];if(sampled.Values.Len()==0){return new project.DeformValue{Mode:mode,Values:project.DeformNeutral(mesh,mode)};}
+    return sampled;
+}
+pub fn CurrentDeformKey()->int32{return project.DeformKeyIndex(self.Model,self.Clip,self.MeshId,self.DeformTime());}
+pub fn ChangeDeform(operation:int32,delta:float64)->bool{
+    if(!self.CanEditDeform() || operation<0 || operation>3){return false;}const offset=self.DeformIndex();if(offset<0){return false;}
+    const time=self.DeformTime();const at=self.CurrentDeformKey();
+    if(operation==3){
+        const removed=edit.RemoveDeformKey(self.Model,self.Clip,self.MeshId,time);
+        if(!removed.Ok){self.Status=removed.Error;return false;}const error=edit.Record(self.History,removed.Value);if(error!=""){self.Status=error;return false;}
+        self.Model=removed.Value;self.UpdateDirty();self.Status="Removed deform key";return true;
+    }
+    {
+        const sampled=self.DeformValues();var values:[float64]=[];for i in 0..sampled.Values.Len(){values.Push(sampled.Values[i]);}
+        var step=false;if(at>=0){step=self.Model.DeformKeys[at].Step;}
+        else{var previous:float64=-1.0;for j in 0..self.Model.DeformKeys.Len(){const k=self.Model.DeformKeys[j];if(k.ClipIndex==self.Clip && k.MeshId==self.MeshId && k.Time<time && k.Time>previous){previous=k.Time;step=k.Step;}}}
+        if(operation==2){if(at<0){return false;}step=!step;}
+        else{const i=offset+operation;values[i]+=delta;if(sampled.Mode>0){values[i]=(values[i] as float32) as float64;}}
+        const result=edit.SetDeformKey(self.Model,self.Clip,self.MeshId,time,sampled.Mode,step,values);
+    if(!result.Ok){self.Status=result.Error;return false;}const error=edit.Record(self.History,result.Value);if(error!=""){self.Status=error;return false;}
+    self.Model=result.Value;self.UpdateDirty();self.Status="Updated deform key";return true;
+    }
+}
+pub fn SelectDeformKey(index:int32)->bool{
+    if(self.Playing || index<0 || index>=self.Model.DeformKeys.Len()){return false;}
+    const k=self.Model.DeformKeys[index];if(k.ClipIndex!=self.Clip || k.MeshId!=self.MeshId){return false;}
+    return self.Scrub(k.Time);
 }
 pub fn ClearSelectedMeshMetadata()->bool{
     if(!self.CanEditVertex() || project.MeshMetadataIndex(self.Model,self.MeshId)<0){return false;}

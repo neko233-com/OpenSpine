@@ -246,6 +246,7 @@ pub fn RemoveClip(model: project.Model, index: int32) -> EditResult {
     var clips: [project.Clip] = [];
     for i in 0..m.Clips.Len() { if (i != index) { clips.Push(m.Clips[i]); } }
     m.Clips = clips;
+    var deform:[project.DeformKey]=[];for i in 0..m.DeformKeys.Len(){var k=m.DeformKeys[i];if(k.ClipIndex!=index){if(k.ClipIndex>index){k.ClipIndex-=1;}deform.Push(k);}}m.DeformKeys=deform;
     var curves:[project.Curve]=[];for i in 0..m.Curves.Len(){var c=m.Curves[i];if(c.ClipIndex!=index){if(c.ClipIndex>index){c.ClipIndex-=1;}curves.Push(c);}}m.Curves=curves;
     var eventKeys:[project.EventKey]=[];for i in 0..m.EventKeys.Len(){var k=m.EventKeys[i];if(k.ClipIndex!=index){if(k.ClipIndex>index){k.ClipIndex-=1;}eventKeys.Push(k);}}m.EventKeys=eventKeys;
     var drawKeys:[project.DrawKey]=[];for i in 0..m.DrawKeys.Len(){var k=m.DrawKeys[i];if(k.ClipIndex!=index){if(k.ClipIndex>index){k.ClipIndex-=1;}drawKeys.Push(k);}}m.DrawKeys=drawKeys;
@@ -253,6 +254,23 @@ pub fn RemoveClip(model: project.Model, index: int32) -> EditResult {
     return Checked(m);
 }
 
+pub fn SetDeformKey(model:project.Model,clip:int32,id:string,time:float64,mode:int32,step:bool,values:[float64])->EditResult{
+    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
+    const mesh=FindMesh(m,id);if(mesh<0 || clip<0 || clip>=m.Clips.Len() || values.Len()!=project.DeformSize(m.Meshes[mesh])){return Failure("invalid mesh deform target/shape");}
+    const oldMode=project.DeformMode(m,clip,id);if(oldMode>=0 && oldMode!=mode){return Failure("explicitly remove prior deform track before changing mode");}
+    var owned:[float64]=[];for i in 0..values.Len(){owned.Push(values[i]);}
+    const key=new project.DeformKey{ClipIndex:clip,MeshId:id,Time:time,Mode:mode,Step:step,Values:owned};
+    const index=project.DeformKeyIndex(m,clip,id,time);
+    if(index>=0){m.DeformKeys[index]=key;return Checked(m);}
+    var out:[project.DeformKey]=[];var inserted=false;
+    for i in 0..m.DeformKeys.Len(){const k=m.DeformKeys[i];if(!inserted && (k.ClipIndex>clip || (k.ClipIndex==clip && k.MeshId==id && k.Time>time))){out.Push(key);inserted=true;}out.Push(k);}
+    if(!inserted){out.Push(key);}m.DeformKeys=out;return Checked(m);
+}
+pub fn RemoveDeformKey(model:project.Model,clip:int32,id:string,time:float64)->EditResult{
+    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
+    const index=project.DeformKeyIndex(m,clip,id,time);if(index<0){return Failure("unknown deform key");}
+    var out:[project.DeformKey]=[];for i in 0..m.DeformKeys.Len(){if(i!=index){out.Push(m.DeformKeys[i]);}}m.DeformKeys=out;return Checked(m);
+}
 pub fn SetEventDefinition(model:project.Model,name:string,integer:int32,number:float64,text:string)->EditResult{
     var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
     const index=project.FindEventDefinition(m,name);const d=new project.EventDefinition{Name:name,Integer:integer,Number:number,Text:text};
@@ -333,6 +351,15 @@ pub fn SetMesh(model: project.Model, mesh: project.MeshSlot) -> EditResult {
     for i in 0..mesh.Indices.Len() { indices.Push(mesh.Indices[i]); }
     var owned = new project.MeshSlot { Id: mesh.Id, Name: mesh.Name, AssetPath: mesh.AssetPath, Vertices: vertices, Indices: indices };
     var index = FindMesh(m,mesh.Id);
+    if(index>=0 && project.HasDeform(m,mesh.Id)){
+        const prior=m.Meshes[index];
+        if(prior.Vertices.Len()!=owned.Vertices.Len() || prior.Indices.Len()!=owned.Indices.Len()){return Failure("remove deform keys before replacing geometry");}
+        for j in 0..prior.Indices.Len(){if(prior.Indices[j]!=owned.Indices[j]){return Failure("remove deform keys before replacing geometry");}}
+        for j in 0..prior.Vertices.Len(){
+            const a=prior.Vertices[j];const b=owned.Vertices[j];if(a.U!=b.U || a.V!=b.V || a.Influences.Len()!=b.Influences.Len()){return Failure("remove deform keys before replacing geometry");}
+            for k in 0..a.Influences.Len(){const x=a.Influences[k];const y=b.Influences[k];if(x.BoneIndex!=y.BoneIndex || x.X!=y.X || x.Y!=y.Y || x.WeightUnits!=y.WeightUnits){return Failure("remove deform keys before replacing geometry");}}
+        }
+    }
     if (index < 0) { m.Meshes.Push(owned); if(m.DrawOrder.Len()>0){m.DrawOrder.Push(mesh.Id);}for i in 0..m.DrawKeys.Len(){m.DrawKeys[i].Ids.Push(mesh.Id);} } else {
         if(project.MeshMetadataIndex(m,mesh.Id)>=0){
             const prior=m.Meshes[index];if(prior.Vertices.Len()!=owned.Vertices.Len() || prior.Indices.Len()!=owned.Indices.Len()){return Failure("clear mesh topology metadata before changing topology");}
@@ -347,6 +374,7 @@ pub fn RemoveMesh(model: project.Model, id: string) -> EditResult {
     var m = copy.Value;
     var index = FindMesh(m,id);
     if (index < 0) { return Failure("unknown mesh ID"); }
+    if(project.HasDeform(m,id)){return Failure("remove deform keys before deleting mesh");}
     if(project.AttachmentGroupIndex(m,id)>=0){return Failure("remove attachment from logical slot group before deleting");}
     var meshes: [project.MeshSlot] = [];
     for i in 0..m.Meshes.Len() { if (i != index) { meshes.Push(m.Meshes[i]); } }
@@ -563,6 +591,7 @@ fn BindWeights(poses:[project.Pose],bones:[int32],units:[int32],x:float64,y:floa
     return influences;
 }
 pub fn SetVertexWeights(model:project.Model,id:string,vertex:int32,bones:[int32],units:[int32])->EditResult{
+    if(project.HasDeform(model,id)){return Failure("remove deform keys before changing mesh geometry or influences");}
     var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
     const index=FindMesh(m,id);if(index<0 || vertex<0 || vertex>=m.Meshes[index].Vertices.Len()){return Failure("unknown mesh vertex");}
     var mesh=m.Meshes[index];const setup=project.Evaluate(m,-1,0.0);
@@ -572,6 +601,7 @@ pub fn SetVertexWeights(model:project.Model,id:string,vertex:int32,bones:[int32]
     mesh.Vertices[vertex].Influences=influences;return Checked(m);
 }
 pub fn SetVertexPosition(model:project.Model,id:string,vertex:int32,x:float64,y:float64,u:float64,v:float64)->EditResult{
+    if(project.HasDeform(model,id)){return Failure("remove deform keys before changing mesh geometry or influences");}
     var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
     const index=FindMesh(m,id);if(index<0 || vertex<0 || vertex>=m.Meshes[index].Vertices.Len()){return Failure("unknown mesh vertex");}
     var mesh=m.Meshes[index];const old=mesh.Vertices[vertex];var bones:[int32]=[];var units:[int32]=[];
@@ -580,6 +610,7 @@ pub fn SetVertexPosition(model:project.Model,id:string,vertex:int32,x:float64,y:
     mesh.Vertices[vertex]=new project.MeshVertex{U:u,V:v,Influences:influences};return Checked(m);
 }
 pub fn AppendMeshVertex(model:project.Model,id:string,x:float64,y:float64,u:float64,v:float64,bone:int32)->EditResult{
+    if(project.HasDeform(model,id)){return Failure("remove deform keys before changing mesh geometry or influences");}
     if(project.MeshMetadataIndex(model,id)>=0){return Failure("clear mesh topology metadata before changing topology");}
     var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
     const index=FindMesh(m,id);if(index<0 || m.Meshes[index].Vertices.Len()>=1024){return Failure("unknown or bounded mesh");}
@@ -587,6 +618,7 @@ pub fn AppendMeshVertex(model:project.Model,id:string,x:float64,y:float64,u:floa
     m.Meshes[index].Vertices.Push(new project.MeshVertex{U:u,V:v,Influences:influences});return Checked(m);
 }
 pub fn SetMeshTriangle(model:project.Model,id:string,triangle:int32,a:int32,b:int32,c:int32)->EditResult{
+    if(project.HasDeform(model,id)){return Failure("remove deform keys before changing mesh geometry or influences");}
     if(project.MeshMetadataIndex(model,id)>=0){return Failure("clear mesh topology metadata before changing topology");}
     var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
     const index=FindMesh(m,id);if(index<0){return Failure("unknown mesh");}
@@ -597,6 +629,7 @@ pub fn SetMeshTriangle(model:project.Model,id:string,triangle:int32,a:int32,b:in
     return Checked(m);
 }
 pub fn RemoveMeshTriangle(model:project.Model,id:string,triangle:int32)->EditResult{
+    if(project.HasDeform(model,id)){return Failure("remove deform keys before changing mesh geometry or influences");}
     if(project.MeshMetadataIndex(model,id)>=0){return Failure("clear mesh topology metadata before changing topology");}
     var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;const index=FindMesh(m,id);if(index<0){return Failure("unknown mesh");}
     var mesh=m.Meshes[index];if(triangle<0 || triangle>=mesh.Indices.Len()/3 || mesh.Indices.Len()==3){return Failure("unknown or final triangle");}
@@ -604,6 +637,7 @@ pub fn RemoveMeshTriangle(model:project.Model,id:string,triangle:int32)->EditRes
     mesh.Indices=indices;return Checked(m);
 }
 pub fn RemoveMeshVertex(model:project.Model,id:string,vertex:int32)->EditResult{
+    if(project.HasDeform(model,id)){return Failure("remove deform keys before changing mesh geometry or influences");}
     if(project.MeshMetadataIndex(model,id)>=0){return Failure("clear mesh topology metadata before changing topology");}
     var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;const index=FindMesh(m,id);if(index<0){return Failure("unknown mesh");}
     var mesh=m.Meshes[index];if(vertex<0 || vertex>=mesh.Vertices.Len() || mesh.Vertices.Len()<=3){return Failure("unknown or minimum vertex count");}
@@ -623,6 +657,7 @@ pub fn NewMeshTriangle(model:project.Model,id:string,name:string,asset:string,bo
 // Rebind one rigid/two-influence vertex at its existing setup-world point.
 // Distinct bones, exact integer weights; never discard 3/4 influences.
 pub fn SetVertexBlend(model:project.Model,id:string,vertex:int32,primary:int32,secondary:int32,secondaryWeight:int32)->EditResult {
+    if(project.HasDeform(model,id)){return Failure("remove deform keys before changing mesh geometry or influences");}
     if(primary<0 || secondary<0 || primary==secondary || primary>=model.Bones.Len() || secondary>=model.Bones.Len() || secondaryWeight<0 || secondaryWeight>1000000){return Failure("invalid blend weights or bones");}
     const copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
     const index=FindMesh(m,id);if(index<0){return Failure("unknown mesh");}

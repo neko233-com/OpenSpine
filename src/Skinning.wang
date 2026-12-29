@@ -187,11 +187,16 @@ pub fn EvaluateMesh(model: project.Model, meshIndex: int32, clipIndex: int32, ti
     if (project.Validate(model) != "" || meshIndex < 0 || meshIndex >= model.Meshes.Len()) { return Fail("invalid project or mesh index"); }
     const mesh = model.Meshes[meshIndex];
     const poses = project.Evaluate(model,clipIndex,time);
-    return TransformMesh(poses,mesh);
+    return TransformMeshDeformed(poses,mesh,project.SampleDeform(model,mesh.Id,clipIndex,time));
 }
 // Mesh geometry with pre-evaluated world poses. Validates standalone input
 // (including exact stored weights and topology), no whole-project traversal.
 pub fn TransformMesh(poses: [project.Pose], mesh: project.MeshSlot) -> PositionsResult {
+    return TransformMeshDeformed(poses,mesh,new project.DeformValue{Mode:0,Values:[]});
+}
+pub fn TransformMeshDeformed(poses:[project.Pose],mesh:project.MeshSlot,deform:project.DeformValue)->PositionsResult{
+    if(deform.Mode<0 || deform.Mode>2 || (deform.Values.Len()>0 && deform.Values.Len()!=project.DeformSize(mesh))){return Fail("invalid deform shape");}
+    var cursor:int32=0;
     if (mesh.Vertices.Len() < 3 || mesh.Vertices.Len() > 1024 || mesh.Indices.Len() < 3 || mesh.Indices.Len() > 6144 || mesh.Indices.Len() % 3 != 0) { return Fail("invalid mesh bounds"); }
     for i in 0..mesh.Indices.Len()/3 {
         const a = mesh.Indices[i*3]; const b = mesh.Indices[i*3+1]; const c = mesh.Indices[i*3+2];
@@ -207,7 +212,15 @@ pub fn TransformMesh(poses: [project.Pose], mesh: project.MeshSlot) -> Positions
             const input = vertex.Influences[j];
             if (input.BoneIndex <= previous || input.WeightUnits <= 0 || input.WeightUnits > 1000000) { return Fail("invalid mesh influence order or units"); }
             previous = input.BoneIndex; sum += input.WeightUnits;
-            influences.Push(new Influence { BoneIndex: input.BoneIndex, X: input.X, Y: input.Y, Weight: input.WeightUnits as float64 });
+            var x=input.X;var y=input.Y;
+            if(deform.Values.Len()>0){
+                const dx=deform.Values[cursor];const dy=deform.Values[cursor+1];cursor+=2;
+                if(deform.Mode==1){x=dx;y=dy;}
+                else if(deform.Mode==2){x=((x as float32)+(dx as float32)) as float64;y=((y as float32)+(dy as float32)) as float64;}
+                else{x+=dx;y+=dy;}
+            }
+            if(!LocalNumber(x)||!LocalNumber(y)){return Fail("invalid deformed local geometry");}
+            influences.Push(new Influence { BoneIndex: input.BoneIndex, X: x, Y: y, Weight: input.WeightUnits as float64 });
         }
         if (sum != 1000000) { return Fail("unnormalized mesh weights"); }
         vertices.Push(new WeightedVertex { Influences: influences });

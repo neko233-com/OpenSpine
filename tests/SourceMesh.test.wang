@@ -45,3 +45,21 @@ fn PreserveOriginalHullEdgesSizesAndPresence(){
     Assert(!legacy.ConvertLegacy(text.Replace(r#""width":128"#,r#""width":-1"#)).Ok);
     Assert(!project.Decode(exact.Replace("SPX\t14","SPX\t13")).Ok);
 }
+@Test
+fn SourceDeformSparseWeightedRemapAndAbsoluteRigid(){
+    const section=r#""attachments":{"default":{"Body":{"Weighted":{"deform":[{"time":0.25},{"time":0.75,"offset":0,"vertices":[40,0]}]},"Rigid":{"deform":[{"time":0.25,"curve":"stepped"},{"time":0.75,"vertices":[60,0]}]}}}},"bones":{"Three""#;
+    const source=Fixture().Replace(r#""bones":{"Three""#,section);const p=legacy.ConvertLegacy(source);Assert(p.Ok);const m=p.Value;
+    AssertEq(m.DeformKeys.Len(),4);
+    const weighted=m.Meshes[0].Id;const rigid=m.Meshes[1].Id;
+    const w=project.SampleDeform(m,weighted,0,0.5);AssertEq(w.Mode,2);AssertEq(w.Values[0],0.0);AssertEq(w.Values[6],20.0);
+    const world=skin.EvaluateMesh(m,0,0,0.5);Assert(world.Ok);Assert(Math.Abs(world.Points[0].X+40.0)<0.000001);
+    const u=project.SampleDeform(m,rigid,0,0.5);AssertEq(u.Mode,1);AssertEq(u.Values[0],-70.0);
+    AssertEq(project.SampleDeform(m,rigid,0,0.75).Values[0],-10.0);
+    const rigidWorld=skin.EvaluateMesh(m,1,0,0.75);Assert(rigidWorld.Ok);Assert(Math.Abs(rigidWorld.Points[0].X+10.0)<0.000001);
+    AssertEq(project.SampleDeform(m,weighted,0,0.125).Values.Len(),0);
+    const encoded=project.Encode(m);Assert(encoded.StartsWith("SPX\t15\n"));AssertEq(project.Encode(project.Decode(encoded).Value),encoded);
+    Assert(!legacy.ConvertLegacy(source.Replace(r#""offset":0"#,r#""offset":12"#)).Ok);
+    Assert(!legacy.ConvertLegacy(source.Replace(r#""curve":"stepped""#,r#""curve":[0.25,0,0.75,1]"#)).Ok);
+    Assert(!legacy.ConvertLegacy(source.Replace(r#""name":"default""#,r#""name":"Other""#)).Ok);
+    Assert(!legacy.ConvertLegacy(source.Replace(r#""time":0.75,"offset""#,r#""time":0.25,"offset""#)).Ok);
+}

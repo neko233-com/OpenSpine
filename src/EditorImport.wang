@@ -112,8 +112,9 @@ fn SourceAnimatedSlots(scan:jsonwire.Scan,index:int32)->AnimatedSlots{
     }
     return new AnimatedSlots{Ok:true,Names:names};
 }
-class RegionImport { Error:string; Slots:[project.RegionSlot]; Meshes:[project.MeshSlot]; Metadata:[project.MeshMetadata]; Groups:[project.SlotGroup]; Order:[string]; }
-fn RegionFailure(message:string)->RegionImport{return new RegionImport{Error:message,Slots:[],Meshes:[],Metadata:[],Groups:[],Order:[]};}
+class SourceMeshLayout{Id:string;Weighted:bool;Map:[int32];}
+class RegionImport { Error:string; Slots:[project.RegionSlot]; Meshes:[project.MeshSlot]; Metadata:[project.MeshMetadata]; Layouts:[SourceMeshLayout]; Groups:[project.SlotGroup]; Order:[string]; }
+fn RegionFailure(message:string)->RegionImport{return new RegionImport{Error:message,Slots:[],Meshes:[],Metadata:[],Layouts:[],Groups:[],Order:[]};}
 fn AlternateId(slot:string,attachment:string,salt:int32)->string{
     const hash=Crypto.Sha256(ToString(slot.AsBytes().Len())+":"+slot+":"+attachment+":"+ToString(salt));
     return "A"+hash.AsBytes().Slice(0,63).AsString();
@@ -126,9 +127,9 @@ fn MeshArray(scan:jsonwire.Scan,index:int32,limit:int32)->MeshNumbers{
         i+=1;if(Kind(scan,i)=="comma"){i+=1;}else if(Kind(scan,i)!="array_end"){return result;}
     }result.Ok=true;return result;
 }
-class MeshImport{Ok:bool;Value:project.MeshSlot;Metadata:project.MeshMetadata;}
+class MeshImport{Ok:bool;Value:project.MeshSlot;Metadata:project.MeshMetadata;Layout:SourceMeshLayout;}
 fn EmptyMeshMeta(id:string)->project.MeshMetadata{return new project.MeshMetadata{Id:id,Mask:0,Hull:0,EdgeScale:0,Width:0.0,Height:0.0,Edges:[]};}
-fn MeshFailure()->MeshImport{return new MeshImport{Ok:false,Value:new project.MeshSlot{Id:"",Name:"",AssetPath:"",Vertices:[],Indices:[]},Metadata:EmptyMeshMeta("")};}
+fn MeshFailure()->MeshImport{return new MeshImport{Ok:false,Value:new project.MeshSlot{Id:"",Name:"",AssetPath:"",Vertices:[],Indices:[]},Metadata:EmptyMeshMeta(""),Layout:new SourceMeshLayout{Id:"",Weighted:false,Map:[]}};}
 fn CoversHull(edges:[int32],hull:int32,scale:int32)->bool{
     if(hull<3){return false;}
     for i in 0..hull{
@@ -171,11 +172,11 @@ fn ImportMesh(scan:jsonwire.Scan,entry:Field,id:string,bone:int32,boneCount:int3
     var indices:[int32]=[];for i in 0..tris.Values.Len(){
         const n=tris.Values[i];if(n<0.0 || n>=count as float64 || n!=(n as int32) as float64){return MeshFailure();}indices.Push(n as int32);
     }
-    var vertices:[project.MeshVertex]=[];var cursor:int32=0;const weighted=raw.Values.Len()!=uvs.Values.Len();
+    var vertices:[project.MeshVertex]=[];var cursor:int32=0;var mapping:[int32]=[];var sourceOffset:int32=0;const weighted=raw.Values.Len()!=uvs.Values.Len();
     for i in 0..count{
         var influences:[project.MeshInfluence]=[];
         if(!weighted){
-            influences.Push(new project.MeshInfluence{BoneIndex:bone,X:(raw.Values[i*2] as float32) as float64,Y:(raw.Values[i*2+1] as float32) as float64,WeightUnits:1000000});
+            influences.Push(new project.MeshInfluence{BoneIndex:bone,X:(raw.Values[i*2] as float32) as float64,Y:(raw.Values[i*2+1] as float32) as float64,WeightUnits:1000000});mapping.Push(i*2);mapping.Push(i*2+1);
         }else{
             if(cursor>=raw.Values.Len()){return MeshFailure();}
             const n=raw.Values[cursor];cursor+=1;if(n<1.0 || n>4.0 || n!=(n as int32) as float64 || cursor+(n as int32)*4>raw.Values.Len()){return MeshFailure();}
@@ -191,18 +192,18 @@ fn ImportMesh(scan:jsonwire.Scan,entry:Field,id:string,bone:int32,boneCount:int3
             // Only exact normalized six-decimal source totals are convertible;
             // reject nonunit totals rather than silently move the original mesh.
             if(units!=1000000){return MeshFailure();}
-            for b in 0..boneCount{for j in 0..input.Len(){if(input[j].BoneIndex==b){const e=input[j];influences.Push(new project.MeshInfluence{BoneIndex:b,X:e.X,Y:e.Y,WeightUnits:e.WeightUnits});}}}
+            for b in 0..boneCount{for j in 0..input.Len(){if(input[j].BoneIndex==b){const e=input[j];influences.Push(new project.MeshInfluence{BoneIndex:b,X:e.X,Y:e.Y,WeightUnits:e.WeightUnits});mapping.Push(sourceOffset+j*2);mapping.Push(sourceOffset+j*2+1);}}}sourceOffset+=input.Len()*2;
         }
         const u=uvs.Values[i*2];const v=uvs.Values[i*2+1];if(u<0.0 || u>1.0 || v<0.0 || v>1.0){return MeshFailure();}
         vertices.Push(new project.MeshVertex{U:(u as float32) as float64,V:(v as float32) as float64,Influences:influences});
     }
     if(weighted && cursor!=raw.Values.Len()){return MeshFailure();}
     const metadata=ReadMeshMeta(scan,fields,id,count);if(!metadata.Ok){return MeshFailure();}
-    return new MeshImport{Ok:true,Value:new project.MeshSlot{Id:id,Name:entry.Name,AssetPath:prefix+path,Vertices:vertices,Indices:indices},Metadata:metadata.Value};
+    return new MeshImport{Ok:true,Value:new project.MeshSlot{Id:id,Name:entry.Name,AssetPath:prefix+path,Vertices:vertices,Indices:indices},Metadata:metadata.Value,Layout:new SourceMeshLayout{Id:id,Weighted:weighted,Map:mapping}};
 }
 fn ImportRegions(scan:jsonwire.Scan,slots:int32,skins:int32,model:project.Model,prefix:string,animated:[string])->RegionImport{
-    var regions:[project.RegionSlot]=[];var groups:[project.SlotGroup]=[];var meshes:[project.MeshSlot]=[];var metadata:[project.MeshMetadata]=[];var order:[string]=[];
-    if(EmptyOrAbsent(scan,slots,"array") && EmptyOrAbsent(scan,skins,"array")){return new RegionImport{Error:"",Slots:regions,Meshes:meshes,Metadata:metadata,Groups:groups,Order:order};}
+    var regions:[project.RegionSlot]=[];var groups:[project.SlotGroup]=[];var meshes:[project.MeshSlot]=[];var metadata:[project.MeshMetadata]=[];var layouts:[SourceMeshLayout]=[];var order:[string]=[];
+    if(EmptyOrAbsent(scan,slots,"array") && EmptyOrAbsent(scan,skins,"array")){return new RegionImport{Error:"",Slots:regions,Meshes:meshes,Metadata:metadata,Layouts:layouts,Groups:groups,Order:order};}
     if(Kind(scan,slots)!="array_start" || Kind(scan,skins)!="array_start" || Kind(scan,skins+1)!="object_start" || Kind(scan,Next(scan,skins+1))!="array_end"){return RegionFailure("exactly one default skin required");}
     const skin=Object(scan,skins+1,"name|attachments");
     const attachments=Object(scan,FieldAt(skin,"attachments"),"*");
@@ -243,7 +244,7 @@ fn ImportRegions(scan:jsonwire.Scan,slots:int32,skins:int32,model:project.Model,
             const general=Object(scan,entry.Value,"*");if(!general.Ok){return RegionFailure("invalid attachment fields");}
             if(Text(scan,FieldAt(general,"type"))=="mesh"){
                 const mesh=ImportMesh(scan,entry,id,bone,model.Bones.Len(),prefix);if(!mesh.Ok || meshes.Len()>=32){return RegionFailure("unsupported or invalid original mesh geometry/weights/fields");}
-                meshes.Push(mesh.Value);if(mesh.Metadata.Mask>0){metadata.Push(mesh.Metadata);}members.Push(id);order.Push(id);if(entry.Name==reference){setup=id;}continue;
+                meshes.Push(mesh.Value);layouts.Push(mesh.Layout);if(mesh.Metadata.Mask>0){metadata.Push(mesh.Metadata);}members.Push(id);order.Push(id);if(entry.Name==reference){setup=id;}continue;
             }
             if(regions.Len()>=256){return RegionFailure("native region count limit");}
             const region=Object(scan,entry.Value,"type|path|x|y|rotation|width|height");
@@ -260,7 +261,7 @@ fn ImportRegions(scan:jsonwire.Scan,slots:int32,skins:int32,model:project.Model,
         if(groupNeeded){groups.Push(new project.SlotGroup{Id:name,Setup:setup,Members:members});}
         i=Next(scan,i);if(Kind(scan,i)=="comma"){i+=1;}else if(Kind(scan,i)!="array_end"){return RegionFailure("invalid slot array");}
     }
-    return new RegionImport{Error:"",Slots:regions,Meshes:meshes,Metadata:metadata,Groups:groups,Order:order};
+    return new RegionImport{Error:"",Slots:regions,Meshes:meshes,Metadata:metadata,Layouts:layouts,Groups:groups,Order:order};
 }
 // Relative linear timelines can be represented exactly at the union of their
 // key times using the native absolute-local-key format. Sampled 4.3 segments
@@ -418,7 +419,64 @@ fn SourceAttachmentId(model:project.Model,group:project.SlotGroup,name:string)->
     for i in 0..model.Meshes.Len(){const mesh=model.Meshes[i];if(mesh.Name==name){for j in 0..group.Members.Len(){if(group.Members[j]==mesh.Id){return mesh.Id;}}}}
     return "";
 }
-fn ImportAnimations(scan: jsonwire.Scan,index: int32,model: project.Model,allowSampled:bool) -> AnimationImport {
+class SourceDeformImport {Ok:bool;Keys:[project.DeformKey];Durations:[float64];}
+fn SourceMeshTarget(model:project.Model,slot:string,name:string)->int32{
+    const logical=LogicalSlots(model);
+    for i in 0..logical.Len(){if(logical[i].Name!=slot){continue;}
+        for j in 0..logical[i].Members.Len(){const id=logical[i].Members[j];for k in 0..model.Meshes.Len(){if(model.Meshes[k].Id==id && model.Meshes[k].Name==name){return k;}}}
+    }return -1;
+}
+fn SourceDeforms(scan:jsonwire.Scan,index:int32,model:project.Model,layouts:[SourceMeshLayout])->SourceDeformImport{
+    var failed=new SourceDeformImport{Ok:false,Keys:[],Durations:[]};var result=new SourceDeformImport{Ok:true,Keys:[],Durations:[]};
+    if(index<0){return result;}const animations=Object(scan,index,"*");if(!animations.Ok){return failed;}
+    var scalars:int32=0;
+    for a in 0..animations.Value.Len(){
+        var duration:float64=0.0;const fields=Object(scan,animations.Value[a].Value,"*");if(!fields.Ok){return failed;}
+        const at=FieldAt(fields,"attachments");if(at<0){result.Durations.Push(duration);continue;}
+        const skins=Object(scan,at,"default");if(!skins.Ok){return failed;}
+        const defaultAt=FieldAt(skins,"default");if(defaultAt<0){result.Durations.Push(duration);continue;}
+        const slots=Object(scan,defaultAt,"*");if(!slots.Ok || slots.Value.Len()>256){return failed;}
+        for s in 0..slots.Value.Len(){
+            const slot=slots.Value[s];const attachments=Object(scan,slot.Value,"*");if(!attachments.Ok){return failed;}
+            for b in 0..attachments.Value.Len(){
+                const attachment=attachments.Value[b];const target=SourceMeshTarget(model,slot.Name,attachment.Name);if(target<0){return failed;}
+                const mesh=model.Meshes[target];var layoutIndex:int32=-1;
+                for j in 0..layouts.Len(){if(layouts[j].Id==mesh.Id){layoutIndex=j;}}
+                if(layoutIndex<0){return failed;}const layout=layouts[layoutIndex];const size=project.DeformSize(mesh);
+                if(layout.Map.Len()!=size){return failed;}
+                const timeline=Object(scan,attachment.Value,"deform");const keys=FieldAt(timeline,"deform");
+                if(!timeline.Ok || Kind(scan,keys)!="array_start"){return failed;}
+                var i=keys+1;var previous:float64=-1.0;
+                while(Kind(scan,i)!="array_end"){
+                    if(result.Keys.Len()>=1024){return failed;}scalars+=size;if(scalars>32768){return failed;}
+                    const k=Object(scan,i,"time|vertices|offset|curve");if(!k.Ok){return failed;}
+                    const raw=Numeric(scan,FieldAt(k,"time"),0.0);const frame=(raw.Value as float32) as float64;
+                    if(!raw.Ok || raw.Value<0.0 || frame<=previous){return failed;}previous=frame;if(frame>duration){duration=frame;}
+                    const curve=FieldAt(k,"curve");var step=false;
+                    if(curve>=0){if(Text(scan,curve)!="stepped"){return failed;}step=true;}
+                    var offset:int32=0;const offsetAt=FieldAt(k,"offset");
+                    if(offsetAt>=0){const n=project.ParseEventInteger(Raw(scan,offsetAt));if(!n.Ok || n.Value<0 || n.Value>size){return failed;}offset=n.Value;}
+                    var sparse:[float64]=[];const verts=FieldAt(k,"vertices");
+                    if(verts>=0){const v=MeshArray(scan,verts,size);if(!v.Ok || offset+v.Values.Len()>size){return failed;}sparse=v.Values;}
+                    else if(offset!=0){return failed;}
+                    if(sparse.Len()==0 && offset!=0){return failed;}
+                    var mode:int32=1;if(layout.Weighted){mode=2;}
+                    const neutral=project.DeformNeutral(mesh,mode);var values:[float64]=[];
+                    for j in 0..size{
+                        const from=layout.Map[j]-offset;var delta:float32=0.0;
+                        if(from>=0 && from<sparse.Len()){delta=sparse[from] as float32;}
+                        if(mode==1){values.Push(((neutral[j] as float32)+delta) as float64);}else{values.Push(delta as float64);}
+                    }
+                    result.Keys.Push(new project.DeformKey{ClipIndex:a,MeshId:mesh.Id,Time:frame,Mode:mode,Step:step,Values:values});
+                    i=Next(scan,i);if(Kind(scan,i)=="comma"){i+=1;}else if(Kind(scan,i)!="array_end"){return failed;}
+                }
+                if(previous<0.0){return failed;}
+            }
+        }
+        result.Durations.Push(duration);
+    }return result;
+}
+fn ImportAnimations(scan: jsonwire.Scan,index: int32,model: project.Model,allowSampled:bool,deformDurations:[float64]) -> AnimationImport {
     var clips:[project.Clip]=[];var curves:[project.Curve]=[];var eventKeys:[project.EventKey]=[];var drawKeys:[project.DrawKey]=[];var drawRefs:int32=0;var attachmentKeys:List<project.AttachmentKey> = List.New();
     if (index < 0) { return new AnimationImport{Error:"",Clips:clips,Curves:curves,EventKeys:eventKeys,DrawKeys:drawKeys,AttachmentKeys:OwnedAttachmentKeys(attachmentKeys)}; }
     const animations = Object(scan,index,"*");
@@ -426,12 +484,12 @@ fn ImportAnimations(scan: jsonwire.Scan,index: int32,model: project.Model,allowS
     var total: int32 = 0;
     for a in 0..animations.Value.Len() {
         const animation = animations.Value[a];
-        const fields = Object(scan,animation.Value,"bones|events|drawOrder|slots");
+        const fields = Object(scan,animation.Value,"bones|events|drawOrder|slots|attachments");
         if (!fields.Ok) { return new AnimationImport{Error:"unsupported animation data",Clips:[],Curves:[],EventKeys:[],DrawKeys:[],AttachmentKeys:[]}; }
         var tracks=new Fields{Ok:true,Value:[]};
         const boneAt=FieldAt(fields,"bones");if(boneAt>=0){tracks=Object(scan,boneAt,"*");}
         if (!tracks.Ok || tracks.Value.Len() > 256) { return new AnimationImport{Error:"unsupported oversized animation",Clips:[],Curves:[],EventKeys:[],DrawKeys:[],AttachmentKeys:[]}; }
-        var clip = new project.Clip { Name: animation.Name, Duration: 0.0, Keys: [] };
+        var clip = new project.Clip { Name: animation.Name, Duration: deformDurations[a], Keys: [] };
         for b in 0..tracks.Value.Len() {
             const track = tracks.Value[b];
             var bone: int32 = -1;
@@ -630,9 +688,11 @@ pub fn ConvertLegacy(text: string) -> ImportResult {
     const definitions=ImportEventDefinitions(scan,FieldAt(doc,"events"));if(definitions.Error!=""){return Error(definitions.Error);}
     model.EventDefinitions=definitions.Definitions;
     const meta=Object(scan,FieldAt(doc,"skeleton"),"*");const version=Text(scan,FieldAt(meta,"spine"));
-    const animations = ImportAnimations(scan,FieldAt(doc,"animations"),model,version=="4.3" || version.StartsWith("4.3."));
+    const deforms=SourceDeforms(scan,FieldAt(doc,"animations"),model,regions.Layouts);
+    if(!deforms.Ok || (deforms.Keys.Len()>0 && version!="4.3" && !version.StartsWith("4.3."))){return Error("unsupported source deform timeline, target, curve or shape");}
+    const animations = ImportAnimations(scan,FieldAt(doc,"animations"),model,version=="4.3" || version.StartsWith("4.3."),deforms.Durations);
     if (animations.Error != "") { return Error(animations.Error); }
-    model.Clips=animations.Clips;model.Curves=animations.Curves;model.EventKeys=animations.EventKeys;model.DrawKeys=animations.DrawKeys;model.AttachmentKeys=animations.AttachmentKeys;
+    model.Clips=animations.Clips;model.Curves=animations.Curves;model.EventKeys=animations.EventKeys;model.DrawKeys=animations.DrawKeys;model.AttachmentKeys=animations.AttachmentKeys;model.DeformKeys=deforms.Keys;
     const validation = project.Validate(model);
     if (validation != "") { return Error(validation); }
     return new ImportResult { Ok: true, Value: model, Error: "" };
