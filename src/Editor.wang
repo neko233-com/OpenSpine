@@ -1,4 +1,5 @@
 import gui;
+import apple;
 import os;
 import fs;
 import utf8;
@@ -9,7 +10,9 @@ import "./Edit.wang" as edit;
 import "./EditorState.wang" as editor;
 @Version("1")
 
-// Neutral workspace palette, independently rendered with native Wang GUI.
+// Shared semantic desktop palette supplied by the independent Apple-style library.
+var Style:apple.Theme=apple.Dark();
+var StyleReady:bool=false;
 var Background:int64=0x141416;
 var Frame:int64=0x101012;
 var Panel:int64=0x212123;
@@ -29,6 +32,11 @@ var AnimWidth:int64=0;
 var InspectorTop:int64=0;
 var InspectorHeight:int64=0;
 var InspectorLimit:int64=0;
+fn ApplyStyle(light:bool){
+    if(StyleReady && Style.IsDark!=light){return;}
+    if(light){Style=apple.Light();}else{Style=apple.Dark();}
+    Background=Style.Window;Frame=Style.Toolbar;Panel=Style.Panel;HeaderColor=Style.Toolbar;Rule=Style.Border;Ink=Style.Text;Muted=Style.Muted;Accent=Style.Accent;Selected=Style.Selected;Surface=Style.Inset;StyleReady=true;
+}
 // Dock sizes are session UI state, never persisted inside SPX documents.
 class DockLayout{
     Main:gui.SplitterControl;
@@ -196,39 +204,37 @@ fn NewPreview()->PreviewSession{return new PreviewSession{Texture:gui.blank(),Sl
 
 fn Format(value:float64)->string { var n=(value*10.0) as int64; var prefix=""; if(n<0){prefix="-";n=-n;} return prefix+ToString(n/10)+"."+ToString(n%10); }
 fn CompactLabel(view:gui.Ui,x:int64,y:int64,w:int64,text:string,fg:int64,bg:int64){if(w>0){gui.label_sized(view,x,y,w,20,text,fg,bg);}}
-fn CompactButton(view:gui.Ui,id:string,x:int64,y:int64,w:int64,text:string,fg:int64,bg:int64){if(w>0){gui.button_sized(view,id,x,y,w,22,text,fg,bg);}}
+fn CompactButton(view:gui.Ui,id:string,x:int64,y:int64,w:int64,text:string,fg:int64,bg:int64){
+    if(w>=24){var style="normal";if(id=="save" || id=="key" || id=="assetCommit"){style="primary";}else if((id=="timelineSnap" || id=="animate" || id=="graphStage") && bg==Selected){style="selected";}apple.Button(view,Style,id,x,y,w,22,text,style,false);}
+    else if(w>0){gui.button_sized(view,id,x,y,w,22,text,fg,bg);}
+}
 fn Header(view:gui.Ui,state:editor.State,path:string) {
-    gui.box(view,0,0,view.width,32,Frame);gui.box(view,0,32,view.width,38,Background);
+    apple.Toolbar(view,Style,0,0,view.width,32);apple.Toolbar(view,Style,0,32,view.width,38);
     gui.draw_icon(view,8,9,14,"bone",0xFF6230);CompactLabel(view,26,6,112,"OpenSpine",Ink,Frame);
     gui.line(view,140,6,140,26,Rule);
-    CompactButton(view,"save",146,5,50,"Save",Ink,Surface);CompactButton(view,"load",199,5,54,"Reload",Ink,Surface);
-    if(state.CanUndo()){CompactButton(view,"undo",258,5,46,"Undo",Ink,Surface);}else{CompactLabel(view,260,6,44,"Undo",Muted,Frame);}
-    if(state.CanRedo()){CompactButton(view,"redo",308,5,46,"Redo",Ink,Surface);}else{CompactLabel(view,310,6,44,"Redo",Muted,Frame);}
+    CompactButton(view,"save",146,5,50,"Save",Ink,Surface);CompactButton(view,"load",199,5,72,"Reload",Ink,Surface);
+    if(state.CanUndo()){CompactButton(view,"undo",277,5,54,"Undo",Ink,Surface);}else{CompactLabel(view,279,6,52,"Undo",Muted,Frame);}
+    if(state.CanRedo()){CompactButton(view,"redo",335,5,54,"Redo",Ink,Surface);}else{CompactLabel(view,337,6,52,"Redo",Muted,Frame);}
     var playLabel="Play";if(state.Playing){playLabel="Pause";}
-    CompactButton(view,"play",360,5,58,playLabel,Ink,Surface);
+    CompactButton(view,"play",395,5,64,playLabel,Ink,Surface);
     var title=state.Model.Name;if(state.Dirty){title=title+" *";}if(path==""){title=title+" / sample";}
-    CompactLabel(view,430,6,Math.Imax(30,view.width-440),title,Muted,Frame);
+    CompactLabel(view,470,6,Math.Imax(30,view.width-563),title,Muted,Frame);var themeLabel="Light";if(state.LightTheme){themeLabel="Dark";}CompactButton(view,"toggleTheme",view.width-78,5,70,themeLabel,Ink,Surface);
     const labels:[string]=["Modeling","Mesh","Constraints","Animation","Graph","Preview"];
     const ids:[string]=["setup","meshStage","constraintsStage","animate","graphStage","previewStage"];
     const icons:[string]=["bone","slot","constraint","play","diamond","eye"];
     const width:int64=104;const start=Math.Imax(4,(view.width-width*6)/2);
-    for i in 0..6{
-        const x=start+(i as int64)*width;var fg=Muted;var bg=Background;if(state.Stage==i){fg=Accent;bg=Selected;}
-        gui.button_sized(view,ids[i],x+2,38,width-4,26,"",fg,bg);
-        gui.draw_icon(view,x+7,44,14,icons[i],fg);CompactLabel(view,x+24,41,width-29,labels[i],fg,bg);
-    }
+    const stageLabels:List<string> = List.New();const stageIds:List<string> = List.New();
+    for i in 0..6{stageLabels.Push(labels[i]);stageIds.Push(ids[i]);}
+    apple.SegmentedIds(view,Style,start,38,width*6,26,stageLabels,stageIds,state.Stage,true,-1);
     gui.box(view,0,69,view.width,1,Rule);
 }
 fn Hierarchy(view:gui.Ui,state:editor.State,height:int64,preview:PreviewSession) {
-    gui.box(view,0,Top,Side,height,Panel);gui.box(view,0,Top,Side,28,HeaderColor);CompactLabel(view,8,Top+4,Side-16,"Tree",Ink,HeaderColor);
+    gui.box(view,0,Top,Side,height,Panel);apple.Toolbar(view,Style,0,Top,Side,28);CompactLabel(view,8,Top+4,Side-16,"Tree",Ink,HeaderColor);
     const labels:[string]=["Bones","Slots","Skins","Images","IK"];const icons:[string]=["bone","slot","skin","image","constraint"];
-    gui.box(view,0,Top+28,Side,30,Background);const tabWidth=Side/5;
-    for i in 0..5{
-        const x=(i as int64)*tabWidth;var bg=Background;var fg=Muted;if(state.TreeTab==i){bg=Selected;fg=Accent;}
-        gui.button_sized(view,"treeTab:"+ToString(i),x+1,Top+31,tabWidth-2,24,"",fg,bg);gui.draw_icon(view,x+4,Top+37,12,icons[i],fg);gui.label_sized(view,x+18,Top+34,tabWidth-20,16,labels[i],fg,bg);
-    }
-    var query=preview.Hierarchy.Query;var searchBg=Background;if(preview.Hierarchy.Searching){searchBg=Selected;}if(query==""){query="Search tree";}
-    CompactButton(view,"treeSearch",4,Top+60,Side-80,query,Ink,searchBg);CompactButton(view,"treeSearchClear",Side-74,Top+60,28,"x",Ink,Surface);CompactButton(view,"treeReveal",Side-42,Top+60,38,"↗",Ink,Surface);
+    gui.box(view,0,Top+28,Side,30,Background);
+    const tabLabels:List<string> = List.New();const tabIds:List<string> = List.New();for i in 0..5{tabLabels.Push(labels[i]);tabIds.Push("treeTab:"+ToString(i));}
+    apple.SegmentedIds(view,Style,3,Top+31,Side-6,24,tabLabels,tabIds,state.TreeTab,true,-1);
+    apple.TextField(view,Style,"treeSearch",4,Top+60,Side-80,22,preview.Hierarchy.Query,"Search tree",true,preview.Hierarchy.Searching);CompactButton(view,"treeSearchClear",Side-74,Top+60,28,"x",Ink,Surface);CompactButton(view,"treeReveal",Side-42,Top+60,38,"↗",Ink,Surface);
     if(!preview.Hierarchy.Ensure(state)){CompactLabel(view,8,Top+88,Side-16,"Tree projection rejected",0xFF8866,Panel);return;}
     const tree=preview.Hierarchy.Trees[state.TreeTab].model;
     const visible=Math.Imax(0,(height-114)/22);const start=Math.Imax(0,Math.Imin(state.Scroll,Math.Imax(0,preview.Hierarchy.Visible-visible))) as int32;
@@ -368,10 +374,10 @@ fn Pixel(value:float64,scale:float64,offset:int64)->int64 {
 fn Viewport(view:gui.Ui,state:editor.State,height:int64,preview:PreviewSession) {
     var x=Side;var w=view.width-Side-Inspector;
     if(w<1 || height<1){return;}
-    gui.box(view,x,Top,w,height,Background);
+    gui.box(view,x,Top,w,height,Style.CanvasEven);
     gui.clip(view,x,Top,w,height);
     gui.hit(view,"cameraPan",x,Top,w,height);
-    var yy=Top;var row:int64=0;while(yy<Top+height){var xx=x;var col:int64=0;while(xx<x+w){if((row+col)%2==1){gui.box(view,xx,yy,Math.Imin(24,x+w-xx),Math.Imin(24,Top+height-yy),0x19191B);}xx+=24;col+=1;}yy+=24;row+=1;}
+    var yy=Top;var row:int64=0;while(yy<Top+height){var xx=x;var col:int64=0;while(xx<x+w){if((row+col)%2==1){gui.box(view,xx,yy,Math.Imin(24,x+w-xx),Math.Imin(24,Top+height-yy),Style.CanvasOdd);}xx+=24;col+=1;}yy+=24;row+=1;}
     var centerX=x+w/2;
     var centerY=Top+height/2;
     var clip:int32=-1; if(state.Animation){clip=state.Clip;}
@@ -495,7 +501,7 @@ fn Viewport(view:gui.Ui,state:editor.State,height:int64,preview:PreviewSession) 
         var startX=Pixel(p.X,scale,centerX);var startY=Pixel(-p.Y,scale,centerY);
         var endX=Pixel(p.X+Math.Cos(angle)*bone.Length,scale,centerX);
         var endY=Pixel(-(p.Y+Math.Sin(angle)*bone.Length),scale,centerY);
-        var color:int64=0xB4BCC8;if(i==state.Bone){color=0x56E37A;}
+        var color:int64=0xB4BCC8;if(!Style.IsDark){color=0x586474;}if(i==state.Bone){color=0x56E37A;if(!Style.IsDark){color=0x1F8A4A;}}
         if(bone.Parent>=0 && bone.Parent<poses.Len()){
             var parent=poses.Get(bone.Parent);
             gui.line(view,Pixel(parent.X,scale,centerX),Pixel(-parent.Y,scale,centerY),startX,startY,Rule);
@@ -518,14 +524,14 @@ fn Viewport(view:gui.Ui,state:editor.State,height:int64,preview:PreviewSession) 
     }
     gui.clip(view,0,0,0,0);
     var mode="SETUP";if(state.Animation){mode="ANIMATE";}CompactLabel(view,x+12,Top+8,110,mode,Ink,Background);
-    if(w>310){const hx=x+w-284;gui.box(view,hx,Top+5,280,28,HeaderColor);CompactButton(view,"cameraFit",hx+3,Top+8,42,"Fit",Ink,Surface);CompactButton(view,"cameraZoomIn",hx+48,Top+8,30,"+",Ink,Surface);CompactButton(view,"cameraZoomOut",hx+81,Top+8,30,"-",Ink,Surface);CompactButton(view,"cameraLeft",hx+114,Top+8,28,"<",Ink,Surface);CompactButton(view,"cameraRight",hx+145,Top+8,28,">",Ink,Surface);CompactButton(view,"cameraUp",hx+176,Top+8,28,"^",Ink,Surface);CompactButton(view,"cameraDown",hx+207,Top+8,28,"v",Ink,Surface);CompactLabel(view,hx+240,Top+8,40,ToString((state.CameraZoom*100.0) as int64)+"%",Muted,HeaderColor);}
-    const hudW=Math.Imin(430,w-24);if(hudW>340 && height>180 && state.Stage!=5){const hx=x+(w-hudW)/2;const hy=Top+height-58;gui.box(view,hx,hy,hudW,48,HeaderColor);gui.box(view,hx,hy,hudW,1,Rule);
-        CompactLabel(view,hx+7,hy+3,78,"Transform",Muted,HeaderColor);CompactButton(view,"x-",hx+86,hy+12,35,"X−",Ink,Surface);CompactButton(view,"x+",hx+124,hy+12,35,"X+",Ink,Surface);CompactButton(view,"y-",hx+162,hy+12,35,"Y−",Ink,Surface);CompactButton(view,"y+",hx+200,hy+12,35,"Y+",Ink,Surface);CompactButton(view,"rotation-",hx+238,hy+12,35,"R−",Ink,Surface);CompactButton(view,"rotation+",hx+276,hy+12,35,"R+",Ink,Surface);
-        if(hudW>355 && state.CanEditSelectedBone()){CompactButton(view,"boneAddChild",hx+316,hy+12,Math.Imin(hudW-321,104),"Create",Ink,Surface);}}
+    if(w>310){const hx=x+w-284;apple.Panel(view,Style,hx,Top+5,280,28,"panel");CompactButton(view,"cameraFit",hx+3,Top+8,42,"Fit",Ink,Surface);CompactButton(view,"cameraZoomIn",hx+48,Top+8,30,"+",Ink,Surface);CompactButton(view,"cameraZoomOut",hx+81,Top+8,30,"-",Ink,Surface);CompactButton(view,"cameraLeft",hx+114,Top+8,28,"<",Ink,Surface);CompactButton(view,"cameraRight",hx+145,Top+8,28,">",Ink,Surface);CompactButton(view,"cameraUp",hx+176,Top+8,28,"^",Ink,Surface);CompactButton(view,"cameraDown",hx+207,Top+8,28,"v",Ink,Surface);CompactLabel(view,hx+240,Top+8,40,ToString((state.CameraZoom*100.0) as int64)+"%",Muted,HeaderColor);}
+    const hudW=Math.Imin(430,w-24);if(hudW>352 && height>180 && state.Stage!=5){const hx=x+(w-hudW)/2;const hy=Top+height-58;apple.Panel(view,Style,hx,hy,hudW,48,"panel");
+        CompactLabel(view,hx+7,hy+3,72,"Transform",Muted,Panel);CompactButton(view,"x-",hx+82,hy+12,42,"X-",Ink,Surface);CompactButton(view,"x+",hx+126,hy+12,42,"X+",Ink,Surface);CompactButton(view,"y-",hx+170,hy+12,42,"Y-",Ink,Surface);CompactButton(view,"y+",hx+214,hy+12,42,"Y+",Ink,Surface);CompactButton(view,"rotation-",hx+258,hy+12,42,"R-",Ink,Surface);CompactButton(view,"rotation+",hx+302,hy+12,42,"R+",Ink,Surface);
+        if(hudW>405 && state.CanEditSelectedBone()){CompactButton(view,"boneAddChild",hx+348,hy+12,Math.Imin(hudW-353,82),"Create",Ink,Surface);}}
 
 }
 fn AnimationList(view:gui.Ui,state:editor.State,x:int64,height:int64){
-    gui.box(view,x,Top,AnimWidth,height,Panel);gui.box(view,x,Top,AnimWidth,28,HeaderColor);CompactLabel(view,x+8,Top+4,AnimWidth-16,"Animations",Ink,HeaderColor);
+    gui.box(view,x,Top,AnimWidth,height,Panel);apple.Toolbar(view,Style,x,Top,AnimWidth,28);CompactLabel(view,x+8,Top+4,AnimWidth-16,"Animations",Ink,HeaderColor);
     const visible=Math.Imax(0,(height-30)/25);for i in 0..state.Model.Clips.Len(){if(i>=visible){break;}const y=Top+30+i*25;var bg=Panel;if(i==state.Clip){bg=Selected;}
         gui.box(view,x+2,y,AnimWidth-4,25,bg);gui.draw_icon(view,x+7,y+6,12,"play",0xE69D28);CompactLabel(view,x+23,y+2,AnimWidth-66,state.Model.Clips[i].Name,Ink,bg);gui.label_sized(view,x+AnimWidth-42,y+4,40,16,Format(state.Model.Clips[i].Duration),Muted,bg);gui.hit(view,"clip:"+ToString(i),x+2,y,AnimWidth-4,25);}
 }
@@ -562,7 +568,7 @@ fn TimelineChange(view:gui.Ui,state:editor.State,operation:int32,anchor:int64){
 }
 fn Timeline(view:gui.Ui,state:editor.State) {
     if(Bottom<=0){return;}
-    const y=view.height-Bottom;gui.box(view,0,y,view.width,Bottom,Background);gui.box(view,0,y,view.width,24,Panel);gui.box(view,0,y+24,view.width,26,HeaderColor);
+    const y=view.height-Bottom;gui.box(view,0,y,view.width,Bottom,Background);apple.Toolbar(view,Style,0,y,view.width,24);apple.Toolbar(view,Style,0,y+24,view.width,26);
     var dopeBg=Panel;var graphBg=Panel;if(state.Stage==4){graphBg=Selected;}else{dopeBg=Selected;}
     CompactButton(view,"animate",6,y+1,106,"Dopesheet",Ink,dopeBg);CompactButton(view,"graphStage",114,y+1,80,"Graph",Ink,graphBg);
     var name="No animation";if(state.Clip>=0 && state.Clip<state.Model.Clips.Len()){name=state.Model.Clips[state.Clip].Name;}
@@ -605,7 +611,7 @@ fn Timeline(view:gui.Ui,state:editor.State) {
 }
 fn Draw(view:gui.Ui,state:editor.State,path:string,preview:PreviewSession){
     if(preview.Texture.width>0 && !preview.Matches(state)){preview.Clear(view);}
-    gui.begin(view);
+    ApplyStyle(state.LightTheme);gui.begin(view);
     gui.box(view,0,0,view.width,view.height,Background);
     if(view.width<840 || view.height<580){gui.label(view,20,30,view.width-40,"Resize window to at least 840 x 580",Ink,Background);return;}
     Top=70;Bottom=0;preview.Dock.Configure(view,state.Animation);
@@ -623,14 +629,13 @@ fn Draw(view:gui.Ui,state:editor.State,path:string,preview:PreviewSession){
     else{gui.splitter_draw(view,preview.Dock.ModelTree,"dockTree",view.width-right,Top,right,Rule);}
     if(state.AssetMode!=0){
         const x=(view.width-540)/2;const y=(view.height-190)/2;
-        gui.box(view,x,y,540,190,Panel);gui.box(view,x,y,540,2,Accent);
+        apple.Panel(view,Style,x,y,540,190,"panel");
         gui.label(view,x+16,y+12,508,"PROJECT-RELATIVE ASSET PATH",Accent,Panel);
-        gui.box(view,x+16,y+48,508,32,Background);
-        gui.label(view,x+22,y+52,496,state.AssetDraft,Ink,Background);
+        apple.TextField(view,Style,"assetDraft",x+16,y+48,508,32,state.AssetDraft,"Relative PNG path",true,true);
         gui.label(view,x+16,y+90,508,"Type path | Backspace | Enter to commit | Esc to cancel",Muted,Panel);
-        gui.button(view,"assetClear",x+16,y+124,140,"Clear",Ink,Selected);
-        gui.button(view,"assetCancel",x+194,y+124,140,"Cancel",Ink,Selected);
-        gui.button(view,"assetCommit",x+384,y+124,140,"Apply",Ink,Selected);
+        apple.Button(view,Style,"assetClear",x+16,y+124,140,30,"Clear","normal",false);
+        apple.Button(view,Style,"assetCancel",x+194,y+124,140,30,"Cancel","normal",false);
+        apple.Button(view,Style,"assetCommit",x+384,y+124,140,30,"Apply","primary",false);
         gui.label(view,x+16,y+160,508,state.Status,Muted,Panel);
     }
 }
@@ -693,6 +698,7 @@ fn Action(view:gui.Ui,state:editor.State,path:string,key:int64,target:string,pre
         const time=state.Time+delta;state.MoveSelectedKey(time);return;
     }
     if(target=="inspectorScroll"){const sh=Math.Imax(1,InspectorHeight-34);state.SetInspectorScroll((view.host.y-InspectorTop-30)*InspectorLimit/sh,InspectorLimit);return;}
+    if(target=="toggleTheme"){state.ToggleTheme();return;}
     if(target=="cameraFit"){state.ResetCamera();return;}
     if(target=="cameraZoomIn"){state.ZoomCamera(1.25,0,0);return;}
     if(target=="cameraZoomOut"){state.ZoomCamera(0.8,0,0);return;}
@@ -1180,4 +1186,16 @@ pub fn CheckHierarchySession(){
     Assert(state.Undo());Assert(session.Ensure(state));AssertEq(session.Visible,1);AssertEq(project.Encode(state.Model),original);
     Assert(state.SelectSlot(0));const scroll=session.Reveal(state,240);Assert(session.Visible==257 && scroll>0);AssertEq(gui.tree_row(tree,256).id,"R:tail");
     AssertEq(project.Encode(state.Model),original);Assert(!state.Dirty);
+}
+
+pub fn RunStyleWorkspaceSmoke(input:string,darkCapture:string,lightCapture:string,animationCapture:string){
+    var state=editor.Create();state.Reload(input);const original=project.Encode(state.Model);
+    var view=gui.window("OpenSpine desktop themes",1280,800);var preview=NewPreview();gui.poll(view);
+    Draw(view,state,input,preview);Assert(Style.IsDark && !state.LightTheme);view.capture_path=darkCapture;gui.present(view);
+    ProbeClick(view,state,input,"toggleTheme",preview);Draw(view,state,input,preview);Assert(!Style.IsDark && state.LightTheme);view.capture_path=lightCapture;gui.present(view);
+    ProbeClick(view,state,input,"treeTab:1",preview);Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"slot:1",preview);AssertEq(state.SelectedSlot(),1);
+    ProbeClick(view,state,input,"toggleTheme",preview);Draw(view,state,input,preview);gui.present(view);
+    ProbeClick(view,state,input,"animate",preview);Draw(view,state,input,preview);Assert(Style.IsDark && state.Animation);view.capture_path=animationCapture;gui.present(view);
+    Assert(DockHit(view,"dockTimeline",0,70+gui.splitter_first(preview.Dock.Timeline),view.width,4));
+    AssertEq(project.Encode(state.Model),original);Assert(!state.Dirty);preview.Clear(view);gui.shutdown(view);Io.Println("native shared Apple-style dark/light workspace and semantic controls passed");
 }

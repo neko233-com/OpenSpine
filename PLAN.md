@@ -17,7 +17,8 @@ or art was copied.
 - [x] Edit VM/native 6/6 each and actual native editing plus failure preserves destination bytes.
 
 ## Stage 2: editor
-- [x] Native wang-gui editor integrated; current compact/borrow-safe timeline/viewport/tree locked revision 47def27.
+- [x] Shared independent Apple-inspired theme foundation (not final Liquid Glass material) with dark default and optional light session toggle, semantic palette/segmented IDs, rounded controls and checked native Modeling/Animation framebuffer. Actual M4 1280×800 registered style probe preserves model/layout.
+- [x] Native wang-gui editor integrated; current compact/borrow-safe timeline/viewport/tree locked revision ddbe82a.
 - [x] Strict editor/probe checks, state VM/native 3/3 each, macOS M4 OpenGL 1120×760 actual window and readback.
 - [x] Setup/animation modes, selection, transform editing, playback, timeline and key insertion/update (registered controls invoked programmatically).
 - [x] Explicit save/reload and change tracking (native registered-control probe).
@@ -30,7 +31,7 @@ or art was copied.
 - [x] Three bounded captured native workspace dividers, separate Modeling/Animation Tree sizes, cancel/focus guards, real registered separator hit geometry and resized M4 1280×800 screen/model isolation.
 - [x] Bounded Inspector scroll with fixed header, visible thumb/track, wheel routing and hit clipping; actual M4 1280×800 registered scrollbar probe verifies lower controls accessible, upper controls clipped, selection reset/exact model.
 - [x] Stable-ID hierarchical Tree with collapse/expand, ancestor-preserving UTF-8 label search, Reveal and independent tab state; max256-bone chain+leaf and edit/Undo rebuild VM/native1/1; actual M4 filtered native workspace and former edit/save/history probe passed.
-- [ ] Actual reference pixel comparison, floating dock windows, deeper camera parity, persistent bone GUID/rename, Tree visibility/reorder, curve editing and physical input acceptance.
+- [ ] Sampled GPU liquid-glass material and actual integration, reference pixel comparison, floating dock windows, deeper camera parity, persistent bone GUID/rename, Tree visibility/reorder, curve editing and physical input acceptance.
 - [x] Registered setup hierarchy controls for child creation, dependency-safe removal and parent-first parent selection preserving local transforms; VM/native 9/9 and native probe.
 - [ ] Physical mouse acceptance, viewport handle drawing/dragging, arbitrary hierarchy reorder and world-preserving reparent.
 

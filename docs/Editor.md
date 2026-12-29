@@ -1,6 +1,6 @@
 # OpenSpine editor
 
-The editor is a native Wang desktop application using `wang-gui`. The Wang CLI, project model, and editor share the original open `.spx` format. The checked package dependency uses the `main` selector and a committed exact lock revision, not a floating install: wang-gui commit `47def2708d6d9bcc85db326cafd7910dac6613c3`. It requires the canonical PascalCase/const-capable Wang compiler. The historic v0.6.0 tag remains unchanged.
+The editor is a native Wang desktop application using `wang-gui`. The Wang CLI, project model, and editor share the original open `.spx` format. The checked package dependency uses the `main` selector and a committed exact lock revision, not a floating install: wang-gui commit `ddbe82ade3f33daed60bf03a025114c2869a3dbb`. It requires the canonical PascalCase/const-capable Wang compiler. The historic v0.6.0 tag remains unchanged.
 
 ## Launch and editing
 
@@ -12,6 +12,26 @@ wang build-bin src/EditorMain.wang --backend native --no-plugins -o build/editor
 
 Use an explicit new non-existing path (`--new FILE.spx`) to create from the original sample. With no path, the sample can be previewed without writing it. Save is explicit; Reload refuses while unsaved edits exist. Closing the editor does not automatically save. Use setup mode to select bones in the hierarchy or viewport and change their local X/Y, rotation, and length. In animation mode, select a clip, click the timeline to scrub, and use the X/Y/rotation +/- controls or Set key at cursor to create or update absolute local transform keys. Play/Pause or Space controls looped playback. Undo/Redo buttons operate on exact validated project snapshots (32 states / 8 MiB history, plus the independent saved-state marker); branch edits after Undo discard redo history, no-op and invalid edits preserve it. Undo/Redo is disabled during playback. Saving keeps history; the dirty marker precisely becomes clean when Undo/Redo returns to the saved project. Reload clears history only after successful validation and refuses unsaved changes. No keyboard undo shortcut is claimed. Setup framing is stable during playback; clip and property data are from the real evaluated model. No proprietary asset or runtime is bundled.
 
+
+## Shared desktop appearance
+
+OpenSpine consumes the independent `wang-gui-style-apple` library (exact public main pin
+`65682b7da5ee22af201d3a397faac4c16039f928`) for
+semantic theme tokens, canvas checkerboard colors, rounded buttons, exact-ID
+segmented stage/category controls, fields, toolbars and inset panels. This
+is an original Apple-inspired compact desktop style, not copied Apple OS
+artwork or controls: actual window chrome stays with the native OS. The
+default is dark; the title toolbar's Light/Dark button toggles the current
+session's appearance without modifying project/history. Both appearances
+retain the established Modeling/Animation workspace sizes and semantic IDs.
+No proprietary assets, fonts or original reference screenshots are included.
+
+The focused native 1280×800 M4 OpenGL `EditorStyleWorkspaceProbe.wang`
+renders Dark Modeling, Light Modeling and Dark Animation, changes tabs,
+selects a slot, switches appearance and Animation via actual registered
+controls, checks dock separator geometry and asserts exact unchanged model
+bytes. This is actual framebuffer and app-action evidence, not a reference
+pixel comparison or physical input/platform sign-off.
 
 ## Workspace layout (source-informed first pass)
 
