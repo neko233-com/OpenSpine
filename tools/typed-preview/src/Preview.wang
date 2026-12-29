@@ -1,0 +1,42 @@
+// Isolated headless adapter from exact exported OpenSpine runtime frames to
+// canonical typed WGDL/v2. No editor/legacy GUI import or filesystem access.
+import rig;
+import paint;
+@Version("1")
+pub class ResourceBinding { Key:string;Path:string;RgbaSha256:string;SurfaceHandle:int64;TextureHandle:int64;Width:int32;Height:int32; }
+pub class PreviewPacket { Ok:bool;Code:string;Data:bytes;Sha256:string;InputTriangles:int32;EmittedTriangles:int32;CulledTriangles:int32;UsedResources:int32; }
+fn Bad(code:string)->PreviewPacket{return new PreviewPacket{Ok:false,Code:code,Data:Bytes.New(0),Sha256:"",InputTriangles:0,EmittedTriangles:0,CulledTriangles:0,UsedResources:0};}
+fn Finite(v:float64)->bool{return (Math.Float64ToBits(v)/4503599627370496)%2048!=2047;}
+fn Hex(s:string,n:int32)->bool{const b=s.AsBytes();if(b.Len()!=n){return false;}for i in 0..n{const c=b[i];if(!((c>=48&&c<=57)||(c>=97&&c<=102))){return false;}}return true;}
+fn KeyValid(key:string,path:string)->bool{if(path==""||path.AsBytes().Len()>4096){return false;}if(key.StartsWith("g:")){return Hex(key.Substr(2,key.Len()-2),32);}return key=="p:"+path;}
+fn ValidBinding(b:ResourceBinding,surface:int64)->bool{return KeyValid(b.Key,b.Path)&&Hex(b.RgbaSha256,64)&&b.SurfaceHandle==surface&&b.TextureHandle>0&&b.Width>=1&&b.Height>=1&&b.Width<=4096&&b.Height<=4096&&(b.Width as int64)*(b.Height as int64)<=2097152;}
+fn Q8(value:float64)->int64{return Math.Floor(value*256.0+0.5) as int64;}
+fn Q16(value:float64)->int64{return Math.Floor(Math.Max(0.0,Math.Min(1.0,value))*65536.0+0.5) as int64;}
+fn Unit(v:float64)->bool{return Finite(v)&&v>= -0.000000001&&v<=1.000000001;}
+// Atlas-crop UV mapped to actual full image. Inward <=1 Q16 tick at
+// physical crop edges guarantees nearest sampling doesn't bleed neighbors.
+// Linear crop sampling requires explicit native crop-clamp/padded resource;
+// no implicit downgrade. Uncropped images may explicitly use linear.
+fn CropUV(v:float64,start:int32,extent:int32,total:int32)->int64{
+    const q=Q16(((start as float64)+Math.Max(0.0,Math.Min(1.0,v))*(extent as float64))/(total as float64));
+    const lo=((start as int64)*65536)/(total as int64)+1;const hi=((start+extent as int64)*65536+total-1)/total-1;
+    return Math.Imax(lo,Math.Imin(hi,q));
+}
+pub fn Prepare(frame:rig.Frame,bindings:[ResourceBinding],surface:int64,width:int32,height:int32,originX:float64,originY:float64,scale:float64,clear:int64,sampler:int32,budget:int32)->PreviewPacket{
+    if(!frame.Ok||surface<=0||bindings.Len()>16||!Finite(originX)||!Finite(originY)||!Finite(scale)||scale<=0.0||scale>10000.0||budget<1||budget>4096||(sampler!=0&&sampler!=1)||clear<0||clear>0xffffff||!paint.PlanOffscreenSurface(width,height,1,0).Ok){return Bad("invalid_preview_request");}
+    var map:Map<string,int32> = Map.New();var handles:Map<int64,bool> = Map.New();for i in 0..bindings.Len(){const b=bindings[i];if(!ValidBinding(b,surface)||map.Has(b.Key)||handles.Has(b.TextureHandle)){return Bad("invalid_or_foreign_resource_binding");}map.Set(b.Key,i);handles.Set(b.TextureHandle,true);}
+    var total:int32=0;var seen:Map<string,bool> = Map.New();var ids:Map<string,bool> = Map.New();for i in 0..frame.Surfaces.Len(){const s=frame.Surfaces[i];if(s.Id==""||ids.Has(s.Id)||!KeyValid(s.Key,s.Path)||!map.Has(s.Key)||s.Vertices.Len()%3!=0||s.RGB<0||s.RGB>0xffffff||s.Opacity<0||s.Opacity>255){return Bad("invalid_or_missing_frame_resource");}ids.Set(s.Id,true);const b=bindings[map.Get(s.Key)];if(b.Path!=s.Path){return Bad("resource_path_identity_mismatch");}
+        if(s.Crop){if(sampler!=0){return Bad("cropped_linear_requires_explicit_clamp");}if(s.CropX<0||s.CropY<0||s.CropWidth<1||s.CropHeight<1||s.CropX>b.Width||s.CropY>b.Height||s.CropWidth>b.Width-s.CropX||s.CropHeight>b.Height-s.CropY){return Bad("invalid_atlas_crop");}}
+        else if(s.CropX!=0||s.CropY!=0||s.CropWidth!=0||s.CropHeight!=0){return Bad("noncanonical_uncropped_surface");}
+        const triangles=s.Vertices.Len()/3;if(triangles>budget-total){return Bad("preview_triangle_budget");}total+=triangles;seen.Set(s.Key,true);
+        for j in 0..s.Vertices.Len(){const v=s.Vertices[j];if(!Finite(v.X)||!Finite(v.Y)||!Unit(v.U)||!Unit(v.V)){return Bad("invalid_frame_vertex");}const x=originX+v.X*scale;const y=originY-v.Y*scale;if(!Finite(x)||!Finite(y)||Math.Abs(x)>1000000.0||Math.Abs(y)>1000000.0){return Bad("preview_coordinate_limit");}}
+    }
+    var draw=paint.CreateTextureFrame(width as int64,height as int64,clear,budget,0);var used:Map<string,bool> = Map.New();var usedCount:int32=0;
+    for i in 0..frame.Surfaces.Len(){const s=frame.Surfaces[i];const b=bindings[map.Get(s.Key)];if(!used.Has(s.Key)){used.Set(s.Key,true);usedCount+=1;}
+        for j in 0..s.Vertices.Len()/3{const a=s.Vertices[j*3];const c=s.Vertices[j*3+1];const d=s.Vertices[j*3+2];var u0=Q16(a.U);var v0=Q16(a.V);var u1=Q16(c.U);var v1=Q16(c.V);var u2=Q16(d.U);var v2=Q16(d.V);
+            if(s.Crop){u0=CropUV(a.U,s.CropX,s.CropWidth,b.Width);v0=CropUV(a.V,s.CropY,s.CropHeight,b.Height);u1=CropUV(c.U,s.CropX,s.CropWidth,b.Width);v1=CropUV(c.V,s.CropY,s.CropHeight,b.Height);u2=CropUV(d.U,s.CropX,s.CropWidth,b.Width);v2=CropUV(d.V,s.CropY,s.CropHeight,b.Height);}
+            if(!draw.TextureTriangle(b.TextureHandle,sampler,Q8(originX+a.X*scale),Q8(originY-a.Y*scale),Q8(originX+c.X*scale),Q8(originY-c.Y*scale),Q8(originX+d.X*scale),Q8(originY-d.Y*scale),u0,v0,u1,v1,u2,v2,s.RGB,s.Opacity)){return Bad("preview_packet_admission");}
+        }
+    }
+    const packet=draw.PacketV2();if(!packet.Ok){return Bad(packet.Error);}return new PreviewPacket{Ok:true,Code:"",Data:packet.Data.Slice(0,packet.Data.Len()),Sha256:packet.Sha256,InputTriangles:total,EmittedTriangles:packet.Commands,CulledTriangles:total-packet.Commands,UsedResources:usedCount};
+}

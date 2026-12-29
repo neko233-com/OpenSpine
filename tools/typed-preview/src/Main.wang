@@ -1,0 +1,25 @@
+import rig;
+import paint;
+import binary;
+import "Preview.wang" as preview;
+@Version("1")
+fn Read(path:string)->rig.Rig{const file=Sys.FsReadText(path);Assert(Json.AsBool(Json.Get(file,"ok")));const packed=rig.PackProject(Json.AsString(Json.Get(file,"value")));Assert(packed.Ok);const model=rig.Parse(packed.Data);Assert(model.Ok);return model;}
+fn Image(w:int32,h:int32,color:int32)->bytes{const rgba=Bytes.New(w*h*4);for i in 0..w*h{rgba[i*4]=color;rgba[i*4+1]=255-color;rgba[i*4+2]=32;rgba[i*4+3]=255;}return rgba;}
+fn Bind(r:rig.Resource,index:int32,surface:int64)->preview.ResourceBinding{var w:int32=8;var h:int32=8;if(r.Path=="Art/Atlas.png"){h=4;}const rgba=Image(w,h,40+index*80);return new preview.ResourceBinding{Key:r.Key,Path:r.Path,RgbaSha256:Crypto.Sha256Hex(Crypto.HexEncode(rgba)),SurfaceHandle:surface,TextureHandle:101+(index as int64),Width:w,Height:h};}
+fn Copy(b:preview.ResourceBinding,path:string,parent:int64,texture:int64)->preview.ResourceBinding{return new preview.ResourceBinding{Key:b.Key,Path:path,RgbaSha256:b.RgbaSha256,SurfaceHandle:parent,TextureHandle:texture,Width:b.Width,Height:b.Height};}
+fn Bindings(model:rig.Rig)->[preview.ResourceBinding]{const resources=model.Resources();var out:[preview.ResourceBinding]=[];for i in 0..resources.Len(){out.Push(Bind(resources[i],i,100));}return out;}
+fn main(){
+    // Public contract fixture V23 has trimmed rotated atlas region + rigid mesh.
+    const cropRig=Read("Fixtures/V23.spx");const cropFrame=cropRig.Sample("",0.0,"");Assert(cropFrame.Ok);AssertEq(cropFrame.Surfaces.Len(),2);Assert(cropFrame.Surfaces[0].Crop);const bindings=Bindings(cropRig);AssertEq(bindings.Len(),2);
+    const result=preview.Prepare(cropFrame,bindings,100,64,64,32.0,32.0,1.0,0x202126,0,4096);Assert(result.Ok);AssertEq(result.UsedResources,2);AssertEq(result.CulledTriangles,0);AssertEq(result.EmittedTriangles,result.InputTriangles);const info=paint.InspectPacketV2(result.Data);Assert(info.Ok);AssertEq(info.Sha256,result.Sha256);
+    const first=cropFrame.Surfaces[0];const vertex=first.Vertices[0];AssertEq(binary.read_signed_le(result.Data,32+8,4),Math.Floor((32.0+vertex.X)*256.0+0.5) as int64);AssertEq(binary.read_signed_le(result.Data,32+12,4),Math.Floor((32.0-vertex.Y)*256.0+0.5) as int64);
+    var regionRecords:int32=0;var meshRecords:int32=0;for i in 0..result.EmittedTriangles{const at=32+i*96;const h=binary.read_signed_le(result.Data,at+48,8);if(h==101){regionRecords+=1;for j in 0..3{const u=binary.read_le(result.Data,at+56+j*8,4);const v=binary.read_le(result.Data,at+60+j*8,4);Assert(u>=8193&&u<=40959);Assert(v>=16385&&v<=49151);}}else{AssertEq(h,102);meshRecords+=1;}}
+    AssertEq(regionRecords,first.Vertices.Len()/3);AssertEq(meshRecords,cropFrame.Surfaces[1].Vertices.Len()/3);Assert(!preview.Prepare(cropFrame,bindings,100,64,64,32.0,32.0,1.0,0,1,4096).Ok);
+    Assert(!preview.Prepare(cropFrame,[bindings[0]],100,64,64,32.0,32.0,1.0,0,0,4096).Ok);Assert(!preview.Prepare(cropFrame,bindings,100,64,64,32.0,32.0,1.0,0,0,1).Ok);const culled=preview.Prepare(cropFrame,bindings,100,64,64,500.0,500.0,1.0,0,0,4096);Assert(culled.Ok);AssertEq(culled.EmittedTriangles,0);AssertEq(culled.CulledTriangles,culled.InputTriangles);
+    // Exact V17 stable GUID bindings, reject wrong path, foreign parent and alias.
+    const guidRig=Read("Fixtures/V17.spx");const guidFrame=guidRig.Sample("",0.0,"");const byGuid=Bindings(guidRig);Assert(guidFrame.Ok);Assert(byGuid[0].Key.StartsWith("g:")&&byGuid[1].Key.StartsWith("g:"));const g=preview.Prepare(guidFrame,byGuid,100,64,64,32.0,32.0,1.0,0,0,4096);Assert(g.Ok);AssertEq(g.UsedResources,2);
+    const badPath=preview.Prepare(guidFrame,[Copy(byGuid[0],"Art/Wrong.png",100,101),byGuid[1]],100,64,64,32.0,32.0,1.0,0,0,4096);Assert(!badPath.Ok);AssertEq(badPath.Data.Len(),0);Assert(!preview.Prepare(guidFrame,[Copy(byGuid[0],byGuid[0].Path,101,101),byGuid[1]],100,64,64,32.0,32.0,1.0,0,0,4096).Ok);Assert(!preview.Prepare(guidFrame,[byGuid[0],Copy(byGuid[1],byGuid[1].Path,100,101)],100,64,64,32.0,32.0,1.0,0,0,4096).Ok);
+    // Public animated sample: actual runtime pose changes produce different packet.
+    const bird=Read("Fixtures/Bird.spx");const birdBinding=Bindings(bird);const early=preview.Prepare(bird.Sample("Flap",0.0,""),birdBinding,100,256,256,128.0,128.0,1.0,0,0,4096);const later=preview.Prepare(bird.Sample("Flap",0.5,""),birdBinding,100,256,256,128.0,128.0,1.0,0,0,4096);Assert(early.Ok&&later.Ok);Assert(early.Sha256!=later.Sha256);Assert(early.EmittedTriangles>0&&later.EmittedTriangles>0);
+    Io.Println("actual SPX typed preview crop="+result.Sha256+" triangles="+ToString(result.InputTriangles)+"/"+ToString(result.EmittedTriangles)+" GUID="+g.Sha256+" animation="+early.Sha256+"/"+later.Sha256);
+}
