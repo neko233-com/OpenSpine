@@ -575,3 +575,83 @@ Input SPX/manifest/PNGs untouched and authenticated session closed/reaped.
 Only synthetic own fixture; not visible physical pointer/IME, full graph
 editing/curve insertion, multikey ripple, dynamic track authoring, general GUI
 or original editor parity.
+
+### Exact selected rigid key X / Y / rotation value authoring
+
+The same admitted typed project key occurrence now has actual Inspector X,
+Y and R fields plus human-readably labelled minus/plus buttons (step one
+position unit or degree). Numeric input is exact signed integer milliunits
+(position) or millidegrees (rotation): initial explicit limits ±10,000 units
+and ±36,000 degrees. An existing source value must be exactly representable
+on this grid; otherwise that field is visibly read-only with no mutation
+capability. No hidden rounding or loss of source precision. Each accepted
+draft edits one axis only. A new draft replaces the previous uncommitted
+axis draft; original source/asset manifest remain unchanged. Candidate
+geometry is evaluated at the current playhead, checked for finite viewport
+coordinates, and drawn with the selected field's distinct draft highlight.
+Cancel restores the previous frame; Play and save-copy remain refused during
+draft.
+
+The actual WGDL hit IDs are bounded to 128 bytes. To keep exact stable identity
+without truncating the full 118-byte key occurrence, subordinate controls use
+`H = SHA256("openspine-typed-key-control/1:" + exact key ID)`:
+`key-value:<x|y|rotation>:<H>` for semantic `set-value`,
+`key-step:<x|y|rotation>:<plus|minus>:<H>` for actual button hits. The numeric
+field deliberately has no fake pointer activation; use buttons for physical
+coordinate actions or semantic typed numeric input. Selected key ID/time
+remain unchanged across value editing; no retime, extra key, step-mask or
+unrelated token is changed. The same Review/Apply/Cancel controls use exact
+source and result SHA-256 with distinct value-plan domain:
+`openspine-typed-key-value/1\n<SOURCE SHA>\n<project revision>\n<key ID>\n<axis>\n<signed integer milli>\n<RESULT SHA>`.
+One source token is replaced per commit, one Undo entry. Retime retains its
+existing distinct domain and exact identity.
+
+```sh
+python3 tools/typed-preview/VerifyTypedKeyRetime.py --values \
+  --compiler /absolute/wang --font /absolute/NotoSansSC-Regular.ttf \
+  --gui-tool /absolute/wang-gui/scripts/gui_dev.py
+```
+
+Actual one scoped final Mac stock0 paired build on compiler
+`09803fa81da7b752a2cfe614bfb803eafa09d39b3b8a08ba068ea1d35592686e`;
+unchanged exact typed locks. Dev strict 32 modules / 1061 functions / 219
+structs owner clean, native
+`5fe55f15626ab42805351c608c66dd98184c809e176da82d55b84892980bd702`,
+emitted object `4e7071c6174e9830666f0efdc94f53a9b97dd8f8e9e054acc3364d911b8131c7`,
+888,452 text bytes / 73,280 relocations. Release strict 30/979/206 owner
+clean, native `96dc64662a455fd9bd7cb2fa73c6bb263f8aed56e6b10e4b4edb69b77193df64`
+inspector absent; historical ordinary zero-arg Release golden unchanged.
+The strict ownership gate rejected a borrowed Plan return; corrected to
+independent owned snapshots. Actual first field selection also caught WGDL
+128-byte hit admission; corrected bounded domain-separated IDs without
+increasing caps. The final coherent scoped pair ran both retime and value
+sessions. Retime's prior exact source/result/plan and viewport SHA remained
+identical; additional Inspector fields naturally change full-frame hashes.
+
+Value fixture is independent synthetic real-PNG project with non-grid
+secondary bone X=18.0001 (field read-only, mutation refused). Input
+SPX `4903abd6dcd8e79b3c05d26b0aa13ad64d6d52f8bba45b012b1cf71c3bbf74ac`,
+manifest `b12da43efcfec9e68dbc64c8cd46a27bd7d08ebb78d280a95ce62606997d01da`.
+Actual visible step Y+1 creates only a local draft, Cancel restores exact
+frame. No-op, out-of-range, stale and unreviewed application refused.
+Actual X=42.125, Y=−8.25, rotation=35.5 each draws the actual highlighted
+field and a changed candidate viewport at 0.5 s. Candidate and applied
+viewport match exactly. Three independent reviewed plans and results:
+
+| Axis | Reviewed plan SHA-256 | Result SHA-256 |
+|---|---|---|
+| X | `daed332279a625d982a35b826ad84b05af4c9cfe4746520700afdce6e1e310ea` | `a3e7ce80d40e98683578e344055068499d9fdfbf0575da8a34d53631f1c5ba2a` |
+| Y | `2c9095f3dcd66a794be6e2289223aa5eed3dfc7f7686ebd74983452ca494f887` | `3c06896d1755833084e725ba07ca818844db2cf07ea999630333d6ffc4c7aece` |
+| Rotation | `93e45d367966c9f488a9c0fd4dab36a15a1b5ad2a63d49ff18e66ccd56a31ccc` | `f7ac481c3553371daa2c88fc595ee381a2db67351775b0d5a90404934efde63a` |
+
+Final verified capture BMP
+`5e00adf62d33a0b3a6a15c596beea9faa29b298036f3209e0f0893713fb79120`,
+RGBA `f2bda0980a1439fbb7cf2dce1e89689b6aff35d71d267b1759722badd9ca6283`,
+viewport `6307f887cc236aa9a35f3399c2e183025f24d6de61d7d30c312bdf5af01075da`.
+Fixed new-only save exact raw 3 value tokens, old SPX and all PNG/manifest
+inputs byte-identical; three Undo restore original source/viewport, three
+Redo exact final source/full frame and same stable key ID. Both bounded
+sessions authenticated close/reaped; only own temporary fixtures used.
+These are typed offscreen actual controls and CPU pixel verification, not
+physical pointer/IME, visible cross-platform window, arbitrary source
+curves, key insertion/removal or full original editor parity.

@@ -1,11 +1,12 @@
-// Bounded exact rigid key inventory and raw time-token-only retime plan.
+// Bounded exact rigid key inventory and raw single-token authoring plans.
 // No runtime evaluator duplication, no implicit curve conversion.
 import rig;
 @Version("1")
-pub class Key { Id:string;ClipId:string;BoneGuid:string;BoneIndex:int32;Row:int32;TimeHex:string;Time:float64; }
+pub class Key { Id:string;ClipId:string;BoneGuid:string;BoneIndex:int32;Row:int32;TimeHex:string;Time:float64;X:float64;Y:float64;Rotation:float64;XHex:string;YHex:string;RotationHex:string; }
 pub class Inventory { Ok:bool;Code:string;Keys:[Key]; }
-pub class Plan { Ok:bool;Code:string;SourceSha:string;ResultSha:string;PlanSha:string;OldId:string;NewId:string;NewMicros:int64;Candidate:string; }
-pub fn Bad(code:string)->Plan{return new Plan{Ok:false,Code:code,SourceSha:"",ResultSha:"",PlanSha:"",OldId:"",NewId:"",NewMicros:0,Candidate:""};}
+pub class Plan { Ok:bool;Code:string;SourceSha:string;ResultSha:string;PlanSha:string;OldId:string;NewId:string;NewMicros:int64;Candidate:string;Axis:string;ValueMilli:int64; }
+pub class FixedValue { Ok:bool;Value:int64;Limit:int64; }
+pub fn Bad(code:string)->Plan{return new Plan{Ok:false,Code:code,SourceSha:"",ResultSha:"",PlanSha:"",OldId:"",NewId:"",NewMicros:0,Candidate:"",Axis:"",ValueMilli:0};}
 fn Invalid(code:string)->Inventory{return new Inventory{Ok:false,Code:code,Keys:[]};}
 pub fn ClipId(name:string)->string{if(name==""){return "";}return "clip:"+Crypto.Sha256("openspine-clip-name/1:"+name);}
 fn HexTime(time:float64)->string{var bits=Math.Float64ToBits(time);var s="";const digits="0123456789abcdef";for i in 0..16{s=digits.Substr((bits%16) as int32,1)+s;bits=bits/16;}return s;}
@@ -21,7 +22,8 @@ pub fn Read(raw:string,setup:rig.Frame,clipName:string,duration:float64)->Invent
         if(k!="SPX"&&k!="project"&&k!="bone"&&k!="clip"&&k!="key"&&k!="region"&&k!="mesh"&&k!="vertex"&&k!="triangle"&&k!="atlas-rect"&&k!="atlas-frame"&&k!="source-profile"&&k!="asset-catalog"&&k!="asset"&&k!="asset-binding"&&k!="bone-guids"&&k!="bone-guid"&&k!="draw-order"&&k!="end"){return Invalid("unsupported_key_track");}
         if(k=="clip"){if(fields.Len()!=3){return Invalid("invalid_clip");}active=fields.Get(1)==clipName;if(active){if(found||Time(fields.Get(2))!=duration){return Invalid("clip_identity");}found=true;}}
         if(k=="key"&&active){if(fields.Len()!=7||out.Len()>=64){return Invalid("key_limit_or_format");}const bone=Index(fields.Get(1));const time=Time(fields.Get(2));if(bone<0||bone>=setup.Bones.Len()||!(time>=0.0&&time<=duration)||HexTime(time)!=fields.Get(2)){return Invalid("invalid_key_identity");}
-            const guid=setup.Bones[bone].Guid;if(guid.AsBytes().Len()!=32){return Invalid("missing_bone_guid");}const id=Id(clipId,guid,fields.Get(2));if(seen.Has(id)){return Invalid("duplicate_key");}seen.Set(id,true);out.Push(new Key{Id:id,ClipId:clipId.AsBytes().AsString(),BoneGuid:guid.AsBytes().AsString(),BoneIndex:bone,Row:i,TimeHex:fields.Get(2).AsBytes().AsString(),Time:time});}
+            const x=Time(fields.Get(3));const y=Time(fields.Get(4));const rotation=Time(fields.Get(5));if(HexTime(x)!=fields.Get(3)||HexTime(y)!=fields.Get(4)||HexTime(rotation)!=fields.Get(5)){return Invalid("noncanonical_key_value");}
+            const guid=setup.Bones[bone].Guid;if(guid.AsBytes().Len()!=32){return Invalid("missing_bone_guid");}const id=Id(clipId,guid,fields.Get(2));if(seen.Has(id)){return Invalid("duplicate_key");}seen.Set(id,true);out.Push(new Key{Id:id,ClipId:clipId.AsBytes().AsString(),BoneGuid:guid.AsBytes().AsString(),BoneIndex:bone,Row:i,TimeHex:fields.Get(2).AsBytes().AsString(),Time:time,X:x,Y:y,Rotation:rotation,XHex:fields.Get(3).AsBytes().AsString(),YHex:fields.Get(4).AsBytes().AsString(),RotationHex:fields.Get(5).AsBytes().AsString()});}
     }if(!found){return Invalid("unknown_clip");}return new Inventory{Ok:true,Code:"",Keys:out};
 }
 pub fn Retime(raw:string,sourceSha:string,revision:int64,inventory:Inventory,keyId:string,newMicros:int64,duration:float64)->Plan{
@@ -33,5 +35,31 @@ pub fn Retime(raw:string,sourceSha:string,revision:int64,inventory:Inventory,key
     const encoded=HexTime(time);var rows=raw.Split("\n");if(key.Row<0||key.Row>=rows.Len()-1){return Bad("stale_key_row");}const fields=rows.Get(key.Row).Split("\t");if(fields.Len()!=7||fields.Get(0)!="key"||Index(fields.Get(1))!=key.BoneIndex||fields.Get(2)!=key.TimeHex){return Bad("stale_key_row");}
     const replacement="key\t"+fields.Get(1)+"\t"+encoded+"\t"+fields.Get(3)+"\t"+fields.Get(4)+"\t"+fields.Get(5)+"\t"+fields.Get(6);rows.Set(key.Row,replacement);const candidate=rows.Join("\n");if(candidate.AsBytes().Len()!=raw.AsBytes().Len()){return Bad("invalid_key_splice");}
     const result=Crypto.Sha256(candidate);const next=Id(key.ClipId,key.BoneGuid,encoded);const plan=Crypto.Sha256("openspine-typed-retime/1\n"+sourceSha+"\n"+ToString(revision)+"\n"+keyId+"\n"+ToString(newMicros)+"\n"+result);
-    return new Plan{Ok:true,Code:"",SourceSha:sourceSha.AsBytes().AsString(),ResultSha:result,PlanSha:plan,OldId:keyId.AsBytes().AsString(),NewId:next,NewMicros:newMicros,Candidate:candidate};
+    return new Plan{Ok:true,Code:"",SourceSha:sourceSha.AsBytes().AsString(),ResultSha:result,PlanSha:plan,OldId:keyId.AsBytes().AsString(),NewId:next,NewMicros:newMicros,Candidate:candidate,Axis:"time",ValueMilli:0};
 }
+
+// A value is editable only if the exact source value already lies on the
+// milli grid. No hidden conversion, clamping or rounding of original bytes.
+pub fn Fixed(key:Key,axis:string)->FixedValue{
+    var value=key.X;var limit:int64=10000000;if(axis=="y"){value=key.Y;}else if(axis=="rotation"){value=key.Rotation;limit=36000000;}else if(axis!="x"){return new FixedValue{Ok:false,Value:0,Limit:0};}
+    if(!(value>= -(limit as float64)/1000.0&&value<=(limit as float64)/1000.0)){return new FixedValue{Ok:false,Value:0,Limit:limit};}
+    const milli=Math.Floor(value*1000.0+0.5) as int64;
+    if((milli as float64)/1000.0!=value){return new FixedValue{Ok:false,Value:0,Limit:limit};}
+    return new FixedValue{Ok:true,Value:milli,Limit:limit};
+}
+pub fn SetValue(raw:string,sourceSha:string,revision:int64,inventory:Inventory,keyId:string,axis:string,newMilli:int64)->Plan{
+    if(revision<1||Crypto.Sha256(raw)!=sourceSha||!inventory.Ok){return Bad("invalid_value_request");}var at:int32=-1;for i in 0..inventory.Keys.Len(){if(inventory.Keys[i].Id==keyId){at=i;break;}}if(at<0){return Bad("unknown_key");}
+    const key=inventory.Keys[at];const fixed=Fixed(key,axis);if(!fixed.Ok||newMilli< -fixed.Limit||newMilli>fixed.Limit){return Bad("invalid_value_grid_or_bound");}if(newMilli==fixed.Value){return Bad("unchanged_key_value");}
+    const value=(newMilli as float64)/1000.0;const encoded=HexTime(value);if(Math.Floor(value*1000.0+0.5) as int64!=newMilli){return Bad("invalid_fixed_point");}
+    var rows=raw.Split("\n");if(key.Row<0||key.Row>=rows.Len()-1){return Bad("stale_key_row");}const fields=rows.Get(key.Row).Split("\t");if(fields.Len()!=7||fields.Get(0)!="key"||Index(fields.Get(1))!=key.BoneIndex||fields.Get(2)!=key.TimeHex||fields.Get(3)!=key.XHex||fields.Get(4)!=key.YHex||fields.Get(5)!=key.RotationHex){return Bad("stale_key_row");}
+    var x=key.XHex;var y=key.YHex;var r=key.RotationHex;if(axis=="x"){x=encoded;}else if(axis=="y"){y=encoded;}else{r=encoded;}
+    const replacement="key\t"+fields.Get(1)+"\t"+key.TimeHex+"\t"+x+"\t"+y+"\t"+r+"\t"+fields.Get(6);rows.Set(key.Row,replacement);const candidate=rows.Join("\n");if(candidate.AsBytes().Len()!=raw.AsBytes().Len()){return Bad("invalid_key_splice");}
+    const result=Crypto.Sha256(candidate);const plan=Crypto.Sha256("openspine-typed-key-value/1\n"+sourceSha+"\n"+ToString(revision)+"\n"+keyId+"\n"+axis+"\n"+ToString(newMilli)+"\n"+result);
+    return new Plan{Ok:true,Code:"",SourceSha:sourceSha.AsBytes().AsString(),ResultSha:result,PlanSha:plan,OldId:keyId.AsBytes().AsString(),NewId:keyId.AsBytes().AsString(),NewMicros:0,Candidate:candidate,Axis:axis.AsBytes().AsString(),ValueMilli:newMilli};
+}
+
+// WGDL semantic IDs are capped at 128 UTF-8 bytes. The exact occurrence
+// already has 118 bytes, so subordinate controls use an explicit
+// domain-separated SHA-256 of that occurrence, not truncation or ordinals.
+pub fn ValueControlId(keyId:string,axis:string)->string{return "key-value:"+axis+":"+Crypto.Sha256("openspine-typed-key-control/1:"+keyId);}
+pub fn StepControlId(keyId:string,axis:string,direction:string)->string{return "key-step:"+axis+":"+direction+":"+Crypto.Sha256("openspine-typed-key-control/1:"+keyId);}

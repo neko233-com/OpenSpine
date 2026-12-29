@@ -57,6 +57,124 @@ def pixel(raw, x, y):
 def roi(raw):
     return b"".join(raw[(y*800+188)*4:(y*800+614)*4] for y in range(54,356))
 
+def value_control(key,axis):
+    return "key-value:"+axis+":"+sha(("openspine-typed-key-control/1:"+key).encode())
+
+def step_control(key,axis,direction):
+    return "key-step:"+axis+":"+direction+":"+sha(("openspine-typed-key-control/1:"+key).encode())
+
+def verify_values(tool,base,dev,font,env):
+    # Independent explicit project fixture: one non-grid x on the other bone
+    # remains readable and cannot acquire a numeric capability.
+    original = SOURCE.replace(b"key\t1\t3fe8000000000000\t4032000000000000",
+                              b"key\t1\t3fe8000000000000\t"+struct.pack(">d",18.0001).hex().encode())
+    selected=project.root_with_data(tool,base,"values-selected")
+    pin0=stage(selected)
+    data=selected/"data"
+    (data/"Document.spx").write_bytes(original)
+    manifest=(data/"ProjectManifest.tsv").read_bytes().replace(sha(SOURCE).encode(),sha(original).encode())
+    (data/"ProjectManifest.tsv").write_bytes(manifest)
+    pin=sha(manifest)
+    assert pin!=pin0
+    active=proof.start(tool,base,dev,font,"key-values",env,lambda root: stager.materialize(data,pin,root))
+    try:
+        snap=proof.inspect(tool,active)
+        assert proof.act(tool,active,snap,"stage:Animation")["ok"]
+        snap=proof.inspect(tool,active)
+        clip=proof.context(snap)["clipId"]
+        clip_hash=clip.removeprefix("clip:")
+        other="key:"+clip_hash+":"+proof.BONE+":3fe8000000000000"
+        key="key:"+clip_hash+":"+proof.ROOT_BONE+":3ff0000000000000"
+        assert proof.act(tool,active,snap,other)["ok"]
+        snap=proof.inspect(tool,active)
+        assert proof.context(snap)["selectedKey"]==other
+        assert not proof.act(tool,active,snap,value_control(other,"x"),action="set-value",value=18000)["ok"]
+        snap=proof.inspect(tool,active)
+        assert proof.act(tool,active,snap,"timeline:"+clip,action="set-value",value=500000)["ok"]
+        snap=proof.inspect(tool,active)
+        assert proof.act(tool,active,snap,key)["ok"]
+        snap=proof.inspect(tool,active)
+        baseline_bmp,baseline=capture(tool,active,snap)
+        snap=proof.inspect(tool,active)
+        current=original
+        row=b"key\t0\t3ff0000000000000\t403e000000000000\t0000000000000000\t4034000000000000\t0"
+        vals=[("x",42125,3,30.0,320),("y",-8250,4,0.0,348),("rotation",35500,5,20.0,376)]
+        receipts=[]
+        # Actual visible +/-1 step is one draft, source immutable, Cancel.
+        assert proof.act(tool,active,snap,step_control(key,"y","plus"))["ok"]
+        snap=proof.inspect(tool,active);ctx=proof.context(snap)
+        assert ctx["keyDraftAxis"]=="y" and ctx["keyDraftValueMilli"]==1000 and ctx["sourceSha256"]==sha(current)
+        assert proof.act(tool,active,snap,"agent:cancel-key")["ok"]
+        snap=proof.inspect(tool,active)
+        _,cancelled=capture(tool,active,snap)
+        assert cancelled==baseline
+        for index,(axis,milli,field,old_value,y) in enumerate(vals,1):
+            snap=proof.inspect(tool,active);before=proof.context(snap)
+            ident=value_control(key,axis)
+            assert not proof.act(tool,active,snap,ident,action="set-value",value=int(old_value*1000))["ok"]
+            snap=proof.inspect(tool,active);assert proof.context(snap)==before
+            assert not proof.act(tool,active,snap,ident,action="set-value",value=36000001)["ok"]
+            snap=proof.inspect(tool,active);assert proof.context(snap)==before
+            assert proof.act(tool,active,snap,ident,action="set-value",value=milli)["ok"]
+            snap=proof.inspect(tool,active);ctx=proof.context(snap)
+            assert ctx["keyDraft"] and ctx["keyDraftAxis"]==axis and ctx["keyDraftValueMilli"]==milli
+            assert ctx["sourceSha256"]==sha(current) and ctx["undo"]==index-1 and ctx["selectedKey"]==key and ctx["assetManifestSha256"]==pin
+            draft_bmp,draft=capture(tool,active,snap)
+            assert pixel(draft,740,y+12)[:3]==bytes.fromhex("385a77")
+            assert roi(draft)!=roi(baseline if index==1 else prior_applied)
+            if index==1:
+                assert not proof.act(tool,active,snap,"agent:apply-key")["ok"]
+                snap=proof.inspect(tool,active)
+                assert proof.act(tool,active,snap,"agent:cancel-key")["ok"]
+                snap=proof.inspect(tool,active);_,cancelled=capture(tool,active,snap)
+                assert cancelled==baseline
+                assert proof.act(tool,active,snap,ident,action="set-value",value=milli)["ok"]
+                snap=proof.inspect(tool,active)
+            before_review=snap
+            assert proof.act(tool,active,snap,"agent:review-key")["ok"]
+            snap=proof.inspect(tool,active);review=proof.context(snap)
+            fields=row.split(b"\t");fields[field]=struct.pack(">d",milli/1000.0).hex().encode()
+            new_row=b"\t".join(fields);expected=current.replace(row,new_row)
+            assert expected!=current and len(expected)==len(current)
+            exact=sha(("openspine-typed-key-value/1\n"+sha(current)+"\n"+str(index)+"\n"+key+"\n"+axis+"\n"+str(milli)+"\n"+sha(expected)).encode())
+            assert review["reviewed"] and review["planSha256"]==exact and review["resultSha256"]==sha(expected)
+            assert not proof.act(tool,active,before_review,"agent:apply-key")["ok"]
+            snap=proof.inspect(tool,active)
+            assert proof.act(tool,active,snap,"agent:apply-key")["ok"]
+            snap=proof.inspect(tool,active);ctx=proof.context(snap)
+            assert ctx["sourceSha256"]==sha(expected) and ctx["undo"]==index and ctx["selectedKey"]==key and not ctx["keyDraft"]
+            applied_bmp,prior_applied=capture(tool,active,snap)
+            assert roi(prior_applied)==roi(draft) and pixel(prior_applied,610,425)[:3]==bytes.fromhex("8bc6ff")
+            receipts.append((axis,exact,sha(expected),draft_bmp,sha(draft),applied_bmp,sha(prior_applied),sha(roi(prior_applied))))
+            row=new_row;current=expected
+        snap=proof.inspect(tool,active)
+        assert proof.act(tool,active,snap,"agent:save-copy")["ok"]
+        snap=proof.inspect(tool,active)
+        assert (active["run"]/"data/Reviewed.spx").read_bytes()==current
+        assert not proof.act(tool,active,snap,"agent:save-copy")["ok"]
+        for index in range(3):
+            snap=proof.inspect(tool,active);assert proof.act(tool,active,snap,"undo")["ok"]
+        snap=proof.inspect(tool,active)
+        assert proof.context(snap)["sourceSha256"]==sha(original) and proof.context(snap)["selectedKey"]==key and proof.context(snap)["undo"]==0
+        _,restored=capture(tool,active,snap)
+        assert roi(restored)==roi(baseline)
+        for index in range(3):
+            snap=proof.inspect(tool,active);assert proof.act(tool,active,snap,"redo")["ok"]
+        snap=proof.inspect(tool,active);_,redone=capture(tool,active,snap)
+        assert redone==prior_applied and proof.context(snap)["sourceSha256"]==sha(current)
+        assert proof.digest(active["run"]/"data/Document.spx")==sha(original) and proof.digest(active["run"]/"data/ProjectManifest.tsv")==pin
+        for name,encoded in PNG.items():assert (active["run"]/"data/Assets/Art"/name).read_bytes()==encoded
+        assert client.call(tool,active,"close",proof.stamp(snap))["ok"] and active["child"].wait(timeout=3)==0
+        print("Actual X/Y/rotation fixed-point draft, visible step/fields, non-grid read-only, one Undo each, exact save/three Undo/Redo PASS")
+        print("value source",sha(original),"manifest",pin,"baseline",baseline_bmp,sha(baseline))
+        for receipt in receipts:print("value",*receipt)
+    except BaseException:
+        if active["child"].poll() is not None:
+            print(active["child"].stdout.read().decode(errors="replace").replace(active["token"],"[redacted]")[-2000:])
+        raise
+    finally:
+        proof.stop_owned(active)
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--compiler", type=Path, required=True)
@@ -64,6 +182,7 @@ def main():
     p.add_argument("--font", type=Path, required=True)
     p.add_argument("--gui-tool", required=True)
     p.add_argument("--dev-only", action="store_true", help="Incremental rerun after paired Release gate already passed")
+    p.add_argument("--values", action="store_true", help="Also verify all three exact value edits in a second isolated session using the same compiled Dev")
     ap = p.parse_args()
     compiler, font = ap.compiler.resolve(strict=True), ap.font.resolve(strict=True)
     assert proof.digest(compiler)==ap.compiler_sha256 and proof.digest(font)==proof.FONT
@@ -162,8 +281,14 @@ def main():
             print("Actual rigid key retime, staged preview ghost+pose, collision/co-timed distinct bone, exact source apply and Undo/Redo PASS")
             print("source",sha(SOURCE),"manifest",pin,"plan",exact,"result",sha(RESULT))
             print("baseline",baseline_bmp,sha(baseline),"draft",draft_bmp,sha(draft),"applied",applied_bmp,sha(applied),"viewport",sha(roi(applied)))
+        except BaseException:
+            if active["child"].poll() is not None:
+                print(active["child"].stdout.read().decode(errors="replace").replace(active["token"],"[redacted]")[-2000:])
+            raise
         finally:
             proof.stop_owned(active)
+        if ap.values:
+            verify_values(tool,base,dev,font,env)
 
 if __name__=="__main__":
     main()
