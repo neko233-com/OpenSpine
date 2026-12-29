@@ -1053,10 +1053,11 @@ fn CurveGeometryCurrent(view:gui.Ui,state:editor.State)->bool{
     const first=gui.timeline_pixel(axis,TimeUnit(c.Start));const last=gui.timeline_pixel(axis,TimeUnit(c.End));
     return first>=0&&(last-first) as float64==state.CurveDrag.PixelWidth&&(Math.Imax(1,Bottom-94)-1) as float64==state.CurveDrag.PixelHeight;
 }
+fn VisibleTrack(state:editor.State,id:string)->edit.TrackKeyRef{if(id.StartsWith("timelineKey:")){return edit.VisibleBoneTrack(state.Model,state.Clip,id);}return edit.FindTrackKey(state.Model,id);}
 fn BeginTrackAt(view:gui.Ui,state:editor.State,id:string,x:int64,y:int64)->bool{
-    if(state.Stage!=3||Bottom<=0||!edit.FindTrackKey(state.Model,id).Ok){return false;}var row:int64=-1;
+    const key=VisibleTrack(state,id);if(state.Stage!=3||Bottom<=0||!key.Ok){return false;}var row:int64=-1;
     for i in 0..view.hits.Len(){const h=view.hits[i];if(h.id==id&&x>=h.x&&x<h.x+h.w&&y>=h.y&&y<h.y+h.h){row=h.y+h.h/2;}}
-    if(row<0){return false;}return state.BeginTrackDrag(id,x,row,Side,view.width-Side-20,Bottom,view.height);
+    if(row<0){return false;}if(state.MultiMode){return state.BeginMultiTrackDrag(key.Id,x,row,Side,view.width-Side-20,Bottom,view.height);}return state.BeginTrackDrag(key.Id,x,row,Side,view.width-Side-20,Bottom,view.height);
 }
 fn BeginTrackPointer(view:gui.Ui,state:editor.State)->bool{
     if(!gui.pointer_focused(view)||gui.has_capture(view)){return false;}if(!gui.capture_pointer(view)){return false;}
@@ -1069,13 +1070,23 @@ fn BeginCurvePointer(view:gui.Ui,state:editor.State)->bool{
     if(!gui.pointer_focused(view)||gui.has_capture(view)){return false;}if(!gui.capture_pointer(view)){return false;}
     if(!BeginGraphDrag(view,state,view.target,view.host.x,view.host.y)){gui.release_pointer(view);return false;}return true;
 }
+fn DrawMultiMarkers(view:gui.Ui,state:editor.State,left:int64,width:int64){
+    if(!state.MultiMode||state.MultiKeys.Len()==0){return;}var markers:Map<string,int32> = Map.New();
+    const duration=state.Duration();if(duration<=0.0||width<2){return;}const units=Math.Imax(1,TimeUnit(duration));const axis=gui.timeline_axis(units,width);if(state.TimelineSpan>0){gui.timeline_view(axis,state.TimelineStart,Math.Imin(units,state.TimelineSpan));}
+    for i in 0..state.MultiKeys.Len(){const k=state.MultiKeys[i];var id=k.Id.AsBytes().AsString();if(k.Kind==9){id=project.BoneKeySemanticId(state.Model,k.Clip,k.Index,false);}markers.Set(id,i);}
+    const count=view.hits.Len();for i in 0..count{const h=view.hits[i];if(!markers.Has(h.id)){continue;}const key=state.MultiKeys[markers.Get(h.id)];const y=h.y+h.h/2;
+        const at=gui.timeline_pixel(axis,TimeUnit(key.Time));if(at>=0){gui.draw_icon(view,left+at-7,y-7,14,"diamond",0xF2BD63);}
+        if(state.TrackDrag.Active&&state.TrackDrag.Multi&&state.TrackDrag.Moved&&state.TrackDrag.Valid){const to=edit.TrackDestination(key,key.Time+state.TrackDrag.Delta);const marker=gui.timeline_pixel(axis,TimeUnit(to));if(marker>=0){const x=left+marker;gui.draw_icon(view,x-7,y-7,14,"diamond",0x63D7BA);}}
+    }
+}
 fn Timeline(view:gui.Ui,state:editor.State) {
     if(Bottom<=0){return;}
     const y=view.height-Bottom;gui.box(view,0,y,view.width,Bottom,Background);apple.Toolbar(view,Style,0,y,view.width,24);apple.Toolbar(view,Style,0,y+24,view.width,26);
     var dopeBg=Panel;var graphBg=Panel;if(state.Stage==4){graphBg=Selected;}else{dopeBg=Selected;}
     CompactButton(view,"animate",6,y+1,106,"Dopesheet",Ink,dopeBg);CompactButton(view,"graphStage",114,y+1,80,"Graph",Ink,graphBg);
     var name="No animation";if(state.Clip>=0 && state.Clip<state.Model.Clips.Len()){name=state.Model.Clips[state.Clip].Name;}
-    CompactLabel(view,205,y+2,220,name,Muted,Panel);
+    if(state.Stage==3){var multiBg=Surface;if(state.MultiMode){multiBg=Selected;}CompactButton(view,"multiMode",205,y+1,62,"Multi",Ink,multiBg);if(state.MultiMode&&state.MultiKeys.Len()>0){var title="Move "+ToString(state.MultiKeys.Len());var moveBg=Surface;if(state.MultiArmed){title="Drag "+ToString(state.MultiKeys.Len());moveBg=Selected;}CompactButton(view,"multiArm",270,y+1,86,title,Ink,moveBg);}CompactLabel(view,360,y+2,66,name,Muted,Panel);}
+    else{CompactLabel(view,205,y+2,220,name,Muted,Panel);}
     if(state.Stage!=4 && !state.Playing && state.Duration()>0.0){
         CompactButton(view,"eventDefine",430,y+1,132,"New event type",Ink,Surface);
         if(view.width>=810 && state.Model.Slots.Len()+state.Model.Meshes.Len()>0){CompactButton(view,"orderKeyAdd",566,y+1,104,"Key order",Ink,Surface);if(state.HasCurrentDrawKey()){CompactButton(view,"orderKeyRemove",674,y+1,130,"Remove order",Ink,Surface);}}
@@ -1196,10 +1207,11 @@ fn Timeline(view:gui.Ui,state:editor.State) {
                 row+=1;
             }
         }
-        if(state.TrackDrag.Active&&state.TrackDrag.Moved&&state.TrackDrag.Valid){const marker=gui.timeline_pixel(axis,TimeUnit(state.TrackDrag.Candidate));if(marker>=0){const gx=left+marker;gui.line(view,gx,y+50,gx,view.height-18,0x63D7BA);gui.draw_icon(view,gx-7,state.TrackDrag.RowY-7,14,"diamond",0x63D7BA);}}
+        if(state.TrackDrag.Active&&!state.TrackDrag.Multi&&state.TrackDrag.Moved&&state.TrackDrag.Valid){const marker=gui.timeline_pixel(axis,TimeUnit(state.TrackDrag.Candidate));if(marker>=0){const gx=left+marker;gui.line(view,gx,y+50,gx,view.height-18,0x63D7BA);gui.draw_icon(view,gx-7,state.TrackDrag.RowY-7,14,"diamond",0x63D7BA);}}
+        if(state.Stage==3){DrawMultiMarkers(view,state,left,width);}
         const position=gui.timeline_pixel(axis,TimeUnit(state.Time));if(position>=0){const cursor=left+position;gui.line(view,cursor,y+50,cursor,view.height-18,0xFFA052);}
     }
-    var status=state.Status;if(state.TrackDrag.Active&&state.TrackDrag.Moved){status="Track key preview: "+TimeLabel(TimeUnit(state.TrackDrag.Time))+" → "+TimeLabel(TimeUnit(state.TrackDrag.Candidate))+" s";}if(state.KeyDragging && state.KeyDragMoved){status="Key preview: "+TimeLabel(TimeUnit(state.KeyDragFrom))+" → "+TimeLabel(TimeUnit(state.KeyDragCandidate))+" s";}CompactLabel(view,8,view.height-18,view.width-16,status,Muted,Frame);
+    var status=state.Status;if(state.TrackDrag.Active&&state.TrackDrag.Moved&&state.TrackDrag.Multi){status="Translate "+ToString(state.MultiKeys.Len())+" selected keys: "+TimeLabel(TimeUnit(state.TrackDrag.Time))+" → "+TimeLabel(TimeUnit(state.TrackDrag.Candidate))+" s";}else if(state.TrackDrag.Active&&state.TrackDrag.Moved){status="Track key preview: "+TimeLabel(TimeUnit(state.TrackDrag.Time))+" → "+TimeLabel(TimeUnit(state.TrackDrag.Candidate))+" s";}if(state.KeyDragging && state.KeyDragMoved){status="Key preview: "+TimeLabel(TimeUnit(state.KeyDragFrom))+" → "+TimeLabel(TimeUnit(state.KeyDragCandidate))+" s";}CompactLabel(view,8,view.height-18,view.width-16,status,Muted,Frame);
 }
 pub fn Draw(view:gui.Ui,state:editor.State,path:string,preview:PreviewSession){
     if(preview.Texture.width>0 && !preview.Matches(state)){if(!preview.RefreshCrop(state)){preview.ClearSelected(view);}}
@@ -1255,6 +1267,9 @@ pub fn Action(view:gui.Ui,state:editor.State,path:string,key:int64,target:string
         if(key!=513){return;}preview.Hierarchy.Blur();
     }
     if(key!=513 && key!=32){return;}
+    if(target=="multiMode"){state.ToggleMultiMode();return;}if(target=="multiArm"){state.ArmMultiMove();return;}
+    if(state.Stage==3&&state.MultiMode){const track=VisibleTrack(state,target);if(track.Ok){if(!state.MultiArmed){state.ToggleMultiKey(track.Id);return;}if(!state.MultiHas(track.Id)){return;}}}
+
     if(target=="assetCatalogEnable"){state.EnableAssetCatalog();return;}
     if(target=="assetRefactor"){
         if(preview.Hierarchy.EnsureAssets(state)){
@@ -1575,7 +1590,7 @@ pub fn HandleInput(view:gui.Ui,state:editor.State,path:string,preview:PreviewSes
         state.SetTreeScroll(Math.Imax(0,Math.Imin(preview.Hierarchy.Visible-visible,state.Scroll-view.wheel)) as int32);
         dirty=true;
     }
-    if(preview.Dock.Active==0 && !state.CameraDragging && !state.KeyDragging && (((state.AssetMode!=0 || preview.Hierarchy.Searching) && (view.key!=0 || view.text!="")) || view.key==513 || view.key==32)){Action(view,state,path,view.key,view.target,preview);if(view.key==513 && view.target.StartsWith("curveHandle:")&&state.AssetMode==0){BeginCurvePointer(view,state);}else if(view.key==513&&state.Stage==3&&state.AssetMode==0&&edit.FindTrackKey(state.Model,view.target).Ok){BeginTrackPointer(view,state);}else if(view.key==513 && view.target.StartsWith("timelineKey:") && state.AssetMode==0){BeginKeyPointer(view,state);}else if(view.key==513&&view.target.StartsWith("meshVertex:")&&state.AssetMode==0){BeginMeshPointer(view,state,preview);}else if(view.key==513&&view.target.StartsWith("ikTarget:")&&state.AssetMode==0){BeginIkPointer(view,state,preview);}dirty=true;}
+    if(preview.Dock.Active==0 && !state.CameraDragging && !state.KeyDragging && (((state.AssetMode!=0 || preview.Hierarchy.Searching) && (view.key!=0 || view.text!="")) || view.key==513 || view.key==32)){Action(view,state,path,view.key,view.target,preview);if(view.key==513 && view.target.StartsWith("curveHandle:")&&state.AssetMode==0){BeginCurvePointer(view,state);}else if(view.key==513&&state.Stage==3&&state.AssetMode==0&&state.MultiMode&&VisibleTrack(state,view.target).Ok){const k=VisibleTrack(state,view.target);if(state.MultiArmed&&state.MultiHas(k.Id)){BeginTrackPointer(view,state);}}else if(view.key==513&&state.Stage==3&&state.AssetMode==0&&!state.MultiMode&&edit.FindTrackKey(state.Model,view.target).Ok){BeginTrackPointer(view,state);}else if(view.key==513 && view.target.StartsWith("timelineKey:") && state.AssetMode==0){BeginKeyPointer(view,state);}else if(view.key==513&&view.target.StartsWith("meshVertex:")&&state.AssetMode==0){BeginMeshPointer(view,state,preview);}else if(view.key==513&&view.target.StartsWith("ikTarget:")&&state.AssetMode==0){BeginIkPointer(view,state,preview);}dirty=true;}
     if(dirty){return 1;}return 0;
 }
 pub fn Run(initialPath:string,newFile:bool) {
@@ -2658,4 +2673,23 @@ pub fn RunTrackRetimeSmoke(input:string,output:string,beforeCapture:string,previ
     ProbeClick(view,state,input,"undo",preview);AssertEq(project.Encode(state.Model),first);Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"undo",preview);AssertEq(project.Encode(state.Model),initial);
     Assert(state.Scrub(0.6));Draw(view,state,input,preview);view.capture_path=undoCapture;gui.present(view);
     preview.Clear(view);gui.shutdown(view);Io.Println("actual Dopesheet registered draw-order and event retime, immutable ghost, exact two Undo and Save");
+}
+
+pub fn RunMultiRetimeSmoke(input:string,output:string,beforeCapture:string,selectedCapture:string,previewCapture:string,afterCapture:string,undoCapture:string){
+    var state=editor.Create();state.Reload(input);const initial=project.Encode(state.Model);AssertEq(state.Model.DrawKeys.Len(),2);AssertEq(state.Model.EventKeys.Len(),1);AssertEq(state.Model.Clips[0].Keys.Len(),2);
+    var view=gui.window("OpenSpine simultaneous selected key retiming",1280,800);var preview=NewPreview();gui.poll(view);
+    Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"animate",preview);Assert(state.Scrub(0.375));state.ToggleTimelineSnap();
+    Draw(view,state,input,preview);view.capture_path=beforeCapture;gui.present(view);ProbeClick(view,state,input,"multiMode",preview);
+    Draw(view,state,input,preview);gui.present(view);const anchor=project.DrawKeyIdentity(state.Model,0);const second=project.DrawKeyIdentity(state.Model,1);const event="eventKey:"+state.Model.EventKeys[0].Id;
+    const boneA=project.BoneKeySemanticId(state.Model,0,0,false);const boneB=project.BoneKeySemanticId(state.Model,0,1,false);
+    ProbeClick(view,state,input,anchor,preview);ProbeClick(view,state,input,second,preview);ProbeClick(view,state,input,event,preview);ProbeClick(view,state,input,boneA,preview);ProbeClick(view,state,input,boneB,preview);AssertEq(state.MultiKeys.Len(),5);
+    Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"multiArm",preview);Assert(state.MultiArmed);
+    Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,anchor,preview);AssertEq(state.Time,0.25);
+    Draw(view,state,input,preview);view.capture_path=selectedCapture;gui.present(view);var x:int64=0;var y:int64=0;for i in 0..view.hits.Len(){const h=view.hits[i];if(h.id==anchor){x=h.x+h.w/2;y=h.y+h.h/2;}}
+    Assert(BeginTrackAt(view,state,anchor,x,y));const end=Side+(view.width-Side-21)/2;Assert(state.UpdateTrackDrag(end,TimelineTimeAt(view,state,end)));AssertEq(state.TrackDrag.Delta,0.25);AssertEq(state.MultiKeys.Len(),5);AssertEq(project.Encode(state.Model),initial);
+    Draw(view,state,input,preview);view.capture_path=previewCapture;gui.present(view);
+    Assert(state.FinishTrackDrag(true));AssertEq(state.History.Snapshots.Len(),2);AssertEq(state.MultiKeys.Len(),5);AssertEq(state.Model.DrawKeys[0].Time,0.5);AssertEq(state.Model.DrawKeys[1].Time,0.75);AssertEq(state.Model.Clips[0].Keys[0].Time,0.5);AssertEq(state.Model.Clips[0].Keys[1].Time,0.75);AssertEq(state.Model.EventKeys[0].Time,0.5);
+    Assert(state.Scrub(0.375));Draw(view,state,input,preview);view.capture_path=afterCapture;gui.present(view);state.Save(output);ProbeClick(view,state,input,"undo",preview);AssertEq(project.Encode(state.Model),initial);AssertEq(state.MultiKeys.Len(),0);
+    Assert(state.Scrub(0.375));Draw(view,state,input,preview);view.capture_path=undoCapture;gui.present(view);preview.Clear(view);gui.shutdown(view);
+    Io.Println("native simultaneous five-key mixed track drag, exact vacated overlap, one Undo and Save");
 }

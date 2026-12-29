@@ -762,3 +762,25 @@ or a reviewed batch operation `{"op":"move-track-key","id":"<exact marker ID>","
 Batch also accepts the existing exact `toHex` form. One retime per operation;
 full batch is atomic. This is not a multi-selection/ripple or arbitrary
 source-curve retiming solver.
+
+### Simultaneous mixed-track translation
+
+Dopesheet **Multi** toggles an explicit selection (up to 64 visible key
+identities in one clip). Click marker(s) to select/deselect, choose **Move N**,
+then drag a selected marker as the anchor. All visible selected keys display
+candidate ghost positions and nothing mutates until release. A successful
+release applies one uniform offset as one Undo; the translated IDs remain
+selected. Ordinary single-key drags remain available when Multi is off.
+
+Agent CLI `inspect-track-keys` now includes exact `boneTrack:<clip>:<bone identity>:<time hex>` IDs as well as the nine non-bone tracks.
+`translate-track-keys INPUT OUTPUT DELTA KEY_ID...` accepts signed decimal
+offsets or exact `hex:<16 lowercase IEEE754 float64 hex digits>`. Reviewed
+batch operation: `{"op":"translate-track-keys","ids":["<exact key ID>"],"delta":0.25}`
+(or mutually exclusive `deltaHex`). All final destination collisions are checked
+across selected and stationary records before mutation, so a selected key may
+occupy another selected key's vacated time. Distinct co-timed event occurrences
+remain legal (stationary first, translated equal-time occurrences in original
+order). Native cubic endpoint identities translate without changing controls;
+sampled source endpoints/interval splitting refuse until explicit conversion,
+and the final model must validate. This is not ripple editing, copy/paste,
+multi-clip retiming or arbitrary source sampled curve reparameterization.

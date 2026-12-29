@@ -1125,8 +1125,18 @@ pub fn TrackKeyAt(m:project.Model,kind:int32,index:int32)->TrackKeyRef{
     if(kind==8){const k=m.IkKeys[index];return new TrackKeyRef{Ok:true,Kind:kind,Index:index,Clip:k.ClipIndex,Time:k.Time,Source:false,Id:project.IkKeyIdentity(m,index)};}
     return MissingTrack();
 }
+pub fn BoneTrackKeyAt(m:project.Model,clip:int32,index:int32)->TrackKeyRef{
+    if(clip<0||clip>=m.Clips.Len()||index<0||index>=m.Clips[clip].Keys.Len()){return MissingTrack();}const k=m.Clips[clip].Keys[index];
+    return new TrackKeyRef{Ok:true,Kind:9,Index:index,Clip:clip,Time:k.Time,Source:false,Id:"boneTrack:"+ToString(clip)+":"+project.BoneSemanticId(m,k.BoneIndex)+":"+project.FloatHex(k.Time)};
+}
+pub fn VisibleBoneTrack(m:project.Model,clip:int32,marker:string)->TrackKeyRef{
+    if(clip<0||clip>=m.Clips.Len()||!marker.StartsWith("timelineKey:")){return MissingTrack();}
+    for i in 0..m.Clips[clip].Keys.Len(){if(project.BoneKeySemanticId(m,clip,i,false)==marker){return BoneTrackKeyAt(m,clip,i);}}return MissingTrack();
+}
 pub fn FindTrackKey(m:project.Model,id:string)->TrackKeyRef{
-    if(id.AsBytes().Len()>256){return MissingTrack();}var kind:int32=-1;
+    if(id.AsBytes().Len()>256){return MissingTrack();}if(id.StartsWith("boneTrack:")){for c in 0..m.Clips.Len(){for i in 0..m.Clips[c].Keys.Len(){const k=BoneTrackKeyAt(m,c,i);if(k.Id==id){return k;}}}return MissingTrack();}
+
+    var kind:int32=-1;
     if(id.StartsWith("eventKey:")){kind=0;}
     if(id.StartsWith("drawKey:")){kind=1;}
     if(id.StartsWith("attachmentKey:")){kind=2;}
@@ -1151,6 +1161,131 @@ pub fn MoveTrackKey(m:project.Model,id:string,destination:float64)->EditResult{
     if(key.Kind==5){const k=m.ScaleKeys[at];if(project.ScaleKeyIndex(m,clip,k.BoneIndex,k.Axis,to)>=0){return Failure("destination key exists");}const removed=RemoveScaleKey(m,clip,k.BoneIndex,k.Axis,from);if(!removed.Ok){return removed;}return SetScaleKey(removed.Value,clip,k.BoneIndex,k.Axis,to,k.Value,k.Source,k.Step);}
     if(key.Kind==6){const k=m.ShearKeys[at];if(project.ShearKeyIndex(m,clip,k.BoneIndex,k.Axis,to)>=0){return Failure("destination key exists");}const removed=RemoveShearKey(m,clip,k.BoneIndex,k.Axis,from);if(!removed.Ok){return removed;}return SetShearKey(removed.Value,clip,k.BoneIndex,k.Axis,to,k.Value,k.Source,k.Step);}
     if(key.Kind==7){const k=m.DeformKeys[at];if(project.DeformKeyIndex(m,clip,k.MeshId,to)>=0){return Failure("destination key exists");}const removed=RemoveDeformKey(m,clip,k.MeshId,from);if(!removed.Ok){return removed;}return SetDeformKey(removed.Value,clip,k.MeshId,to,k.Mode,k.Step,k.Values);}
+    if(key.Kind==9){const k=m.Clips[clip].Keys[at];return MoveKey(m,clip,k.BoneIndex,from,to);}
     if(key.Kind==8){const k=m.IkKeys[at];if(project.IkKeyIndex(m,clip,k.Id,k.Channel,to)>=0){return Failure("destination key exists");}const removed=RemoveIkKey(m,clip,k.Id,k.Channel,from);if(!removed.Ok){return removed;}return SetIkKey(removed.Value,clip,k.Id,k.Channel,to,k.Value,k.Step);}
     return Failure("unsupported track key");
+}
+
+
+// Simultaneous final-time planning; no intermediate key deletion, overwrite,
+// or per-operation validation. Existing sampled source endpoint semantics
+// are intentionally refused instead of synthesized from incomplete tracks.
+pub class TrackMove {Key:TrackKeyRef;To:float64;}
+pub class TrackTranslation {Ok:bool;Error:string;Clip:int32;Moves:[TrackMove];}
+fn TranslationFailure(error:string)->TrackTranslation{return new TrackTranslation{Ok:false,Error:error,Clip:-1,Moves:[]};}
+fn MoveTag(kind:int32,index:int32)->string{return ToString(kind)+":"+ToString(index);}
+fn TrackScope(m:project.Model,k:TrackKeyRef)->string{
+    const prefix=ToString(k.Kind)+":";
+    if(k.Kind==0){return prefix+m.EventKeys[k.Index].Id;}
+    if(k.Kind==1){return prefix+"order";}
+    if(k.Kind==2){return prefix+m.AttachmentKeys[k.Index].GroupId;}
+    if(k.Kind==3){return prefix+m.SkinKeys[k.Index].GroupId;}
+    if(k.Kind==4){const r=m.TintKeys[k.Index];return prefix+ToString(r.Kind)+":"+r.TargetId+":"+ToString(r.Mask);}
+    if(k.Kind==5){const r=m.ScaleKeys[k.Index];return prefix+ToString(r.BoneIndex)+":"+ToString(r.Axis);}
+    if(k.Kind==6){const r=m.ShearKeys[k.Index];return prefix+ToString(r.BoneIndex)+":"+ToString(r.Axis);}
+    if(k.Kind==7){return prefix+m.DeformKeys[k.Index].MeshId;}
+    if(k.Kind==8){const r=m.IkKeys[k.Index];return prefix+r.Id+":"+ToString(r.Channel);}
+    return prefix+ToString(m.Clips[k.Clip].Keys[k.Index].BoneIndex);
+}
+fn SampledEndpoint(m:project.Model,key:TrackKeyRef)->bool{
+    if(key.Kind==4){const k=m.TintKeys[key.Index];for i in 0..m.TintCurves.Len(){const c=m.TintCurves[i];if(c.ClipIndex==key.Clip&&c.Kind==k.Kind&&c.TargetId==k.TargetId&&c.Mask==k.Mask&&(c.Start==key.Time||c.End==key.Time)){return true;}}}
+    if(key.Kind==7){const k=m.DeformKeys[key.Index];for i in 0..m.DeformCurves.Len(){const c=m.DeformCurves[i];if(c.ClipIndex==key.Clip&&c.MeshId==k.MeshId&&(c.Start==key.Time||c.End==key.Time)){return true;}}}
+    if(key.Kind==9){const k=m.Clips[key.Clip].Keys[key.Index];for i in 0..m.Curves.Len(){const c=m.Curves[i];if(c.ClipIndex==key.Clip&&c.BoneIndex==k.BoneIndex&&c.Source.Len()>0&&(c.Start==key.Time||c.End==key.Time)){return true;}}}
+    return false;
+}
+pub fn PlanTrackTranslation(m:project.Model,ids:[string],delta:float64)->TrackTranslation{
+    if(ids.Len()==0||ids.Len()>64||delta!=delta||delta==0.0||Math.Abs(delta)>1000000.0){return TranslationFailure("expected 1..64 exact keys and finite nonzero offset");}
+    var moves:[TrackMove]=[];var target:Map<string,float64> = Map.New();var clip:int32=-1;
+    for i in 0..ids.Len(){const k=FindTrackKey(m,ids[i]);if(!k.Ok||k.Clip<0||k.Clip>=m.Clips.Len()){return TranslationFailure("unknown selected key");}
+        if(clip<0){clip=k.Clip;}if(k.Clip!=clip){return TranslationFailure("translation selection must belong to one clip");}
+        const tag=MoveTag(k.Kind,k.Index);if(target.Has(tag)){return TranslationFailure("duplicate selected key");}
+        const rawTo=k.Time+delta;if(rawTo<0.0||rawTo>m.Clips[clip].Duration){return TranslationFailure("outside-clip raw destination");}var to=TrackDestination(k,rawTo);if(to==0.0){to=0.0;}
+        if(to==k.Time||to<0.0||to>m.Clips[clip].Duration){return TranslationFailure("unchanged or outside-clip destination");}
+        if(SampledEndpoint(m,k)){return TranslationFailure("explicitly convert sampled source curve before translating endpoint");}
+        target.Set(tag,to);moves.Push(new TrackMove{Key:k,To:to});
+    }
+    var finalKeys:Map<string,bool> = Map.New();
+    for kind in 0..10{var count=TrackKeyCount(m,kind);if(kind==9){count=m.Clips[clip].Keys.Len();}
+        for i in 0..count{var k=TrackKeyAt(m,kind,i);if(kind==9){k=BoneTrackKeyAt(m,clip,i);}if(k.Clip!=clip){continue;}
+            var time=k.Time;const tag=MoveTag(kind,i);if(target.Has(tag)){time=target.Get(tag);}if(time==0.0){time=0.0;}
+            const identity=TrackScope(m,k)+":"+project.FloatHex(time);
+            if(finalKeys.Has(identity)){return TranslationFailure("final selection destination collision");}finalKeys.Set(identity,true);
+        }
+    }
+    return new TrackTranslation{Ok:true,Error:"",Clip:clip,Moves:moves};
+}
+pub fn TranslateTrackKeys(m:project.Model,ids:[string],delta:float64)->EditResult{
+    const plan=PlanTrackTranslation(m,ids,delta);if(!plan.Ok){return Failure(plan.Error);}var copied=Copy(m);if(!copied.Ok){return copied;}var out=copied.Value;
+    var targets:Map<string,float64> = Map.New();var changed:[bool]=[false,false,false,false,false,false,false,false,false,false];for i in 0..plan.Moves.Len(){const move=plan.Moves[i];targets.Set(MoveTag(move.Key.Kind,move.Key.Index),move.To);changed[move.Key.Kind]=true;}
+    const clip=plan.Clip;
+    // Native curve endpoints move together with their exact original key
+    // identities; values and normalized-time controls remain unchanged.
+    for i in 0..out.Curves.Len(){var c=out.Curves[i];if(c.ClipIndex!=clip){continue;}const start=c.Start;const end=c.End;
+        for j in 0..plan.Moves.Len(){const move=plan.Moves[j];if(move.Key.Kind!=9){continue;}const k=m.Clips[clip].Keys[move.Key.Index];if(k.BoneIndex!=c.BoneIndex){continue;}
+            if(k.Time==start){c.Start=move.To;}if(k.Time==end){c.End=move.To;}
+        }
+    }
+    for i in 0..out.Clips[clip].Keys.Len(){const tag=MoveTag(9,i);if(targets.Has(tag)){out.Clips[clip].Keys[i].Time=targets.Get(tag);}}
+    if(changed[0]){
+        var kept:[project.EventKey]=[];var shifted:[project.EventKey]=[];
+        for i in 0..out.EventKeys.Len(){var row=out.EventKeys[i];const tag=MoveTag(0,i);if(targets.Has(tag)){row.Time=targets.Get(tag);shifted.Push(row);}else{kept.Push(row);}}
+        for i in 0..shifted.Len(){const row=shifted[i];var next:[project.EventKey]=[];var inserted=false;for j in 0..kept.Len(){const k=kept[j];if(!inserted&&(k.ClipIndex>row.ClipIndex||(k.ClipIndex==row.ClipIndex&&k.Time>row.Time))){next.Push(row);inserted=true;}next.Push(k);}if(!inserted){next.Push(row);}kept=next;}
+        out.EventKeys=kept;
+    }
+    if(changed[1]){
+        var kept:[project.DrawKey]=[];var shifted:[project.DrawKey]=[];
+        for i in 0..out.DrawKeys.Len(){var row=out.DrawKeys[i];const tag=MoveTag(1,i);if(targets.Has(tag)){row.Time=targets.Get(tag);shifted.Push(row);}else{kept.Push(row);}}
+        for i in 0..shifted.Len(){const row=shifted[i];var next:[project.DrawKey]=[];var inserted=false;for j in 0..kept.Len(){const k=kept[j];if(!inserted&&(k.ClipIndex>row.ClipIndex||(k.ClipIndex==row.ClipIndex&&k.Time>row.Time))){next.Push(row);inserted=true;}next.Push(k);}if(!inserted){next.Push(row);}kept=next;}
+        out.DrawKeys=kept;
+    }
+    if(changed[2]){
+        var kept:[project.AttachmentKey]=[];var shifted:[project.AttachmentKey]=[];
+        for i in 0..out.AttachmentKeys.Len(){var row=out.AttachmentKeys[i];const tag=MoveTag(2,i);if(targets.Has(tag)){row.Time=targets.Get(tag);shifted.Push(row);}else{kept.Push(row);}}
+        for i in 0..shifted.Len(){const row=shifted[i];var next:[project.AttachmentKey]=[];var inserted=false;for j in 0..kept.Len(){const k=kept[j];if(!inserted&&(k.ClipIndex>row.ClipIndex||(k.ClipIndex==row.ClipIndex&&k.Time>row.Time))){next.Push(row);inserted=true;}next.Push(k);}if(!inserted){next.Push(row);}kept=next;}
+        out.AttachmentKeys=kept;
+    }
+    if(changed[3]){
+        var kept:[project.SkinKey]=[];var shifted:[project.SkinKey]=[];
+        for i in 0..out.SkinKeys.Len(){var row=out.SkinKeys[i];const tag=MoveTag(3,i);if(targets.Has(tag)){row.Time=targets.Get(tag);shifted.Push(row);}else{kept.Push(row);}}
+        for i in 0..shifted.Len(){const row=shifted[i];var next:[project.SkinKey]=[];var inserted=false;for j in 0..kept.Len(){const k=kept[j];if(!inserted&&(k.ClipIndex>row.ClipIndex||(k.ClipIndex==row.ClipIndex&&k.GroupId==row.GroupId&&k.Time>row.Time))){next.Push(row);inserted=true;}next.Push(k);}if(!inserted){next.Push(row);}kept=next;}
+        out.SkinKeys=kept;
+    }
+    if(changed[4]){
+        var kept:[project.TintKey]=[];var shifted:[project.TintKey]=[];
+        for i in 0..out.TintKeys.Len(){var row=out.TintKeys[i];const tag=MoveTag(4,i);if(targets.Has(tag)){row.Time=targets.Get(tag);shifted.Push(row);}else{kept.Push(row);}}
+        for i in 0..shifted.Len(){const row=shifted[i];var next:[project.TintKey]=[];var inserted=false;for j in 0..kept.Len(){const k=kept[j];if(!inserted&&(k.ClipIndex>row.ClipIndex||(k.ClipIndex==row.ClipIndex&&k.Kind==row.Kind&&k.TargetId==row.TargetId&&k.Mask==row.Mask&&k.Time>row.Time))){next.Push(row);inserted=true;}next.Push(k);}if(!inserted){next.Push(row);}kept=next;}
+        out.TintKeys=kept;
+    }
+    if(changed[5]){
+        var kept:[project.ScaleKey]=[];var shifted:[project.ScaleKey]=[];
+        for i in 0..out.ScaleKeys.Len(){var row=out.ScaleKeys[i];const tag=MoveTag(5,i);if(targets.Has(tag)){row.Time=targets.Get(tag);shifted.Push(row);}else{kept.Push(row);}}
+        for i in 0..shifted.Len(){const row=shifted[i];var next:[project.ScaleKey]=[];var inserted=false;for j in 0..kept.Len(){const k=kept[j];if(!inserted&&(k.ClipIndex==row.ClipIndex&&k.BoneIndex==row.BoneIndex&&k.Axis==row.Axis&&k.Time>row.Time)){next.Push(row);inserted=true;}next.Push(k);}if(!inserted){next.Push(row);}kept=next;}
+        out.ScaleKeys=kept;
+    }
+    if(changed[6]){
+        var kept:[project.ShearKey]=[];var shifted:[project.ShearKey]=[];
+        for i in 0..out.ShearKeys.Len(){var row=out.ShearKeys[i];const tag=MoveTag(6,i);if(targets.Has(tag)){row.Time=targets.Get(tag);shifted.Push(row);}else{kept.Push(row);}}
+        for i in 0..shifted.Len(){const row=shifted[i];var next:[project.ShearKey]=[];var inserted=false;for j in 0..kept.Len(){const k=kept[j];if(!inserted&&(k.ClipIndex==row.ClipIndex&&k.BoneIndex==row.BoneIndex&&k.Axis==row.Axis&&k.Time>row.Time)){next.Push(row);inserted=true;}next.Push(k);}if(!inserted){next.Push(row);}kept=next;}
+        out.ShearKeys=kept;
+    }
+    if(changed[7]){
+        var kept:[project.DeformKey]=[];var shifted:[project.DeformKey]=[];
+        for i in 0..out.DeformKeys.Len(){var row=out.DeformKeys[i];const tag=MoveTag(7,i);if(targets.Has(tag)){row.Time=targets.Get(tag);shifted.Push(row);}else{kept.Push(row);}}
+        for i in 0..shifted.Len(){const row=shifted[i];var next:[project.DeformKey]=[];var inserted=false;for j in 0..kept.Len(){const k=kept[j];if(!inserted&&(k.ClipIndex>row.ClipIndex||(k.ClipIndex==row.ClipIndex&&k.MeshId==row.MeshId&&k.Time>row.Time))){next.Push(row);inserted=true;}next.Push(k);}if(!inserted){next.Push(row);}kept=next;}
+        out.DeformKeys=kept;
+    }
+    if(changed[8]){
+        var kept:[project.IkKey]=[];var shifted:[project.IkKey]=[];
+        for i in 0..out.IkKeys.Len(){var row=out.IkKeys[i];const tag=MoveTag(8,i);if(targets.Has(tag)){row.Time=targets.Get(tag);shifted.Push(row);}else{kept.Push(row);}}
+        for i in 0..shifted.Len(){const row=shifted[i];var next:[project.IkKey]=[];var inserted=false;for j in 0..kept.Len(){const k=kept[j];if(!inserted&&(k.ClipIndex==row.ClipIndex&&k.Id==row.Id&&k.Channel==row.Channel&&k.Time>row.Time)){next.Push(row);inserted=true;}next.Push(k);}if(!inserted){next.Push(row);}kept=next;}
+        out.IkKeys=kept;
+    }
+    return Checked(out);
+}
+pub fn TranslatedSelection(before:project.Model,after:project.Model,ids:[string],delta:float64)->[string]{
+    const plan=PlanTrackTranslation(before,ids,delta);var result:[string]=[];if(!plan.Ok){return result;}
+    for i in 0..plan.Moves.Len(){const move=plan.Moves[i];const scope=TrackScope(before,move.Key);var count=TrackKeyCount(after,move.Key.Kind);if(move.Key.Kind==9){count=after.Clips[plan.Clip].Keys.Len();}
+        var found=false;for j in 0..count{var k=TrackKeyAt(after,move.Key.Kind,j);if(move.Key.Kind==9){k=BoneTrackKeyAt(after,plan.Clip,j);}if(k.Clip==plan.Clip&&k.Time==move.To&&TrackScope(after,k)==scope){result.Push(k.Id.AsBytes().AsString());found=true;break;}}
+        if(!found){return [];}
+    }return result;
 }

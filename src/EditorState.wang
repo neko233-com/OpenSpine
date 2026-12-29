@@ -68,20 +68,22 @@ pub class CurveGesture{
 }
 fn NewCurveGesture()->CurveGesture{return new CurveGesture{Active:false,Moved:false,Valid:false,Handle:0,StartX:0,StartY:0,OriginX:0.0,OriginY:0.0,X1:0.0,Y1:0.0,X2:0.0,Y2:0.0,PixelWidth:1.0,PixelHeight:1.0,Low:0.0,High:1.0,Clip:-1,Bone:-1,Channel:-1,Time:0.0,ModelSha:""};}
 pub class TrackGesture{
-    Active:bool;Moved:bool;Valid:bool;Id:string;Clip:int32;Time:float64;Candidate:float64;Source:bool;StartX:int64;RowY:int64;Left:int64;Width:int64;Bottom:int64;ViewHeight:int64;TimelineStart:int64;TimelineSpan:int64;ModelSha:string;
-    pub fn Clear(){self.Active=false;self.Moved=false;self.Valid=false;self.Id="";self.ModelSha="";}
+    Active:bool;Moved:bool;Valid:bool;Multi:bool;Delta:float64;Selection:[string];Id:string;Clip:int32;Time:float64;Candidate:float64;Source:bool;StartX:int64;RowY:int64;Left:int64;Width:int64;Bottom:int64;ViewHeight:int64;TimelineStart:int64;TimelineSpan:int64;ModelSha:string;
+    pub fn Clear(){self.Active=false;self.Moved=false;self.Valid=false;self.Multi=false;self.Delta=0.0;self.Selection=[];self.Id="";self.ModelSha="";}
+    fn Select(ids:[string]){self.Multi=true;self.Selection=[];for i in 0..ids.Len(){self.Selection.Push(ids[i].AsBytes().AsString());}}
+    fn Invalidate(){self.Valid=false;}
     fn Begin(key:edit.TrackKeyRef,x:int64,row:int64,left:int64,width:int64,bottom:int64,viewHeight:int64,start:int64,span:int64,digest:string){
-        self.Active=true;self.Moved=false;self.Valid=true;self.Id=key.Id.AsBytes().AsString();self.Clip=key.Clip;self.Time=key.Time;self.Candidate=key.Time;self.Source=key.Source;self.StartX=x;self.RowY=row;
+        self.Active=true;self.Moved=false;self.Valid=true;self.Multi=false;self.Delta=0.0;self.Selection=[];self.Id=key.Id.AsBytes().AsString();self.Clip=key.Clip;self.Time=key.Time;self.Candidate=key.Time;self.Source=key.Source;self.StartX=x;self.RowY=row;
         self.Left=left;self.Width=width;self.Bottom=bottom;self.ViewHeight=viewHeight;self.TimelineStart=start;self.TimelineSpan=span;self.ModelSha=digest.AsBytes().AsString();
     }
     fn Move(x:int64,time:float64,duration:float64)->bool{
         if(!self.Active){return false;}if(x< -1000000||x>1000000||time!=time||time<0.0||time>duration){self.Valid=false;return false;}
         var candidate=time;if(self.Source){candidate=(time as float32) as float64;}
         if(candidate>duration){self.Valid=false;return false;}self.Valid=true;self.Moved=Math.Abs((x-self.StartX) as float64)>2.0;self.Candidate=self.Time;
-        if(self.Moved){self.Candidate=candidate;}return true;
+        self.Delta=0.0;if(self.Moved){self.Candidate=candidate;self.Delta=time-self.Time;}return true;
     }
 }
-fn NewTrackGesture()->TrackGesture{return new TrackGesture{Active:false,Moved:false,Valid:false,Id:"",Clip:-1,Time:0.0,Candidate:0.0,Source:false,StartX:0,RowY:0,Left:0,Width:0,Bottom:0,ViewHeight:0,TimelineStart:0,TimelineSpan:0,ModelSha:""};}
+fn NewTrackGesture()->TrackGesture{return new TrackGesture{Active:false,Moved:false,Valid:false,Multi:false,Delta:0.0,Selection:[],Id:"",Clip:-1,Time:0.0,Candidate:0.0,Source:false,StartX:0,RowY:0,Left:0,Width:0,Bottom:0,ViewHeight:0,TimelineStart:0,TimelineSpan:0,ModelSha:""};}
 pub class State {
     Model:project.Model;
     Bone:int32;
@@ -151,6 +153,9 @@ pub class State {
     LastEvent:string;
     CurveDrag:CurveGesture;
     TrackDrag:TrackGesture;
+    MultiMode:bool;
+    MultiArmed:bool;
+    MultiKeys:[edit.TrackKeyRef];
     KeyDragging:bool;
     KeyDragMoved:bool;
     KeyDragStart:int64;
@@ -159,7 +164,7 @@ pub class State {
 pub fn SetInspectorScroll(offset:int64,limit:int64){self.InspectorScroll=Math.Imax(0,Math.Imin(Math.Imax(0,limit),offset));}
 pub fn SetTimelineWindow(start:int64,span:int64){self.TimelineStart=start;self.TimelineSpan=span;}
 pub fn ToggleTimelineSnap(){self.TimelineSnap=!self.TimelineSnap;}
-pub fn ResetCamera(){self.CameraX=0;self.CameraY=0;self.CameraZoom=1.0;self.CameraDragging=false;self.KeyDragging=false;self.KeyDragMoved=false;self.MeshDrag.Clear();self.Paint.ClearStroke();self.IkDrag.Clear();self.CurveDrag.Clear();self.TrackDrag.Clear();}
+pub fn ResetCamera(){self.CameraX=0;self.CameraY=0;self.CameraZoom=1.0;self.CameraDragging=false;self.KeyDragging=false;self.KeyDragMoved=false;self.MeshDrag.Clear();self.Paint.ClearStroke();self.IkDrag.Clear();self.CurveDrag.Clear();self.TrackDrag.Clear();self.ClearMulti();}
 pub fn PanCamera(deltaX:int64,deltaY:int64){self.CameraX=Math.Imax(-1000000,Math.Imin(1000000,self.CameraX+Math.Imax(-1000000,Math.Imin(1000000,deltaX))));self.CameraY=Math.Imax(-1000000,Math.Imin(1000000,self.CameraY+Math.Imax(-1000000,Math.Imin(1000000,deltaY))));}
 pub fn ZoomCamera(factor:float64,anchorX:int64,anchorY:int64)->bool {
     if(factor!=factor || factor<=0.0 || factor>8.0 || self.CameraDragging || anchorX < -1000000 || anchorX>1000000 || anchorY < -1000000 || anchorY>1000000){return false;}
@@ -800,7 +805,7 @@ pub fn AdjustRegion(property:int32,amount:float64)->bool {
 }
 pub fn SelectClip(index:int32)->bool {
     if(index<0 || index>=self.Model.Clips.Len()){return false;}
-    self.Clip=index;self.Time=0.0;self.EventId="";self.EventStartPending=true;self.FiredEvents=0;self.LastEvent="";self.TimelineStart=0;self.TimelineSpan=0;self.Playing=false;self.Animation=true;if(self.Stage<3){self.Stage=3;}return true;
+    if(self.Clip!=index){self.ClearMulti();}self.Clip=index;self.Time=0.0;self.EventId="";self.EventStartPending=true;self.FiredEvents=0;self.LastEvent="";self.TimelineStart=0;self.TimelineSpan=0;self.Playing=false;self.Animation=true;if(self.Stage<3){self.Stage=3;}return true;
 }
 pub fn Duration()->float64 {
     if(self.Clip<0 || self.Clip>=self.Model.Clips.Len()){return 0.0;}
@@ -841,7 +846,7 @@ pub fn SetSetup() {
 pub fn SetTreeScroll(rows:int32){self.Scroll=Math.Imax(0,rows) as int32;}
 pub fn SetTreeTab(tab:int32)->bool {if(tab<0 || tab>4){return false;}self.TreeTab=tab;self.Scroll=0;return true;}
 pub fn SetWorkspace(stage:int32)->bool {
-    if(stage<0 || stage>5){return false;}
+    if(stage<0 || stage>5){return false;}if(stage!=3){self.MultiMode=false;self.ClearMulti();}
     if(stage<3){self.SetSetup();self.Stage=stage;self.SetTreeTab(0);if(stage==1){self.SetTreeTab(1);}if(stage==2){self.SetTreeTab(4);}return true;}
     if(self.Clip<0 || self.Clip>=self.Model.Clips.Len()){return false;}
     if(!self.Animation && !self.SelectClip(self.Clip)){return false;}
@@ -862,17 +867,19 @@ pub fn CommitAgentBatch(request:string,expectedPlan:string)->bool{
     self.Model=decoded.Value;self.RestoreSelection();self.UpdateDirty();self.Status="Applied "+ToString(planned.Operations.Len())+" agent operations (one Undo)";return true;
 }
 pub fn ResetHistory() {
+    self.ClearMulti();
     self.SelectedBoneGuid=project.BoneGuid(self.Model,self.Bone);self.PaintBoneGuid=project.BoneGuid(self.Model,self.Paint.Bone);self.TreeRevision+=1;
     self.History=edit.BeginHistory(self.Model);
     self.SavedSnapshot=project.Encode(self.Model);
     self.Dirty=false;
 }
 fn UpdateDirty() {
+    self.ClearMulti();
     self.TreeRevision+=1;
     self.Dirty=project.Encode(self.Model)!=self.SavedSnapshot;
 }
-pub fn CanUndo()->bool {return !self.Playing && !self.MeshDrag.Active && !self.Paint.Active && !self.IkDrag.Active && edit.CanUndo(self.History);}
-pub fn CanRedo()->bool {return !self.Playing && !self.MeshDrag.Active && !self.Paint.Active && !self.IkDrag.Active && edit.CanRedo(self.History);}
+pub fn CanUndo()->bool {return !self.Playing && !self.MeshDrag.Active && !self.Paint.Active && !self.IkDrag.Active && !self.CurveDrag.Active && !self.TrackDrag.Active && edit.CanUndo(self.History);}
+pub fn CanRedo()->bool {return !self.Playing && !self.MeshDrag.Active && !self.Paint.Active && !self.IkDrag.Active && !self.CurveDrag.Active && !self.TrackDrag.Active && edit.CanRedo(self.History);}
 fn RestoreSelection() {
     self.MeshDrag.Clear();self.Paint.ClearStroke();self.IkDrag.Clear();self.Playing=false;
     if(self.Model.BoneGuidSeed!=""&&self.SelectedBoneGuid!=""){self.Bone=project.FindBoneGuid(self.Model,self.SelectedBoneGuid);}
@@ -1161,20 +1168,43 @@ pub fn DeleteSelectedEvent()->bool{
     const error=edit.Record(self.History,result.Value);if(error!=""){self.Status=error;return false;}
     self.Model=result.Value;self.EventId="";self.InspectorScroll=0;self.UpdateDirty();self.Status="Removed event occurrence";return true;
 }
+fn ClearMulti(){self.MultiKeys=[];self.MultiArmed=false;}
+pub fn ToggleMultiMode()->bool{
+    if(self.Stage!=3||!self.CanAgentBatch()){return false;}self.MultiMode=!self.MultiMode;self.ClearMulti();return true;
+}
+pub fn MultiHas(id:string)->bool{for i in 0..self.MultiKeys.Len(){if(self.MultiKeys[i].Id==id){return true;}}return false;}
+pub fn ToggleMultiKey(id:string)->bool{
+    if(!self.MultiMode||self.MultiArmed||self.Stage!=3||!self.CanAgentBatch()){return false;}const key=edit.FindTrackKey(self.Model,id);if(!key.Ok||key.Clip!=self.Clip){return false;}
+    if(self.MultiHas(id)){var kept:[edit.TrackKeyRef]=[];for i in 0..self.MultiKeys.Len(){if(self.MultiKeys[i].Id!=id){const k=self.MultiKeys[i];kept.Push(new edit.TrackKeyRef{Ok:k.Ok,Kind:k.Kind,Index:k.Index,Clip:k.Clip,Time:k.Time,Source:k.Source,Id:k.Id.AsBytes().AsString()});}}self.MultiKeys=kept;return true;}
+    if(self.MultiKeys.Len()>=64){self.Status="Multi selection limit: 64 keys";return false;}self.MultiKeys.Push(key);return true;
+}
+pub fn ArmMultiMove()->bool{
+    if(!self.MultiMode||self.Stage!=3||self.MultiKeys.Len()==0||!self.CanAgentBatch()){return false;}self.MultiArmed=!self.MultiArmed;return true;
+}
+fn MultiIds()->[string]{var result:[string]=[];for i in 0..self.MultiKeys.Len(){result.Push(self.MultiKeys[i].Id.AsBytes().AsString());}return result;}
+pub fn BeginMultiTrackDrag(id:string,x:int64,row:int64,left:int64,width:int64,bottom:int64,viewHeight:int64)->bool{
+    if(!self.MultiArmed||!self.MultiHas(id)){return false;}const ids=self.MultiIds();
+    if(!self.BeginTrackDrag(id,x,row,left,width,bottom,viewHeight)){return false;}self.TrackDrag.Select(ids);return true;
+}
 pub fn BeginTrackDrag(id:string,x:int64,row:int64,left:int64,width:int64,bottom:int64,viewHeight:int64)->bool{
     if(self.Stage!=3||!self.Animation||!self.CanAgentBatch()||x< -1000000||x>1000000||row<0||row>1000000||left<0||width<2||width>1000000||bottom<94||bottom>1000000||viewHeight<bottom||viewHeight>1000000){return false;}
     const key=edit.FindTrackKey(self.Model,id);if(!key.Ok||key.Clip!=self.Clip||key.Time!=self.Time){return false;}
     self.TrackDrag.Begin(key,x,row,left,width,bottom,viewHeight,self.TimelineStart,self.TimelineSpan,Crypto.Sha256(project.Encode(self.Model)));return true;
 }
-pub fn UpdateTrackDrag(x:int64,time:float64)->bool{return self.TrackDrag.Move(x,time,self.Duration());}
+pub fn UpdateTrackDrag(x:int64,time:float64)->bool{
+    if(!self.TrackDrag.Move(x,time,self.Duration())){return false;}if(self.TrackDrag.Multi&&self.TrackDrag.Moved){
+        for i in 0..self.MultiKeys.Len(){const key=self.MultiKeys[i];const raw=key.Time+self.TrackDrag.Delta;const to=edit.TrackDestination(key,raw);if(raw<0.0||raw>self.Duration()||to<0.0||to>self.Duration()){self.TrackDrag.Invalidate();return false;}}
+    }return true;
+}
 pub fn FinishTrackDrag(commit:bool)->bool{
     if(!self.TrackDrag.Active){return false;}const g=self.TrackDrag;
     const valid=commit&&g.Valid&&g.Moved&&g.Candidate!=g.Time&&self.Stage==3&&self.Clip==g.Clip&&self.Time==g.Time&&self.TimelineStart==g.TimelineStart&&self.TimelineSpan==g.TimelineSpan&&Crypto.Sha256(project.Encode(self.Model))==g.ModelSha;
-    const id=g.Id.AsBytes().AsString();const to=g.Candidate;const key=edit.FindTrackKey(self.Model,id);self.TrackDrag.Clear();if(!valid||!key.Ok){return false;}var eventId="";if(key.Kind==0){eventId=self.Model.EventKeys[key.Index].Id.AsBytes().AsString();}
-    const result=edit.MoveTrackKey(self.Model,id,to);if(!result.Ok){self.Status=result.Error;return false;}
+    const id=g.Id.AsBytes().AsString();const to=g.Candidate;const multi=g.Multi;const delta=g.Delta;var ids:[string]=[];for i in 0..g.Selection.Len(){ids.Push(g.Selection[i].AsBytes().AsString());}const key=edit.FindTrackKey(self.Model,id);self.TrackDrag.Clear();if(!valid||!key.Ok){return false;}var eventId="";if(key.Kind==0){eventId=self.Model.EventKeys[key.Index].Id.AsBytes().AsString();}
+    var result=new edit.EditResult{Ok:false,Value:project.NewEmpty("Invalid"),Error:"Retiming refused"};if(multi){result=edit.TranslateTrackKeys(self.Model,ids,delta);}else{result=edit.MoveTrackKey(self.Model,id,to);}if(!result.Ok){self.Status=result.Error;return false;}
+    var nextIds:[string]=[];if(multi){nextIds=edit.TranslatedSelection(self.Model,result.Value,ids,delta);if(nextIds.Len()!=ids.Len()){self.Status="Translated identity projection failed";return false;}}
     const error=edit.Record(self.History,result.Value);if(error!=""){self.Status=error;return false;}
     self.Model=result.Value;self.Scrub(to);if(eventId!=""){self.SelectEvent(eventId);}
-    self.UpdateDirty();self.Status="Retimed exact track key";return true;
+    self.UpdateDirty();if(multi){for i in 0..nextIds.Len(){self.MultiKeys.Push(edit.FindTrackKey(self.Model,nextIds[i]));}self.Status="Translated "+ToString(nextIds.Len())+" exact keys (one Undo)";}else{self.Status="Retimed exact track key";}return true;
 }
 pub fn CurveHandleId(handle:int32)->string{
     if(handle<1||handle>2||self.Stage!=4||!self.HasCurrentKey()||self.SelectedCurve()<0){return "";}
@@ -1323,5 +1353,5 @@ pub fn Create()->State {
     var selected:int32=-1; if(model.Bones.Len()>0){selected=0;}
     var clip:int32=-1; if(model.Clips.Len()>0){clip=0;}
     var history=edit.BeginHistory(model);var saved=project.Encode(model);
-    return new State{Model:model,Bone:selected,SelectedBoneGuid:"",SlotId:"",MeshId:"",MaskId:"",MaskVertex:0,Clip:clip,Time:0.0,Playing:false,Animation:false,Dirty:false,Scroll:0,InspectorScroll:0,TreeRevision:0,LightTheme:false,ReduceTransparency:false,Status:"Ready",History:history,SavedSnapshot:saved,AssetMode:0,AssetGuid:"",AssetExpectedRevision:0,AssetExpectedPath:"",AssetDraft:"",AssetTarget:"",AssetBone:-1,MeshVertex:-1,MeshDrag:NewMeshGesture(),Paint:NewWeightBrush(),PaintBoneGuid:"",TintPanel:false,TintAttachment:false,TintChannel:0,ScalePanel:false,ScaleAxis:0,ShearPanel:false,ShearAxis:0,WeightBone:-1,WeightCandidate:-1,BlendPrimary:-1,BlendSecondary:-1,IkSelected:false,IkId:"",IkChannel:0,IkTargetCandidate:-1,IkDrag:NewMeshGesture(),Stage:0,TreeTab:0,TimelineStart:0,TimelineSpan:0,TimelineSnap:false,CameraX:0,CameraY:0,CameraZoom:1.0,CameraDragging:false,CameraDownX:0,CameraDownY:0,CameraBeforeX:0,CameraBeforeY:0,CurveChannel:2,EventId:"",EventDefinitionIndex:0,EventStartPending:true,FiredEvents:0,LastEvent:"",CurveDrag:NewCurveGesture(),TrackDrag:NewTrackGesture(),KeyDragging:false,KeyDragMoved:false,KeyDragStart:0,KeyDragFrom:0.0,KeyDragCandidate:0.0};
+    return new State{Model:model,Bone:selected,SelectedBoneGuid:"",SlotId:"",MeshId:"",MaskId:"",MaskVertex:0,Clip:clip,Time:0.0,Playing:false,Animation:false,Dirty:false,Scroll:0,InspectorScroll:0,TreeRevision:0,LightTheme:false,ReduceTransparency:false,Status:"Ready",History:history,SavedSnapshot:saved,AssetMode:0,AssetGuid:"",AssetExpectedRevision:0,AssetExpectedPath:"",AssetDraft:"",AssetTarget:"",AssetBone:-1,MeshVertex:-1,MeshDrag:NewMeshGesture(),Paint:NewWeightBrush(),PaintBoneGuid:"",TintPanel:false,TintAttachment:false,TintChannel:0,ScalePanel:false,ScaleAxis:0,ShearPanel:false,ShearAxis:0,WeightBone:-1,WeightCandidate:-1,BlendPrimary:-1,BlendSecondary:-1,IkSelected:false,IkId:"",IkChannel:0,IkTargetCandidate:-1,IkDrag:NewMeshGesture(),Stage:0,TreeTab:0,TimelineStart:0,TimelineSpan:0,TimelineSnap:false,CameraX:0,CameraY:0,CameraZoom:1.0,CameraDragging:false,CameraDownX:0,CameraDownY:0,CameraBeforeX:0,CameraBeforeY:0,CurveChannel:2,EventId:"",EventDefinitionIndex:0,EventStartPending:true,FiredEvents:0,LastEvent:"",CurveDrag:NewCurveGesture(),TrackDrag:NewTrackGesture(),MultiMode:false,MultiArmed:false,MultiKeys:[],KeyDragging:false,KeyDragMoved:false,KeyDragStart:0,KeyDragFrom:0.0,KeyDragCandidate:0.0};
 }
