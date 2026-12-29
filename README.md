@@ -179,7 +179,7 @@ perform GPU skinning or validate physical mouse input.
 ### Explicit JSON editor project conversion
 
 Two different project families currently use the `.spx` extension. Native
-OpenSpine SPX/1–23 is tab-separated; JSON editor-project version 1 is a different
+OpenSpine SPX/1–24 is tab-separated; JSON editor-project version 1 is a different
 format. Ordinary open/validate rejects JSON rather than confusing the formats.
 A separately invoked converter accepts a deliberately narrow bind-pose, rigid region, and linear translation/rotation subset:
 
@@ -629,3 +629,18 @@ model/geometry; no GUI dependency, image loader or GPU API.
 See [strict transactional JSON request and reviewed plan](docs/AgentBatch.md)
 for `plan-batch` and exclusive `apply-batch` with exact source/batch/result
 digests, typed edits, and no partial output or asset move.
+
+### Multiple independent two-bone constraints (SPX/24)
+
+`set-ik INPUT OUTPUT ID ROOT CHILD TARGET_X TARGET_Y BEND` inserts or
+updates the exact stable ID; `inspect-ik INPUT` lists every ID, root/child
+bone name, static world target and bend; `remove-ik INPUT OUTPUT ID`
+removes only that ID. A single chain retains earlier native wire
+versions; 2–32 independent static chains select SPX/24. Distinct limbs
+may share an unconstrained ancestor, but shared/ancestor-coupled
+constrained roots and affine transforms refuse. Target is world-space,
+not an animated target bone. The Constraints tree and viewport target
+crosshairs have separate stable IDs; captured setup target drag updates
+the solved pose in preview before a single checked history transaction.
+No claim of original constraint ordering, softness/stretch/mix,
+target-bone animation, or full renderer parity.

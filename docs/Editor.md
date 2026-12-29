@@ -914,3 +914,29 @@ clipped half and exact Undo/Save; runtime package manifest/export and CPU
 0/90/180/270 UV/area tests pass. PMA/repeat/index/custom sampler remain
 refused. Original editor sampling outside trim, full atlas packing and
 physical input/other-platform rendering are not claimed.
+
+### Independent IK limbs and direct setup target drag
+
+Select a contiguous child bone, then Add IK. Existing independent limbs
+are retained; new IDs use the first unused Ik number. In Constraints
+or Bones tree, `ikSelect:<id>` selects the exact constraint, while
+`ikTarget:<id>` is the separately registered viewport crosshair.
+Inspector numeric X/Y and bend changes affect only this constraint.
+With the native window focused, primary-down on its crosshair captures
+a drag; preview uses the shared solver's candidate world target without
+editing model/history, freezes fit, and Release commits one exact change.
+Escape, focus or capture loss, stale model, and invalid coordinates
+discard the gesture. Semantic Dev activation selects only, not remote
+physical pointer injection. Single legacy IK remains compatible; 2–32
+disjoint two-bone limbs emit SPX/24. Shared/ancestor-coupled constrained
+roots and affine IK reject; other original target/mix/softness/order
+semantics remain open.
+
+Actual native M4 CGL synthetic independent two-limb gate used actual
+registered tree and target coordinates, preview/commit changed 2,414
+viewport pixels identically, exact Undo and Save/reopen; simultaneous
+solved endpoints and unaffected other target verified by CPU.
+VM/native2/2 each, legacy persisted IK5/5 each, state15/15 VM, and
+historical one-chain native registered inspector gate passed. Compiler
+SHA256 `be29526469f4c97b73ea3e7dbdd71bb639321d04e621fac9aeaaed30ddd0a042`.
+No physical input or original full constraint parity claim.

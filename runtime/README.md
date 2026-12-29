@@ -105,7 +105,7 @@ The bounded byte envelope is **not an optimized binary skeletal codec**:
 | 0..7 | ASCII `SPXRBIN1` |
 | 8..11 | Unsigned big-endian canonical payload byte length, 1..1,048,576 |
 | 12..75 | 64 lowercase ASCII hex SHA-256 of payload |
-| 76..end | Canonical UTF-8 native SPX/1–23 runtime-only payload |
+| 76..end | Canonical UTF-8 native SPX/1–24 runtime-only payload |
 
 No trailing bytes; invalid magic/length/UTF-8/digest/schema,
 noncanonical re-encoding, author records and unused asset GUID records refuse.
@@ -150,3 +150,15 @@ not a claim of identical original-editor sampling outside the trim. PMA,
 repeat, custom sampler transfer, packing and GPU runtime remain unsupported.
 Use a reader supporting SPX/23 for these new payloads; older readers reject
 the unfamiliar native SPX version, not silently reinterpret it.
+
+### Independent IK constraints (1.3.0)
+
+SPX/24 holds 2–32 independent rigid two-bone constraints. The
+parent-first evaluator keeps a separate solved joint for each stable
+constraint, including interleaved root/child storage. Both ordinary
+sampling and local-pose crossfade use the common solver. Each ID has a
+static world-space target and explicit bend. Coupled chains (shared
+constrained bones or ancestor-constrained roots), affine IK and child
+translation keys outside contiguous setup refuse. Earlier single-chain
+native formats remain byte-exact. The SPXRBIN1 envelope is unchanged;
+SPX/24 payloads require 1.3.0 or later readers supporting this version.

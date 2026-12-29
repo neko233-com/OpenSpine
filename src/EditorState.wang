@@ -88,6 +88,8 @@ pub class State {
     BlendPrimary:int32;
     BlendSecondary:int32;
     IkSelected:bool;
+    IkId:string;
+    IkDrag:MeshGesture;
     Stage:int32;
     TreeTab:int32;
     TimelineStart:int64;
@@ -115,7 +117,7 @@ pub class State {
 pub fn SetInspectorScroll(offset:int64,limit:int64){self.InspectorScroll=Math.Imax(0,Math.Imin(Math.Imax(0,limit),offset));}
 pub fn SetTimelineWindow(start:int64,span:int64){self.TimelineStart=start;self.TimelineSpan=span;}
 pub fn ToggleTimelineSnap(){self.TimelineSnap=!self.TimelineSnap;}
-pub fn ResetCamera(){self.CameraX=0;self.CameraY=0;self.CameraZoom=1.0;self.CameraDragging=false;self.KeyDragging=false;self.KeyDragMoved=false;self.MeshDrag.Clear();self.Paint.ClearStroke();}
+pub fn ResetCamera(){self.CameraX=0;self.CameraY=0;self.CameraZoom=1.0;self.CameraDragging=false;self.KeyDragging=false;self.KeyDragMoved=false;self.MeshDrag.Clear();self.Paint.ClearStroke();self.IkDrag.Clear();}
 pub fn PanCamera(deltaX:int64,deltaY:int64){self.CameraX=Math.Imax(-1000000,Math.Imin(1000000,self.CameraX+Math.Imax(-1000000,Math.Imin(1000000,deltaX))));self.CameraY=Math.Imax(-1000000,Math.Imin(1000000,self.CameraY+Math.Imax(-1000000,Math.Imin(1000000,deltaY))));}
 pub fn ZoomCamera(factor:float64,anchorX:int64,anchorY:int64)->bool {
     if(factor!=factor || factor<=0.0 || factor>8.0 || self.CameraDragging || anchorX < -1000000 || anchorX>1000000 || anchorY < -1000000 || anchorY>1000000){return false;}
@@ -140,7 +142,7 @@ pub fn SelectedAsset()->int32{return project.AssetIndex(self.Model,self.AssetGui
 pub fn SelectAsset(guid:string)->bool{
     if(self.AssetMode!=0 || self.Playing || project.AssetIndex(self.Model,guid)<0){return false;}
     if(self.AssetGuid!=guid){self.InspectorScroll=0;}
-    self.AssetGuid=guid;self.SlotId="";self.MeshId="";self.MaskId="";self.IkSelected=false;self.EventId="";self.MeshVertex=-1;return true;
+    self.AssetGuid=guid;self.SlotId="";self.MeshId="";self.MaskId="";self.IkSelected=false;self.IkId="";self.IkDrag.Clear();self.EventId="";self.MeshVertex=-1;return true;
 }
 pub fn EnableAssetCatalog()->bool{
     if(self.Animation || self.Playing || self.AssetMode!=0 || self.Model.AssetRevision>0){return false;}
@@ -461,12 +463,12 @@ pub fn DeleteSelectedRegion()->bool {
 pub fn SelectBone(index:int32)->bool {
     if(index>=0 && index<self.Model.Bones.Len() && (self.Bone!=index || self.SlotId!="" || self.MeshId!="" || self.MaskId!="" || self.IkSelected)){self.InspectorScroll=0;self.ScalePanel=false;self.ShearPanel=false;}
     if(index<0 || index>=self.Model.Bones.Len()){return false;}
-    if(self.EventId!=""){self.InspectorScroll=0;}self.AssetGuid="";self.EventId="";self.Bone=index;self.SlotId="";self.MeshId="";self.MaskId="";self.IkSelected=false;self.MeshVertex=-1;self.BlendPrimary=-1;self.BlendSecondary=-1;return true;
+    if(self.EventId!=""){self.InspectorScroll=0;}self.AssetGuid="";self.EventId="";self.Bone=index;self.SlotId="";self.MeshId="";self.MaskId="";self.IkSelected=false;self.IkId="";self.IkDrag.Clear();self.MeshVertex=-1;self.BlendPrimary=-1;self.BlendSecondary=-1;return true;
 }
 pub fn SelectedClipping()->int32{return project.ClippingIndex(self.Model,self.MaskId);}
 pub fn SelectClipping(id:string)->bool{
     const i=project.ClippingIndex(self.Model,id);if(i<0||self.AssetMode!=0||self.Playing){return false;}const mask=self.Model.Clippings[i];
-    if(self.MaskId!=id){self.InspectorScroll=0;self.MaskVertex=0;}self.MaskId=id.AsBytes().AsString();self.Bone=mask.BoneIndex;self.SlotId="";self.MeshId="";self.AssetGuid="";self.EventId="";self.IkSelected=false;self.ScalePanel=false;self.ShearPanel=false;return true;
+    if(self.MaskId!=id){self.InspectorScroll=0;self.MaskVertex=0;}self.MaskId=id.AsBytes().AsString();self.Bone=mask.BoneIndex;self.SlotId="";self.MeshId="";self.AssetGuid="";self.EventId="";self.IkSelected=false;self.IkId="";self.IkDrag.Clear();self.ScalePanel=false;self.ShearPanel=false;return true;
 }
 pub fn CanEditClipping()->bool{return self.SelectedClipping()>=0&&!self.Animation&&!self.Playing&&self.AssetMode==0;}
 pub fn SelectMaskVertex(delta:int32)->bool{
@@ -491,14 +493,14 @@ pub fn SelectSlot(index:int32)->bool {
     if(index>=0 && index<self.Model.Slots.Len() && self.SlotId!=self.Model.Slots[index].Id){self.InspectorScroll=0;}
     if(index<0 || index>=self.Model.Slots.Len()){return false;}
     const slot=self.Model.Slots[index];
-    if(self.EventId!=""){self.InspectorScroll=0;}if(self.SlotId!=slot.Id){self.TintPanel=false;self.TintAttachment=false;}self.AssetGuid="";self.EventId="";self.SlotId=slot.Id;self.MeshId="";self.MaskId="";self.IkSelected=false;self.Bone=slot.BoneIndex;self.MeshVertex=-1;self.BlendPrimary=-1;self.BlendSecondary=-1;return true;
+    if(self.EventId!=""){self.InspectorScroll=0;}if(self.SlotId!=slot.Id){self.TintPanel=false;self.TintAttachment=false;}self.AssetGuid="";self.EventId="";self.SlotId=slot.Id;self.MeshId="";self.MaskId="";self.IkSelected=false;self.IkId="";self.IkDrag.Clear();self.Bone=slot.BoneIndex;self.MeshVertex=-1;self.BlendPrimary=-1;self.BlendSecondary=-1;return true;
 }
 pub fn SelectedMesh()->int32 {if(self.MeshId==""){return -1;}return edit.FindMesh(self.Model,self.MeshId);}
 pub fn SelectMesh(index:int32)->bool {
     if(index>=0 && index<self.Model.Meshes.Len() && self.MeshId!=self.Model.Meshes[index].Id){self.InspectorScroll=0;}
     if(index<0 || index>=self.Model.Meshes.Len()){return false;}
     const mesh=self.Model.Meshes[index];
-    if(self.EventId!=""){self.InspectorScroll=0;}if(self.MeshId!=mesh.Id){self.TintPanel=false;self.TintAttachment=false;}self.AssetGuid="";self.EventId="";self.MeshId=mesh.Id;self.SlotId="";self.MaskId="";self.IkSelected=false;
+    if(self.EventId!=""){self.InspectorScroll=0;}if(self.MeshId!=mesh.Id){self.TintPanel=false;self.TintAttachment=false;}self.AssetGuid="";self.EventId="";self.MeshId=mesh.Id;self.SlotId="";self.MaskId="";self.IkSelected=false;self.IkId="";self.IkDrag.Clear();
     if(mesh.Vertices.Len()>0 && mesh.Vertices[0].Influences.Len()>0){self.Bone=mesh.Vertices[0].Influences[0].BoneIndex;}
     self.MeshVertex=0;self.ResetBlend();return true;
 }
@@ -781,7 +783,7 @@ pub fn SetWorkspace(stage:int32)->bool {
 }
 // The history cursor and dirty marker track exact serialized project states,
 // independently of preview selection, play state or current time.
-pub fn CanAgentBatch()->bool{return !self.Playing&&!self.CameraDragging&&!self.KeyDragging&&!self.MeshDrag.Active&&!self.Paint.Active&&self.AssetMode==0;}
+pub fn CanAgentBatch()->bool{return !self.Playing&&!self.CameraDragging&&!self.KeyDragging&&!self.MeshDrag.Active&&!self.Paint.Active&&!self.IkDrag.Active&&self.AssetMode==0;}
 pub fn ReviewAgentBatch(request:string)->batch.PlanResult{return batch.Plan(project.Encode(self.Model),request);}
 pub fn CommitAgentBatch(request:string,expectedPlan:string)->bool{
     if(!self.CanAgentBatch()){self.Status="Batch unavailable while editing or playing";return false;}
@@ -803,14 +805,14 @@ fn UpdateDirty() {
     self.TreeRevision+=1;
     self.Dirty=project.Encode(self.Model)!=self.SavedSnapshot;
 }
-pub fn CanUndo()->bool {return !self.Playing && !self.MeshDrag.Active && !self.Paint.Active && edit.CanUndo(self.History);}
-pub fn CanRedo()->bool {return !self.Playing && !self.MeshDrag.Active && !self.Paint.Active && edit.CanRedo(self.History);}
+pub fn CanUndo()->bool {return !self.Playing && !self.MeshDrag.Active && !self.Paint.Active && !self.IkDrag.Active && edit.CanUndo(self.History);}
+pub fn CanRedo()->bool {return !self.Playing && !self.MeshDrag.Active && !self.Paint.Active && !self.IkDrag.Active && edit.CanRedo(self.History);}
 fn RestoreSelection() {
-    self.MeshDrag.Clear();self.Paint.ClearStroke();if(self.Paint.Bone>=self.Model.Bones.Len()){self.Paint.Enabled=false;}self.Playing=false;
+    self.MeshDrag.Clear();self.Paint.ClearStroke();self.IkDrag.Clear();if(self.Paint.Bone>=self.Model.Bones.Len()){self.Paint.Enabled=false;}self.Playing=false;
     if(self.SelectedAsset()<0){self.AssetGuid="";}
     if(self.SelectedEvent()<0){self.EventId="";}else if(self.Model.EventKeys[self.SelectedEvent()].ClipIndex!=self.Clip){self.EventId="";}
     if(self.EventDefinitionIndex>=self.Model.EventDefinitions.Len()){self.EventDefinitionIndex=0;}
-    if(self.IkSelected && self.Model.Ik.Len()!=1){self.IkSelected=false;}
+    if(self.IkSelected && self.SelectedIk()<0){self.IkSelected=false;self.IkId="";self.IkDrag.Clear();}
     if(self.SelectedClipping()<0){self.MaskId="";}else{const mask=self.Model.Clippings[self.SelectedClipping()];self.Bone=mask.BoneIndex;self.MaskVertex=Math.Imin(self.MaskVertex,mask.Points.Len()/2-1) as int32;}
     var meshIndex=self.SelectedMesh();if(meshIndex<0){self.MeshId="";}self.ResetBlend();
     var selected=self.SelectedSlot();if(selected>=0){self.Bone=self.Model.Slots[selected].BoneIndex;}else{self.SlotId="";}
@@ -847,17 +849,16 @@ pub fn AdjustSetup(property:int32,amount:float64)->bool {
     self.Model=result.Value;self.UpdateDirty();self.Status="Updated setup transform";return true;
 }
 
-pub fn SelectIk()->bool {
-    if(!self.IkSelected){self.InspectorScroll=0;}
-    if(self.Model.Ik.Len()!=1){return false;}
-    self.SelectBone(self.Model.Ik[0].Root);self.IkSelected=true;return true;
+pub fn SelectedIk()->int32{if(!self.IkSelected){return -1;}return project.FindIk(self.Model,self.IkId);}
+pub fn SelectIk(id:string)->bool{
+    const index=project.FindIk(self.Model,id);if(index<0||self.IkDrag.Active){return false;}
+    if(self.IkId!=id){self.InspectorScroll=0;}self.SelectBone(self.Model.Ik[index].Root);self.IkId=id.AsBytes().AsString();self.IkSelected=true;return true;
 }
 pub fn CanAddIk()->bool {
-    if(!self.CanEditSelectedBone() || self.Model.Ik.Len()!=0||project.HasAffine(self.Model)){return false;}
+    if(!self.CanEditSelectedBone()||project.HasAffine(self.Model)){return false;}
     const child=self.Model.Bones[self.Bone];
     if(child.Parent<0){return false;}
-    const root=self.Model.Bones[child.Parent];
-    return root.Length>=0.000001 && child.Length>=0.000001 && child.X==root.Length && child.Y==0.0;
+    return project.CanAddIkChain(self.Model,child.Parent,self.Bone);
 }
 pub fn AddIkFromChild()->bool {
     if(!self.CanAddIk()){return false;}
@@ -866,27 +867,39 @@ pub fn AddIkFromChild()->bool {
     const a=poses[root];const b=poses[child];const angle=b.Rotation*0.017453292519943295;
     const x=b.X+Math.Cos(angle)*b.Length;const y=b.Y+Math.Sin(angle)*b.Length;
     var bend:int32=1;if((x-a.X)*(b.Y-a.Y)-(y-a.Y)*(b.X-a.X)<0.0){bend=-1;}
-    const result=edit.SetIk(self.Model,"Ik1",root,child,x,y,bend);
+    var id="Ik1";var next:int32=1;while(project.FindIk(self.Model,id)>=0&&next<33){next+=1;id="Ik"+ToString(next);}
+    const result=edit.SetIk(self.Model,id,root,child,x,y,bend);
     if(!result.Ok){self.Status=result.Error;return false;}
     const error=edit.Record(self.History,result.Value);if(error!=""){self.Status=error;return false;}
-    self.Model=result.Value;self.SelectIk();self.UpdateDirty();self.Status="Created static two-bone IK";return true;
+    self.Model=result.Value;self.SelectIk(id);self.UpdateDirty();self.Status="Created static two-bone IK";return true;
 }
-pub fn CanEditIk()->bool {return self.IkSelected && self.Model.Ik.Len()==1 && !self.Animation && !self.Playing && self.AssetMode==0;}
+pub fn CanEditIk()->bool {return self.SelectedIk()>=0 && !self.Animation && !self.Playing && self.AssetMode==0;}
 pub fn AdjustIk(axis:int32,delta:float64)->bool {
     if(!self.CanEditIk() || axis<0 || axis>2){return false;}
-    const chain=self.Model.Ik[0];var x=chain.TargetX;var y=chain.TargetY;var bend=chain.Bend;
+    const chain=self.Model.Ik[self.SelectedIk()];var x=chain.TargetX;var y=chain.TargetY;var bend=chain.Bend;
     if(axis==0){x+=delta;}else if(axis==1){y+=delta;}else{bend=-bend;}
     const result=edit.SetIk(self.Model,chain.Id,chain.Root,chain.Child,x,y,bend);
     if(!result.Ok){self.Status=result.Error;return false;}
     const error=edit.Record(self.History,result.Value);if(error!=""){self.Status=error;return false;}
     self.Model=result.Value;self.UpdateDirty();self.Status="Updated static IK target";return true;
 }
+pub fn BeginIkDrag(x:int64,y:int64,scale:float64)->bool{
+    if(!self.CanEditIk()||self.IkDrag.Active||self.MeshDrag.Active||self.Paint.Active||self.CameraDragging||self.KeyDragging||scale!=scale||scale<=0.000001||scale>1000.0||x< -1000000||x>1000000||y< -1000000||y>1000000){return false;}
+    const c=self.Model.Ik[self.SelectedIk()];self.IkDrag.Begin(c.Id,-1,x,y,c.TargetX,c.TargetY,scale,Crypto.Sha256(project.Encode(self.Model)));return true;
+}
+pub fn UpdateIkDrag(x:int64,y:int64)->bool{return self.IkDrag.Move(x,y);}
+pub fn FinishIkDrag(commit:bool)->bool{
+    if(!self.IkDrag.Active){return false;}const valid=commit&&self.IkDrag.Valid&&self.IkDrag.Moved&&self.IkDrag.MeshId==self.IkId&&self.IkDrag.ModelSha256==Crypto.Sha256(project.Encode(self.Model))&&self.CanEditIk();
+    const x=self.IkDrag.CandidateX;const y=self.IkDrag.CandidateY;self.IkDrag.Clear();if(!valid){return false;}const chain=self.Model.Ik[self.SelectedIk()];
+    const result=edit.SetIk(self.Model,chain.Id,chain.Root,chain.Child,x,y,chain.Bend);if(!result.Ok){self.Status=result.Error;return false;}const error=edit.Record(self.History,result.Value);if(error!=""){self.Status=error;return false;}
+    self.Model=result.Value;self.UpdateDirty();self.Status="Moved IK target (one Undo)";return true;
+}
 pub fn DeleteIk()->bool {
     if(!self.CanEditIk()){return false;}
-    const result=edit.RemoveIk(self.Model,self.Model.Ik[0].Id);
+    const result=edit.RemoveIk(self.Model,self.IkId);
     if(!result.Ok){self.Status=result.Error;return false;}
     const error=edit.Record(self.History,result.Value);if(error!=""){self.Status=error;return false;}
-    self.Model=result.Value;self.IkSelected=false;self.UpdateDirty();self.Status="Removed static IK";return true;
+    self.Model=result.Value;self.IkSelected=false;self.IkId="";self.IkDrag.Clear();self.UpdateDirty();self.Status="Removed static IK";return true;
 }
 pub fn CanEditScale()->bool{return !self.Playing&&!self.IkSelected&&self.AssetMode==0&&self.EventId==""&&self.SlotId==""&&self.MeshId==""&&self.MaskId==""&&self.Bone>=0&&self.Bone<self.Model.Bones.Len()&&self.Model.Ik.Len()==0&&(!self.Animation||self.Clip>=0);}
 pub fn ToggleScalePanel()->bool{if(!self.CanEditScale()){return false;}self.ScalePanel=!self.ScalePanel;if(self.ScalePanel){self.ShearPanel=false;}return true;}
@@ -989,7 +1002,7 @@ pub fn SelectEvent(id:string)->bool{
     const index=project.FindEventKey(self.Model,id);if(index<0 || self.Playing || self.AssetMode!=0){return false;}
     const k=self.Model.EventKeys[index];if(k.ClipIndex!=self.Clip){return false;}
     if(!self.Scrub(k.Time)){return false;}self.EventId=id;self.EventDefinitionIndex=project.FindEventDefinition(self.Model,k.Name);self.InspectorScroll=0;
-    self.SlotId="";self.MeshId="";self.MaskId="";self.IkSelected=false;return true;
+    self.SlotId="";self.MeshId="";self.MaskId="";self.IkSelected=false;self.IkId="";self.IkDrag.Clear();return true;
 }
 pub fn CycleEventDefinition(delta:int32)->bool{
     if(!self.Animation || self.Playing || self.AssetMode!=0 || self.Model.EventDefinitions.Len()==0 || (delta!=1 && delta!=-1)){return false;}
@@ -1163,7 +1176,7 @@ pub fn Reload(path:string) {
     if(self.Dirty){self.Status="Unsaved changes: save first, reload refused.";return;}
     var loaded=project.Load(path);
     if(!loaded.Ok){self.Status=loaded.Error;return;}
-    self.Model=loaded.Value;self.AssetGuid="";self.EventId="";self.EventDefinitionIndex=0;self.EventStartPending=true;self.FiredEvents=0;self.LastEvent="";self.Bone=0;self.SlotId="";self.MeshId="";self.MaskId="";self.IkSelected=false;self.Clip=-1;
+    self.Model=loaded.Value;self.AssetGuid="";self.EventId="";self.EventDefinitionIndex=0;self.EventStartPending=true;self.FiredEvents=0;self.LastEvent="";self.Bone=0;self.SlotId="";self.MeshId="";self.MaskId="";self.IkSelected=false;self.IkId="";self.IkDrag.Clear();self.Clip=-1;
     if(self.Model.Clips.Len()>0){self.Clip=0;}
     self.ResetCamera();self.Time=0.0;self.TimelineStart=0;self.TimelineSpan=0;self.Playing=false;self.Animation=false;self.Stage=0;self.TreeTab=0;self.Scroll=0;self.InspectorScroll=0;self.ResetHistory();self.Status="Reloaded .spx";
 }
@@ -1173,5 +1186,5 @@ pub fn Create()->State {
     var selected:int32=-1; if(model.Bones.Len()>0){selected=0;}
     var clip:int32=-1; if(model.Clips.Len()>0){clip=0;}
     var history=edit.BeginHistory(model);var saved=project.Encode(model);
-    return new State{Model:model,Bone:selected,SlotId:"",MeshId:"",MaskId:"",MaskVertex:0,Clip:clip,Time:0.0,Playing:false,Animation:false,Dirty:false,Scroll:0,InspectorScroll:0,TreeRevision:0,LightTheme:false,ReduceTransparency:false,Status:"Ready",History:history,SavedSnapshot:saved,AssetMode:0,AssetGuid:"",AssetExpectedRevision:0,AssetExpectedPath:"",AssetDraft:"",AssetTarget:"",AssetBone:-1,MeshVertex:-1,MeshDrag:NewMeshGesture(),Paint:NewWeightBrush(),TintPanel:false,TintAttachment:false,TintChannel:0,ScalePanel:false,ScaleAxis:0,ShearPanel:false,ShearAxis:0,WeightBone:-1,WeightCandidate:-1,BlendPrimary:-1,BlendSecondary:-1,IkSelected:false,Stage:0,TreeTab:0,TimelineStart:0,TimelineSpan:0,TimelineSnap:false,CameraX:0,CameraY:0,CameraZoom:1.0,CameraDragging:false,CameraDownX:0,CameraDownY:0,CameraBeforeX:0,CameraBeforeY:0,CurveChannel:2,EventId:"",EventDefinitionIndex:0,EventStartPending:true,FiredEvents:0,LastEvent:"",KeyDragging:false,KeyDragMoved:false,KeyDragStart:0,KeyDragFrom:0.0,KeyDragCandidate:0.0};
+    return new State{Model:model,Bone:selected,SlotId:"",MeshId:"",MaskId:"",MaskVertex:0,Clip:clip,Time:0.0,Playing:false,Animation:false,Dirty:false,Scroll:0,InspectorScroll:0,TreeRevision:0,LightTheme:false,ReduceTransparency:false,Status:"Ready",History:history,SavedSnapshot:saved,AssetMode:0,AssetGuid:"",AssetExpectedRevision:0,AssetExpectedPath:"",AssetDraft:"",AssetTarget:"",AssetBone:-1,MeshVertex:-1,MeshDrag:NewMeshGesture(),Paint:NewWeightBrush(),TintPanel:false,TintAttachment:false,TintChannel:0,ScalePanel:false,ScaleAxis:0,ShearPanel:false,ShearAxis:0,WeightBone:-1,WeightCandidate:-1,BlendPrimary:-1,BlendSecondary:-1,IkSelected:false,IkId:"",IkDrag:NewMeshGesture(),Stage:0,TreeTab:0,TimelineStart:0,TimelineSpan:0,TimelineSnap:false,CameraX:0,CameraY:0,CameraZoom:1.0,CameraDragging:false,CameraDownX:0,CameraDownY:0,CameraBeforeX:0,CameraBeforeY:0,CurveChannel:2,EventId:"",EventDefinitionIndex:0,EventStartPending:true,FiredEvents:0,LastEvent:"",KeyDragging:false,KeyDragMoved:false,KeyDragStart:0,KeyDragFrom:0.0,KeyDragCandidate:0.0};
 }
