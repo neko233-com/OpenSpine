@@ -285,7 +285,7 @@ fn Toggle(view:gui.Ui,state:editor.State,path:string){
 // Shared bounded logical search edit, not a keyboard or OS event injector.
 pub fn HierarchySearch(preview:PreviewSession)->string{return preview.Hierarchy.Query;}
 pub fn SetHierarchySearch(preview:PreviewSession,state:editor.State,text:string)->bool{
-    if(state.AssetMode!=0 || state.CameraDragging || state.KeyDragging || state.MeshDrag.Active || state.Paint.Active || state.IkDrag.Active || preview.Dock.Active!=0){return false;}
+    if(state.AssetMode!=0 || state.CameraDragging || state.KeyDragging || state.MeshDrag.Active || state.Paint.Active || state.IkDrag.Active || state.CurveDrag.Active || preview.Dock.Active!=0){return false;}
     if(!preview.Hierarchy.Replace(text)){return false;}state.SetTreeScroll(0);return true;
 }
 pub fn NewPreview()->PreviewSession{return new PreviewSession{Texture:gui.blank(),SlotId:"",AssetPath:"",CropIdentity:"",CropX:0,CropY:0,CropWidth:0,CropHeight:0,Dock:NewDock(),Hierarchy:NewHierarchy(),Scene:scene.Create(16,67108864),MeshView:NewMeshViewport()};}
@@ -1017,6 +1017,46 @@ fn TimelineChange(view:gui.Ui,state:editor.State,operation:int32,anchor:int64){
     else if(operation==4){gui.timeline_pan(axis,Math.Imax(1,axis.span/4));}
     state.SetTimelineWindow(axis.start,axis.span);
 }
+class GraphRange { Low:float64;High:float64; }
+fn GraphBounds(state:editor.State)->GraphRange{
+    if(state.CurveDrag.Active){return new GraphRange{Low:state.CurveDrag.Low,High:state.CurveDrag.High};}
+    const bind=GraphPoseValue(project.LocalPose(state.Model,-1,0.0,state.Bone),state.CurveChannel);var lo=Math.Min(0.0,bind);var hi=Math.Max(0.0,bind);
+    const clip=state.Model.Clips[state.Clip];for i in 0..clip.Keys.Len(){const k=clip.Keys[i];if(k.BoneIndex==state.Bone){const value=GraphKeyValue(k,state.CurveChannel);lo=Math.Min(lo,value);hi=Math.Max(hi,value);}}
+    for i in 0..state.Model.Curves.Len(){const c=state.Model.Curves[i];if(c.ClipIndex==state.Clip&&c.BoneIndex==state.Bone&&c.Channel==state.CurveChannel){lo=Math.Min(lo,Math.Min(c.Y1,c.Y2));hi=Math.Max(hi,Math.Max(c.Y1,c.Y2));}}
+    // A stable visible margin for native handles; source sampled control
+    // display remains unchanged until the user explicitly converts.
+    if(state.CurveHandleId(1)!=""){const pad=Math.Max(1.0,(hi-lo)*0.1);lo=Math.Max(-1000000.0,lo-pad);hi=Math.Min(1000000.0,hi+pad);}
+    if(hi-lo<1.0){hi=lo+1.0;}return new GraphRange{Low:lo,High:hi};
+}
+fn GraphY(value:float64,lo:float64,hi:float64,top:int64,height:int64)->int64{return top+height-1-((value-lo)/Math.Max(1.0,hi-lo)*(height-1) as float64) as int64;}
+fn GraphCurvePreview(state:editor.State,time:float64)->float64{
+    const value=GraphPoseValue(project.LocalPose(state.Model,state.Clip,time,state.Bone),state.CurveChannel);const drag=state.CurveDrag;
+    if(!drag.Active||!drag.Valid||!drag.Moved){return value;}const index=state.SelectedCurve();if(index<0){return value;}
+    const c=state.Model.Curves[index];if(time<=c.Start||time>=c.End){return value;}
+    const a=GraphPoseValue(project.LocalPose(state.Model,state.Clip,c.Start,state.Bone),state.CurveChannel);const b=GraphPoseValue(project.LocalPose(state.Model,state.Clip,c.End,state.Bone),state.CurveChannel);
+    return project.CubicValue(a,b,drag.X1,drag.Y1,drag.X2,drag.Y2,(time-c.Start)/(c.End-c.Start));
+}
+fn BeginGraphDrag(view:gui.Ui,state:editor.State,target:string,x:int64,y:int64)->bool{
+    if(state.Stage!=4||Bottom<=0){return false;}var handle:int32=0;
+    for k in 1..3{if(target!=""&&target==state.CurveHandleId(k)){handle=k;}}
+    if(handle==0){return false;}var hit=false;for i in 0..view.hits.Len(){const h=view.hits[i];if(h.id==target&&x>=h.x&&x<h.x+h.w&&y>=h.y&&y<h.y+h.h){hit=true;}}if(!hit){return false;}const index=state.SelectedCurve();if(index<0){return false;}const c=state.Model.Curves[index];
+    const width=view.width-Side-20;const duration=state.Duration();if(width<2||duration<=0.0){return false;}
+    const units=Math.Imax(1,TimeUnit(duration));const axis=gui.timeline_axis(units,width);if(state.TimelineSpan>0){gui.timeline_view(axis,state.TimelineStart,Math.Imin(units,state.TimelineSpan));}
+    const first=gui.timeline_pixel(axis,TimeUnit(c.Start));const last=gui.timeline_pixel(axis,TimeUnit(c.End));if(first<0||last<=first){return false;}
+    const range=GraphBounds(state);const height=Math.Imax(1,Bottom-94);
+    return state.BeginCurveDrag(handle,x,y,(last-first) as float64,(height-1) as float64,range.Low,range.High);
+}
+fn CurveGeometryCurrent(view:gui.Ui,state:editor.State)->bool{
+    const index=state.SelectedCurve();if(index<0||state.Stage!=4||Bottom<=0){return false;}const c=state.Model.Curves[index];
+    const width=view.width-Side-20;const duration=state.Duration();if(width<2||duration<=0.0){return false;}
+    const units=Math.Imax(1,TimeUnit(duration));const axis=gui.timeline_axis(units,width);if(state.TimelineSpan>0){gui.timeline_view(axis,state.TimelineStart,Math.Imin(units,state.TimelineSpan));}
+    const first=gui.timeline_pixel(axis,TimeUnit(c.Start));const last=gui.timeline_pixel(axis,TimeUnit(c.End));
+    return first>=0&&(last-first) as float64==state.CurveDrag.PixelWidth&&(Math.Imax(1,Bottom-94)-1) as float64==state.CurveDrag.PixelHeight;
+}
+fn BeginCurvePointer(view:gui.Ui,state:editor.State)->bool{
+    if(!gui.pointer_focused(view)||gui.has_capture(view)){return false;}if(!gui.capture_pointer(view)){return false;}
+    if(!BeginGraphDrag(view,state,view.target,view.host.x,view.host.y)){gui.release_pointer(view);return false;}return true;
+}
 fn Timeline(view:gui.Ui,state:editor.State) {
     if(Bottom<=0){return;}
     const y=view.height-Bottom;gui.box(view,0,y,view.width,Bottom,Background);apple.Toolbar(view,Style,0,y,view.width,24);apple.Toolbar(view,Style,0,y+24,view.width,26);
@@ -1045,13 +1085,24 @@ fn Timeline(view:gui.Ui,state:editor.State) {
         if(state.Stage==4){
             const labels:[string]=["X / curve","Y / curve","Rotation / curve"];
             CompactLabel(view,8,y+52,left-16,labels[state.CurveChannel],Muted,Panel);
-            const bind=GraphPoseValue(project.LocalPose(state.Model,-1,0.0,state.Bone),state.CurveChannel);
-            var lo=Math.Min(0.0,bind);var hi=Math.Max(0.0,bind);
-            for i in 0..clip.Keys.Len(){const k=clip.Keys[i];if(k.BoneIndex==state.Bone){const value=GraphKeyValue(k,state.CurveChannel);lo=Math.Min(lo,value);hi=Math.Max(hi,value);}}
-            for i in 0..state.Model.Curves.Len(){const c=state.Model.Curves[i];if(c.ClipIndex==state.Clip && c.BoneIndex==state.Bone && c.Channel==state.CurveChannel){lo=Math.Min(lo,Math.Min(c.Y1,c.Y2));hi=Math.Max(hi,Math.Max(c.Y1,c.Y2));}}
+            const range=GraphBounds(state);const lo=range.Low;const hi=range.High;
             var previousX=left;var previousY=plotTop+plotHeight/2;
-            for i in 0..49{const t=SecondsAt(axis.start+axis.span*i/48,duration);const value=GraphPoseValue(project.LocalPose(state.Model,state.Clip,t,state.Bone),state.CurveChannel);const x=left+(width-1)*i/48;const py=plotTop+plotHeight-1-((value-lo)/Math.Max(1.0,hi-lo)*(plotHeight-1) as float64) as int64;if(i>0){gui.line(view,previousX,previousY,x,py,0x83D3FF);}previousX=x;previousY=py;}
+            for i in 0..49{const t=SecondsAt(axis.start+axis.span*i/48,duration);const value=GraphCurvePreview(state,t);const x=left+(width-1)*i/48;const py=plotTop+plotHeight-1-((value-lo)/Math.Max(1.0,hi-lo)*(plotHeight-1) as float64) as int64;if(i>0){gui.line(view,previousX,previousY,x,py,0x83D3FF);}previousX=x;previousY=py;}
             for i in 0..clip.Keys.Len(){const k=clip.Keys[i];if(k.BoneIndex==state.Bone){const at=gui.timeline_pixel(axis,TimeUnit(k.Time));if(at<0){continue;}const x=left+at;const value=GraphKeyValue(k,state.CurveChannel);const py=plotTop+plotHeight-1-((value-lo)/Math.Max(1.0,hi-lo)*(plotHeight-1) as float64) as int64;var color=Accent;if(k.Time==state.Time){color=0xFFA052;}gui.draw_icon(view,x-5,py-5,10,"diamond",color);const hx=Math.Imax(left,x-6);const hy=Math.Imax(plotTop,py-6);gui.hit(view,project.BoneKeySemanticId(state.Model,state.Clip,i,true),hx,hy,Math.Imin(13,left+width-hx),Math.Imin(13,plotTop+plotHeight-hy));}}
+            const ci=state.SelectedCurve();if(ci>=0&&state.CurveHandleId(1)!=""){
+                const c=state.Model.Curves[ci];const first=gui.timeline_pixel(axis,TimeUnit(c.Start));const last=gui.timeline_pixel(axis,TimeUnit(c.End));
+                if(first>=0&&last-first>=8&&plotHeight>=9){
+                    const a=GraphPoseValue(project.LocalPose(state.Model,state.Clip,c.Start,state.Bone),state.CurveChannel);const b=GraphPoseValue(project.LocalPose(state.Model,state.Clip,c.End,state.Bone),state.CurveChannel);
+                    var x1=c.X1;var y1=c.Y1;var x2=c.X2;var y2=c.Y2;if(state.CurveDrag.Active&&state.CurveDrag.Valid){x1=state.CurveDrag.X1;y1=state.CurveDrag.Y1;x2=state.CurveDrag.X2;y2=state.CurveDrag.Y2;}
+                    const hx1=left+first+((last-first) as float64*x1+0.5) as int64;const hx2=left+first+((last-first) as float64*x2+0.5) as int64;
+                    const hy1=GraphY(y1,lo,hi,plotTop,plotHeight);const hy2=GraphY(y2,lo,hi,plotTop,plotHeight);
+                    gui.line(view,left+first,GraphY(a,lo,hi,plotTop,plotHeight),hx1,hy1,0x63D7BA);gui.line(view,left+last,GraphY(b,lo,hi,plotTop,plotHeight),hx2,hy2,0xF2BD63);
+                    for k in 1..3{var hx=hx1;var hy=hy1;var color:int64=0x63D7BA;if(k==2){hx=hx2;hy=hy2;color=0xF2BD63;}
+                        const bx=Math.Imax(left,hx-6);const by=Math.Imax(plotTop,hy-6);const bw=Math.Imin(left+width-bx,hx+7-bx);const bh=Math.Imin(plotTop+plotHeight-by,hy+7-by);
+                        if(bw>0&&bh>0){gui.box(view,bx,by,bw,bh,color);gui.hit(view,state.CurveHandleId(k),bx,by,bw,bh);}
+                    }
+                }
+            }
         }else{
             const rows=Math.Imax(0,plotHeight/22);var row:int64=0;
             if(rows>0 && state.Model.EventDefinitions.Len()>0){
@@ -1452,6 +1503,12 @@ pub fn HandleInput(view:gui.Ui,state:editor.State,path:string,preview:PreviewSes
         if(view.close){return -1;}
         if(cancel){return 1;}
     }
+    else if(state.CurveDrag.Active){
+        if(view.close||view.key==27||!gui.pointer_focused(view)||!CurveGeometryCurrent(view,state)){state.FinishCurveDrag(false);gui.release_pointer(view);if(view.close){return -1;}return 1;}
+        if(view.key==514){state.UpdateCurveDrag(view.host.x,view.host.y);state.FinishCurveDrag(true);gui.release_pointer(view);return 1;}
+        if(!gui.has_capture(view)){state.FinishCurveDrag(false);return 1;}
+        if(view.key==512){state.UpdateCurveDrag(view.host.x,view.host.y);return 1;}return 0;
+    }
     else if(state.IkDrag.Active){
         if(view.close||view.key==27||!gui.pointer_focused(view)){state.FinishIkDrag(false);gui.release_pointer(view);if(view.close){return -1;}return 1;}
         if(view.key==514){state.UpdateIkDrag(view.host.x,view.host.y);state.FinishIkDrag(true);gui.release_pointer(view);return 1;}
@@ -1499,7 +1556,7 @@ pub fn HandleInput(view:gui.Ui,state:editor.State,path:string,preview:PreviewSes
         state.SetTreeScroll(Math.Imax(0,Math.Imin(preview.Hierarchy.Visible-visible,state.Scroll-view.wheel)) as int32);
         dirty=true;
     }
-    if(preview.Dock.Active==0 && !state.CameraDragging && !state.KeyDragging && (((state.AssetMode!=0 || preview.Hierarchy.Searching) && (view.key!=0 || view.text!="")) || view.key==513 || view.key==32)){Action(view,state,path,view.key,view.target,preview);if(view.key==513 && view.target.StartsWith("timelineKey:") && state.AssetMode==0){BeginKeyPointer(view,state);}else if(view.key==513&&view.target.StartsWith("meshVertex:")&&state.AssetMode==0){BeginMeshPointer(view,state,preview);}else if(view.key==513&&view.target.StartsWith("ikTarget:")&&state.AssetMode==0){BeginIkPointer(view,state,preview);}dirty=true;}
+    if(preview.Dock.Active==0 && !state.CameraDragging && !state.KeyDragging && (((state.AssetMode!=0 || preview.Hierarchy.Searching) && (view.key!=0 || view.text!="")) || view.key==513 || view.key==32)){Action(view,state,path,view.key,view.target,preview);if(view.key==513 && view.target.StartsWith("curveHandle:")&&state.AssetMode==0){BeginCurvePointer(view,state);}else if(view.key==513 && view.target.StartsWith("timelineKey:") && state.AssetMode==0){BeginKeyPointer(view,state);}else if(view.key==513&&view.target.StartsWith("meshVertex:")&&state.AssetMode==0){BeginMeshPointer(view,state,preview);}else if(view.key==513&&view.target.StartsWith("ikTarget:")&&state.AssetMode==0){BeginIkPointer(view,state,preview);}dirty=true;}
     if(dirty){return 1;}return 0;
 }
 pub fn Run(initialPath:string,newFile:bool) {
@@ -2012,7 +2069,7 @@ pub fn RunSampledGraphSmoke(input:string,sourceCapture:string,nativeCapture:stri
     Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"graphKey:0",preview);AssertEq(state.Time,0.0);
     Draw(view,state,input,preview);gui.present(view);state.SetInspectorScroll(InspectorLimit,InspectorLimit);
     Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"curveChannel:0",preview);
-    AssertEq(state.CurveChannel,0);AssertEq(state.Model.Curves[state.SelectedCurve()].Source.Len(),9);
+    AssertEq(state.CurveChannel,0);AssertEq(state.Model.Curves[state.SelectedCurve()].Source.Len(),9);AssertEq(state.CurveHandleId(1),"");Assert(!state.BeginCurveDrag(1,100,100,100.0,100.0,-100.0,100.0));
     Draw(view,state,input,preview);Assert(!HasHit(view,"curveH1+"));view.capture_path=sourceCapture;gui.present(view);
     const sourceValue=project.LocalPose(state.Model,0,0.33,0).X;
     ProbeClick(view,state,input,"curveEase",preview);AssertEq(state.Model.Curves[state.SelectedCurve()].Source.Len(),0);
@@ -2540,4 +2597,26 @@ pub fn RunSampledTintSmoke(input:string,curveCapture:string,linearCapture:string
     Assert(state.Scrub(0.5));AssertEq(project.TintByte(project.EffectiveTint(state.Model,body,0,0.5).R),128);Draw(view,state,input,preview);view.capture_path=linearCapture;gui.present(view);
     ProbeClick(view,state,input,"undo",preview);AssertEq(project.Encode(state.Model),initial);Assert(state.Scrub(0.5));Draw(view,state,input,preview);view.capture_path=undoCapture;gui.present(view);
     preview.Clear(view);gui.shutdown(view);Io.Println("sampled tint registered explicit linearization, exact Undo and native texture capture passed");
+}
+
+pub fn RunCurveHandleSmoke(input:string,output:string,beforeCapture:string,previewCapture:string,commitCapture:string,undoCapture:string){
+    var state=editor.Create();state.Reload(input);var view=gui.window("OpenSpine direct native curve handles",1280,800);var preview=NewPreview();gui.poll(view);
+    Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"bone:1",preview);ProbeClick(view,state,input,"graphStage",preview);
+    Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"graphKey:0",preview);AssertEq(state.Time,0.0);
+    Draw(view,state,input,preview);gui.present(view);state.SetInspectorScroll(InspectorLimit,InspectorLimit);Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"curveEase",preview);
+    const initial=project.Encode(state.Model);const preValue=project.LocalPose(state.Model,0,0.125,1).Rotation;
+    Draw(view,state,input,preview);gui.present(view);const handle=state.CurveHandleId(1);const second=state.CurveHandleId(2);Assert(handle!=""&&second!=""&&handle!=second&&HasHit(view,handle)&&HasHit(view,second));
+    var x:int64=0;var y:int64=0;for i in 0..view.hits.Len(){const h=view.hits[i];if(h.id==handle){x=h.x+h.w/2;y=h.y+h.h/2;}}
+    Draw(view,state,input,preview);view.capture_path=beforeCapture;gui.present(view);
+    Assert(!BeginGraphDrag(view,state,handle,0,0));if(!gui.pointer_focused(view)){Assert(!BeginCurvePointer(view,state));}
+    Assert(BeginGraphDrag(view,state,handle,x,y));Assert(state.UpdateCurveDrag(x+16,y-10));Assert(state.CurveDrag.Moved);
+    const x1=state.CurveDrag.X1;const y1=state.CurveDrag.Y1;const x2=state.CurveDrag.X2;const y2=state.CurveDrag.Y2;
+    AssertEq(project.Encode(state.Model),initial);Assert(!state.CanAgentBatch());const pending=GraphCurvePreview(state,0.125);Assert(Math.Abs(pending-preValue)>0.01);
+    Draw(view,state,input,preview);view.capture_path=previewCapture;gui.present(view);
+    Assert(state.FinishCurveDrag(true));AssertEq(state.Model.Curves[0].X1,x1);AssertEq(state.Model.Curves[0].Y1,y1);AssertEq(state.Model.Curves[0].X2,x2);AssertEq(state.Model.Curves[0].Y2,y2);
+    Assert(Math.Abs(project.LocalPose(state.Model,0,0.125,1).Rotation-pending)<0.00000001);state.Save(output);Assert(!state.Dirty);
+    Draw(view,state,input,preview);view.capture_path=commitCapture;gui.present(view);ProbeClick(view,state,input,"undo",preview);AssertEq(project.Encode(state.Model),initial);
+    Draw(view,state,input,preview);view.capture_path=undoCapture;gui.present(view);
+    Assert(BeginGraphDrag(view,state,handle,x,y));Assert(state.UpdateCurveDrag(x+10000,y-10));AssertEq(state.CurveDrag.X1,state.CurveDrag.X2);Assert(!state.FinishCurveDrag(false));AssertEq(project.Encode(state.Model),initial);
+    preview.Clear(view);gui.shutdown(view);Io.Println("direct native cubic handle drag preview/commit/Undo/cancel + save passed");
 }

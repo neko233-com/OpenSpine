@@ -1,0 +1,28 @@
+import "../runtime/src/Project.wang" as project;
+import "../runtime/src/Runtime.wang" as runtime;
+import "../src/EditorState.wang" as editor;
+import "../src/Edit.wang" as edit;
+@Test
+fn DirectHandleImmutableGestureAndExactHistory(){
+    var s=editor.Create();Assert(s.SelectBone(1));Assert(s.SetWorkspace(4));Assert(s.SelectKey(0));Assert(s.EaseSelectedCurve());
+    const initial=project.Encode(s.Model);const history=s.History.Snapshots.Len();const id=s.CurveHandleId(1);Assert(id!=""&&id!=s.CurveHandleId(2));
+    Assert(!s.BeginCurveDrag(0,100,100,100.0,100.0,-100.0,100.0));
+    Assert(!s.BeginCurveDrag(1,100,100,1.0,100.0,-100.0,100.0));
+    Assert(s.BeginCurveDrag(1,100,100,100.0,100.0,-100.0,100.0));Assert(!s.BeginCurveDrag(2,100,100,100.0,100.0,-100.0,100.0));
+    Assert(s.UpdateCurveDrag(101,101));Assert(!s.FinishCurveDrag(true));AssertEq(s.History.Snapshots.Len(),history);
+    Assert(s.BeginCurveDrag(1,100,100,100.0,100.0,-100.0,100.0));Assert(s.UpdateCurveDrag(160,70));AssertEq(s.CurveDrag.X1,s.CurveDrag.X2);
+    AssertEq(project.Encode(s.Model),initial);Assert(!s.FinishCurveDrag(false));AssertEq(s.History.Snapshots.Len(),history);
+    Assert(s.BeginCurveDrag(2,100,100,100.0,100.0,-100.0,100.0));Assert(s.UpdateCurveDrag(90,120));const x=s.CurveDrag.X2;const y=s.CurveDrag.Y2;
+    AssertEq(project.Encode(s.Model),initial);Assert(s.FinishCurveDrag(true));AssertEq(s.History.Snapshots.Len(),history+1);
+    const c=s.Model.Curves[s.SelectedCurve()];AssertEq(c.X2,x);AssertEq(c.Y2,y);AssertEq(s.CurveHandleId(1),id);
+    const expected=edit.SetCurve(project.Decode(initial).Value,0,1,0.0,2,c.X1,c.Y1,c.X2,c.Y2);Assert(expected.Ok);AssertEq(project.Encode(s.Model),project.Encode(expected.Value));
+    const packed=runtime.PackProject(project.Encode(s.Model));Assert(packed.Ok);const rig=runtime.Parse(packed.Data);Assert(rig.Ok);Assert(rig.Sample(s.Model.Clips[0].Name,0.125,"").Ok);
+    Assert(s.Undo());AssertEq(project.Encode(s.Model),initial);Assert(s.Redo());AssertEq(project.Encode(s.Model),project.Encode(expected.Value));
+}
+@Test
+fn CurveDragStaleSelectionRefusalAndInvalidPointer(){
+    var s=editor.Create();Assert(s.SelectBone(1));Assert(s.SetWorkspace(4));Assert(s.SelectKey(0));Assert(s.EaseSelectedCurve());
+    const initial=project.Encode(s.Model);
+    Assert(s.BeginCurveDrag(1,100,100,100.0,100.0,-100.0,100.0));Assert(!s.UpdateCurveDrag(1000001,0));Assert(!s.FinishCurveDrag(true));AssertEq(project.Encode(s.Model),initial);
+    Assert(s.BeginCurveDrag(1,100,100,100.0,100.0,-100.0,100.0));Assert(s.UpdateCurveDrag(120,95));Assert(s.Scrub(0.125));Assert(!s.FinishCurveDrag(true));AssertEq(project.Encode(s.Model),initial);
+}

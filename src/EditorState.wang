@@ -47,6 +47,26 @@ pub class WeightBrush{
     fn Flip(){self.Erase=!self.Erase;}
 }
 fn NewWeightBrush()->WeightBrush{return new WeightBrush{Enabled:false,Bone:0,Radius:48,Strength:250000,Erase:false,Active:false,Valid:false,MeshId:"",ModelSha256:"",LastX:0,LastY:0,PositionsX:[],PositionsY:[],Amounts:[],Count:0};}
+pub class CurveGesture{
+    Active:bool;Moved:bool;Valid:bool;Handle:int32;StartX:int64;StartY:int64;OriginX:float64;OriginY:float64;X1:float64;Y1:float64;X2:float64;Y2:float64;
+    PixelWidth:float64;PixelHeight:float64;Low:float64;High:float64;Clip:int32;Bone:int32;Channel:int32;Time:float64;ModelSha:string;
+    pub fn Clear(){self.Active=false;self.Moved=false;self.Valid=false;self.ModelSha="";}
+    fn Begin(handle:int32,x:int64,y:int64,width:float64,height:float64,lo:float64,hi:float64,c:project.Curve,digest:string){
+        self.Active=true;self.Moved=false;self.Valid=true;self.Handle=handle;self.StartX=x;self.StartY=y;self.PixelWidth=width;self.PixelHeight=height;
+        self.Low=lo;self.High=hi;self.X1=c.X1;self.Y1=c.Y1;self.X2=c.X2;self.Y2=c.Y2;self.OriginX=c.X1;self.OriginY=c.Y1;
+        if(handle==2){self.OriginX=c.X2;self.OriginY=c.Y2;}self.Clip=c.ClipIndex;self.Bone=c.BoneIndex;self.Channel=c.Channel;self.Time=c.Start;self.ModelSha=digest.AsBytes().AsString();
+    }
+    fn Move(x:int64,y:int64)->bool{
+        if(!self.Active){return false;}if(x< -1000000||x>1000000||y< -1000000||y>1000000){self.Valid=false;return false;}
+        const dx=x-self.StartX;const dy=y-self.StartY;const nextX=self.OriginX+(dx as float64)/self.PixelWidth;
+        const nextY=Math.Min(self.High,Math.Max(self.Low,self.OriginY-(dy as float64)*(self.High-self.Low)/self.PixelHeight));
+        self.Valid=true;self.Moved=Math.Abs(dx as float64)>=2.0||Math.Abs(dy as float64)>=2.0;
+        if(self.Handle==1){if(self.Moved){self.X1=Math.Min(self.X2,Math.Max(0.0,nextX));self.Y1=nextY;}else{self.X1=self.OriginX;self.Y1=self.OriginY;}}
+        else{if(self.Moved){self.X2=Math.Min(1.0,Math.Max(self.X1,nextX));self.Y2=nextY;}else{self.X2=self.OriginX;self.Y2=self.OriginY;}}
+        return true;
+    }
+}
+fn NewCurveGesture()->CurveGesture{return new CurveGesture{Active:false,Moved:false,Valid:false,Handle:0,StartX:0,StartY:0,OriginX:0.0,OriginY:0.0,X1:0.0,Y1:0.0,X2:0.0,Y2:0.0,PixelWidth:1.0,PixelHeight:1.0,Low:0.0,High:1.0,Clip:-1,Bone:-1,Channel:-1,Time:0.0,ModelSha:""};}
 pub class State {
     Model:project.Model;
     Bone:int32;
@@ -114,6 +134,7 @@ pub class State {
     EventStartPending:bool;
     FiredEvents:int64;
     LastEvent:string;
+    CurveDrag:CurveGesture;
     KeyDragging:bool;
     KeyDragMoved:bool;
     KeyDragStart:int64;
@@ -122,7 +143,7 @@ pub class State {
 pub fn SetInspectorScroll(offset:int64,limit:int64){self.InspectorScroll=Math.Imax(0,Math.Imin(Math.Imax(0,limit),offset));}
 pub fn SetTimelineWindow(start:int64,span:int64){self.TimelineStart=start;self.TimelineSpan=span;}
 pub fn ToggleTimelineSnap(){self.TimelineSnap=!self.TimelineSnap;}
-pub fn ResetCamera(){self.CameraX=0;self.CameraY=0;self.CameraZoom=1.0;self.CameraDragging=false;self.KeyDragging=false;self.KeyDragMoved=false;self.MeshDrag.Clear();self.Paint.ClearStroke();self.IkDrag.Clear();}
+pub fn ResetCamera(){self.CameraX=0;self.CameraY=0;self.CameraZoom=1.0;self.CameraDragging=false;self.KeyDragging=false;self.KeyDragMoved=false;self.MeshDrag.Clear();self.Paint.ClearStroke();self.IkDrag.Clear();self.CurveDrag.Clear();}
 pub fn PanCamera(deltaX:int64,deltaY:int64){self.CameraX=Math.Imax(-1000000,Math.Imin(1000000,self.CameraX+Math.Imax(-1000000,Math.Imin(1000000,deltaX))));self.CameraY=Math.Imax(-1000000,Math.Imin(1000000,self.CameraY+Math.Imax(-1000000,Math.Imin(1000000,deltaY))));}
 pub fn ZoomCamera(factor:float64,anchorX:int64,anchorY:int64)->bool {
     if(factor!=factor || factor<=0.0 || factor>8.0 || self.CameraDragging || anchorX < -1000000 || anchorX>1000000 || anchorY < -1000000 || anchorY>1000000){return false;}
@@ -812,7 +833,7 @@ pub fn SetWorkspace(stage:int32)->bool {
 }
 // The history cursor and dirty marker track exact serialized project states,
 // independently of preview selection, play state or current time.
-pub fn CanAgentBatch()->bool{return !self.Playing&&!self.CameraDragging&&!self.KeyDragging&&!self.MeshDrag.Active&&!self.Paint.Active&&!self.IkDrag.Active&&self.AssetMode==0;}
+pub fn CanAgentBatch()->bool{return !self.Playing&&!self.CameraDragging&&!self.KeyDragging&&!self.MeshDrag.Active&&!self.Paint.Active&&!self.IkDrag.Active&&!self.CurveDrag.Active&&self.AssetMode==0;}
 pub fn ReviewAgentBatch(request:string)->batch.PlanResult{return batch.Plan(project.Encode(self.Model),request);}
 pub fn CommitAgentBatch(request:string,expectedPlan:string)->bool{
     if(!self.CanAgentBatch()){self.Status="Batch unavailable while editing or playing";return false;}
@@ -1124,6 +1145,25 @@ pub fn DeleteSelectedEvent()->bool{
     const error=edit.Record(self.History,result.Value);if(error!=""){self.Status=error;return false;}
     self.Model=result.Value;self.EventId="";self.InspectorScroll=0;self.UpdateDirty();self.Status="Removed event occurrence";return true;
 }
+pub fn CurveHandleId(handle:int32)->string{
+    if(handle<1||handle>2||self.Stage!=4||!self.HasCurrentKey()||self.SelectedCurve()<0){return "";}
+    const c=self.Model.Curves[self.SelectedCurve()];if(c.Source.Len()>0){return "";}
+    for i in 0..self.Model.Clips[self.Clip].Keys.Len(){const k=self.Model.Clips[self.Clip].Keys[i];if(k.BoneIndex==self.Bone&&k.Time==self.Time){
+        return "curveHandle:"+ToString(self.Clip)+":"+project.BoneKeySemanticId(self.Model,self.Clip,i,true)+":"+ToString(self.CurveChannel)+":"+ToString(handle);
+    }}return "";
+}
+pub fn BeginCurveDrag(handle:int32,x:int64,y:int64,width:float64,height:float64,lo:float64,hi:float64)->bool{
+    if(!self.CanAgentBatch()||self.CurveHandleId(handle)==""||x< -1000000||x>1000000||y< -1000000||y>1000000||width!=width||height!=height||width<8.0||height<8.0||width>1000000.0||height>1000000.0||lo!=lo||hi!=hi||lo< -1000000.0||hi>1000000.0||hi<=lo){return false;}
+    const c=self.Model.Curves[self.SelectedCurve()];self.CurveDrag.Begin(handle,x,y,width,height,lo,hi,c,Crypto.Sha256(project.Encode(self.Model)));return true;
+}
+pub fn UpdateCurveDrag(x:int64,y:int64)->bool{return self.CurveDrag.Move(x,y);}
+pub fn FinishCurveDrag(commit:bool)->bool{
+    if(!self.CurveDrag.Active){return false;}const g=self.CurveDrag;
+    const valid=commit&&g.Valid&&g.Moved&&self.Stage==4&&self.Clip==g.Clip&&self.Bone==g.Bone&&self.CurveChannel==g.Channel&&self.Time==g.Time&&Crypto.Sha256(project.Encode(self.Model))==g.ModelSha;
+    const x1=g.X1;const y1=g.Y1;const x2=g.X2;const y2=g.Y2;self.CurveDrag.Clear();
+    if(!valid){return false;}const c=self.Model.Curves[self.SelectedCurve()];if(c.X1==x1&&c.Y1==y1&&c.X2==x2&&c.Y2==y2){return false;}
+    return self.SetSelectedCurve(x1,y1,x2,y2);
+}
 pub fn SelectedCurve()->int32{return project.CurveIndex(self.Model,self.Clip,self.Bone,self.Time,self.CurveChannel);}
 pub fn HasCurveSegment()->bool{return self.HasCurrentKey() && project.NextKeyTime(self.Model,self.Clip,self.Bone,self.Time)>self.Time;}
 fn CurveValue(p:project.Pose)->float64{if(self.CurveChannel==0){return p.X;}if(self.CurveChannel==1){return p.Y;}return p.Rotation;}
@@ -1252,5 +1292,5 @@ pub fn Create()->State {
     var selected:int32=-1; if(model.Bones.Len()>0){selected=0;}
     var clip:int32=-1; if(model.Clips.Len()>0){clip=0;}
     var history=edit.BeginHistory(model);var saved=project.Encode(model);
-    return new State{Model:model,Bone:selected,SelectedBoneGuid:"",SlotId:"",MeshId:"",MaskId:"",MaskVertex:0,Clip:clip,Time:0.0,Playing:false,Animation:false,Dirty:false,Scroll:0,InspectorScroll:0,TreeRevision:0,LightTheme:false,ReduceTransparency:false,Status:"Ready",History:history,SavedSnapshot:saved,AssetMode:0,AssetGuid:"",AssetExpectedRevision:0,AssetExpectedPath:"",AssetDraft:"",AssetTarget:"",AssetBone:-1,MeshVertex:-1,MeshDrag:NewMeshGesture(),Paint:NewWeightBrush(),PaintBoneGuid:"",TintPanel:false,TintAttachment:false,TintChannel:0,ScalePanel:false,ScaleAxis:0,ShearPanel:false,ShearAxis:0,WeightBone:-1,WeightCandidate:-1,BlendPrimary:-1,BlendSecondary:-1,IkSelected:false,IkId:"",IkChannel:0,IkTargetCandidate:-1,IkDrag:NewMeshGesture(),Stage:0,TreeTab:0,TimelineStart:0,TimelineSpan:0,TimelineSnap:false,CameraX:0,CameraY:0,CameraZoom:1.0,CameraDragging:false,CameraDownX:0,CameraDownY:0,CameraBeforeX:0,CameraBeforeY:0,CurveChannel:2,EventId:"",EventDefinitionIndex:0,EventStartPending:true,FiredEvents:0,LastEvent:"",KeyDragging:false,KeyDragMoved:false,KeyDragStart:0,KeyDragFrom:0.0,KeyDragCandidate:0.0};
+    return new State{Model:model,Bone:selected,SelectedBoneGuid:"",SlotId:"",MeshId:"",MaskId:"",MaskVertex:0,Clip:clip,Time:0.0,Playing:false,Animation:false,Dirty:false,Scroll:0,InspectorScroll:0,TreeRevision:0,LightTheme:false,ReduceTransparency:false,Status:"Ready",History:history,SavedSnapshot:saved,AssetMode:0,AssetGuid:"",AssetExpectedRevision:0,AssetExpectedPath:"",AssetDraft:"",AssetTarget:"",AssetBone:-1,MeshVertex:-1,MeshDrag:NewMeshGesture(),Paint:NewWeightBrush(),PaintBoneGuid:"",TintPanel:false,TintAttachment:false,TintChannel:0,ScalePanel:false,ScaleAxis:0,ShearPanel:false,ShearAxis:0,WeightBone:-1,WeightCandidate:-1,BlendPrimary:-1,BlendSecondary:-1,IkSelected:false,IkId:"",IkChannel:0,IkTargetCandidate:-1,IkDrag:NewMeshGesture(),Stage:0,TreeTab:0,TimelineStart:0,TimelineSpan:0,TimelineSnap:false,CameraX:0,CameraY:0,CameraZoom:1.0,CameraDragging:false,CameraDownX:0,CameraDownY:0,CameraBeforeX:0,CameraBeforeY:0,CurveChannel:2,EventId:"",EventDefinitionIndex:0,EventStartPending:true,FiredEvents:0,LastEvent:"",CurveDrag:NewCurveGesture(),KeyDragging:false,KeyDragMoved:false,KeyDragStart:0,KeyDragFrom:0.0,KeyDragCandidate:0.0};
 }

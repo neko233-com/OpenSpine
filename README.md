@@ -730,3 +730,16 @@ Agent CLI: `inspect-tint-curves INPUT` and
 out-of-range controls, nonmonotone/collapsed sampled times, unsupported source
 version and overlapping full/partial tracks fail closed. This is not arbitrary
 source curve mixing or two-color shader support. Runtime package 1.7.0.
+
+### Direct native Graph handles
+
+In Graph, select a bone key and choose native **Ease** if no cubic exists.
+The outgoing curve's two visible control points can be dragged while both
+segment endpoints are in the timeline view. Horizontal movement is constrained
+to monotone normalized time; vertical movement uses the frozen visible value
+range. The graph previews the candidate without changing the project, release
+commits one Undoable edit, and Escape/capture/focus/geometry loss cancels.
+Original sampled source curves are not draggable until explicit native
+conversion. Agents use the existing `set-curve` command or reviewed
+`set-curve` batch for exact numeric edits; pointer-only handle IDs are
+reported by Dev but not exposed as fake click actions.

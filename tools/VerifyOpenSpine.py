@@ -176,6 +176,9 @@ class Verifier:
         if binary is not None and core.is_file():
             self.run("UI:LargeAtlas", [sys.executable, "tools/VerifyLargeAtlas.py", str(core), "--ui", str(binary)], timeout=60, probe="EditorLargeAtlasWindowProbe")
             self.run("UI:EncodedLargeAtlas", [sys.executable, "tools/VerifyLargeAtlas.py", str(core), "--ui", str(binary), "--encoded-large"], timeout=60, probe="EditorLargeAtlasWindowProbe")
+        binary = select("EditorCurveHandleWindowProbe")
+        if binary is not None and core.is_file():
+            self.run("UI:CurveHandle", [sys.executable, "tools/VerifyCurveHandle.py", str(core), "--ui", str(binary)], timeout=60, probe="EditorCurveHandleWindowProbe")
         binary = select("EditorCubicGraphWindowProbe")
         if binary is not None and core.is_file():
             self.run("UI:CubicGraph", [sys.executable, "tools/VerifyCubicCurve.py", str(core), "--ui", str(binary)], timeout=60, probe="EditorCubicGraphWindowProbe")
