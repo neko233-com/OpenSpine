@@ -10,6 +10,13 @@ wang build-bin src/EditorMain.wang --backend native --no-plugins -o build/editor
 ./build/editor/openspine examples/ClockworkBird.spx
 ```
 
+The ordinary Release entry accepts only a project path, `--new FILE.spx`
+and `--help`; the previous one-frame `--capture` command is removed from
+this entry. Native visual probes are separate build targets. The actual
+Release binary rejected four debug/agent argument forms before creating a
+window (`python3 tools/VerifyReleaseBoundary.py build/editor/openspine`).
+A separate Dev protocol/launcher remains a distinct pending gate.
+
 Use an explicit new non-existing path (`--new FILE.spx`) to create from the original sample. With no path, the sample can be previewed without writing it. Save is explicit; Reload refuses while unsaved edits exist. Closing the editor does not automatically save. Use setup mode to select bones in the hierarchy or viewport and change their local X/Y, rotation, and length. In animation mode, select a clip, click the timeline to scrub, and use the X/Y/rotation +/- controls or Set key at cursor to create or update absolute local transform keys. Play/Pause or Space controls looped playback. Undo/Redo buttons operate on exact validated project snapshots (32 states / 8 MiB history, plus the independent saved-state marker); branch edits after Undo discard redo history, no-op and invalid edits preserve it. Undo/Redo is disabled during playback. Saving keeps history; the dirty marker precisely becomes clean when Undo/Redo returns to the saved project. Reload clears history only after successful validation and refuses unsaved changes. No keyboard undo shortcut is claimed. Setup framing is stable during playback; clip and property data are from the real evaluated model. No proprietary asset or runtime is bundled.
 
 
