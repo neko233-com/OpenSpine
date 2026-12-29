@@ -333,7 +333,12 @@ pub fn SetMesh(model: project.Model, mesh: project.MeshSlot) -> EditResult {
     for i in 0..mesh.Indices.Len() { indices.Push(mesh.Indices[i]); }
     var owned = new project.MeshSlot { Id: mesh.Id, Name: mesh.Name, AssetPath: mesh.AssetPath, Vertices: vertices, Indices: indices };
     var index = FindMesh(m,mesh.Id);
-    if (index < 0) { m.Meshes.Push(owned); if(m.DrawOrder.Len()>0){m.DrawOrder.Push(mesh.Id);}for i in 0..m.DrawKeys.Len(){m.DrawKeys[i].Ids.Push(mesh.Id);} } else {if(project.AtlasIndex(m,mesh.Id)>=0 && m.Meshes[index].AssetPath!=mesh.AssetPath){return Failure("remove atlas rectangle before changing PNG path");} m.Meshes[index] = owned; }
+    if (index < 0) { m.Meshes.Push(owned); if(m.DrawOrder.Len()>0){m.DrawOrder.Push(mesh.Id);}for i in 0..m.DrawKeys.Len(){m.DrawKeys[i].Ids.Push(mesh.Id);} } else {
+        if(project.MeshMetadataIndex(m,mesh.Id)>=0){
+            const prior=m.Meshes[index];if(prior.Vertices.Len()!=owned.Vertices.Len() || prior.Indices.Len()!=owned.Indices.Len()){return Failure("clear mesh topology metadata before changing topology");}
+            for j in 0..prior.Indices.Len(){if(prior.Indices[j]!=owned.Indices[j]){return Failure("clear mesh topology metadata before changing topology");}}
+        }
+        if(project.AtlasIndex(m,mesh.Id)>=0 && m.Meshes[index].AssetPath!=mesh.AssetPath){return Failure("remove atlas rectangle before changing PNG path");} m.Meshes[index] = owned; }
     return Checked(m);
 }
 pub fn RemoveMesh(model: project.Model, id: string) -> EditResult {
@@ -346,10 +351,29 @@ pub fn RemoveMesh(model: project.Model, id: string) -> EditResult {
     var meshes: [project.MeshSlot] = [];
     for i in 0..m.Meshes.Len() { if (i != index) { meshes.Push(m.Meshes[i]); } }
     m.Meshes = meshes;
+    m.MeshMetadata=WithoutMeshMetadata(m,id);
     m.DrawOrder=WithoutAttachment(m,id);
     m.Atlas=WithoutAtlas(m,id);
     m.DrawKeys=WithoutDrawAttachment(m,id);
     return Checked(m);
+}
+fn WithoutMeshMetadata(m:project.Model,id:string)->[project.MeshMetadata]{
+    var rows:[project.MeshMetadata]=[];for i in 0..m.MeshMetadata.Len(){const r=m.MeshMetadata[i];if(r.Id!=id){
+        var edges:[int32]=[];for j in 0..r.Edges.Len(){edges.Push(r.Edges[j]);}
+        rows.Push(new project.MeshMetadata{Id:r.Id,Mask:r.Mask,Hull:r.Hull,EdgeScale:r.EdgeScale,Width:r.Width,Height:r.Height,Edges:edges});
+    }}return rows;
+}
+pub fn SetMeshMetadata(model:project.Model,id:string,mask:int32,hull:int32,scale:int32,width:float64,height:float64,edges:[int32])->EditResult{
+    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
+    if(FindMesh(m,id)<0 || edges.Len()>6144){return Failure("unknown mesh or edge budget");}
+    var owned:[int32]=[];for i in 0..edges.Len(){owned.Push(edges[i]);}
+    const row=new project.MeshMetadata{Id:id,Mask:mask,Hull:hull,EdgeScale:scale,Width:width,Height:height,Edges:owned};
+    const index=project.MeshMetadataIndex(m,id);if(index<0){m.MeshMetadata.Push(row);}else{m.MeshMetadata[index]=row;}
+    return Checked(m);
+}
+pub fn ClearMeshMetadata(model:project.Model,id:string)->EditResult{
+    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;if(project.MeshMetadataIndex(m,id)<0){return Failure("mesh has no author metadata");}
+    m.MeshMetadata=WithoutMeshMetadata(m,id);return Checked(m);
 }
 fn WithoutAtlas(m:project.Model,id:string)->[project.AtlasRect]{
     var rows:[project.AtlasRect]=[];
@@ -556,12 +580,14 @@ pub fn SetVertexPosition(model:project.Model,id:string,vertex:int32,x:float64,y:
     mesh.Vertices[vertex]=new project.MeshVertex{U:u,V:v,Influences:influences};return Checked(m);
 }
 pub fn AppendMeshVertex(model:project.Model,id:string,x:float64,y:float64,u:float64,v:float64,bone:int32)->EditResult{
+    if(project.MeshMetadataIndex(model,id)>=0){return Failure("clear mesh topology metadata before changing topology");}
     var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
     const index=FindMesh(m,id);if(index<0 || m.Meshes[index].Vertices.Len()>=1024){return Failure("unknown or bounded mesh");}
     const influences=BindWeights(project.Evaluate(m,-1,0.0),[bone],[1000000],x,y);if(influences.Len()==0){return Failure("invalid setup point/bone");}
     m.Meshes[index].Vertices.Push(new project.MeshVertex{U:u,V:v,Influences:influences});return Checked(m);
 }
 pub fn SetMeshTriangle(model:project.Model,id:string,triangle:int32,a:int32,b:int32,c:int32)->EditResult{
+    if(project.MeshMetadataIndex(model,id)>=0){return Failure("clear mesh topology metadata before changing topology");}
     var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
     const index=FindMesh(m,id);if(index<0){return Failure("unknown mesh");}
     var mesh=m.Meshes[index];const count=mesh.Indices.Len()/3;
@@ -571,12 +597,14 @@ pub fn SetMeshTriangle(model:project.Model,id:string,triangle:int32,a:int32,b:in
     return Checked(m);
 }
 pub fn RemoveMeshTriangle(model:project.Model,id:string,triangle:int32)->EditResult{
+    if(project.MeshMetadataIndex(model,id)>=0){return Failure("clear mesh topology metadata before changing topology");}
     var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;const index=FindMesh(m,id);if(index<0){return Failure("unknown mesh");}
     var mesh=m.Meshes[index];if(triangle<0 || triangle>=mesh.Indices.Len()/3 || mesh.Indices.Len()==3){return Failure("unknown or final triangle");}
     var indices:[int32]=[];for i in 0..mesh.Indices.Len(){if(i/3!=triangle){indices.Push(mesh.Indices[i]);}}
     mesh.Indices=indices;return Checked(m);
 }
 pub fn RemoveMeshVertex(model:project.Model,id:string,vertex:int32)->EditResult{
+    if(project.MeshMetadataIndex(model,id)>=0){return Failure("clear mesh topology metadata before changing topology");}
     var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;const index=FindMesh(m,id);if(index<0){return Failure("unknown mesh");}
     var mesh=m.Meshes[index];if(vertex<0 || vertex>=mesh.Vertices.Len() || mesh.Vertices.Len()<=3){return Failure("unknown or minimum vertex count");}
     for i in 0..mesh.Indices.Len(){if(mesh.Indices[i]==vertex){return Failure("remove referencing triangles before deleting vertex");}}

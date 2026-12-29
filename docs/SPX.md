@@ -449,7 +449,32 @@ normalization, so do not claim bit-identical source float32 accumulation
 for arbitrary weight decimals. Nonunit totals are refused instead of
 renormalized and silently altering source shape. Mesh groups, setup and
 animated active/hidden choice, and mixed region/mesh draw order are preserved
-with the existing SPX/3–13 representation as appropriate. No implicit image
-or atlas loads. Hull, edges, width/height metadata, linked mesh, deform,
+with the existing SPX/3–13 representation as appropriate; optional metadata uses SPX/14. No implicit image
+or atlas loads. Hull, edges, width/height metadata use the SPX/14 extension below. Linked mesh, deform,
 animated color, multi-skin and unrecognized fields are rejected rather than
 discarded. Original source/companion never changed; new output only.
+
+## SPX version 14: mesh authoring metadata
+
+A `mesh-meta ID MASK HULL EDGE_SCALE WIDTH_HEX HEIGHT_HEX [EDGE...]`
+record follows legacy attachment key records. Presence bits: hull=1,
+edges=2, width=4, height=8. Absent fields use zero values; explicit edges
+null has scale 0 and no endpoints, explicit empty array scale 1. Edge scale
+1 stores vertex indices and 2 stores coordinate-pair offsets. Raw edge
+direction/order and convention are preserved; edge endpoints are validated
+in range/divisible by scale, undirected pairs unique and non-self. Hull is
+zero or at least three and no larger than vertex count. Size is bounded
+nonnegative authoring metadata, not a live texture size or geometry scale.
+No automatic triangulation or polygon-convexity assumption. At most 6,144
+edge endpoints per project and original 1 MiB native file limit.
+Original reference supports two index conventions: hull coverage
+disambiguates, else direct indices win if valid, otherwise validated doubled.
+Source null edges are preserved; unknown or invalid metadata fails.
+Older SPX/1–13 without metadata encode unchanged, and SPX/14 requires a
+metadata record.
+
+CLI: `inspect-mesh-metadata INPUT`, `set-mesh-metadata INPUT OUTPUT ID MASK HULL EDGE_SCALE WIDTH HEIGHT [EDGE...]` and `clear-mesh-metadata INPUT OUTPUT ID`.
+Topology edits are intentionally blocked while metadata remains, rather than
+silently remapping original authoring intent. Vertex positions/UV/weights may
+change without changing vertex indexing. Explicit clear is required before
+topology changes. Deleting a mesh also deletes its attached metadata.

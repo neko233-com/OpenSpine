@@ -19,7 +19,7 @@ def main():
         sidecar.unlink();run(core,"import-editor-project",source,target)
         exact=target.read_bytes();assert exact.startswith(b"SPX\t13\n") and exact.count(b"250000")==4
         run(core,"roundtrip",target,copy);assert copy.read_bytes()==exact
-        for invalid in [SOURCE.replace("0.25,1,-70","0.24,1,-70"),SOURCE.replace("3,-70,-70,0.25,1","1,-70,-70,0.25,1"),SOURCE.replace("0,1,2","0,1,3"),SOURCE.replace('"triangles":[0,1,2]','"hull":3,"triangles":[0,1,2]')]:
+        for invalid in [SOURCE.replace("0.25,1,-70","0.24,1,-70"),SOURCE.replace("3,-70,-70,0.25,1","1,-70,-70,0.25,1"),SOURCE.replace("0,1,2","0,1,3"),SOURCE.replace('"triangles":[0,1,2]','"hull":4,"triangles":[0,1,2]')]:
             bad.write_text(invalid);run(core,"import-editor-project",bad,rejected,success=False)
             assert not rejected.exists() and target.read_bytes()==exact
         assert source.read_text()==SOURCE

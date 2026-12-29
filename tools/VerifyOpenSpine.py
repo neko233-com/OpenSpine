@@ -75,7 +75,7 @@ class Verifier:
         for script in (
             "VerifyEditorImport.py", "VerifyEditorInventory.py", "VerifyEditorMember.py",
             "VerifyEditorSelection.py", "VerifyEditorSnapshot.py", "VerifyPersistedIk.py",
-            "VerifySourceProfile.py", "VerifyDrawOrder.py", "VerifyAtlasRect.py", "VerifyAtlasImport.py", "VerifyLargeAtlas.py", "VerifyCubicCurve.py", "VerifySampledCurve.py", "VerifyEventTimeline.py", "VerifyAnimatedOrder.py", "VerifySlotGroup.py", "VerifySourceSlotGroup.py", "VerifyMeshAuthor.py", "VerifySourceMesh.py",
+            "VerifySourceProfile.py", "VerifyDrawOrder.py", "VerifyAtlasRect.py", "VerifyAtlasImport.py", "VerifyLargeAtlas.py", "VerifyCubicCurve.py", "VerifySampledCurve.py", "VerifyEventTimeline.py", "VerifyAnimatedOrder.py", "VerifySlotGroup.py", "VerifySourceSlotGroup.py", "VerifyMeshAuthor.py", "VerifySourceMesh.py", "VerifyMeshMetadata.py",
         ):
             self.run("CLI:" + script, [sys.executable, f"tools/{script}", str(binary)])
 
@@ -157,6 +157,9 @@ class Verifier:
         binary = self.build("tests/EditorSourceMeshWindowProbe.wang", "EditorSourceMeshWindowProbe")
         if binary is not None and core.is_file():
             self.run("UI:SourceMesh", [sys.executable, "tools/VerifySourceMesh.py", str(core), "--ui", str(binary)], timeout=60)
+        binary = self.build("tests/EditorMeshMetadataWindowProbe.wang", "EditorMeshMetadataWindowProbe")
+        if binary is not None and core.is_file():
+            self.run("UI:MeshMetadata", [sys.executable, "tools/VerifyMeshMetadata.py", str(core), "--ui", str(binary)], timeout=60)
         for stem, extra in (("EditorTextureWindowProbe", []), ("EditorMeshTextureWindowProbe", ["--mesh"])):
             binary = self.build(f"tests/{stem}.wang", stem)
             if binary is not None:

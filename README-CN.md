@@ -80,7 +80,7 @@ SPX/3 加权网格编辑器预览已落地：真实 CPU 蒙皮坐标投影为 GP
 
 ### JSON 编辑器工程转换
 
-两种不同格式共用 .spx 后缀：本工程 SPX/1–13 与 JSON 编辑器工程 v1
+两种不同格式共用 .spx 后缀：本工程 SPX/1–14 与 JSON 编辑器工程 v1
 不可混用，普通打开/验证会拒绝 JSON。显式 inspect-editor-project 检查
 可转换性，import-editor-project 将受限绑定姿势、刚性挂件与线性平移/旋转轨道转换为新的目标文件，不写源文件。
 `wang run src/Main.wang -- import-editor-project Original.spx NewNative.spx`
@@ -259,5 +259,8 @@ CLI。已支持源默认皮肤刚性区域替代挂件子集，多皮肤与网�
 及几何编辑，支持 Undo。详见 [命令和限制](docs/SPX.md#arbitrary-mesh-authoring)。
 
 原版 4.3 默认皮肤无权重和 1–4 骨骼权重网格的受限导入已支持，保留混合绘制顺序
-和离散附件切换；非单位总权重、不支持的网格元数据、形变和多皮肤拒绝转换，
+和离散附件切换；非单位总权重、未识别的网格元数据、形变和多皮肤拒绝转换，
 不会静默丢失。详见 [兼容范围](docs/SPX.md#bounded-original-43-mesh-source-conversion)。
+
+SPX/14 保留原版可选 hull、边索引顺序和约定、原始尺寸。建模模式显示轮廓和显式边，
+支持清除后 Undo；含元数据的拓扑变更需显式清除，防止静默错位。

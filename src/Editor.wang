@@ -401,7 +401,16 @@ fn MeshProperties(view:gui.Ui,state:editor.State,x:int64,index:int32,preview:Pre
     CompactLabel(view,x+12,Top+227,230,mesh.AssetPath,Ink,Panel);
     DrawOrderProperties(view,state,x,Top+249);
     AtlasProperties(view,state,x,Top+276,preview);var groupY=Top+302;if(state.SelectedAtlasIndex()>=0){groupY=Top+405;}GroupProperties(view,state,x,groupY);
-    if(state.SelectedGroup()>=0){groupY+=94;}MeshAuthorProperties(view,state,x,groupY);
+    if(state.SelectedGroup()>=0){groupY+=94;}
+    const meta=project.MeshMetadataIndex(state.Model,mesh.Id);if(meta>=0){
+        const r=state.Model.MeshMetadata[meta];CompactLabel(view,x+12,groupY,230,"SOURCE MESH METADATA",Accent,Panel);
+        var hull="absent";if(r.Mask%2==1){hull=ToString(r.Hull);}
+        CompactLabel(view,x+12,groupY+24,230,"Hull: "+hull+" / Edges: "+ToString(r.Edges.Len()/2),Ink,Panel);
+        var width="absent";var height="absent";if((r.Mask/4)%2==1){width=Format(r.Width);}if((r.Mask/8)%2==1){height=Format(r.Height);}
+        CompactLabel(view,x+12,groupY+46,230,"Size: "+width+" x "+height,Muted,Panel);
+        if(state.CanEditVertex()){CompactButton(view,"meshMetaClear",x+12,groupY+70,230,"Clear metadata (Undo)",Ink,Selected);}
+        groupY+=98;
+    }MeshAuthorProperties(view,state,x,groupY);
 }
 fn MeshAuthorProperties(view:gui.Ui,state:editor.State,x:int64,y:int64){
     if(!state.CanEditVertex()){return;}
@@ -459,7 +468,7 @@ fn EventProperties(view:gui.Ui,state:editor.State,x:int64,index:int32){
 fn InspectorContentHeight(state:editor.State)->int64{
     if(state.SelectedEvent()>=0){return 283;}
     if(state.SelectedSlot()>=0){var h:int64=334;if(state.SelectedAtlasIndex()>=0){h=437;}if(state.SelectedGroup()>=0){h+=94;}return h;}
-    if(state.SelectedMesh()>=0){var h:int64=302;if(state.SelectedAtlasIndex()>=0){h=405;}if(state.SelectedGroup()>=0){h+=94;}if(state.CanEditVertex()){h+=264;}return h;}
+    if(state.SelectedMesh()>=0){var h:int64=302;if(state.SelectedAtlasIndex()>=0){h=405;}if(state.SelectedGroup()>=0){h+=94;}if(project.MeshMetadataIndex(state.Model,state.MeshId)>=0){h+=98;}if(state.CanEditVertex()){h+=264;}return h;}
     if(state.IkSelected){return 250;}
     if(state.Bone<0 || state.Bone>=state.Model.Bones.Len()){return 60;}
     if(state.Stage==4){if(state.SelectedCurve()>=0){if(state.Model.Curves[state.SelectedCurve()].Source.Len()>0){return 378;}return 464;}return 354;}
@@ -648,6 +657,18 @@ fn Viewport(view:gui.Ui,state:editor.State,height:int64,preview:PreviewSession) 
                 }
             }
             offset+=3;
+        }
+        if(mesh.Id==state.MeshId && !state.Animation && !state.Playing){
+            const meta=project.MeshMetadataIndex(state.Model,mesh.Id);if(meta>=0){
+                const r=state.Model.MeshMetadata[meta];if(r.Hull>=3){for k in 0..r.Hull{
+                    const a=result.Points[k];const b=result.Points[(k+1)%r.Hull];
+                    gui.line(view,Pixel(a.X,scale,centerX),Pixel(-a.Y,scale,centerY),Pixel(b.X,scale,centerX),Pixel(-b.Y,scale,centerY),0xF1C56C);
+                }}
+                if(r.EdgeScale>0){for k in 0..r.Edges.Len()/2{
+                    const a=result.Points[r.Edges[k*2]/r.EdgeScale];const b=result.Points[r.Edges[k*2+1]/r.EdgeScale];
+                    gui.line(view,Pixel(a.X,scale,centerX),Pixel(-a.Y,scale,centerY),Pixel(b.X,scale,centerX),Pixel(-b.Y,scale,centerY),0x6CE1F1);
+                }}
+            }
         }
         if(mesh.Id==state.MeshId && state.MeshVertex>=0 && state.MeshVertex<result.Points.Len()){
             const vertex=result.Points[state.MeshVertex];const px=Pixel(vertex.X,scale,centerX);const py=Pixel(-vertex.Y,scale,centerY);
@@ -986,6 +1007,7 @@ pub fn Action(view:gui.Ui,state:editor.State,path:string,key:int64,target:string
     if(target=="blendBoneNext"){state.SelectBlendBone(1);return;}
     if(target=="blendWeightPrev"){state.AdjustBlend(-1);return;}
     if(target=="blendWeightNext"){state.AdjustBlend(1);return;}
+    if(target=="meshMetaClear"){state.ClearSelectedMeshMetadata();return;}
     if(target=="weightInfluencePrev"){state.SelectWeightBone(-1,false);return;}
     if(target=="weightInfluenceNext"){state.SelectWeightBone(1,false);return;}
     if(target=="weightCandidatePrev"){state.SelectWeightBone(-1,true);return;}
@@ -1733,4 +1755,18 @@ pub fn RunSourceMeshSmoke(input:string,setupCapture:string,motionCapture:string,
     Assert(state.Scrub(0.75));Draw(view,state,input,preview);view.capture_path=rigidCapture;gui.present(view);
     AssertEq(project.VisibleAttachmentOrderAt(state.Model,0,0.75)[1].Id,state.Model.Meshes[1].Id);
     AssertEq(project.Encode(state.Model),initial);preview.Clear(view);gui.shutdown(view);Io.Println("original mesh weighted CPU pose and active rigid switch passed");
+}
+
+pub fn RunMeshMetadataSmoke(input:string,before:string,cleared:string,restored:string){
+    var state=editor.Create();state.Reload(input);const initial=project.Encode(state.Model);AssertEq(state.Model.MeshMetadata.Len(),2);
+    var view=gui.window("OpenSpine mesh author metadata",1280,800);var preview=NewPreview();gui.poll(view);
+    Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"mesh:0",preview);
+    Draw(view,state,input,preview);gui.present(view);
+    if(!HasHit(view,"meshMetaClear")){state.SetInspectorScroll(InspectorLimit/2,InspectorLimit);Draw(view,state,input,preview);gui.present(view);}
+    Assert(HasHit(view,"meshMetaClear"));Draw(view,state,input,preview);view.capture_path=before;gui.present(view);
+    ProbeClick(view,state,input,"meshMetaClear",preview);AssertEq(state.Model.MeshMetadata.Len(),1);
+    Draw(view,state,input,preview);view.capture_path=cleared;gui.present(view);
+    ProbeClick(view,state,input,"undo",preview);AssertEq(project.Encode(state.Model),initial);
+    Draw(view,state,input,preview);view.capture_path=restored;gui.present(view);
+    preview.Clear(view);gui.shutdown(view);Io.Println("mesh metadata actual edge overlay, registered clear and exact Undo passed");
 }

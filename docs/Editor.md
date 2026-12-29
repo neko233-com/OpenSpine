@@ -638,3 +638,15 @@ when the original attachment timeline switched to its rigid alternative.
 CPU positions were checked independently (the synthetic first vertex moved
 from X=-70 to X=-45 at t=0.5). No arbitrary nonunit weights, hull/edges,
 deform, multiple skins or bit-identical original renderer claim.
+
+### Mesh author metadata overlay
+
+SPX/14 preserves bounded original hull count, raw edge endpoints and index
+convention, optional source size and null/absent field presence. Selected
+Setup mesh displays the hull (gold) and explicit edges (cyan), plus counts
+and optional dimensions in its Inspector. This is an authoring overlay,
+not an inferred triangle or texture-size conversion. Clear metadata
+is an explicit Undo-able action. Actual CGL framebuffer readback: 618
+cyan edge pixels disappeared on Clear, and exact Undo restored the mask
+and encoded model. For arbitrary metadata values or edge editing use CLI;
+topology changes fail closed until explicit clearing.

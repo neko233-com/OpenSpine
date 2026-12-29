@@ -179,7 +179,7 @@ perform GPU skinning or validate physical mouse input.
 ### Explicit JSON editor project conversion
 
 Two different project families currently use the `.spx` extension. Native
-OpenSpine SPX/1–13 is tab-separated; JSON editor-project version 1 is a different
+OpenSpine SPX/1–14 is tab-separated; JSON editor-project version 1 is a different
 format. Ordinary open/validate rejects JSON rather than confusing the formats.
 A separately invoked converter accepts a deliberately narrow bind-pose, rigid region, and linear translation/rotation subset:
 
@@ -550,3 +550,8 @@ Original 4.3 default-skin mesh conversion now supports bounded unweighted
 and one-to-four-influence weighted mesh geometry, mixed draw order and
 discrete attachment alternatives. Unsupported authoring metadata and
 nonunit weights fail closed. [Source compatibility](docs/SPX.md#bounded-original-43-mesh-source-conversion).
+
+SPX/14 preserves optional original mesh hull, edge convention/order, and
+source size metadata. Setup displays exact edge/hull overlays; explicit
+metadata edits and Clear are supported without silent topology loss.
+[Metadata commands](docs/SPX.md#spx-version-14-mesh-authoring-metadata).
