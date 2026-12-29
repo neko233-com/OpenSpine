@@ -205,3 +205,21 @@ rect exists, changing its PNG path requires explicit removal first, rather
 than silently applying a stale crop. Region-to-mesh conversion preserves the
 same ID and crop, deletion removes it. Static crops are not rotated/trimmed
 atlas imports, animation tracks, or an atlas packing/cache system.
+
+
+## Conventional text atlas adapter (external, explicit)
+
+The native codec never guesses external atlas names. The separate bounded
+reader understands conventional 4.3 page metadata and either bounds or
+xy/size region coordinates, plus offsets/orig/rotate/index for validation
+and eligibility. Limit 256 KiB UTF-8 text, 8,192 lines, 64 pages, 1,024
+regions. CRLF accepted; duplicate or conflicting fields fail. Page paths
+must be normalized relative PNG paths. Unknown metadata is reported as
+unsupported for that page/region. Explicit binding checks an exact unique
+region, page eligibility, and the output-relative associated PNG dimensions;
+it then performs one atomic native edit of the chosen attachment asset path
+and crop. Other attachments and all source/atlas/image bytes remain unchanged.
+Current rectangle subset requires unrotated, untrimmed, nonindexed, straight
+alpha, nonrepeating PNG. Linear/Nearest page sampler settings are recognized
+but not transferred to runtime. Full visual/atlas interoperability remains
+a separate gate.

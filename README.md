@@ -411,3 +411,20 @@ and actual size. The Modeling Inspector supports Use crop/Clear crop and
 one-pixel edits with Undo. Native M4 CGL verified 25,200 rigid and 25,021
 weighted exact-color pixels, zero wrong-half colors. Packing, trimmed/rotated
 regions, and multi-texture caches remain open.
+
+### Conventional text atlas (4.3 rectangle subset)
+
+```sh
+openspine inspect-atlas Art/Pack.atlas
+openspine bind-atlas-region Model.spx Bound.spx Art/Pack.atlas Wing WingImage
+```
+
+The explicit bind resolves the atlas relative to the output project, selects an
+unambiguous region name, checks the associated relative PNG candidate dimensions
+against the declared page, and atomically updates only that exact attachment's
+PNG reference and SPX/8 crop. Both modern bounds and older xy/size syntax are
+recognized. Unrotated, untrimmed, nonindexed, straight-alpha, nonrepeating
+regions within the preview budget are eligible. Unsupported metadata is
+reported; no implicit conversion or atlas/source write. Linear/Nearest page
+filters are recognized for rectangle binding but are not persisted as a
+sampler setting. No claim of complete source-editor rendering fidelity.

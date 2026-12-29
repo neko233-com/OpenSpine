@@ -177,3 +177,11 @@ Back/Front 操作可撤销，刚性区域与加权网格可混排。Mac M4 CGL �
 Inspector 预览后可启用裁剪、逐像素微调、清除以及 Undo，刚性区域与加权
 网格共用真实 GPU 子矩形。M4 CGL 实测刚性 25,200、网格 25,021 个精确
 像素，无错误区颜色。自动打包、旋转/裁边和多纹理缓存仍未完成。
+
+### 原编辑器兼容文本图集（4.3 子集）
+
+`inspect-atlas Art/Pack.atlas` 查看图集页、区域和不支持原因。
+`bind-atlas-region INPUT OUTPUT Art/Pack.atlas ATTACHMENT_ID EXACT_REGION`
+显式选择唯一名称，图集路径以输出工程为基准，真实 PNG 候选尺寸须与声明
+一致，原工程/图集/PNG 不修改。支持 bounds 和 xy/size；旋转、裁边、序列、
+PMA、repeat 或歧义区域拒绝绑定。仅迁移图集矩形，不保留采样器设置。

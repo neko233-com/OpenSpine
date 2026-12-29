@@ -1,0 +1,155 @@
+// Independent bounded reader for the conventional text atlas rectangle subset.
+// Unsupported authoring/rendering metadata is explicitly reported, not dropped.
+import fs;
+import utf8;
+import "./PngPreview.wang" as png;
+import "./Project.wang" as project;
+import "./Edit.wang" as edit;
+pub class Page { Name:string; Width:int32; Height:int32; Reason:string; }
+pub class Region { Name:string; PageIndex:int32; X:int32; Y:int32; Width:int32; Height:int32; Reason:string; }
+pub class Catalog { Ok:bool; Error:string; Pages:[Page]; Regions:[Region]; }
+fn Failure(message:string)->Catalog{return new Catalog{Ok:false,Error:message,Pages:[],Regions:[]};}
+fn Trim(s:string)->string{
+    const b=s.AsBytes();var a:int32=0;var z=b.Len();
+    while(a<z && (b[a]==32 || b[a]==9)){a+=1;}
+    while(z>a && (b[z-1]==32 || b[z-1]==9)){z-=1;}
+    return b.Slice(a,z).AsString();
+}
+fn Number(s:string)->int32{
+    const raw=Trim(s).AsBytes();if(raw.Len()==0 || raw.Len()>7){return -1000001;}
+    var sign:int32=1;var at:int32=0;if(raw[0]==45){sign=-1;at=1;}
+    if(at>=raw.Len()){return -1000001;}
+    var n:int32=0;for i in at..raw.Len(){if(raw[i]<48 || raw[i]>57){return -1000001;}n=n*10+(raw[i] as int32)-48;if(n>1000000){return -1000001;}}
+    return n*sign;
+}
+fn Numbers(s:string,count:int32)->[int32]{
+    const tokens=s.Split(",");if(tokens.Len()!=count){return [];}
+    var values:[int32]=[];for i in 0..tokens.Len(){const n=Number(tokens.Get(i));if(n == -1000001){return [];}values.Push(n);}return values;
+}
+fn SafePage(name:string)->bool{
+    const p=fs.virtual_path(name);
+    return p.ok && p.value==name && name.EndsWith(".png") && name.AsBytes().Len()<=512 && !name.Contains(":") && !name.Contains("\\");
+}
+fn NameValid(s:string)->bool{
+    const b=s.AsBytes();if(b.Len()==0 || b.Len()>512 || utf8.first_error(b)>=0){return false;}
+    for i in 0..b.Len(){if(b[i]<32 || b[i]==127 || b[i]==58){return false;}}return true;
+}
+fn Reason(current:string,next:string)->string{if(current==""){return next;}return current+";"+next;}
+pub fn Parse(text:string)->Catalog{
+    const raw=text.AsBytes();
+    if(raw.Len()==0 || raw.Len()>262144 || utf8.first_error(raw)>=0){return Failure("invalid atlas size or UTF-8");}
+    for k in 0..raw.Len(){if((raw[k]<32 && raw[k]!=9 && raw[k]!=10 && raw[k]!=13) || raw[k]==127){return Failure("invalid atlas control byte");}}
+    const lines=text.Replace("\r\n","\n").Replace("\r","\n").Split("\n");
+    if(lines.Len()>8192){return Failure("atlas record limit");}
+    var pages:[Page]=[];var regions:[Region]=[];var i:int32=0;
+    var pageNames:Map<string,bool> = Map.New();
+    while(i<lines.Len()){
+        const name=Trim(lines.Get(i));if(name==""){i+=1;continue;}
+        if(!SafePage(name) || !NameValid(name) || pageNames.Has(name) || pages.Len()>=64){return Failure("invalid or duplicate PNG atlas page");}
+        pageNames.Set(name,true);i+=1;
+        var page=new Page{Name:name,Width:0,Height:0,Reason:""};
+        var fields:Map<string,bool> = Map.New();
+        while(i<lines.Len()){
+            const line=Trim(lines.Get(i));const row=line.Split(":");
+            if(row.Len()==1){break;}
+            if(row.Len()!=2){return Failure("invalid page field");}
+            const key=Trim(row.Get(0));const value=Trim(row.Get(1));i+=1;
+            if(key=="" || value=="" || fields.Has(key)){return Failure("duplicate or empty page field");}
+            fields.Set(key,true);
+            if(key=="size"){
+                const a=Numbers(value,2);if(a.Len()!=2 || a[0]<1 || a[1]<1){return Failure("invalid page size");}
+                page.Width=a[0];page.Height=a[1];
+                if(page.Width>1024 || page.Height>1024){page.Reason=Reason(page.Reason,"page exceeds preview limit");}
+            }else if(key=="pma"){
+                if(value!="true" && value!="false"){return Failure("invalid page pma");}
+                if(value=="true"){page.Reason=Reason(page.Reason,"premultiplied alpha");}
+            }else if(key=="repeat"){
+                if(value!="none" && value!="x" && value!="y" && value!="xy" && value!="yx"){return Failure("invalid page repeat");}
+                if(value!="none"){page.Reason=Reason(page.Reason,"repeated texture");}
+            }else if(key=="filter"){
+                const a=value.Split(",");if(a.Len()!=2 || Trim(a.Get(0))=="" || Trim(a.Get(1))==""){return Failure("invalid page filter");}
+                const min=Trim(a.Get(0));const mag=Trim(a.Get(1));
+                if(!((min=="Linear" && mag=="Linear") || (min=="Nearest" && mag=="Nearest"))){page.Reason=Reason(page.Reason,"unsupported sampler");}
+            }else if(key=="format"){
+                if(value!="RGBA8888" && value!="RGB888"){page.Reason=Reason(page.Reason,"unsupported page format");}
+            }else{page.Reason=Reason(page.Reason,"unknown page field");}
+        }
+        if(page.Width<1 || page.Height<1){return Failure("missing page size");}
+        const pageIndex=pages.Len();pages.Push(page);
+        while(i<lines.Len()){
+            const nameRegion=Trim(lines.Get(i));if(nameRegion==""){i+=1;break;}
+            if(nameRegion!=lines.Get(i) || !NameValid(nameRegion) || regions.Len()>=1024){return Failure("invalid region name or count");}
+            i+=1;
+            var region=new Region{Name:nameRegion,PageIndex:pageIndex,X:-1,Y:-1,Width:0,Height:0,Reason:""};
+            var keys:Map<string,bool> = Map.New();var ox:int32=0;var oy:int32=0;var ow:int32=0;var oh:int32=0;var rotate:int32=0;
+            while(i<lines.Len()){
+                const line=Trim(lines.Get(i));const row=line.Split(":");if(row.Len()==1){break;}
+                if(row.Len()!=2){return Failure("invalid region field");}
+                const key=Trim(row.Get(0));const value=Trim(row.Get(1));i+=1;
+                if(key=="" || value=="" || keys.Has(key)){return Failure("duplicate or empty region field");}keys.Set(key,true);
+                if(key=="bounds"){
+                    if(keys.Has("xy") || keys.Has("size")){return Failure("conflicting region bounds");}
+                    const a=Numbers(value,4);if(a.Len()!=4){return Failure("invalid region bounds");}
+                    region.X=a[0];region.Y=a[1];region.Width=a[2];region.Height=a[3];
+                }else if(key=="xy" || key=="size"){
+                    if(keys.Has("bounds")){return Failure("conflicting region bounds");}
+                    const a=Numbers(value,2);if(a.Len()!=2){return Failure("invalid region pair");}
+                    if(key=="xy"){region.X=a[0];region.Y=a[1];}else{region.Width=a[0];region.Height=a[1];}
+                }else if(key=="offsets"){
+                    if(keys.Has("offset") || keys.Has("orig")){return Failure("conflicting region offsets");}
+                    const a=Numbers(value,4);if(a.Len()!=4){return Failure("invalid region offsets");}
+                    ox=a[0];oy=a[1];ow=a[2];oh=a[3];
+                }else if(key=="offset" || key=="orig"){
+                    if(keys.Has("offsets")){return Failure("conflicting region offsets");}
+                    const a=Numbers(value,2);if(a.Len()!=2){return Failure("invalid region trim pair");}
+                    if(key=="offset"){ox=a[0];oy=a[1];}else{ow=a[0];oh=a[1];}
+                }else if(key=="rotate"){
+                    if(value=="true"){rotate=90;}else if(value=="false"){rotate=0;}else{rotate=Number(value);}
+                    if(rotate!=0 && rotate!=90 && rotate!=180 && rotate!=270){return Failure("invalid atlas rotation");}
+                    if(rotate!=0){region.Reason=Reason(region.Reason,"rotated region");}
+                }else if(key=="index"){
+                    const n=Number(value);if(n< -1){return Failure("invalid region index");}
+                    if(n>=0){region.Reason=Reason(region.Reason,"indexed region");}
+                }else{region.Reason=Reason(region.Reason,"unknown region field");}
+            }
+            var physicalWidth=region.Width;var physicalHeight=region.Height;
+            if(rotate==90 || rotate==270){physicalWidth=region.Height;physicalHeight=region.Width;}
+            if(region.X<0 || region.Y<0 || region.Width<1 || region.Height<1 || region.X+physicalWidth>page.Width || region.Y+physicalHeight>page.Height){return Failure("region outside declared page");}
+            if(ow==0 && oh==0 && !keys.Has("orig") && !keys.Has("offsets")){ow=region.Width;oh=region.Height;}
+            if(ox<0 || oy<0 || ow<1 || oh<1 || ox+region.Width>ow || oy+region.Height>oh){return Failure("invalid region trim bounds");}
+            if(ox!=0 || oy!=0 || ow!=region.Width || oh!=region.Height){region.Reason=Reason(region.Reason,"trimmed region");}
+            regions.Push(region);
+        }
+    }
+    if(pages.Len()==0){return Failure("empty atlas");}
+    return new Catalog{Ok:true,Error:"",Pages:pages,Regions:regions};
+}
+pub fn Read(path:string)->Catalog{
+    if(!path.EndsWith(".atlas")){return Failure("expected .atlas file");}
+    const read=fs.read_byte_buf_limited(path,262144);
+    if(!read.ok){return Failure("atlas read failed: "+read.kind);}
+    if(utf8.first_error(read.data)>=0){return Failure("invalid atlas UTF-8");}
+    return Parse(read.data.AsString());
+}
+fn Directory(path:string)->string{
+    const bytes=path.AsBytes();var end:int32=0;for i in 0..bytes.Len(){if(bytes[i]==47 || bytes[i]==92){end=i+1;}}
+    return bytes.Slice(0,end).AsString();
+}
+fn Reject(message:string)->edit.EditResult{return new edit.EditResult{Ok:false,Value:project.NewEmpty("Invalid"),Error:message};}
+pub fn Bind(model:project.Model,output:string,relative:string,id:string,name:string)->edit.EditResult{
+    const normalized=fs.virtual_path(relative);
+    if(!normalized.ok || normalized.value!=relative || relative.Contains(":") || relative.Contains("\\") || !relative.EndsWith(".atlas")){return Reject("atlas path must be relative to output project");}
+    const catalog=Read(Directory(output)+relative);
+    if(!catalog.Ok){return Reject(catalog.Error);}
+    var selected:int32=-1;
+    for i in 0..catalog.Regions.Len(){if(catalog.Regions[i].Name==name){if(selected>=0){return Reject("ambiguous atlas region name");}selected=i;}}
+    if(selected<0){return Reject("unknown atlas region");}
+    const region=catalog.Regions[selected];const page=catalog.Pages[region.PageIndex];
+    if(page.Reason!=""){return Reject(page.Reason);}
+    if(region.Reason!=""){return Reject(region.Reason);}
+    const asset=Directory(relative)+page.Name;
+    const candidate=png.Read(output,asset);
+    if(!candidate.Ok){return Reject(candidate.Error);}
+    if(candidate.Width!=(page.Width as int64) || candidate.Height!=(page.Height as int64)){return Reject("atlas page/PNG dimension mismatch");}
+    return edit.BindAtlasRect(model,id,asset,region.X,region.Y,region.Width,region.Height);
+}
