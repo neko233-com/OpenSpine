@@ -162,15 +162,25 @@ fn MeshProperties(view:gui.Ui,state:editor.State,x:int64,index:int32,preview:Pre
         const n=mesh.Vertices[i].Influences.Len();influences+=n;
         if(n>1){weighted+=1;}
     }
-    gui.label(view,x+12,Top+170,230,"Blended vertices: "+ToString(weighted),Ink,Panel);
-    gui.label(view,x+12,Top+197,230,"Influences: "+ToString(influences),Ink,Panel);
-    gui.label(view,x+12,Top+224,230,"CPU skin / GPU raster",Muted,Panel);
-    gui.label(view,x+12,Top+251,230,"ID: "+mesh.Id,Muted,Panel);
-    gui.label(view,x+12,Top+278,230,"Normalized UV / PNG",Muted,Panel);
-    gui.label(view,x+12,Top+330,230,mesh.AssetPath,Ink,Panel);
-    gui.label(view,x+12,Top+355,230,"Geometry inspector read-only",Muted,Panel);
-    if(!state.Animation && !state.Playing){gui.button(view,"meshDelete",x+12,Top+296,230,"Delete mesh",Ink,Selected);}
-
+    if(!state.Animation && !state.Playing){
+        gui.label(view,x+12,Top+170,156,"Vertex: "+ToString(state.MeshVertex+1)+" / "+ToString(mesh.Vertices.Len()),Muted,Panel);
+        if(state.MeshVertex>0){gui.button(view,"vertexPrev",x+177,Top+168,30,"-",Ink,Selected);}
+        if(state.MeshVertex+1<mesh.Vertices.Len()){gui.button(view,"vertexNext",x+211,Top+168,30,"+",Ink,Selected);}
+        if(state.CanEditBlend()){
+            gui.label(view,x+12,Top+205,156,"Blend: "+state.Model.Bones[state.BlendSecondary].Name,Muted,Panel);
+            if(state.BlendWeight()==0){gui.button(view,"blendBonePrev",x+177,Top+203,30,"-",Ink,Selected);gui.button(view,"blendBoneNext",x+211,Top+203,30,"+",Ink,Selected);}
+            gui.label(view,x+12,Top+240,156,"Weight: "+ToString(state.BlendWeight()/10000)+"%",Ink,Panel);
+            if(state.BlendWeight()>0){gui.button(view,"blendWeightPrev",x+177,Top+238,30,"-",Ink,Selected);}
+            if(state.BlendWeight()<1000000){gui.button(view,"blendWeightNext",x+211,Top+238,30,"+",Ink,Selected);}
+        }else{gui.label(view,x+12,Top+205,230,"Unsupported blend count",Muted,Panel);}
+        gui.button(view,"meshDelete",x+12,Top+275,230,"Delete mesh",Ink,Selected);
+    }else{
+        gui.label(view,x+12,Top+170,230,"Blended vertices: "+ToString(weighted),Ink,Panel);
+        gui.label(view,x+12,Top+197,230,"Influences: "+ToString(influences),Ink,Panel);
+        gui.label(view,x+12,Top+224,230,"CPU skin / GPU raster",Muted,Panel);
+    }
+    gui.label(view,x+12,Top+310,230,"ID: "+mesh.Id,Muted,Panel);
+    gui.label(view,x+12,Top+335,230,mesh.AssetPath,Ink,Panel);
 }
 fn Properties(view:gui.Ui,state:editor.State,height:int64,preview:PreviewSession) {
     var x=view.width-Inspector;
@@ -320,6 +330,10 @@ fn Viewport(view:gui.Ui,state:editor.State,height:int64,preview:PreviewSession) 
             }
             offset+=3;
         }
+        if(mesh.Id==state.MeshId && state.MeshVertex>=0 && state.MeshVertex<result.Points.Len()){
+            const vertex=result.Points[state.MeshVertex];const px=Pixel(vertex.X,scale,centerX);const py=Pixel(-vertex.Y,scale,centerY);
+            gui.box(view,px-4,py-4,9,9,0xFFB86C);
+        }
     }
     for i in 0..poses.Len(){
         var p=poses.Get(i);var bone=state.Model.Bones.Get(i);
@@ -421,60 +435,64 @@ fn Action(view:gui.Ui,state:editor.State,path:string,key:int64,target:string,pre
         return;
     }
     if(key!=513 && key!=32){return;}
-    if(key==32 || target=="play"){state.TogglePlay();}
-    else if(target=="setup"){state.SetSetup();}
-    else if(target=="animate"){if(state.Clip>=0){state.SelectClip(state.Clip);}}
-    else if(target=="clipPrev"){state.SelectClip(state.Clip-1);}
-    else if(target=="clipNext"){state.SelectClip(state.Clip+1);}
-    else if(target=="keyPrevious"){state.JumpKey(-1);}
-    else if(target=="keyNext"){state.JumpKey(1);}
-    else if(target=="keyDelete"){state.DeleteCurrentKey();}
-    else if(target=="boneAddChild"){state.AddChildBone();}
-    else if(target=="boneDelete"){state.DeleteSelectedBone();}
-    else if(target=="parentPrevious"){state.AdjustParent(-1);}
-    else if(target=="parentNext"){state.AdjustParent(1);}
-    else if(target=="timeline"){
+    if(key==32 || target=="play"){state.TogglePlay();return;}
+    if(target=="setup"){state.SetSetup();return;}
+    if(target=="animate"){if(state.Clip>=0){state.SelectClip(state.Clip);}return;}
+    if(target=="clipPrev"){state.SelectClip(state.Clip-1);return;}
+    if(target=="clipNext"){state.SelectClip(state.Clip+1);return;}
+    if(target=="keyPrevious"){state.JumpKey(-1);return;}
+    if(target=="keyNext"){state.JumpKey(1);return;}
+    if(target=="keyDelete"){state.DeleteCurrentKey();return;}
+    if(target=="boneAddChild"){state.AddChildBone();return;}
+    if(target=="boneDelete"){state.DeleteSelectedBone();return;}
+    if(target=="parentPrevious"){state.AdjustParent(-1);return;}
+    if(target=="parentNext"){state.AdjustParent(1);return;}
+    if(target=="timeline"){
         var width=view.width-Side-20;
         if(width>1){state.Scrub((view.host.x-Side) as float64/(width-1) as float64*state.Duration());}
+        return;
     }
-    else if(target=="undo"){state.Undo();}
-    else if(target=="redo"){state.Redo();}
-    else if(target=="save"){state.Save(path);}
-    else if(target=="load"){preview.Clear(view);state.Reload(path);}
-    else if(target=="previewTexture"){preview.Toggle(view,state,path);}
-    else if(target=="assetEdit"){state.BeginAssetEdit();}
-    else if(target=="regionAdd"){state.BeginRegion();}
-    else if(target=="regionDelete"){state.DeleteSelectedRegion();}
-    else if(target=="regionToMesh"){state.ConvertSelectedRegion();}
-    else if(target=="meshDelete"){state.DeleteSelectedMesh();}
-    else if(target=="key"){state.SetKey(3,0.0);}
-    else{
-        for i in 0..state.Model.Meshes.Len(){if(target=="mesh:"+ToString(i)){state.SelectMesh(i);return;}}
-        for i in 0..state.Model.Slots.Len(){if(target=="slot:"+ToString(i)){state.SelectSlot(i);return;}}
-        for i in 0..state.Model.Bones.Len(){if(target=="bone:"+ToString(i)){state.SelectBone(i);return;}}
-        if(target.StartsWith("region")){
-            var index:int32=-1;var amount=5.0;
-            if(target=="regionX+" || target=="regionX-"){index=0;}
-            if(target=="regionY+" || target=="regionY-"){index=1;}
-            if(target=="regionRotation+" || target=="regionRotation-"){index=2;}
-            if(target=="regionWidth+" || target=="regionWidth-"){index=3;}
-            if(target=="regionHeight+" || target=="regionHeight-"){index=4;}
-            if(target.EndsWith("-")){amount=-amount;}
-            if(index>=0){state.AdjustRegion(index,amount);}
-            return;
-        }
-        var property:int32=-1;var delta=5.0;
-        if(target=="x+" || target=="x-"){property=0;}
-        if(target=="y+" || target=="y-"){property=1;}
-        if(target=="rotation+" || target=="rotation-"){property=2;}
-        if(target=="length+" || target=="length-"){property=3;}
-        if(target.EndsWith("-")){delta=-delta;}
-        if(property>=0){
-            if(state.Animation){if(property<3){state.SetKey(property,delta);}}
-            else{state.AdjustSetup(property,delta);}
-        }
+    if(target=="undo"){state.Undo();return;}
+    if(target=="redo"){state.Redo();return;}
+    if(target=="save"){state.Save(path);return;}
+    if(target=="load"){preview.Clear(view);state.Reload(path);return;}
+    if(target=="previewTexture"){preview.Toggle(view,state,path);return;}
+    if(target=="assetEdit"){state.BeginAssetEdit();return;}
+    if(target=="regionAdd"){state.BeginRegion();return;}
+    if(target=="regionDelete"){state.DeleteSelectedRegion();return;}
+    if(target=="regionToMesh"){state.ConvertSelectedRegion();return;}
+    if(target=="meshDelete"){state.DeleteSelectedMesh();return;}
+    if(target=="vertexPrev"){state.SelectMeshVertex(-1);return;}
+    if(target=="vertexNext"){state.SelectMeshVertex(1);return;}
+    if(target=="blendBonePrev"){state.SelectBlendBone(-1);return;}
+    if(target=="blendBoneNext"){state.SelectBlendBone(1);return;}
+    if(target=="blendWeightPrev"){state.AdjustBlend(-1);return;}
+    if(target=="blendWeightNext"){state.AdjustBlend(1);return;}
+    if(target=="key"){state.SetKey(3,0.0);return;}
+    for i in 0..state.Model.Meshes.Len(){if(target=="mesh:"+ToString(i)){state.SelectMesh(i);return;}}
+    for i in 0..state.Model.Slots.Len(){if(target=="slot:"+ToString(i)){state.SelectSlot(i);return;}}
+    for i in 0..state.Model.Bones.Len(){if(target=="bone:"+ToString(i)){state.SelectBone(i);return;}}
+    if(target.StartsWith("region")){
+        var index:int32=-1;var amount=5.0;
+        if(target=="regionX+" || target=="regionX-"){index=0;}
+        if(target=="regionY+" || target=="regionY-"){index=1;}
+        if(target=="regionRotation+" || target=="regionRotation-"){index=2;}
+        if(target=="regionWidth+" || target=="regionWidth-"){index=3;}
+        if(target=="regionHeight+" || target=="regionHeight-"){index=4;}
+        if(target.EndsWith("-")){amount=-amount;}
+        if(index>=0){state.AdjustRegion(index,amount);}
+        return;
     }
-    return;
+    var property:int32=-1;var delta=5.0;
+    if(target=="x+" || target=="x-"){property=0;}
+    if(target=="y+" || target=="y-"){property=1;}
+    if(target=="rotation+" || target=="rotation-"){property=2;}
+    if(target=="length+" || target=="length-"){property=3;}
+    if(target.EndsWith("-")){delta=-delta;}
+    if(property>=0){
+        if(state.Animation){if(property<3){state.SetKey(property,delta);}}
+        else{state.AdjustSetup(property,delta);}
+    }
 }
 pub fn Run(initialPath:string,newFile:bool,capturePath:string) {
     var model=project.NewSample();
@@ -579,6 +597,13 @@ pub fn RunSmoke(path:string,capturePath:string) {
     Draw(view,state,path,preview);gui.present(view);ProbeClick(view,state,path,"assetEdit",preview);AssertEq(state.AssetMode,1);
     Draw(view,state,path,preview);gui.present(view);ProbeClick(view,state,path,"assetCancel",preview);AssertEq(state.AssetMode,0);
     Draw(view,state,path,preview);gui.present(view);ProbeClick(view,state,path,"regionToMesh",preview);AssertEq(state.Model.Slots.Len(),0);AssertEq(state.Model.Meshes.Len(),1);AssertEq(state.Model.Meshes[0].Vertices.Len(),4);
+    const rigid=project.Encode(state.Model);
+    const rigidPoints=skin.TransformMesh(project.Evaluate(state.Model,-1,0.0),state.Model.Meshes[0]);Assert(rigidPoints.Ok);
+    Draw(view,state,path,preview);gui.present(view);ProbeClick(view,state,path,"blendWeightNext",preview);AssertEq(state.BlendWeight(),100000);
+    const blendedPoints=skin.TransformMesh(project.Evaluate(state.Model,-1,0.0),state.Model.Meshes[0]);Assert(blendedPoints.Ok);Assert(Math.Abs(blendedPoints.Points[0].X-rigidPoints.Points[0].X)<0.000001);Assert(Math.Abs(blendedPoints.Points[0].Y-rigidPoints.Points[0].Y)<0.000001);
+    Draw(view,state,path,preview);gui.present(view);ProbeClick(view,state,path,"vertexNext",preview);AssertEq(state.MeshVertex,1);
+    Draw(view,state,path,preview);gui.present(view);ProbeClick(view,state,path,"vertexPrev",preview);AssertEq(state.MeshVertex,0);
+    Draw(view,state,path,preview);gui.present(view);ProbeClick(view,state,path,"undo",preview);AssertEq(project.Encode(state.Model),rigid);
     Draw(view,state,path,preview);gui.present(view);ProbeClick(view,state,path,"undo",preview);AssertEq(state.Model.Slots.Len(),1);AssertEq(state.Model.Meshes.Len(),0);
     Draw(view,state,path,preview);gui.present(view);ProbeClick(view,state,path,"slot:0",preview);Draw(view,state,path,preview);gui.present(view);ProbeClick(view,state,path,"regionDelete",preview);AssertEq(project.Encode(state.Model),branched);Assert(!state.Dirty);
     Assert(state.SelectBone(1));Assert(state.Scrub(time));Draw(view,state,path,preview);view.capture_path=capturePath;gui.present(view);

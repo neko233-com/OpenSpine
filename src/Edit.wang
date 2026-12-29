@@ -1,4 +1,5 @@
 import "./Project.wang" as project;
+import "./Skinning.wang" as skin;
 
 pub class EditResult {
     Ok: bool;
@@ -296,6 +297,33 @@ pub fn ConvertRegionToMesh(model:project.Model,id:string)->EditResult {
     }
     const removed=RemoveRegion(model,id);if(!removed.Ok){return removed;}
     return SetMesh(removed.Value,new project.MeshSlot{Id:id,Name:region.Name,AssetPath:region.AssetPath,Vertices:vertices,Indices:[0,1,2,0,2,3]});
+}
+// Rebind one rigid/two-influence vertex at its existing setup-world point.
+// Distinct bones, exact integer weights; never discard 3/4 influences.
+pub fn SetVertexBlend(model:project.Model,id:string,vertex:int32,primary:int32,secondary:int32,secondaryWeight:int32)->EditResult {
+    if(primary<0 || secondary<0 || primary==secondary || primary>=model.Bones.Len() || secondary>=model.Bones.Len() || secondaryWeight<0 || secondaryWeight>1000000){return Failure("invalid blend weights or bones");}
+    const copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
+    const index=FindMesh(m,id);if(index<0){return Failure("unknown mesh");}
+    var mesh=m.Meshes[index];
+    if(vertex<0 || vertex>=mesh.Vertices.Len() || mesh.Vertices[vertex].Influences.Len()>2){return Failure("unsupported vertex influence count");}
+    for j in 0..mesh.Vertices[vertex].Influences.Len(){
+        const bone=mesh.Vertices[vertex].Influences[j].BoneIndex;
+        if(bone!=primary && bone!=secondary){return Failure("existing influence outside selected blend pair");}
+    }
+    const setup=project.Evaluate(m,-1,0.0);const points=skin.TransformMesh(setup,mesh);
+    if(!points.Ok || vertex>=points.Points.Len()){return Failure("cannot evaluate setup mesh");}
+    const world=points.Points[vertex];
+    var influences:[project.MeshInfluence]=[];
+    for bone in 0..setup.Len(){
+        var units:int32=0;
+        if(bone==primary){units=1000000-secondaryWeight;}else if(bone==secondary){units=secondaryWeight;}
+        if(units==0){continue;}
+        const pose=setup[bone];const angle=pose.Rotation*0.017453292519943295;
+        const c=Math.Cos(angle);const s=Math.Sin(angle);const dx=world.X-pose.X;const dy=world.Y-pose.Y;
+        influences.Push(new project.MeshInfluence{BoneIndex:bone,X:dx*c+dy*s,Y:-dx*s+dy*c,WeightUnits:units});
+    }
+    mesh.Vertices[vertex].Influences=influences;
+    return Checked(m);
 }
 // A tiny original triangle with two selected distinct bones in ascending
 // order. It is an example fixture, not an automatic mesh generator.

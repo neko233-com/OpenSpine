@@ -21,6 +21,9 @@ pub class State {
     AssetDraft:string;
     AssetTarget:string;
     AssetBone:int32;
+    MeshVertex:int32;
+    BlendPrimary:int32;
+    BlendSecondary:int32;
 pub fn ReportStatus(message:string){self.Status=message;}
 pub fn BeginAssetEdit()->bool {
     if(self.AssetMode!=0 || self.Animation || self.Playing){return false;}
@@ -98,13 +101,13 @@ pub fn DeleteSelectedRegion()->bool {
 }
 pub fn SelectBone(index:int32)->bool {
     if(index<0 || index>=self.Model.Bones.Len()){return false;}
-    self.Bone=index;self.SlotId="";self.MeshId="";return true;
+    self.Bone=index;self.SlotId="";self.MeshId="";self.MeshVertex=-1;self.BlendPrimary=-1;self.BlendSecondary=-1;return true;
 }
 pub fn SelectedSlot()->int32 {if(self.SlotId==""){return -1;}return edit.FindSlot(self.Model,self.SlotId);}
 pub fn SelectSlot(index:int32)->bool {
     if(index<0 || index>=self.Model.Slots.Len()){return false;}
     const slot=self.Model.Slots[index];
-    self.SlotId=slot.Id;self.MeshId="";self.Bone=slot.BoneIndex;return true;
+    self.SlotId=slot.Id;self.MeshId="";self.Bone=slot.BoneIndex;self.MeshVertex=-1;self.BlendPrimary=-1;self.BlendSecondary=-1;return true;
 }
 pub fn SelectedMesh()->int32 {if(self.MeshId==""){return -1;}return edit.FindMesh(self.Model,self.MeshId);}
 pub fn SelectMesh(index:int32)->bool {
@@ -112,7 +115,49 @@ pub fn SelectMesh(index:int32)->bool {
     const mesh=self.Model.Meshes[index];
     self.MeshId=mesh.Id;self.SlotId="";
     if(mesh.Vertices.Len()>0 && mesh.Vertices[0].Influences.Len()>0){self.Bone=mesh.Vertices[0].Influences[0].BoneIndex;}
-    return true;
+    self.MeshVertex=0;self.ResetBlend();return true;
+}
+fn ResetBlend(){
+    self.BlendPrimary=-1;self.BlendSecondary=-1;
+    const index=self.SelectedMesh();if(index<0){self.MeshVertex=-1;return;}
+    const mesh=self.Model.Meshes[index];
+    if(self.MeshVertex<0 || self.MeshVertex>=mesh.Vertices.Len()){self.MeshVertex=0;}
+    const vertex=mesh.Vertices[self.MeshVertex];
+    if(vertex.Influences.Len()==0 || vertex.Influences.Len()>2 || self.Model.Bones.Len()<2){return;}
+    self.BlendPrimary=vertex.Influences[0].BoneIndex;
+    if(vertex.Influences.Len()==2){self.BlendSecondary=vertex.Influences[1].BoneIndex;}
+    else if(self.BlendPrimary!=0){self.BlendSecondary=0;}else{self.BlendSecondary=1;}
+}
+pub fn CanEditBlend()->bool {
+    return !self.Animation && !self.Playing && self.AssetMode==0 && self.SelectedMesh()>=0 && self.MeshVertex>=0 && self.BlendPrimary>=0 && self.BlendSecondary>=0;
+}
+pub fn BlendWeight()->int32 {
+    const index=self.SelectedMesh();if(index<0 || self.MeshVertex<0 || self.MeshVertex>=self.Model.Meshes[index].Vertices.Len()){return 0;}
+    const vertex=self.Model.Meshes[index].Vertices[self.MeshVertex];
+    for i in 0..vertex.Influences.Len(){if(vertex.Influences[i].BoneIndex==self.BlendSecondary){return vertex.Influences[i].WeightUnits;}}
+    return 0;
+}
+pub fn SelectMeshVertex(direction:int32)->bool {
+    if(self.Animation || self.Playing || self.AssetMode!=0 || (direction!=-1 && direction!=1)){return false;}
+    const index=self.SelectedMesh();if(index<0){return false;}
+    const target=self.MeshVertex+direction;
+    if(target<0 || target>=self.Model.Meshes[index].Vertices.Len()){return false;}
+    self.MeshVertex=target;self.ResetBlend();return true;
+}
+pub fn SelectBlendBone(direction:int32)->bool {
+    if(!self.CanEditBlend() || self.BlendWeight()!=0 || (direction!=-1 && direction!=1)){return false;}
+    var next=self.BlendSecondary+direction;if(next==self.BlendPrimary){next+=direction;}
+    if(next<0 || next>=self.Model.Bones.Len()){return false;}
+    self.BlendSecondary=next;return true;
+}
+pub fn AdjustBlend(direction:int32)->bool {
+    if(!self.CanEditBlend() || (direction!=-1 && direction!=1)){return false;}
+    const old=self.BlendWeight();const next=Math.Imax(0,Math.Imin(1000000,old+direction*100000)) as int32;
+    if(next==old){return false;}
+    const result=edit.SetVertexBlend(self.Model,self.MeshId,self.MeshVertex,self.BlendPrimary,self.BlendSecondary,next);
+    if(!result.Ok){self.Status=result.Error;return false;}
+    const error=edit.Record(self.History,result.Value);if(error!=""){self.Status=error;return false;}
+    self.Model=result.Value;self.UpdateDirty();self.Status="Updated two-bone blend (setup point kept)";return true;
 }
 pub fn AdjustRegion(property:int32,amount:float64)->bool {
     var index=self.SelectedSlot();
@@ -171,7 +216,7 @@ pub fn CanUndo()->bool {return !self.Playing && edit.CanUndo(self.History);}
 pub fn CanRedo()->bool {return !self.Playing && edit.CanRedo(self.History);}
 fn RestoreSelection() {
     self.Playing=false;
-    var meshIndex=self.SelectedMesh();if(meshIndex<0){self.MeshId="";}
+    var meshIndex=self.SelectedMesh();if(meshIndex<0){self.MeshId="";}self.ResetBlend();
     var selected=self.SelectedSlot();if(selected>=0){self.Bone=self.Model.Slots[selected].BoneIndex;}else{self.SlotId="";}
     if(self.Bone>=self.Model.Bones.Len()){self.Bone=self.Model.Bones.Len()-1;}
     if(self.Clip>=self.Model.Clips.Len()){self.Clip=self.Model.Clips.Len()-1;}
@@ -310,5 +355,5 @@ pub fn Create()->State {
     var selected:int32=-1; if(model.Bones.Len()>0){selected=0;}
     var clip:int32=-1; if(model.Clips.Len()>0){clip=0;}
     var history=edit.BeginHistory(model);var saved=project.Encode(model);
-    return new State{Model:model,Bone:selected,SlotId:"",MeshId:"",Clip:clip,Time:0.0,Playing:false,Animation:false,Dirty:false,Scroll:0,Status:"Ready",History:history,SavedSnapshot:saved,AssetMode:0,AssetDraft:"",AssetTarget:"",AssetBone:-1};
+    return new State{Model:model,Bone:selected,SlotId:"",MeshId:"",Clip:clip,Time:0.0,Playing:false,Animation:false,Dirty:false,Scroll:0,Status:"Ready",History:history,SavedSnapshot:saved,AssetMode:0,AssetDraft:"",AssetTarget:"",AssetBone:-1,MeshVertex:-1,BlendPrimary:-1,BlendSecondary:-1};
 }

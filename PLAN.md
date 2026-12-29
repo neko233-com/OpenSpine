@@ -42,7 +42,8 @@ or art was copied.
 - [x] Opt-in selected weighted-mesh PNG projection using persisted UV and one GPU texture batch over CPU-skinned positions; actual M4 animated color mask and rigid-region regression.
 - [x] Transactional setup region creation/deletion and relative region/mesh asset-path drafting (clear, cancel, Unicode codepoint backspace, validation, undo/redo); VM/native state 10/10 and registered-control native acceptance.
 - [x] Setup explicit rigid region-to-mesh creation with identical ID/asset/binding and evaluated geometry, canonical four UVs/two triangles, mesh deletion and undo; VM/native 11/11 and native registered controls.
-- [ ] General texture/atlas/cache pipeline, skin/mesh free geometry and weight authoring, clipping and persisted/editor/playback IK constraints.
+- [x] Selected mesh vertex two-bone weight authoring with exact integer units and inverse-bind setup point preservation; reject existing 3/4 influence vertices, VM/native state 12/12 + 1/1 guard and native registered controls.
+- [ ] General texture/atlas/cache pipeline, skin/mesh free geometry and multi-influence weight painting, clipping and persisted/editor/playback IK constraints.
 - [ ] Stepped/cubic curves, events, animation blending, root motion and richer timeline.
 - [ ] Versioned export/runtime reader and agent batch inspection/edit workflow.
 - [ ] Windows and Linux native gates, macOS editor interaction acceptance.

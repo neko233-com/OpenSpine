@@ -201,3 +201,22 @@ rotated region, verified canonical weights and exact undo. Native M4
 registered-control probe converted, undid, selected the original region and
 deleted it, restoring exact saved source bytes and clean marker. No arbitrary
 triangulation, weight painting or physical drag input claim.
+
+## Selected vertex two-bone blend authoring
+
+Setup mesh inspector offers exact vertex selection, a candidate second bone
+for a rigid vertex, and ±10% weight steps in integer million-units. For the
+selected rigid/two-bone vertex, rebind both supported influences by applying
+the inverse setup transforms to the existing setup-world point. This keeps
+its setup position while changing its animated deformation. Existing 3/4
+influence vertices or mismatched blend pairs reject edits rather than dropping
+weights. Vertex navigation does not mutate the mesh; edits are undoable and
+blocked during animation/playback. This is not multi-influence weight painting.
+
+VM/native EditorState 12/12 plus a separate 1/1 3-influence rejection fixture
+per lane: exact 100,000/900,000 units, unchanged all setup positions, changed
+animated position and exact undo. Actual M4 native registered-control probe
+converted a region, applied a blend step, navigated vertices, undid blend and
+conversion, then deleted original region restoring exact saved bytes.
+Strict ownership checks passed; physical input and large-mesh authoring
+performance remain unverified.

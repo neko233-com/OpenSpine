@@ -258,3 +258,6 @@ creation/deletion, and region/mesh asset reference editing. See
 
 Setup regions can now convert into an undoable rigid-weight two-triangle mesh
 with persisted UVs; [acceptance](docs/Editor.md#create-a-rigid-mesh-from-a-region).
+
+The mesh inspector supports selected-vertex two-bone blend edits with preserved
+setup position and reversible exact weight units. [Acceptance](docs/Editor.md#selected-vertex-two-bone-blend-authoring).

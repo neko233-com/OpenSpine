@@ -146,3 +146,26 @@ fn ConvertRigidRegionToMeshPreservesGeometryAndUndo(){
     for i in 0..4{Assert(Math.Abs(converted.Points[i].X-pose.Points[expected[i]].X)<0.000001);Assert(Math.Abs(converted.Points[i].Y-pose.Points[expected[i]].Y)<0.000001);AssertEq(state.Model.Meshes[0].Vertices[i].Influences[0].WeightUnits,1000000);}
     Assert(state.Undo());AssertEq(project.Encode(state.Model),original);Assert(!state.Dirty);Assert(state.Redo());Assert(state.SelectMesh(0));Assert(state.DeleteSelectedMesh());AssertEq(state.Model.Meshes.Len(),0);Assert(state.Undo());AssertEq(state.Model.Meshes.Len(),1);
 }
+@Test
+fn TwoBoneBlendKeepsSetupPointAndChangesAnimation(){
+    var state=editor.Create();const region=edit.SetRegion(state.Model,"wing","WingArt",1,"Art/Wing.png",25.0,3.0,15.0,65.0,18.0);Assert(region.Ok);state.Model=region.Value;Assert(state.SelectSlot(0));Assert(state.ConvertSelectedRegion());state.ResetHistory();
+    const original=project.Encode(state.Model);const before=skin.TransformMesh(project.Evaluate(state.Model,-1,0.0),state.Model.Meshes[0]);const motionBefore=skin.TransformMesh(project.Evaluate(state.Model,0,0.5),state.Model.Meshes[0]);Assert(before.Ok && motionBefore.Ok);
+    Assert(state.CanEditBlend());AssertEq(state.BlendPrimary,1);AssertEq(state.BlendSecondary,0);AssertEq(state.BlendWeight(),0);
+    Assert(state.AdjustBlend(1));AssertEq(state.BlendWeight(),100000);const weighted=state.Model.Meshes[0].Vertices[0];AssertEq(weighted.Influences.Len(),2);AssertEq(weighted.Influences[0].BoneIndex,0);AssertEq(weighted.Influences[0].WeightUnits,100000);AssertEq(weighted.Influences[1].WeightUnits,900000);
+    const after=skin.TransformMesh(project.Evaluate(state.Model,-1,0.0),state.Model.Meshes[0]);const motionAfter=skin.TransformMesh(project.Evaluate(state.Model,0,0.5),state.Model.Meshes[0]);Assert(after.Ok && motionAfter.Ok);
+    for i in 0..before.Points.Len(){Assert(Math.Abs(after.Points[i].X-before.Points[i].X)<0.000001);Assert(Math.Abs(after.Points[i].Y-before.Points[i].Y)<0.000001);}
+    Assert(Math.Abs(motionAfter.Points[0].X-motionBefore.Points[0].X)+Math.Abs(motionAfter.Points[0].Y-motionBefore.Points[0].Y)>0.1);
+    Assert(!state.SelectBlendBone(1));Assert(state.SelectMeshVertex(1));Assert(!state.SelectMeshVertex(-2));Assert(state.SelectMeshVertex(-1));
+    Assert(state.Undo());AssertEq(project.Encode(state.Model),original);Assert(!state.Dirty);Assert(state.Redo());
+    Assert(state.Scrub(0.5));Assert(!state.AdjustBlend(1));Assert(!state.SelectMeshVertex(1));
+}
+@Test
+fn ThreeInfluencesRejectTwoBoneAuthoring(){
+    var state=editor.Create();const added=edit.SetMesh(state.Model,edit.SampleMesh("mesh","Mesh","A.png",0,1));Assert(added.Ok);state.Model=added.Value;
+    var vertex=state.Model.Meshes[0].Vertices[0];
+    vertex.Influences[0].WeightUnits=400000;
+    vertex.Influences.Push(new project.MeshInfluence{BoneIndex:1,X:0.0,Y:0.0,WeightUnits:300000});
+    vertex.Influences.Push(new project.MeshInfluence{BoneIndex:2,X:0.0,Y:0.0,WeightUnits:300000});
+    AssertEq(project.Validate(state.Model),"");state.ResetHistory();Assert(state.SelectMesh(0));const original=project.Encode(state.Model);
+    Assert(!state.CanEditBlend());Assert(!state.AdjustBlend(1));Assert(!edit.SetVertexBlend(state.Model,"mesh",0,0,1,500000).Ok);AssertEq(project.Encode(state.Model),original);Assert(!state.Dirty);
+}
