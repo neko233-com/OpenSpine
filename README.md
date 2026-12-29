@@ -179,7 +179,7 @@ perform GPU skinning or validate physical mouse input.
 ### Explicit JSON editor project conversion
 
 Two different project families currently use the `.spx` extension. Native
-OpenSpine SPX/1–15 is tab-separated; JSON editor-project version 1 is a different
+OpenSpine SPX/1–16 is tab-separated; JSON editor-project version 1 is a different
 format. Ordinary open/validate rejects JSON rather than confusing the formats.
 A separately invoked converter accepts a deliberately narrow bind-pose, rigid region, and linear translation/rotation subset:
 
@@ -560,3 +560,7 @@ SPX/15 supports native and bounded original 4.3 mesh deform keys, correctly
 distinguishing unweighted absolute versus weighted local offsets. Animation
 Inspector edits local per-influence X/Y with Undo and exact timeline selection.
 [Deform contract](docs/SPX.md#spx-version-15-deform-key-tracks).
+
+SPX/16 retains original sampled cubic deform progress and exact raw timing,
+with explicit linearization and Undo rather than silent native substitution.
+[Sampled deform contract](docs/SPX.md#spx-version-16-source-sampled-cubic-deform-progress).

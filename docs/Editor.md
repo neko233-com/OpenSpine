@@ -668,3 +668,14 @@ weighted source sparse remap, CPU world X=-40 at t=.5, followed by a
 registered local X+5 key edit changing the weighted world point by +1.25.
 The same-time GPU selected-mesh mask changed 336 pixels. Stable timeline
 hit, registered Undo, exact original encoded model/mask all verified.
+
+### Sampled source deform curves
+
+For a valid imported sampled cubic source segment, the Deform Inspector
+offers explicit "Sampled cubic → linear" with Undo. Interior arbitrary key
+edits disable until explicit linearization, avoiding implicit curve splitting.
+The original pure reference progress was independently evaluated on small
+synthetic samples (including a 0.9 raw endpoint); six checked values match
+within 1e-12. Actual M4 CGL selected mesh at the same t=.5 changed from
+X≈−41.06258 sampled to −40 linear, with 319 real framebuffer mask pixels
+changed and exact Undo restored.

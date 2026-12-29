@@ -419,7 +419,7 @@ fn SourceAttachmentId(model:project.Model,group:project.SlotGroup,name:string)->
     for i in 0..model.Meshes.Len(){const mesh=model.Meshes[i];if(mesh.Name==name){for j in 0..group.Members.Len(){if(group.Members[j]==mesh.Id){return mesh.Id;}}}}
     return "";
 }
-class SourceDeformImport {Ok:bool;Keys:[project.DeformKey];Durations:[float64];}
+class SourceDeformImport {Ok:bool;Keys:[project.DeformKey];Curves:[project.DeformCurve];Durations:[float64];}
 fn SourceMeshTarget(model:project.Model,slot:string,name:string)->int32{
     const logical=LogicalSlots(model);
     for i in 0..logical.Len(){if(logical[i].Name!=slot){continue;}
@@ -427,7 +427,7 @@ fn SourceMeshTarget(model:project.Model,slot:string,name:string)->int32{
     }return -1;
 }
 fn SourceDeforms(scan:jsonwire.Scan,index:int32,model:project.Model,layouts:[SourceMeshLayout])->SourceDeformImport{
-    var failed=new SourceDeformImport{Ok:false,Keys:[],Durations:[]};var result=new SourceDeformImport{Ok:true,Keys:[],Durations:[]};
+    var failed=new SourceDeformImport{Ok:false,Keys:[],Curves:[],Durations:[]};var result=new SourceDeformImport{Ok:true,Keys:[],Curves:[],Durations:[]};
     if(index<0){return result;}const animations=Object(scan,index,"*");if(!animations.Ok){return failed;}
     var scalars:int32=0;
     for a in 0..animations.Value.Len(){
@@ -446,14 +446,22 @@ fn SourceDeforms(scan:jsonwire.Scan,index:int32,model:project.Model,layouts:[Sou
                 if(layout.Map.Len()!=size){return failed;}
                 const timeline=Object(scan,attachment.Value,"deform");const keys=FieldAt(timeline,"deform");
                 if(!timeline.Ok || Kind(scan,keys)!="array_start"){return failed;}
-                var i=keys+1;var previous:float64=-1.0;
+                var i=keys+1;var previous:float64=-1.0;var previousRaw:float64=-1.0;var pending:[float64]=[];
                 while(Kind(scan,i)!="array_end"){
                     if(result.Keys.Len()>=1024){return failed;}scalars+=size;if(scalars>32768){return failed;}
                     const k=Object(scan,i,"time|vertices|offset|curve");if(!k.Ok){return failed;}
                     const raw=Numeric(scan,FieldAt(k,"time"),0.0);const frame=(raw.Value as float32) as float64;
-                    if(!raw.Ok || raw.Value<0.0 || frame<=previous){return failed;}previous=frame;if(frame>duration){duration=frame;}
+                    if(!raw.Ok || raw.Value<0.0 || frame<=previous){return failed;}
+                    if(pending.Len()==4){
+                        if(result.Curves.Len()>=1024){return failed;}
+                        result.Curves.Push(new project.DeformCurve{ClipIndex:a,MeshId:mesh.Id,Start:previous,End:frame,RawStart:previousRaw,RawEnd:raw.Value,X1:pending[0],Y1:pending[1],X2:pending[2],Y2:pending[3]});
+                    }
+                    previous=frame;previousRaw=raw.Value;if(frame>duration){duration=frame;}pending=[];
                     const curve=FieldAt(k,"curve");var step=false;
-                    if(curve>=0){if(Text(scan,curve)!="stepped"){return failed;}step=true;}
+                    if(curve>=0){
+                        if(Text(scan,curve)=="stepped"){step=true;}
+                        else{const controls=MeshArray(scan,curve,4);if(!controls.Ok || controls.Values.Len()!=4){return failed;}pending=controls.Values;}
+                    }
                     var offset:int32=0;const offsetAt=FieldAt(k,"offset");
                     if(offsetAt>=0){const n=project.ParseEventInteger(Raw(scan,offsetAt));if(!n.Ok || n.Value<0 || n.Value>size){return failed;}offset=n.Value;}
                     var sparse:[float64]=[];const verts=FieldAt(k,"vertices");
@@ -470,7 +478,7 @@ fn SourceDeforms(scan:jsonwire.Scan,index:int32,model:project.Model,layouts:[Sou
                     result.Keys.Push(new project.DeformKey{ClipIndex:a,MeshId:mesh.Id,Time:frame,Mode:mode,Step:step,Values:values});
                     i=Next(scan,i);if(Kind(scan,i)=="comma"){i+=1;}else if(Kind(scan,i)!="array_end"){return failed;}
                 }
-                if(previous<0.0){return failed;}
+                if(previous<0.0 || pending.Len()!=0){return failed;}
             }
         }
         result.Durations.Push(duration);
@@ -692,7 +700,7 @@ pub fn ConvertLegacy(text: string) -> ImportResult {
     if(!deforms.Ok || (deforms.Keys.Len()>0 && version!="4.3" && !version.StartsWith("4.3."))){return Error("unsupported source deform timeline, target, curve or shape");}
     const animations = ImportAnimations(scan,FieldAt(doc,"animations"),model,version=="4.3" || version.StartsWith("4.3."),deforms.Durations);
     if (animations.Error != "") { return Error(animations.Error); }
-    model.Clips=animations.Clips;model.Curves=animations.Curves;model.EventKeys=animations.EventKeys;model.DrawKeys=animations.DrawKeys;model.AttachmentKeys=animations.AttachmentKeys;model.DeformKeys=deforms.Keys;
+    model.Clips=animations.Clips;model.Curves=animations.Curves;model.EventKeys=animations.EventKeys;model.DrawKeys=animations.DrawKeys;model.AttachmentKeys=animations.AttachmentKeys;model.DeformKeys=deforms.Keys;model.DeformCurves=deforms.Curves;
     const validation = project.Validate(model);
     if (validation != "") { return Error(validation); }
     return new ImportResult { Ok: true, Value: model, Error: "" };

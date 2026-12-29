@@ -445,9 +445,11 @@ fn DeformProperties(view:gui.Ui,state:editor.State,x:int64,y:int64){
     CompactLabel(view,x+12,y+48,156,state.Model.Bones[state.WeightBone].Name,Muted,Panel);
     if(vertex.Influences.Len()>1){CompactButton(view,"deformBonePrev",x+177,y+46,30,"-",Ink,Selected);CompactButton(view,"deformBoneNext",x+211,y+46,30,"+",Ink,Selected);}
     var label="Offset ";if(sample.Mode==1){label="Absolute ";}
-    Property(view,state,x,y+74,label+"X",sample.Values[index],"deformX",true);
-    Property(view,state,x,y+100,label+"Y",sample.Values[index+1],"deformY",true);
-    const key=state.CurrentDeformKey();if(key>=0){var style="Linear";if(state.Model.DeformKeys[key].Step){style="Stepped";}
+    const key=state.CurrentDeformKey();const curve=state.SelectedDeformCurve();const enabled=curve<0 || key>=0;
+    Property(view,state,x,y+74,label+"X",sample.Values[index],"deformX",enabled);
+    Property(view,state,x,y+100,label+"Y",sample.Values[index+1],"deformY",enabled);
+    if(curve>=0){CompactButton(view,"deformCurveLinear",x+12,y+126,230,"Sampled cubic → linear",Ink,Selected);}
+    else if(key>=0){var style="Linear";if(state.Model.DeformKeys[key].Step){style="Stepped";}
         CompactButton(view,"deformStep",x+12,y+126,110,style,Ink,Selected);CompactButton(view,"deformRemove",x+132,y+126,110,"Remove key",Ink,Selected);
     }else{CompactLabel(view,x+12,y+126,230,"Edit to create key",Muted,Panel);}
 }
@@ -1041,6 +1043,7 @@ pub fn Action(view:gui.Ui,state:editor.State,path:string,key:int64,target:string
     if(target=="deformX+"){state.ChangeDeform(0,5.0);return;}
     if(target=="deformY-"){state.ChangeDeform(1,-5.0);return;}
     if(target=="deformY+"){state.ChangeDeform(1,5.0);return;}
+    if(target=="deformCurveLinear"){state.RemoveSelectedDeformCurve();return;}
     if(target=="deformStep"){state.ChangeDeform(2,0.0);return;}
     if(target=="deformRemove"){state.ChangeDeform(3,0.0);return;}
     if(target.StartsWith("deformKey:")){for i in 0..state.Model.DeformKeys.Len(){if(target==project.DeformKeyIdentity(state.Model,i)){state.SelectDeformKey(i);return;}}}
@@ -1825,4 +1828,21 @@ pub fn RunDeformSmoke(input:string,before:string,after:string,restored:string){
     ProbeClick(view,state,input,"undo",preview);AssertEq(project.Encode(state.Model),initial);
     Draw(view,state,input,preview);view.capture_path=restored;gui.present(view);
     preview.Clear(view);gui.shutdown(view);Io.Println("source deform CPU remap, registered authoring, stable timeline ID and Undo passed");
+}
+
+pub fn RunSampledDeformSmoke(input:string,before:string,after:string,restored:string){
+    var state=editor.Create();state.Reload(input);const initial=project.Encode(state.Model);AssertEq(state.Model.DeformCurves.Len(),1);
+    var view=gui.window("OpenSpine sampled deform curve",1280,800);var preview=NewPreview();gui.poll(view);
+    Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"mesh:0",preview);
+    Assert(state.Scrub(0.5));Draw(view,state,input,preview);gui.present(view);
+    state.SetInspectorScroll(InspectorLimit,InspectorLimit);Draw(view,state,input,preview);gui.present(view);
+    Assert(HasHit(view,"deformCurveLinear"));Assert(!HasHit(view,"deformX+"));
+    const point=skin.EvaluateMesh(state.Model,0,0,0.5);Assert(point.Ok);Assert(Math.Abs(point.Points[0].X+41.06258)<0.00001);
+    Draw(view,state,input,preview);view.capture_path=before;gui.present(view);
+    ProbeClick(view,state,input,"deformCurveLinear",preview);AssertEq(state.Model.DeformCurves.Len(),0);
+    const linear=skin.EvaluateMesh(state.Model,0,0,0.5);Assert(linear.Ok);Assert(Math.Abs(linear.Points[0].X+40.0)<0.000001);
+    Draw(view,state,input,preview);view.capture_path=after;gui.present(view);
+    ProbeClick(view,state,input,"undo",preview);AssertEq(project.Encode(state.Model),initial);
+    Draw(view,state,input,preview);view.capture_path=restored;gui.present(view);
+    preview.Clear(view);gui.shutdown(view);Io.Println("source sampled deform progress, explicit linear conversion and Undo passed");
 }

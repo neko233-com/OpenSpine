@@ -501,7 +501,7 @@ Original JSON uses
 `animations.<clip>.attachments.default.<slot>.<mesh>.deform`.
 Sparse `offset` (scalar index) and `vertices` are expanded with zero
 relative offsets, including omitted vertices at setup. Out-of-bounds shapes,
-collapsed times, unknown/mixed targets, non-linear/stepped curves and
+collapsed times, unknown/mixed targets, unsupported curve shapes and
 other attachment timeline types refuse. Source unweighted keys are expanded
 to absolute local positions, not treated as weighted offsets. At most 1,024
 keys and 32,768 values per project; original 1 MiB encoded file cap.
@@ -512,5 +512,26 @@ Modes 1/2 use float32 narrowed values. Geometry, topology, influence edits
 and mesh deletion refuse while deform keys reference the mesh. Explicit clip
 deletion removes its attached keys and remaps remaining clip indices. Clear
 all deform keys to return to the appropriate previous SPX format; old
-SPX/1–14 encode unchanged. No automatic deform remap, cubic source curves,
+SPX/1–14 encode unchanged. No automatic deform remap, unrestricted source curves,
 linked/shared attachment interpolation or multi-track blending.
+
+## SPX version 16: source sampled cubic deform progress
+
+`deform-curve CLIP MESH START_HEX END_HEX RAW_START_HEX RAW_END_HEX X1_HEX Y1_HEX X2_HEX Y2_HEX`
+is an outgoing original-mode segment after deform key records. Original
+4.3 deform cubic curves use normalized progress (0–1), not per-channel
+absolute transform values. The native reader stores raw plain-decimal source
+endpoint times and handles, preserves their float32 frame identity, computes
+the original nine interior float32 progress/time samples using the distinct
+deform coefficient, and linearly interpolates their ten spans. Time controls
+must be monotone within raw endpoints, progress handles/nodes restricted to
+0–1, sample times strictly increasing. Existing exact adjacent keys required
+and no stepped conflict; implicit insertion within a sampled segment or
+endpoint removal is rejected. Endpoint values can change without changing
+the progress curve. No unrestricted overshoot or linked/multitrack promise.
+
+CLI `inspect-deform-curves INPUT`,
+`set-deform-curve INPUT OUTPUT CLIP MESH RAW_START RAW_END X1 Y1 X2 Y2`,
+`remove-deform-curve INPUT OUTPUT CLIP MESH START`.
+Explicit remove linearizes the segment and restores SPX/15 if the last
+sampled curve; previous format bytes remain unchanged without curves.

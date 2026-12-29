@@ -59,7 +59,24 @@ fn SourceDeformSparseWeightedRemapAndAbsoluteRigid(){
     AssertEq(project.SampleDeform(m,weighted,0,0.125).Values.Len(),0);
     const encoded=project.Encode(m);Assert(encoded.StartsWith("SPX\t15\n"));AssertEq(project.Encode(project.Decode(encoded).Value),encoded);
     Assert(!legacy.ConvertLegacy(source.Replace(r#""offset":0"#,r#""offset":12"#)).Ok);
-    Assert(!legacy.ConvertLegacy(source.Replace(r#""curve":"stepped""#,r#""curve":[0.25,0,0.75,1]"#)).Ok);
+    Assert(!legacy.ConvertLegacy(source.Replace(r#""curve":"stepped""#,r#""curve":[0.75,0,0.25,1]"#)).Ok);
     Assert(!legacy.ConvertLegacy(source.Replace(r#""name":"default""#,r#""name":"Other""#)).Ok);
     Assert(!legacy.ConvertLegacy(source.Replace(r#""time":0.75,"offset""#,r#""time":0.25,"offset""#)).Ok);
+}
+@Test
+fn SourceSampledDeformProgressMatchesReference(){
+    const section=r#""attachments":{"default":{"Body":{"Weighted":{"deform":[{"time":0.25,"curve":[0.3,0,0.4,0.1]},{"time":0.75,"vertices":[40,0]}]}}}},"bones":{"Three""#;
+    const source=Fixture().Replace(r#""bones":{"Three""#,section);const p=legacy.ConvertLegacy(source);Assert(p.Ok);const m=p.Value;
+    AssertEq(m.DeformCurves.Len(),1);const c=m.DeformCurves[0];
+    const times:[float64]=[0.3,0.4,0.5,0.6,0.7];const expected:[float64]=[0.030942962022299153,0.18682093533678457,0.39374195417818031,0.6268200012764884,0.87374616718340281];
+    for i in 0..times.Len(){Assert(Math.Abs(project.SampledDeformPercent(c,times[i])-expected[i])<0.000000000001);}
+    AssertEq(project.SampledDeformPercent(c,0.25),0.0);AssertEq(project.SampledDeformPercent(c,0.75),1.0);
+    const sampled=project.SampleDeform(m,m.Meshes[0].Id,0,0.5);Assert(Math.Abs(sampled.Values[6]-15.749678)<0.00001);
+    const encoded=project.Encode(m);Assert(encoded.StartsWith("SPX\t16\n"));AssertEq(project.Encode(project.Decode(encoded).Value),encoded);
+    // The fixture contains four 0.25 weights; only replace time tokens.
+    const exactDecimal=legacy.ConvertLegacy(source.Replace(r#""time":0.25"#,r#""time":0.1"#).Replace(r#""time":0.75,"vertices""#,r#""time":0.9,"vertices""#).Replace("[0.3,0,0.4,0.1]","[0.2,0.1,0.7,0.8]"));
+    Assert(exactDecimal.Ok);const dc=exactDecimal.Value.DeformCurves[0];AssertEq(dc.RawEnd,0.9);AssertEq(dc.End,(0.9 as float32) as float64);
+    Assert(Math.Abs(project.SampledDeformPercent(dc,0.5)-0.51129194694035296)<0.000000000001);
+    Assert(!legacy.ConvertLegacy(source.Replace("[0.3,0,0.4,0.1]","[0.4,0,0.3,0.1]")).Ok);
+    Assert(!legacy.ConvertLegacy(source.Replace("[0.3,0,0.4,0.1]","[0.3,-1,0.4,0.1]")).Ok);
 }

@@ -19,7 +19,7 @@ def main():
         assert len(keys)==4 and keys[0][3]=="2" and keys[1][3]=="2" and keys[2][3]=="1"
         assert float(keys[1][5+6])==40 and float(keys[1][5])==0
         mesh=keys[0][1];run(core,"roundtrip",output,copy);assert copy.read_bytes()==exact
-        for invalid in [text.replace('"offset":0','"offset":12'),text.replace('"curve":"stepped"','"curve":[0.25,0,0.75,1]')]:
+        for invalid in [text.replace('"offset":0','"offset":12'),text.replace('"curve":"stepped"','"curve":[0.75,0,0.25,1]')]:
             bad.write_text(invalid);run(core,"import-editor-project",bad,rejected,success=False);assert not rejected.exists()
         run(core,"set-deform-key",output,rejected,"Move",mesh,.5,2,"linear",0,0,0,0,0,0,success=False)
         assert not rejected.exists()
