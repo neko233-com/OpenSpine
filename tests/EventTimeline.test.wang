@@ -1,0 +1,56 @@
+import "../src/Project.wang" as project;
+import "../src/Edit.wang" as edit;
+import "../src/EditorImport.wang" as legacy;
+fn Model()->project.Model{
+    var m=project.NewSample();
+    const definition=edit.SetEventDefinition(m,"Hit",-2147483648,2.5,"default\n有效");Assert(definition.Ok);
+    const late=edit.SetEventKey(definition.Value,"End",0,1.0,"Hit",0,0,0.0,"");Assert(late.Ok);
+    const first=edit.SetEventKey(late.Value,"Start",0,0.0,"Hit",0,0,0.0,"");Assert(first.Ok);
+    const middle=edit.SetEventKey(first.Value,"MidA",0,0.5,"Hit",7,2147483647,7.0,"");Assert(middle.Ok);
+    const duplicate=edit.SetEventKey(middle.Value,"MidB",0,0.5,"Hit",4,0,0.0,"other");Assert(duplicate.Ok);return duplicate.Value;
+}
+@Test
+fn DefaultsOverridesChronologicalDuplicatesAndForwardWrap(){
+    const m=Model();const text=project.Encode(m);Assert(text.StartsWith("SPX\t11\n"));
+    const read=project.Decode(text);Assert(read.Ok);AssertEq(project.Encode(read.Value),text);
+    const first=project.CollectEvents(m,0,-1.0,0.5,0);Assert(first.Ok);AssertEq(first.Events.Len(),3);AssertEq(first.Events[0].Id,"Start");
+    AssertEq(first.Events[0].Integer,-2147483648);AssertEq(first.Events[0].Text,"default\n有效");
+    AssertEq(first.Events[1].Id,"MidA");AssertEq(first.Events[1].Integer,2147483647);AssertEq(first.Events[1].Number,7.0);AssertEq(first.Events[1].Text,"");
+    AssertEq(first.Events[2].Id,"MidB");AssertEq(first.Events[2].Text,"other");
+    const rest=project.CollectEvents(m,0,0.5,1.0,0);Assert(rest.Ok);AssertEq(rest.Events.Len(),1);AssertEq(rest.Events[0].Id,"End");
+    const wrap=project.CollectEvents(m,0,0.75,0.5,1);Assert(wrap.Ok);AssertEq(wrap.Events.Len(),4);AssertEq(wrap.Events[0].Id,"End");AssertEq(wrap.Events[0].Loop,0);AssertEq(wrap.Events[1].Id,"Start");AssertEq(wrap.Events[1].Loop,1);
+    AssertEq(project.CollectEvents(m,0,0.5,0.5,0).Events.Len(),0);
+    Assert(!project.CollectEvents(m,0,0.75,0.25,0).Ok);Assert(!project.CollectEvents(m,0,0.0,1.0,5).Ok);
+    AssertEq(project.Encode(m),text);
+}
+@Test
+fn ExplicitEditPreservesStableIdentityAndHistory(){
+    const m=Model();const before=project.Encode(m);
+    Assert(!edit.RemoveEventDefinition(m,"Hit").Ok);
+    Assert(!edit.SetEventKey(m,"Invalid",0,0.3,"Missing",0,0,0.0,"").Ok);
+    Assert(!edit.SetEventKey(m,"Invalid",0,0.3,"Hit",0,1,0.0,"").Ok);
+    Assert(!edit.SetEventKey(m,"Invalid",0,2.0,"Hit",0,0,0.0,"").Ok);
+    const move=edit.SetEventKey(m,"MidA",0,0.75,"Hit",7,1,2.0,"new");Assert(move.Ok);
+    AssertEq(move.Value.EventKeys[2].Id,"MidA");
+    const updated=edit.SetEventDefinition(move.Value,"Hit",4,9.0,"new default");Assert(updated.Ok);
+    AssertEq(project.CollectEvents(updated.Value,0,-1.0,0.1,0).Events[0].Integer,4);
+    const history=edit.BeginHistory(m);AssertEq(edit.Record(history,updated.Value),"");AssertEq(project.Encode(edit.Undo(history).Value),before);
+    const clip=edit.AddClip(updated.Value,"Second",2.0);Assert(clip.Ok);
+    const added=edit.SetEventKey(clip.Value,"SecondOne",1,1.5,"Hit",0,0,0.0,"");Assert(added.Ok);
+    const removed=edit.RemoveClip(added.Value,0);Assert(removed.Ok);AssertEq(removed.Value.EventKeys.Len(),1);AssertEq(removed.Value.EventKeys[0].ClipIndex,0);
+    const last=edit.RemoveEventKey(removed.Value,"SecondOne");Assert(last.Ok);
+    const clean=edit.RemoveEventDefinition(last.Value,"Hit");Assert(clean.Ok);Assert(!project.Encode(clean.Value).StartsWith("SPX\t11\n"));
+    AssertEq(project.Encode(m),before);
+}
+@Test
+fn SourceEventsWithAbsentAndExplicitPayloadAndEventOnlyClip(){
+    const source=r#"{"format":"spine-editor-x-project","version":1,"skeletons":[{"name":"Events","document":{"skeleton":{"spine":"4.3"},"bones":[{"name":"Root"}],"events":{"Hit":{"int":-2147483648,"float":2.5,"string":"default"},"Start":{}},"animations":{"Only":{"events":[{"name":"Start"},{"time":0.3,"name":"Hit"},{"time":0.3,"name":"Hit","int":2147483647,"string":""},{"time":1,"name":"Hit","float":0}]}}}}]}"#;
+    const read=legacy.ConvertLegacy(source);Assert(read.Ok);AssertEq(read.Value.EventDefinitions.Len(),2);AssertEq(read.Value.EventKeys.Len(),4);AssertEq(read.Value.Clips[0].Keys.Len(),0);
+    AssertEq(read.Value.EventKeys[1].Time,(0.3 as float32) as float64);
+    const values=project.CollectEvents(read.Value,0,-1.0,1.0,0);Assert(values.Ok);AssertEq(values.Events.Len(),4);AssertEq(values.Events[1].Integer,-2147483648);AssertEq(values.Events[2].Integer,2147483647);AssertEq(values.Events[2].Text,"");AssertEq(values.Events[3].Number,0.0);
+    AssertEq(values.Events[1].Id,"Event_0_1");AssertEq(values.Events[2].Id,"Event_0_2");
+    Assert(!legacy.ConvertLegacy(source.Replace(r#""int":-2147483648"#,r#""int":-2147483649"#)).Ok);
+    Assert(!legacy.ConvertLegacy(source.Replace(r#""string":"default""#,r#""string":"default","audio":"Clip.ogg""#)).Ok);
+    Assert(!legacy.ConvertLegacy(source.Replace(r#""name":"Start"}"#,r#""name":"Missing"}"#)).Ok);
+    const encoded=project.Encode(read.Value);AssertEq(project.Encode(project.Decode(encoded).Value),encoded);
+}

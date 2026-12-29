@@ -544,3 +544,21 @@ The selected PNG candidate now uses the distinct Wang 8 MiB bounded-large
 held-file API; original default byte-read cap unchanged. Actual same-dimension
 2048×1100 low/high-entropy PNGs (12,477/1,529,073 encoded bytes) both rendered
 native crops and Undo while retaining source and companion data.
+
+
+### Event occurrence authoring and preview dispatch
+
+Dopesheet New event type creates a deterministic definition, the event
+lane Add creates a stable ID at the cursor, and marker clicks select
+occurrences by exact ID. Definition arrows affect subsequent additions;
+event Inspector edits time ±10ms, int/float values, defaults, deletion
+and previous/next occurrence navigation. Duplicate markers at a time
+can be reached through previous/next even when visually overlapped.
+Explicit text payload and custom definition names are exact CLI authoring;
+audio is not played. During ordinary forward preview playback, the
+event cursor dispatches exclusive-from inclusive-to including initial
+zero and loop boundaries, status shows total fired and last name. Seek
+does not dispatch. Actual M4 CGL registered controls, value edit,
+one-wrap playback and exact model Undo changed 9,295 lane pixels and
+restored all of them. The Dev semantic marker IDs remain real registered
+controls; no invented OS input.

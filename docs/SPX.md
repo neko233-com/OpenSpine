@@ -284,3 +284,43 @@ verified against the privately executed original pure sample-table
 algorithm plus its interpolation contract (max absolute error
 3.553e-15). This is a sampled component subset, not whole source playback,
 mixing, pose or original-project parity.
+
+
+## SPX version 11: timed gameplay events
+
+After all optional geometry/profile/curve records, one or more definitions:
+
+`event-def<TAB>NAME<TAB>INT32<TAB>FLOAT_HEX<TAB>BASE64_UTF8_TEXT`
+
+and zero or more occurrences:
+
+`event-key<TAB>ID<TAB>CLIP_INDEX<TAB>TIME_HEX<TAB>NAME<TAB>MASK<TAB>INT32<TAB>FLOAT_HEX<TAB>BASE64_UTF8_TEXT`
+
+Definition names are unique validated UTF-8 names; occurrence stable IDs
+are globally unique in the event namespace, ASCII alphanumeric/underscore/
+hyphen. Clip indices and mask 0–7 canonical decimal. Override bits int=1,
+float=2, text=4; unset fields must hold canonical zero/empty and resolve
+from the referenced definition. Empty explicit overridden string is distinct
+from inheritance. Int supports the full signed int32 range; finite binary64
+float magnitude ≤1M; text ≤1,024 UTF-8 bytes without NUL, Base64 preserves
+tabs/newlines. Source event definitions and events with audio or volume/
+balance semantics are rejected until supported. Same-time duplicates remain
+distinct by stable ID and stored insertion order; occurrence records are
+chronological by clip and time. Definitions ≤256, occurrences ≤4,096,
+line cap 17,100 and total 1 MiB. SPX/11 retains prior optional sampled/native
+curve and atlas records; removing all definitions/occurrences selects the
+lowest applicable prior format.
+
+`CollectEvents(model,clip,from,to,wraps)` gathers exclusive-from inclusive-to
+on a forward playhead. Initial from=-1 includes time zero; on a wrap dispatch
+tail through duration, then head from zero, preserving exact duplicate order.
+Wrap count 0–4 and batch limit 8,192, rejection returns no partial list.
+A seek or scrub does not dispatch. The CLI `events-between INPUT CLIP FROM TO WRAPS`
+prints loop ordinal, occurrence ID, time, name, resolved integer/float/text
+(base64) as TSV. Definitions/keys may be edited via set-event-definition,
+set-event-key, remove-event-key and remove-event-definition, or queried with
+inspect-events. Referenced definitions refuse removal until occurrences
+removed. Source 4.3 event-only clips/defaults/overrides and narrow float32
+event frame time are imported explicitly; raw source bytes unchanged.
+No source audio, reverse playhead, multi-track mixing or arbitrary event
+callback execution is asserted.

@@ -84,7 +84,8 @@ The remaining unchecked feature gates below remain open.
 - [x] Native SPX/6 outgoing per-component stepped interpolation with linear default; mixed source translate/rotate time-union import, explicit mask edit and key update/deletion preservation; VM/native focused step1/1, import9/9 and native actual CLI pose.
 - [x] Native SPX/9 exact outgoing per-component monotone-time cubic curves (absolute control values, exact adjacent endpoints), CLI set/remove/inspect, Graph X/Y/rotation channel, exact marker selection, Ease/Linear and numeric handle authoring with Undo. VM/native3/3, native endpoints/midpoint and invalid adjacency/step rejection; actual M4 CGL 972 changed graph-line pixels and exact mask Undo. Source 4.3 sampled mode distinct (next row).
 - [x] SPX/10 explicit 4.3 source sampled mode for translation X/Y and rotation arrays; raw relative endpoints/handles/bind offset and pre-narrowed times retained numerically, native key times f32 narrowed, fixed original nine-point cache/ten-segment interpolation. VM/native2/2, actual original pure reference executed privately on synthetic data (54 component samples, max abs error 3.553e-15 incl decimal .9); native CLI exact source/reset and failed mixed-split/endpoint preservation, actual CGL sampled→native conversion 2,072 graph pixels and exact Undo. Reject collapsed f32 times, union split, unsupported fields.
-- [ ] Source sampled interval splitting across independent mixed tracks, free handle dragging, events, animation blending, root motion and richer timeline.
+- [x] SPX/11 event definitions and stable occurrence IDs, inherited/default and explicit int32/float/UTF8 string override mask, chronological duplicate same-time order, bounded forward/wrap collection; event-only source clips and 4.3 event frame narrowing. CLI create/edit/remove/inspect/events-between, actual native event lane/Inspector creation + override, playback/scrub/loop and Undo. VM/native3/3 plus editor state 15/15 accumulated (14 baseline and focused zero-time resume test), actual 9,295 changed lane pixels and zero Undo residual. Packaged external semantic event definition/occurrence/int edit/3 Undo passed alongside exact verified capture and dual-isolated Dev; source receipt 886a55e6, compiler a07d6961, Release d3380c12, Dev 30ca1851, screenshot be37e372 (before narrow malformed-duration guard). Source audio/volume/balance, reverse/multi-track dispatch remain open.
+- [ ] Source sampled interval splitting across independent mixed tracks, free handle dragging, audio cue playback, reverse/multi-track event dispatch, animation blending, root motion and richer timeline.
 - [ ] Versioned export/runtime reader and agent batch inspection/edit workflow.
 - [ ] Windows and Linux native gates, macOS editor interaction acceptance.
 - [ ] Large-project performance and memory budgets, failure handling, production sign-off.
@@ -116,7 +117,7 @@ The remaining unchecked feature gates below remain open.
 
 | Workflow | Current local evidence |
 |---|---|
-| Project lifecycle and format | Native SPX/1–10 save/load; strict selected-member migration, original inventory and immutable source snapshot |
+| Project lifecycle and format | Native SPX/1–11 save/load; strict selected-member migration, original inventory and immutable source snapshot |
 | Skeleton setup | Core/CLI and native viewport |
 | Slots and regions | Rigid regions, preview/edit controls, explicit static SPX/7 unified region/mesh ordering |
 | Skin and mesh | Weighted mesh persistence, rigid-region conversion, limited two-bone weight editing and textured preview; full topology/skins open |
@@ -125,7 +126,7 @@ The remaining unchecked feature gates below remain open.
 | Constraint editing/persistence | SPX/4 persisted IK, native editor target controls, undo/redo; richer constraints open |
 | Animation transform tracks | Native transform keys; conservative relative translate/rotate import, mixed outgoing linear/step SPX/6 |
 | Curve graph and dopesheet | Actual key rows and X/Y/rotation graphs, clicked exact markers, native cubic Ease/Linear/numeric handle editing and Undo, cursor/zoom/pan/snap/time nudge/captured key drag; preserved source 4.3 sampled curve subset and explicit conversion; mixed source interval splitting/free handle dragging/physical input open |
-| Events and richer tracks | Open |
+| Events and richer tracks | SPX/11 native and supported source event definitions/occurrences, inherited/overridden payloads, deterministic forward/wrap dispatch and actual editor event lane; audio/reverse/multi-track richer tracks open |
 | Editor history | Bounded undo/redo |
 | Resource/author state | SPX/5 bounded source-profile metadata and relative asset prefix plus immutable companion snapshot; live author-state migration open |
 | Import/export | Strict supported single-member/explicit selected-member native conversion; lossless active selection, snapshots; full original format fidelity open |

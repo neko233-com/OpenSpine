@@ -129,6 +129,20 @@ def verify(tool: Path, compiler: Path, output: Path | None, installed_release: P
             assert changed["dirty"] and changed["modelSha256"] != before
             undo = action(tool, dev_root, control(tool, dev_root, "inspect"), "undo")
             assert not undo["dirty"] and undo["modelSha256"] == before
+            created = action(tool, dev_root, control(tool, dev_root, "inspect"), "eventDefine")
+            assert created["eventDefinitions"] == 1 and created["dirty"]
+            occurrence = action(tool, dev_root, control(tool, dev_root, "inspect"), "eventAdd")
+            assert occurrence["selectedEvent"] == "EventKey1" and occurrence["eventCount"] == 1
+            event_control = control(tool, dev_root, "query", "--id", "eventKey:EventKey1")
+            assert event_control["controls"][0]["role"] == "listitem"
+            assert "selected" in event_control["controls"][0]["states"]
+            edited = action(tool, dev_root, control(tool, dev_root, "inspect"), "eventInteger+")
+            assert edited["modelSha256"] != occurrence["modelSha256"]
+            action(tool, dev_root, control(tool, dev_root, "inspect"), "undo")
+            undone = action(tool, dev_root, control(tool, dev_root, "inspect"), "undo")
+            assert undone["eventCount"] == 0
+            undone = action(tool, dev_root, control(tool, dev_root, "inspect"), "undo")
+            assert undone["eventDefinitions"] == 0 and undone["modelSha256"] == before
             tabs = control(tool, dev_root, "query", "--role", "tab", "--limit", "2")
             assert tabs["total"] >= 6 and len(tabs["controls"]) == 2
             slider = control(tool, dev_root, "query", "--id", "timeline")

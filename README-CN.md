@@ -80,7 +80,7 @@ SPX/3 加权网格编辑器预览已落地：真实 CPU 蒙皮坐标投影为 GP
 
 ### JSON 编辑器工程转换
 
-两种不同格式共用 .spx 后缀：本工程 SPX/1–10 与 JSON 编辑器工程 v1
+两种不同格式共用 .spx 后缀：本工程 SPX/1–11 与 JSON 编辑器工程 v1
 不可混用，普通打开/验证会拒绝 JSON。显式 inspect-editor-project 检查
 可转换性，import-editor-project 将受限绑定姿势、刚性挂件与线性平移/旋转轨道转换为新的目标文件，不写源文件。
 `wang run src/Main.wang -- import-editor-project Original.spx NewNative.spx`
@@ -213,3 +213,14 @@ float32 时间重合及不支持旋转/字段均拒绝，不覆盖源文件或�
 新 Wang 独立 8 MiB 有界读接口不改变默认 1 MiB 契约。同尺寸 2048×1100
 低/高熵 PNG 压缩 12,477 / 1,529,073 字节，均通过实际 GPU 裁剪；
 旧 1 MiB 读接口拒绝高熵样本且不覆盖现有输出。不保留大型用例。
+
+### SPX/11 游戏动画事件
+
+定义与稳定事件 ID 支持 int32、float、UTF-8 字符串，mask 位 1/2/4
+控制覆盖默认值，保留同时刻重复事件。CLI `set-event-definition`、
+`set-event-key`、`inspect-events`、`events-between` 等；播放前向
+(from,to]，-1 初始含零点，可限定 0–4 次环绕，拖动时间轴不触发。
+Dopesheet 可新建事件类型、添加和选择事件，Inspector 调节时间/整数/浮点、
+清除覆盖、删除与 Undo；文本使用精确 CLI。Mac M4 CGL 事件区变化
+9,295 像素，Undo 完全恢复。支持源事件独立动画与默认/覆盖值，音频、
+逆向、多轨混合仍待完成。

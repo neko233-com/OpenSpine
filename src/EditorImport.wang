@@ -218,34 +218,59 @@ fn SplitSampled(track:LinearTrack,next:int32,time:float64)->bool{
 fn OutgoingSampled(track:LinearTrack,next:int32,time:float64)->bool{
     return next>0 && next<track.Keys.Len() && track.Keys[next-1].Controls.Len()>0 && track.Keys[next-1].Time==time;
 }
-class AnimationImport { Error:string; Clips:[project.Clip]; Curves:[project.Curve]; }
+class EventPayload { Ok:bool; Mask:int32; Integer:int32; Number:float64; Text:string; }
+fn ReadEventPayload(scan:jsonwire.Scan,fields:Fields)->EventPayload{
+    var payload=new EventPayload{Ok:false,Mask:0,Integer:0,Number:0.0,Text:""};
+    const integer=FieldAt(fields,"int");const number=FieldAt(fields,"float");const text=FieldAt(fields,"string");
+    if(integer>=0){if(Kind(scan,integer)!="number"){return payload;}const n=project.ParseEventInteger(Raw(scan,integer));if(!n.Ok){return payload;}payload.Integer=n.Value;payload.Mask+=1;}
+    if(number>=0){const n=Numeric(scan,number,0.0);if(!n.Ok){return payload;}payload.Number=n.Value;payload.Mask+=2;}
+    if(text>=0){if(Kind(scan,text)!="string"){return payload;}const value=Text(scan,text);if(value=="" && Raw(scan,text)!=r#""""#){return payload;}payload.Text=value;payload.Mask+=4;}
+    payload.Ok=true;return payload;
+}
+class EventDefinitionImport { Error:string; Definitions:[project.EventDefinition]; }
+fn ImportEventDefinitions(scan:jsonwire.Scan,index:int32)->EventDefinitionImport{
+    var definitions:[project.EventDefinition]=[];
+    if(index<0){return new EventDefinitionImport{Error:"",Definitions:definitions};}
+    const root=Object(scan,index,"*");
+    if(!root.Ok || root.Value.Len()>256){return new EventDefinitionImport{Error:"invalid source event definitions",Definitions:[]};}
+    for i in 0..root.Value.Len(){
+        const entry=root.Value[i];const fields=Object(scan,entry.Value,"int|float|string");
+        if(!fields.Ok){return new EventDefinitionImport{Error:"unsupported source event metadata/audio",Definitions:[]};}
+        const payload=ReadEventPayload(scan,fields);
+        if(!payload.Ok){return new EventDefinitionImport{Error:"invalid source event payload",Definitions:[]};}
+        definitions.Push(new project.EventDefinition{Name:entry.Name,Integer:payload.Integer,Number:payload.Number,Text:payload.Text});
+    }
+    return new EventDefinitionImport{Error:"",Definitions:definitions};
+}
+class AnimationImport { Error:string; Clips:[project.Clip]; Curves:[project.Curve]; EventKeys:[project.EventKey]; }
 fn ImportAnimations(scan: jsonwire.Scan,index: int32,model: project.Model,allowSampled:bool) -> AnimationImport {
-    var clips:[project.Clip]=[];var curves:[project.Curve]=[];
-    if (index < 0) { return new AnimationImport{Error:"",Clips:clips,Curves:curves}; }
+    var clips:[project.Clip]=[];var curves:[project.Curve]=[];var eventKeys:[project.EventKey]=[];
+    if (index < 0) { return new AnimationImport{Error:"",Clips:clips,Curves:curves,EventKeys:eventKeys}; }
     const animations = Object(scan,index,"*");
-    if (!animations.Ok || animations.Value.Len() > 32) { return new AnimationImport{Error:"invalid or oversized animations",Clips:[],Curves:[]}; }
+    if (!animations.Ok || animations.Value.Len() > 32) { return new AnimationImport{Error:"invalid or oversized animations",Clips:[],Curves:[],EventKeys:[]}; }
     var total: int32 = 0;
     for a in 0..animations.Value.Len() {
         const animation = animations.Value[a];
-        const fields = Object(scan,animation.Value,"bones");
-        if (!fields.Ok) { return new AnimationImport{Error:"unsupported animation data",Clips:[],Curves:[]}; }
-        const tracks = Object(scan,FieldAt(fields,"bones"),"*");
-        if (!tracks.Ok || tracks.Value.Len() == 0 || tracks.Value.Len() > 256) { return new AnimationImport{Error:"unsupported empty or oversized animation",Clips:[],Curves:[]}; }
+        const fields = Object(scan,animation.Value,"bones|events");
+        if (!fields.Ok) { return new AnimationImport{Error:"unsupported animation data",Clips:[],Curves:[],EventKeys:[]}; }
+        var tracks=new Fields{Ok:true,Value:[]};
+        const boneAt=FieldAt(fields,"bones");if(boneAt>=0){tracks=Object(scan,boneAt,"*");}
+        if (!tracks.Ok || tracks.Value.Len() > 256) { return new AnimationImport{Error:"unsupported oversized animation",Clips:[],Curves:[],EventKeys:[]}; }
         var clip = new project.Clip { Name: animation.Name, Duration: 0.0, Keys: [] };
         for b in 0..tracks.Value.Len() {
             const track = tracks.Value[b];
             var bone: int32 = -1;
             for j in 0..model.Bones.Len() { if (model.Bones[j].Name == track.Name) { bone = j; } }
-            if (bone < 0) { return new AnimationImport{Error:"animation names unknown bone",Clips:[],Curves:[]}; }
+            if (bone < 0) { return new AnimationImport{Error:"animation names unknown bone",Clips:[],Curves:[],EventKeys:[]}; }
             const timelines = Object(scan,track.Value,"translate|rotate");
-            if (!timelines.Ok || timelines.Value.Len() == 0) { return new AnimationImport{Error:"unsupported bone timeline",Clips:[],Curves:[]}; }
+            if (!timelines.Ok || timelines.Value.Len() == 0) { return new AnimationImport{Error:"unsupported bone timeline",Clips:[],Curves:[],EventKeys:[]}; }
             var translate = ReadTrack(scan,FieldAt(timelines,"translate"),false);
             var rotate = ReadTrack(scan,FieldAt(timelines,"rotate"),true);
-            if (!translate.Ok || !rotate.Ok) { return new AnimationImport{Error:"unsupported transform keys, curve, angle, order or fields",Clips:[],Curves:[]}; }
+            if (!translate.Ok || !rotate.Ok) { return new AnimationImport{Error:"unsupported transform keys, curve, angle, order or fields",Clips:[],Curves:[],EventKeys:[]}; }
             if(translate.Sampled || rotate.Sampled){
-                if(!allowSampled){return new AnimationImport{Error:"sampled curves require explicit 4.3 source metadata",Clips:[],Curves:[]};}
+                if(!allowSampled){return new AnimationImport{Error:"sampled curves require explicit 4.3 source metadata",Clips:[],Curves:[],EventKeys:[]};}
                 translate=NormalizeTrack(translate);rotate=NormalizeTrack(rotate);
-                if(!translate.Ok || !rotate.Ok){return new AnimationImport{Error:"source key times collapse in float32",Clips:[],Curves:[]};}
+                if(!translate.Ok || !rotate.Ok){return new AnimationImport{Error:"source key times collapse in float32",Clips:[],Curves:[],EventKeys:[]};}
             }
             var t: int32 = 0;
             var r: int32 = 0;
@@ -256,16 +281,16 @@ fn ImportAnimations(scan: jsonwire.Scan,index: int32,model: project.Model,allowS
                 if (r < rotate.Keys.Len() && rotate.Keys[r].Time < time) { time = rotate.Keys[r].Time; }
                 if (t < translate.Keys.Len() && translate.Keys[t].Time == time) { t += 1; }
                 if (r < rotate.Keys.Len() && rotate.Keys[r].Time == time) { r += 1; }
-                if (total >= 4096) { return new AnimationImport{Error:"merged native key limit",Clips:[],Curves:[]}; }
-                if(SplitSampled(translate,t,time) || SplitSampled(rotate,r,time)){return new AnimationImport{Error:"mixed key union splits sampled source curve",Clips:[],Curves:[]};}
+                if (total >= 4096) { return new AnimationImport{Error:"merged native key limit",Clips:[],Curves:[],EventKeys:[]}; }
+                if(SplitSampled(translate,t,time) || SplitSampled(rotate,r,time)){return new AnimationImport{Error:"mixed key union splits sampled source curve",Clips:[],Curves:[],EventKeys:[]};}
                 if(OutgoingSampled(translate,t,time)){
-                    if(curves.Len()+2>4096){return new AnimationImport{Error:"sampled curve count limit",Clips:[],Curves:[]};}
+                    if(curves.Len()+2>4096){return new AnimationImport{Error:"sampled curve count limit",Clips:[],Curves:[],EventKeys:[]};}
                     const left=translate.Keys[t-1];const right=translate.Keys[t];const c=left.Controls;
                     curves.Push(project.SourceCurve(a,bone,left.Time,right.Time,0,[left.X,right.X,c[0],c[1],c[2],c[3],bind.X,left.RawTime,right.RawTime]));
                     curves.Push(project.SourceCurve(a,bone,left.Time,right.Time,1,[left.Y,right.Y,c[4],c[5],c[6],c[7],bind.Y,left.RawTime,right.RawTime]));
                 }
                 if(OutgoingSampled(rotate,r,time)){
-                    if(curves.Len()+1>4096){return new AnimationImport{Error:"sampled curve count limit",Clips:[],Curves:[]};}
+                    if(curves.Len()+1>4096){return new AnimationImport{Error:"sampled curve count limit",Clips:[],Curves:[],EventKeys:[]};}
                     const left=rotate.Keys[r-1];const right=rotate.Keys[r];const c=left.Controls;
                     curves.Push(project.SourceCurve(a,bone,left.Time,right.Time,2,[left.X,right.X,c[0],c[1],c[2],c[3],bind.Rotation,left.RawTime,right.RawTime]));
                 }
@@ -277,10 +302,27 @@ fn ImportAnimations(scan: jsonwire.Scan,index: int32,model: project.Model,allowS
                 if (time > clip.Duration) { clip.Duration = time; }
             }
         }
-        if (clip.Duration <= 0.0) { return new AnimationImport{Error:"animation requires a positive duration",Clips:[],Curves:[]}; }
+        const events=FieldAt(fields,"events");
+        if(events>=0){
+            if(Kind(scan,events)!="array_start"){return new AnimationImport{Error:"invalid source event timeline",Clips:[],Curves:[],EventKeys:[]};}
+            var i=events+1;var ordinal:int32=0;var previous:float64=-1.0;
+            while(Kind(scan,i)!="array_end"){
+                if(eventKeys.Len()>=4096){return new AnimationImport{Error:"source event key limit",Clips:[],Curves:[],EventKeys:[]};}
+                const fields=Object(scan,i,"time|name|int|float|string");
+                if(!fields.Ok){return new AnimationImport{Error:"unsupported source event key/audio override",Clips:[],Curves:[],EventKeys:[]};}
+                const payload=ReadEventPayload(scan,fields);const name=Text(scan,FieldAt(fields,"name"));const time=Numeric(scan,FieldAt(fields,"time"),0.0);
+                if(!payload.Ok || name=="" || project.FindEventDefinition(model,name)<0 || !time.Ok || time.Value<0.0 || time.Value<previous){return new AnimationImport{Error:"invalid source event key/order/definition",Clips:[],Curves:[],EventKeys:[]};}
+                previous=time.Value;const frame=(time.Value as float32) as float64;
+                const id="Event_"+ToString(a)+"_"+ToString(ordinal);ordinal+=1;
+                eventKeys.Push(new project.EventKey{Id:id,ClipIndex:a,Time:frame,Name:name,OverrideMask:payload.Mask,Integer:payload.Integer,Number:payload.Number,Text:payload.Text});
+                if(frame>clip.Duration){clip.Duration=frame;}
+                i=Next(scan,i);if(Kind(scan,i)=="comma"){i+=1;}else if(Kind(scan,i)!="array_end"){return new AnimationImport{Error:"invalid source event array",Clips:[],Curves:[],EventKeys:[]};}
+            }
+        }
+        if (clip.Duration <= 0.0) { return new AnimationImport{Error:"animation requires a positive duration",Clips:[],Curves:[],EventKeys:[]}; }
         clips.Push(clip);
     }
-    return new AnimationImport{Error:"",Clips:clips,Curves:curves};
+    return new AnimationImport{Error:"",Clips:clips,Curves:curves,EventKeys:eventKeys};
 }
 class SourceProfile { Ok:bool; Root:string; RootLexeme:string; Metadata:string; Prefix:string; }
 fn ProfileError()->SourceProfile{return new SourceProfile{Ok:false,Root:"",RootLexeme:"",Metadata:"",Prefix:""};}
@@ -332,7 +374,7 @@ pub fn ConvertLegacy(text: string) -> ImportResult {
     const active = FieldAt(root,"activeSkeleton");
     if (active >= 0 && Text(scan,active) != name) { return Error("invalid active skeleton"); }
     const asset = FieldAt(member,"assetRoot");
-    const doc = Object(scan,FieldAt(member,"document"),"bones|slots|skins|animations|skeleton");
+    const doc = Object(scan,FieldAt(member,"document"),"bones|slots|skins|animations|skeleton|events");
     if (!doc.Ok) { return Error("unsupported document data"); }
     const profile=ReadSourceProfile(scan,asset,FieldAt(doc,"skeleton"));if(!profile.Ok){return Error("unsupported source metadata or relative resource root");}
     const bones = FieldAt(doc,"bones");
@@ -364,10 +406,12 @@ pub fn ConvertLegacy(text: string) -> ImportResult {
     const regions = ImportRegions(scan,FieldAt(doc,"slots"),FieldAt(doc,"skins"),model,profile.Prefix);
     if (regions.Error != "") { return Error(regions.Error); }
     model.Slots=regions.Slots;
+    const definitions=ImportEventDefinitions(scan,FieldAt(doc,"events"));if(definitions.Error!=""){return Error(definitions.Error);}
+    model.EventDefinitions=definitions.Definitions;
     const meta=Object(scan,FieldAt(doc,"skeleton"),"*");const version=Text(scan,FieldAt(meta,"spine"));
     const animations = ImportAnimations(scan,FieldAt(doc,"animations"),model,version=="4.3" || version.StartsWith("4.3."));
     if (animations.Error != "") { return Error(animations.Error); }
-    model.Clips=animations.Clips;model.Curves=animations.Curves;
+    model.Clips=animations.Clips;model.Curves=animations.Curves;model.EventKeys=animations.EventKeys;
     const validation = project.Validate(model);
     if (validation != "") { return Error(validation); }
     return new ImportResult { Ok: true, Value: model, Error: "" };

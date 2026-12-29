@@ -387,7 +387,29 @@ fn IkProperties(view:gui.Ui,state:editor.State,x:int64){
     CompactLabel(view,x+12,Top+165,128,"Bend: "+ToString(chain.Bend),Ink,Panel);
     if(enabled){CompactButton(view,"ikBend",x+152,Top+164,90,"Flip",Ink,Selected);CompactButton(view,"ikDelete",x+12,Top+190,230,"Remove IK",Ink,Selected);}
 }
+fn EventProperties(view:gui.Ui,state:editor.State,x:int64,index:int32){
+    const k=state.Model.EventKeys[index];const d=state.Model.EventDefinitions[project.FindEventDefinition(state.Model,k.Name)];
+    var integer=d.Integer;var number=d.Number;var text=d.Text;
+    if(k.OverrideMask%2!=0){integer=k.Integer;}if((k.OverrideMask/2)%2!=0){number=k.Number;}if((k.OverrideMask/4)%2!=0){text=k.Text;}
+    const enabled=!state.Playing && state.Animation;
+    CompactLabel(view,x+12,Top+34,230,k.Name,Accent,Panel);
+    CompactLabel(view,x+12,Top+55,230,"EVENT / "+k.Id,Muted,Panel);
+    CompactLabel(view,x+12,Top+79,132,"Time: "+TimeLabel(TimeUnit(k.Time)),Ink,Panel);
+    if(enabled){if(k.Time>=0.01){CompactButton(view,"eventTimeEarlier",x+177,Top+77,30,"-",Ink,Selected);}if(k.Time+0.01<=state.Duration()){CompactButton(view,"eventTimeLater",x+211,Top+77,30,"+",Ink,Selected);}}
+    CompactLabel(view,x+12,Top+105,76,"Integer",Muted,Panel);CompactLabel(view,x+90,Top+105,84,ToString(integer),Ink,Panel);
+    if(enabled){CompactButton(view,"eventInteger-",x+177,Top+103,30,"-",Ink,Selected);CompactButton(view,"eventInteger+",x+211,Top+103,30,"+",Ink,Selected);}
+    Property(view,state,x,Top+131,"Number",number,"eventNumber",enabled);
+    CompactLabel(view,x+12,Top+157,230,"Text: "+ToString(text.AsBytes().Len())+" UTF-8 bytes",Muted,Panel);
+    CompactLabel(view,x+12,Top+179,230,"Override mask: "+ToString(k.OverrideMask),Muted,Panel);
+    if(enabled){
+        CompactButton(view,"eventClearOverrides",x+12,Top+202,112,"Use defaults",Ink,Surface);CompactButton(view,"eventDelete",x+132,Top+202,112,"Delete event",Ink,Selected);
+        if(index>0 && state.Model.EventKeys[index-1].ClipIndex==state.Clip){CompactButton(view,"eventPrevious",x+12,Top+228,112,"Previous",Ink,Surface);}
+        if(index+1<state.Model.EventKeys.Len() && state.Model.EventKeys[index+1].ClipIndex==state.Clip){CompactButton(view,"eventNext",x+132,Top+228,112,"Next",Ink,Surface);}
+    }
+    CompactLabel(view,x+12,Top+257,230,"Text payload: exact CLI edit",Muted,Panel);
+}
 fn InspectorContentHeight(state:editor.State)->int64{
+    if(state.SelectedEvent()>=0){return 283;}
     if(state.SelectedSlot()>=0){if(state.SelectedAtlasIndex()>=0){return 437;}return 334;}
     if(state.SelectedMesh()>=0){if(state.SelectedAtlasIndex()>=0){return 405;}return 302;}
     if(state.IkSelected){return 250;}
@@ -429,6 +451,7 @@ fn GraphKeyValue(k:project.Key,channel:int32)->float64{if(channel==0){return k.X
 fn GraphPoseValue(p:project.Pose,channel:int32)->float64{if(channel==0){return p.X;}if(channel==1){return p.Y;}return p.Rotation;}
 fn PropertyBody(view:gui.Ui,state:editor.State,height:int64,preview:PreviewSession) {
     const x=view.width-Inspector;
+    const event=state.SelectedEvent();if(event>=0){EventProperties(view,state,x,event);return;}
     if(state.IkSelected && state.Model.Ik.Len()==1){IkProperties(view,state,x);return;}
     var selectedMesh=state.SelectedMesh();if(selectedMesh>=0){MeshProperties(view,state,x,selectedMesh,preview);return;}
     var selectedSlot=state.SelectedSlot();if(selectedSlot>=0){RegionProperties(view,state,x,selectedSlot,preview);return;}
@@ -679,6 +702,7 @@ fn Timeline(view:gui.Ui,state:editor.State) {
     CompactButton(view,"animate",6,y+1,106,"Dopesheet",Ink,dopeBg);CompactButton(view,"graphStage",114,y+1,80,"Graph",Ink,graphBg);
     var name="No animation";if(state.Clip>=0 && state.Clip<state.Model.Clips.Len()){name=state.Model.Clips[state.Clip].Name;}
     CompactLabel(view,205,y+2,220,name,Muted,Panel);
+    if(state.Stage!=4 && !state.Playing && state.Duration()>0.0){CompactButton(view,"eventDefine",430,y+1,132,"New event type",Ink,Surface);}
     CompactButton(view,"play",6,y+26,42,"Play",Ink,Surface);CompactButton(view,"clipPrev",52,y+26,52,"< Clip",Ink,Surface);CompactButton(view,"clipNext",108,y+26,52,"Clip >",Ink,Surface);
     if(!state.Playing && state.Duration()>0.0){CompactButton(view,"keyPrevious",164,y+26,52,"< Key",Ink,Surface);CompactButton(view,"keyNext",220,y+26,52,"Key >",Ink,Surface);if(state.HasCurrentKey()){CompactButton(view,"keyDelete",276,y+26,60,"Delete",Ink,Surface);if(view.width>=980){CompactButton(view,"keyTimeEarlier",777,y+26,82,"Key -10ms",Ink,Surface);CompactButton(view,"keyTimeLater",862,y+26,82,"Key +10ms",Ink,Surface);}}else{CompactLabel(view,279,y+27,56,"Delete",Muted,HeaderColor);}}
     CompactLabel(view,350,y+27,170,"Time "+TimeLabel(TimeUnit(state.Time))+" / "+TimeLabel(TimeUnit(state.Duration()))+" s",Ink,HeaderColor);
@@ -705,6 +729,20 @@ fn Timeline(view:gui.Ui,state:editor.State) {
             for i in 0..clip.Keys.Len(){const k=clip.Keys[i];if(k.BoneIndex==state.Bone){const at=gui.timeline_pixel(axis,TimeUnit(k.Time));if(at<0){continue;}const x=left+at;const value=GraphKeyValue(k,state.CurveChannel);const py=plotTop+plotHeight-1-((value-lo)/Math.Max(1.0,hi-lo)*(plotHeight-1) as float64) as int64;var color=Accent;if(k.Time==state.Time){color=0xFFA052;}gui.draw_icon(view,x-5,py-5,10,"diamond",color);const hx=Math.Imax(left,x-6);const hy=Math.Imax(plotTop,py-6);gui.hit(view,"graphKey:"+ToString(i),hx,hy,Math.Imin(13,left+width-hx),Math.Imin(13,plotTop+plotHeight-hy));}}
         }else{
             const rows=Math.Imax(0,plotHeight/22);var row:int64=0;
+            if(rows>0 && state.Model.EventDefinitions.Len()>0){
+                const yy=plotTop;gui.box(view,0,yy,left-2,22,Panel);
+                if(state.EventDefinitionIndex>=0 && state.EventDefinitionIndex<state.Model.EventDefinitions.Len()){
+                    CompactLabel(view,34,yy+1,72,state.Model.EventDefinitions[state.EventDefinitionIndex].Name,Ink,Panel);
+                    if(!state.Playing){if(state.Model.EventDefinitions.Len()>1){CompactButton(view,"eventDefPrev",3,yy,28,"<",Ink,Surface);CompactButton(view,"eventDefNext",108,yy,28,">",Ink,Surface);}CompactButton(view,"eventAdd",138,yy,45,"Add",Ink,Selected);}
+                }
+                gui.line(view,left,yy+21,left+width,yy+21,Rule);
+                for i in 0..state.Model.EventKeys.Len(){
+                    const e=state.Model.EventKeys[i];if(e.ClipIndex!=state.Clip){continue;}const at=gui.timeline_pixel(axis,TimeUnit(e.Time));if(at<0){continue;}const x=left+at;
+                    var color:int64=0xF2BD63;if(state.EventId==e.Id){color=0xFFA052;}
+                    gui.draw_icon(view,x-5,yy+6,10,"diamond",color);
+                    const hx=Math.Imax(left,x-6);gui.hit(view,"eventKey:"+e.Id,hx,yy,Math.Imin(13,left+width-hx),22);
+                }row+=1;
+            }
             for bone in 0..state.Model.Bones.Len(){if(row>=rows){break;}var keyed=false;for i in 0..clip.Keys.Len(){if(clip.Keys[i].BoneIndex==bone){keyed=true;}}
                 if(!keyed && bone!=state.Bone){continue;}
                 const yy=plotTop+row*22;var bg=Panel;if(bone==state.Bone){bg=Selected;}gui.box(view,0,yy,left-2,22,bg);gui.draw_icon(view,6,yy+5,12,"bone",Muted);CompactLabel(view,23,yy+1,left-26,state.Model.Bones[bone].Name,Ink,bg);gui.hit(view,"timelineBone:"+ToString(bone),0,yy,left-2,22);
@@ -778,6 +816,21 @@ pub fn Action(view:gui.Ui,state:editor.State,path:string,key:int64,target:string
     if(target=="setup"){state.SetWorkspace(0);return;}
     if(target=="meshStage"){state.SetWorkspace(1);return;}
     if(target=="constraintsStage"){state.SetWorkspace(2);return;}
+    if(target=="eventDefine"){state.AddEventDefinition();return;}
+    if(target=="eventDefPrev"){state.CycleEventDefinition(-1);return;}
+    if(target=="eventDefNext"){state.CycleEventDefinition(1);return;}
+    if(target=="eventAdd"){state.AddEventAtCursor();return;}
+    if(target=="eventDelete"){state.DeleteSelectedEvent();return;}
+    if(target=="eventPrevious"){state.CycleSelectedEvent(-1);return;}
+    if(target=="eventNext"){state.CycleSelectedEvent(1);return;}
+    if(target=="eventTimeEarlier"){state.MoveSelectedEvent(state.Time-0.01);return;}
+    if(target=="eventTimeLater"){state.MoveSelectedEvent(state.Time+0.01);return;}
+    if(target=="eventInteger-"){state.AdjustEventValue(0,-1);return;}
+    if(target=="eventInteger+"){state.AdjustEventValue(0,1);return;}
+    if(target=="eventNumber-"){state.AdjustEventValue(1,-1);return;}
+    if(target=="eventNumber+"){state.AdjustEventValue(1,1);return;}
+    if(target=="eventClearOverrides"){state.ClearEventOverrides();return;}
+    if(target.StartsWith("eventKey:")){for i in 0..state.Model.EventKeys.Len(){const id=state.Model.EventKeys[i].Id;if(target=="eventKey:"+id){state.SelectEvent(id);return;}}}
     if(target=="graphStage"){state.SetWorkspace(4);return;}
     if(target=="curveEase"){state.EaseSelectedCurve();return;}
     if(target=="curveLinear"){state.LinearSelectedCurve();return;}
@@ -1453,4 +1506,31 @@ pub fn RunSampledGraphSmoke(input:string,sourceCapture:string,nativeCapture:stri
     ProbeClick(view,state,input,"undo",preview);AssertEq(project.Encode(state.Model),original);Assert(!state.Dirty);
     Draw(view,state,input,preview);view.capture_path=undoCapture;gui.present(view);
     preview.Clear(view);gui.shutdown(view);Io.Println("actual sampled-source graph preserved and explicit native conversion undo passed");
+}
+
+pub fn RunEventWorkspaceSmoke(input:string,beforeCapture:string,eventCapture:string,undoCapture:string){
+    var state=editor.Create();state.Reload(input);const original=project.Encode(state.Model);
+    var view=gui.window("OpenSpine event authoring",1280,800);var preview=NewPreview();gui.poll(view);
+    Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"animate",preview);
+    Draw(view,state,input,preview);view.capture_path=beforeCapture;gui.present(view);
+    ProbeClick(view,state,input,"eventDefine",preview);AssertEq(state.Model.EventDefinitions.Len(),1);
+    Assert(state.Scrub(0.5));Draw(view,state,input,preview);gui.present(view);
+    ProbeClick(view,state,input,"eventAdd",preview);AssertEq(state.EventId,"EventKey1");AssertEq(state.Model.EventKeys.Len(),1);
+    Draw(view,state,input,preview);gui.present(view);Assert(HasHit(view,"eventKey:EventKey1"));
+    ProbeClick(view,state,input,"eventKey:EventKey1",preview);AssertEq(state.Time,0.5);
+    Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"eventInteger+",preview);
+    AssertEq(state.Model.EventKeys[0].OverrideMask,1);AssertEq(state.Model.EventKeys[0].Integer,1);const edited=project.Encode(state.Model);
+    Draw(view,state,input,preview);view.capture_path=eventCapture;gui.present(view);
+    Assert(state.Scrub(0.0));AssertEq(state.FiredEvents,0);
+    Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"play",preview);
+    state.Tick(0.5);AssertEq(state.FiredEvents,1);AssertEq(state.LastEvent,"Event1");
+    state.Tick(0.1);AssertEq(state.FiredEvents,1);
+    state.Tick(0.9);AssertEq(state.FiredEvents,2);
+    Assert(state.TogglePlay());AssertEq(project.Encode(state.Model),edited);
+    Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"undo",preview);
+    Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"undo",preview);
+    Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"undo",preview);
+    AssertEq(project.Encode(state.Model),original);Assert(!state.Dirty);AssertEq(state.Model.EventDefinitions.Len(),0);
+    Assert(state.Scrub(0.0));Draw(view,state,input,preview);view.capture_path=undoCapture;gui.present(view);
+    preview.Clear(view);gui.shutdown(view);Io.Println("native event definition/marker/override, forward playback+wrap and exact undo passed");
 }

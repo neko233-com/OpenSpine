@@ -179,7 +179,7 @@ perform GPU skinning or validate physical mouse input.
 ### Explicit JSON editor project conversion
 
 Two different project families currently use the `.spx` extension. Native
-OpenSpine SPX/1–10 is tab-separated; JSON editor-project version 1 is a different
+OpenSpine SPX/1–11 is tab-separated; JSON editor-project version 1 is a different
 format. Ordinary open/validate rejects JSON rather than confusing the formats.
 A separately invoked converter accepts a deliberately narrow bind-pose, rigid region, and linear translation/rotation subset:
 
@@ -472,3 +472,23 @@ The newer Wang bounded-large reader allows 8 MiB without relaxing the default
 and 1,529,073-byte PNGs both reached the actual native texture/crop renderer;
 the former 1 MiB reader rejects the larger compressed input without replacing
 existing output. No large fixtures retained.
+
+### Gameplay event cues (SPX/11)
+
+```sh
+openspine set-event-definition Model.spx WithEvents.spx Hit 5 1.0 "impact"
+openspine set-event-key WithEvents.spx Keyed.spx Hit01 Flap 0.5 Hit 0 0 0 ""
+openspine events-between Keyed.spx Flap 0 0.5 0
+openspine inspect-events Keyed.spx
+```
+
+Definitions inherit by occurrence unless int/float/text override bits 1/2/4
+are set. IDs distinguish duplicates at the same time. Forward collection
+uses (from,to], -1 initial includes zero, wraps 0–4 with bounded result.
+Dopesheet New event type and Add create stable occurrence; Inspector
+moves time, adjusts integer/float, uses defaults or deletes it. Exact text
+payload authoring is available via CLI. Playback fires forward/wrapped
+events once; seeking does not fire. Actual M4 CGL event lane changed 9,295
+pixels, Undo restored original lane fully. Supported source event-only
+timeline migration retains default/override and float32 frame semantics;
+audio/reverse/multi-track dispatch remain open.
