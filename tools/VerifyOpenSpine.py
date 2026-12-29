@@ -75,7 +75,7 @@ class Verifier:
         for script in (
             "VerifyEditorImport.py", "VerifyEditorInventory.py", "VerifyEditorMember.py",
             "VerifyEditorSelection.py", "VerifyEditorSnapshot.py", "VerifyPersistedIk.py",
-            "VerifySourceProfile.py",
+            "VerifySourceProfile.py", "VerifyDrawOrder.py",
         ):
             self.run("CLI:" + script, [sys.executable, f"tools/{script}", str(binary)])
 
@@ -121,6 +121,10 @@ class Verifier:
             if ok and stem == "EditorGlassWorkspaceProbe" and ("glass cgl sampled=" in output or "glass metal sampled=" in output):
                 self.run("UI:glass-pixels", [sys.executable, "tools/VerifyGlassFrames.py",
                                             str(folder / "Glass.bmp"), str(folder / "Solid.bmp")])
+        binary = self.build("tests/EditorDrawOrderWindowProbe.wang", "EditorDrawOrderWindowProbe")
+        core = ROOT / self.work / "Core" / ("openspine.exe" if os.name == "nt" else "openspine")
+        if binary is not None and core.is_file():
+            self.run("UI:DrawOrder", [sys.executable, "tools/VerifyDrawOrder.py", str(core), "--ui", str(binary)], timeout=60)
         for stem, extra in (("EditorTextureWindowProbe", []), ("EditorMeshTextureWindowProbe", ["--mesh"])):
             binary = self.build(f"tests/{stem}.wang", stem)
             if binary is not None:

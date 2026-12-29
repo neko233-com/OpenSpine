@@ -1,0 +1,54 @@
+import "../src/Project.wang" as project;
+import "../src/Edit.wang" as edit;
+import fs;
+fn Overlap()->project.Model{
+    var m=project.NewSample();
+    const first=edit.SetRegion(m,"Front","Front",0,"Art/A.png",0.0,0.0,0.0,40.0,40.0);Assert(first.Ok);
+    const second=edit.SetRegion(first.Value,"Back","Back",0,"Art/B.png",0.0,0.0,0.0,40.0,40.0);Assert(second.Ok);
+    const converted=edit.ConvertRegionToMesh(second.Value,"Back");Assert(converted.Ok);return converted.Value;
+}
+@Test
+fn ExplicitOrderOldVersionsAndMixedMetadata(){
+    var m=Overlap();const original=project.Encode(m);Assert(original.StartsWith("SPX\t3\n"));
+    const implicit=project.AttachmentOrder(m);AssertEq(implicit[0].Id,"Front");AssertEq(implicit[1].Id,"Back");Assert(implicit[1].Mesh);
+    const moved=edit.MoveDrawOrder(m,"Front",1);Assert(moved.Ok);const text=project.Encode(moved.Value);
+    Assert(text.StartsWith("SPX\t7\n"));Assert(text.EndsWith("draw-order\tBack\ndraw-order\tFront\nend\n"));
+    const read=project.Decode(text);Assert(read.Ok);AssertEq(project.Encode(read.Value),text);
+    Assert(project.AttachmentOrder(read.Value)[0].Mesh);AssertEq(project.Encode(edit.SetDrawOrder(read.Value,[]).Value),original);
+    AssertEq(project.Encode(m),original);
+    m.SourceRoot=".";m.SourceMetadata=r#"{"spine":"4.3","width":1.2300}"#;
+    const stepped=edit.SetStepMask(m,0,1,0.0,5);Assert(stepped.Ok);const version6=project.Encode(stepped.Value);Assert(version6.StartsWith("SPX\t6\n"));AssertEq(project.Encode(project.Decode(version6).Value),version6);
+    const combined=edit.SetDrawOrder(stepped.Value,["Back","Front"]);Assert(combined.Ok);
+    const encoded=project.Encode(combined.Value);const restored=project.Decode(encoded);Assert(restored.Ok);AssertEq(project.Encode(restored.Value),encoded);
+    AssertEq(restored.Value.SourceMetadata,m.SourceMetadata);AssertEq(restored.Value.Clips[0].Keys[0].StepMask,5);
+    const paths:[string]=["examples/ClockworkBird.spx","examples/ClockworkBirdRegions.spx","examples/ClockworkBirdMeshPreview.spx"];
+    for i in 0..paths.Len(){const old=fs.read_text(paths[i]);AssertEq(project.Encode(project.Decode(old).Value),old);}
+}
+@Test
+fn RejectInvalidPermutationAndRecordOrder(){
+    const m=Overlap();const original=project.Encode(m);
+    Assert(!edit.SetDrawOrder(m,["Back"]).Ok);
+    Assert(!edit.SetDrawOrder(m,["Back","Back"]).Ok);
+    Assert(!edit.SetDrawOrder(m,["Back","Missing"]).Ok);
+    Assert(!edit.MoveDrawOrder(m,"Back",1).Ok);Assert(!edit.MoveDrawOrder(m,"Front",-1).Ok);
+    Assert(!edit.MoveDrawOrder(m,"Back",0).Ok);Assert(!edit.MoveDrawOrder(m,"Missing",1).Ok);
+    const text=project.Encode(edit.SetDrawOrder(m,["Back","Front"]).Value);
+    Assert(!project.Decode(text.Replace("draw-order\tFront\n","")).Ok);
+    Assert(!project.Decode(text.Replace("draw-order\tFront","draw-order\tBack")).Ok);
+    Assert(!project.Decode(text.Replace("draw-order\tFront","draw-order\tOther")).Ok);
+    Assert(!project.Decode(text.Replace("SPX\t7","SPX\t6")).Ok);
+    Assert(!project.Decode(text.Replace("draw-order\tBack","draw-order\tBack\nclip\tInvalid\t3ff0000000000000")).Ok);
+    AssertEq(project.Encode(m),original);
+}
+@Test
+fn EditMaintainOrderAndHistory(){
+    const m=Overlap();const base=edit.SetDrawOrder(m,["Back","Front"]);Assert(base.Ok);
+    const text=project.Encode(base.Value);
+    const added=edit.SetRegion(base.Value,"New","New",0,"Art/C.png",0.0,0.0,0.0,10.0,10.0);Assert(added.Ok);
+    AssertEq(added.Value.DrawOrder[2],"New");
+    const renamed=edit.SetRegion(added.Value,"Front","Renamed",0,"Art/A.png",0.0,0.0,0.0,40.0,40.0);Assert(renamed.Ok);AssertEq(renamed.Value.DrawOrder[1],"Front");
+    const converted=edit.ConvertRegionToMesh(renamed.Value,"Front");Assert(converted.Ok);AssertEq(converted.Value.DrawOrder[1],"Front");Assert(project.AttachmentOrder(converted.Value)[1].Mesh);
+    const removed=edit.RemoveMesh(converted.Value,"Back");Assert(removed.Ok);AssertEq(removed.Value.DrawOrder.Len(),2);AssertEq(removed.Value.DrawOrder[0],"Front");
+    const history=edit.BeginHistory(base.Value);AssertEq(edit.Record(history,removed.Value),"");AssertEq(project.Encode(edit.Undo(history).Value),text);
+    AssertEq(project.Encode(edit.Redo(history).Value),project.Encode(removed.Value));
+}

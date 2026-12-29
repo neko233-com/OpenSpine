@@ -441,7 +441,7 @@ mouse, file picker and asset importing/copying are not claimed.
 Setup Convert to rigid mesh transactionally replaces the selected region with
 four vertices, two triangles, top-left UVs and one full-weight influence per
 vertex on the original bone. ID/name/path and geometric shape are preserved;
-mesh rendering is after regions by native draw-order convention. The action
+mesh rendering is after regions by the legacy implicit convention; an explicit SPX/7 order preserves the converted ID position. The action
 is explicit and undoable; selected meshes also support transactional removal.
 State VM/native 11/11 compared all four animated mesh points to the original
 rotated region, verified canonical weights and exact undo. Native M4
@@ -489,3 +489,16 @@ saved SPX/4 bytes. 1120×760 setup frame SHA-256
 `6fcf73405adc843dab6d45a87a46cdf0092458e491872ea67d2c4c3753471fa0`.
 Actual window registered controls were invoked programmatically; physical
 mouse target dragging and original editor full IK parity remain unverified.
+
+
+### Static attachment ordering
+
+Modeling region/mesh Inspector displays the current layer number and exposes
+Back/Front when a neighbor exists. Each action swaps two exact stable IDs in
+the unified renderer list, preserves selection and model properties and is
+one undoable transaction. Animation/playing/draft mode cannot mutate it.
+Legacy projects render regions then meshes, unchanged unless explicit order
+is chosen. The actual M4 CGL synthetic registered-control probe
+`tools/VerifyDrawOrder.py` verified 24,788 overlapping mesh→region pixels
+and exact Undo restoration, with source bytes unchanged. It is not physical
+pointer or atlas/animated-order acceptance.

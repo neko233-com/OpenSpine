@@ -160,3 +160,26 @@ Updating existing key values retains mask; deleting keys deletes their masks.
 Source importer supports `curve:"stepped"` or absent linear curves and
 merges independent translation/rotation times preserving outgoing modes;
 unsupported curves and step on final source key reject. No Bézier or mixer semantics.
+
+## SPX version 7: explicit attachment layer order
+
+SPX/7 adds a complete, nonempty permutation of existing stable region and mesh
+IDs in back-to-front order. Append `draw-order<TAB>ID` once per attachment,
+after every other record and before `end`. Every attachment occurs exactly
+once; unknown, duplicate, missing or out-of-order records fail validation.
+At most 288 records (256 regions + 32 meshes). Like SPX/6, every key contains
+an outgoing step mask (including zero); optional existing IK and provenance
+records are preserved. Decoder line cap for SPX/7 is 8,300 and the 1 MiB cap
+remains unchanged. Older files use implicit regions followed by meshes,
+preserving exact bytes. Explicit order survives attachment edits, append,
+deletion and region-to-mesh conversion; newly added attachments append at
+the front. Reset removes the explicit order and selects the lowest applicable
+older schema. Order is static setup state, not an animation track.
+
+`inspect-draw-order INPUT` prints zero-based back-to-front ID rows.
+`set-draw-order INPUT OUTPUT ID...` applies a complete permutation;
+`move-draw-order INPUT OUTPUT ID earlier|later` swaps a neighbor;
+`reset-draw-order INPUT OUTPUT` restores implicit order. Rejected edits do
+not replace the destination. Native editor Inspector Back/Front controls
+perform one undoable transaction. No atlas, animated draw-order conversion
+or original JSON export is implied.

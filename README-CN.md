@@ -80,7 +80,7 @@ SPX/3 加权网格编辑器预览已落地：真实 CPU 蒙皮坐标投影为 GP
 
 ### JSON 编辑器工程转换
 
-两种不同格式共用 .spx 后缀：本工程 SPX/1–6 与 JSON 编辑器工程 v1
+两种不同格式共用 .spx 后缀：本工程 SPX/1–7 与 JSON 编辑器工程 v1
 不可混用，普通打开/验证会拒绝 JSON。显式 inspect-editor-project 检查
 可转换性，import-editor-project 将受限绑定姿势、刚性挂件与线性平移/旋转轨道转换为新的目标文件，不写源文件。
 `wang run src/Main.wang -- import-editor-project Original.spx NewNative.spx`
@@ -160,3 +160,11 @@ SPX/5 可选保存源元数据快照：原 assetRoot 解码路径及精确字符
 
 SPX/6 出向分量阶跃 mask：X=1、Y=2、旋转=4，0–7。CLI `set-step` 精确已有关键帧；源线性/阶跃
 相互独立时序合并，不错误插值保持分量。VM/native step1/1、导入9/9，实际原生混合姿势及非法 mask 拒绝。
+
+### SPX/7 静态绘制顺序
+
+`inspect-draw-order INPUT` 检查从后到前的附件 ID；`set-draw-order INPUT OUTPUT ID...`
+必须提供所有附件的无重复排列；`move-draw-order INPUT OUTPUT ID earlier|later`
+交换相邻层，`reset-draw-order INPUT OUTPUT` 恢复旧隐式顺序。建模 Inspector
+Back/Front 操作可撤销，刚性区域与加权网格可混排。Mac M4 CGL 实际重叠
+24,788 像素改变，Undo 全部恢复，原始工程不变。动态绘制顺序、图集仍待实现。

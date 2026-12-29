@@ -179,7 +179,7 @@ perform GPU skinning or validate physical mouse input.
 ### Explicit JSON editor project conversion
 
 Two different project families currently use the `.spx` extension. Native
-OpenSpine SPX/1–6 is tab-separated; JSON editor-project version 1 is a different
+OpenSpine SPX/1–7 is tab-separated; JSON editor-project version 1 is a different
 format. Ordinary open/validate rejects JSON rather than confusing the formats.
 A separately invoked converter accepts a deliberately narrow bind-pose, rigid region, and linear translation/rotation subset:
 
@@ -380,3 +380,18 @@ existing key; source translate/rotate curves marked `stepped` are merged at
 union key times without interpolating a held component. Cubic curves and
 last-source-key outgoing curves reject. VM/native step1/1, importer9/9; actual
 native CLI mixed pose at 0.5/1.5/2.5/3 and invalid mask leaves exact output.
+
+### Static attachment ordering (SPX/7)
+
+```sh
+openspine inspect-draw-order Model.spx
+openspine set-draw-order Model.spx Ordered.spx BackId FrontId
+openspine move-draw-order Ordered.spx Edited.spx BackId later
+openspine reset-draw-order Edited.spx Implicit.spx
+```
+
+Specify every existing attachment ID exactly once, back to front, or use
+the setup Inspector Back/Front buttons. Preserves rigid/weighted geometry,
+metadata and outgoing step channels. Legacy SPX/1–6 implicit ordering stays
+byte-exact. Actual native macOS overlapping fill gate and Undo verify 24,788
+pixels; animated draw-order and atlas are separate open features.

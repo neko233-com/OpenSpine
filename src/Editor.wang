@@ -264,6 +264,15 @@ fn Property(view:gui.Ui,state:editor.State,x:int64,y:int64,name:string,value:flo
         CompactButton(view,id+"+",x+211,y-2,30,"+",Ink,Selected);
     }
 }
+fn DrawOrderProperties(view:gui.Ui,state:editor.State,x:int64,y:int64){
+    const at=state.SelectedDrawPosition();const count=state.Model.Slots.Len()+state.Model.Meshes.Len();
+    if(at<0){return;}
+    CompactLabel(view,x+12,y,112,"Draw: "+ToString(at+1)+"/"+ToString(count),Ink,Panel);
+    if(!state.Animation && !state.Playing && state.AssetMode==0){
+        if(at>0){CompactButton(view,"orderEarlier",x+128,y,55,"Back",Ink,Selected);}
+        if(at+1<count){CompactButton(view,"orderLater",x+187,y,55,"Front",Ink,Selected);}
+    }
+}
 fn RegionProperties(view:gui.Ui,state:editor.State,x:int64,index:int32,preview:PreviewSession) {
     const slot=state.Model.Slots[index];
     CompactLabel(view,x+12,Top+34,120,slot.Name,Accent,Panel);
@@ -279,6 +288,7 @@ fn RegionProperties(view:gui.Ui,state:editor.State,x:int64,index:int32,preview:P
     CompactLabel(view,x+12,Top+225,230,"Bone: "+state.Model.Bones[slot.BoneIndex].Name,Muted,Panel);
     CompactLabel(view,x+12,Top+242,230,"ID: "+slot.Id,Muted,Panel);
     CompactLabel(view,x+12,Top+259,230,slot.AssetPath,Ink,Panel);
+    DrawOrderProperties(view,state,x,Top+281);
     if(enabled){CompactButton(view,"regionToMesh",x+12,Top+201,230,"Convert to rigid mesh",Ink,Selected);}
 
     var text="Preview PNG";if(preview.SlotId==slot.Id && preview.AssetPath==slot.AssetPath){text="Hide PNG";}
@@ -317,6 +327,7 @@ fn MeshProperties(view:gui.Ui,state:editor.State,x:int64,index:int32,preview:Pre
     }
     CompactLabel(view,x+12,Top+210,230,"ID: "+mesh.Id,Muted,Panel);
     CompactLabel(view,x+12,Top+227,230,mesh.AssetPath,Ink,Panel);
+    DrawOrderProperties(view,state,x,Top+249);
 }
 fn IkProperties(view:gui.Ui,state:editor.State,x:int64){
     const chain=state.Model.Ik[0];const enabled=state.CanEditIk();
@@ -330,8 +341,8 @@ fn IkProperties(view:gui.Ui,state:editor.State,x:int64){
     if(enabled){CompactButton(view,"ikBend",x+152,Top+164,90,"Flip",Ink,Selected);CompactButton(view,"ikDelete",x+12,Top+190,230,"Remove IK",Ink,Selected);}
 }
 fn InspectorContentHeight(state:editor.State)->int64{
-    if(state.SelectedSlot()>=0){return 280;}
-    if(state.SelectedMesh()>=0){return 248;}
+    if(state.SelectedSlot()>=0){return 306;}
+    if(state.SelectedMesh()>=0){return 274;}
     if(state.IkSelected){return 250;}
     if(state.Bone<0 || state.Bone>=state.Model.Bones.Len()){return 60;}
     return 270;
@@ -425,7 +436,10 @@ fn Viewport(view:gui.Ui,state:editor.State,height:int64,preview:PreviewSession) 
     gui.line(view,centerX,Top,centerX,Top+height,Rule);
     // Native filled quads; explicit selected PNG preview maps TL/TR/BR/BL
     // using the checked orthographic world corner positions.
-    for i in 0..state.Model.Slots.Len(){
+    const order=project.AttachmentOrder(state.Model);
+    for entry in 0..order.Len(){
+        const i=order[entry].Index;
+        if(!order[entry].Mesh){
         const slot=state.Model.Slots[i];
         if(slot.BoneIndex<0 || slot.BoneIndex>=poses.Len()){continue;}
         const region=skin.TransformRegionPose(poses[slot.BoneIndex],slot.X,slot.Y,slot.Width,slot.Height,slot.Rotation);
@@ -449,10 +463,9 @@ fn Viewport(view:gui.Ui,state:editor.State,height:int64,preview:PreviewSession) 
             gui.box(view,px-4,py-4,9,9,0xE2AA73);
             if(px>=x+8 && px<x+w-8 && py>=Top+8 && py<Top+height-8){gui.hit(view,"slot:"+ToString(i),px-8,py-8,17,17);}
         }
-    }
-    // Exact checked CPU-skinned positions and stored UVs; a single selected
-    // texture batch precedes overlays and solid fallback triangles.
-    for i in 0..state.Model.Meshes.Len(){
+    }else{
+    // Exact checked CPU-skinned positions and stored UVs.
+
         const mesh=state.Model.Meshes[i];
         const result=skin.TransformMesh(poses,mesh);
         if(!result.Ok || result.Points.Len()!=mesh.Vertices.Len() || mesh.Indices.Len()%3!=0){continue;}
@@ -499,6 +512,7 @@ fn Viewport(view:gui.Ui,state:editor.State,height:int64,preview:PreviewSession) 
             const vertex=result.Points[state.MeshVertex];const px=Pixel(vertex.X,scale,centerX);const py=Pixel(-vertex.Y,scale,centerY);
             gui.box(view,px-4,py-4,9,9,0xFFB86C);
         }
+    }
     }
     for i in 0..poses.Len(){
         if(state.Stage==5){continue;}
@@ -737,6 +751,8 @@ pub fn Action(view:gui.Ui,state:editor.State,path:string,key:int64,target:string
     if(target=="previewTexture"){preview.Toggle(view,state,path);return;}
     if(target=="assetEdit"){state.BeginAssetEdit();return;}
     if(target=="regionAdd"){state.BeginRegion();return;}
+    if(target=="orderEarlier"){state.AdjustDrawOrder(-1);return;}
+    if(target=="orderLater"){state.AdjustDrawOrder(1);return;}
     if(target=="regionDelete"){state.DeleteSelectedRegion();return;}
     if(target=="regionToMesh"){state.ConvertSelectedRegion();return;}
     if(target=="meshDelete"){state.DeleteSelectedMesh();return;}
@@ -1247,4 +1263,27 @@ pub fn RunGlassWorkspaceSmoke(input:string,glassCapture:string,solidCapture:stri
     view.capture_path=animationCapture;gui.present(view);
     ProbeClick(view,state,input,"setup",preview);Draw(view,state,input,preview);gui.present(view);ProbeClick(view,state,input,"toggleTheme",preview);Draw(view,state,input,preview);Assert(!Style.IsDark);if(sampleBackend){Assert(GlassSampleCount>=3 && GlassFallbackCount==0);Assert(GlassMaskedCaptionCount>=12 && GlassOpaqueCaptionCount==0);AssertEq(gui.glass_snapshot_count(view),1);}view.capture_path=lightCapture;gui.present(view);
     AssertEq(project.Encode(state.Model),original);Assert(!state.Dirty);preview.Clear(view);gui.shutdown(view);Io.Println("sampled/solid native glass workspace and model isolation passed");
+}
+
+// A synthetic two-attachment overlap exercises the actual GPU layer order,
+// registered inspector actions, and exact model/history recovery.
+pub fn RunDrawOrderSmoke(input:string,beforeCapture:string,afterCapture:string,undoCapture:string){
+    var state=editor.Create();state.Reload(input);
+    AssertEq(state.Model.Slots.Len(),1);AssertEq(state.Model.Meshes.Len(),1);
+    const original=project.Encode(state.Model);
+    var view=gui.window("OpenSpine draw order integration",1280,800);var preview=NewPreview();gui.poll(view);
+    Draw(view,state,input,preview);gui.present(view);
+    ProbeClick(view,state,input,"slot:0",preview);
+    Draw(view,state,input,preview);gui.present(view);
+    state.SetInspectorScroll(InspectorLimit,InspectorLimit);Draw(view,state,input,preview);gui.present(view);
+    AssertEq(state.SelectedDrawPosition(),0);Assert(HasHit(view,"orderLater"));
+    Draw(view,state,input,preview);view.capture_path=beforeCapture;gui.present(view);
+    ProbeClick(view,state,input,"orderLater",preview);
+    AssertEq(state.SelectedDrawPosition(),1);Assert(state.Dirty);Assert(state.Model.DrawOrder.Len()==2);
+    Draw(view,state,input,preview);Assert(HasHit(view,"orderEarlier"));Assert(!HasHit(view,"orderLater"));
+    view.capture_path=afterCapture;gui.present(view);
+    ProbeClick(view,state,input,"undo",preview);
+    AssertEq(project.Encode(state.Model),original);Assert(!state.Dirty);AssertEq(state.SelectedDrawPosition(),0);
+    Draw(view,state,input,preview);view.capture_path=undoCapture;gui.present(view);
+    preview.Clear(view);gui.shutdown(view);Io.Println("actual registered draw order and exact undo passed");
 }

@@ -243,7 +243,7 @@ pub fn SetRegion(model: project.Model, id: string, name: string, bone: int32, as
     var m = copy.Value;
     var index = FindSlot(m,id);
     var region = new project.RegionSlot { Id: id, Name: name, BoneIndex: bone, AssetPath: asset, X: x, Y: y, Rotation: rotation, Width: width, Height: height };
-    if (index < 0) { m.Slots.Push(region); }
+    if (index < 0) { m.Slots.Push(region); if(m.DrawOrder.Len()>0){m.DrawOrder.Push(id);} }
     else { m.Slots[index] = region; }
     return Checked(m);
 }
@@ -256,6 +256,7 @@ pub fn RemoveRegion(model: project.Model, id: string) -> EditResult {
     var slots: [project.RegionSlot] = [];
     for i in 0..m.Slots.Len() { if (i != index) { slots.Push(m.Slots[i]); } }
     m.Slots = slots;
+    m.DrawOrder=WithoutAttachment(m,id);
     return Checked(m);
 }
 
@@ -284,7 +285,7 @@ pub fn SetMesh(model: project.Model, mesh: project.MeshSlot) -> EditResult {
     for i in 0..mesh.Indices.Len() { indices.Push(mesh.Indices[i]); }
     var owned = new project.MeshSlot { Id: mesh.Id, Name: mesh.Name, AssetPath: mesh.AssetPath, Vertices: vertices, Indices: indices };
     var index = FindMesh(m,mesh.Id);
-    if (index < 0) { m.Meshes.Push(owned); } else { m.Meshes[index] = owned; }
+    if (index < 0) { m.Meshes.Push(owned); if(m.DrawOrder.Len()>0){m.DrawOrder.Push(mesh.Id);} } else { m.Meshes[index] = owned; }
     return Checked(m);
 }
 pub fn RemoveMesh(model: project.Model, id: string) -> EditResult {
@@ -296,11 +297,29 @@ pub fn RemoveMesh(model: project.Model, id: string) -> EditResult {
     var meshes: [project.MeshSlot] = [];
     for i in 0..m.Meshes.Len() { if (i != index) { meshes.Push(m.Meshes[i]); } }
     m.Meshes = meshes;
+    m.DrawOrder=WithoutAttachment(m,id);
     return Checked(m);
 }
+fn WithoutAttachment(m:project.Model,id:string)->[string]{
+    var ids:[string]=[];for i in 0..m.DrawOrder.Len(){if(m.DrawOrder[i]!=id){ids.Push(m.DrawOrder[i]);}}return ids;
+}
+pub fn SetDrawOrder(model:project.Model,ids:[string])->EditResult{
+    if(ids.Len()>288){return Failure("draw order count limit");}
+    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
+    var owned:[string]=[];for i in 0..ids.Len(){owned.Push(ids[i]);}
+    m.DrawOrder=owned;return Checked(m);
+}
+pub fn MoveDrawOrder(model:project.Model,id:string,direction:int32)->EditResult{
+    if(direction!=1 && direction!=-1){return Failure("expected earlier or later");}
+    const order=project.AttachmentOrder(model);var at:int32=-1;var ids:[string]=[];
+    for i in 0..order.Len(){ids.Push(order[i].Id);if(order[i].Id==id){at=i;}}
+    if(at<0 || at+direction<0 || at+direction>=ids.Len()){return Failure("draw order boundary or unknown ID");}
+    const neighbor=ids[at+direction];ids[at+direction]=ids[at];ids[at]=neighbor;
+    return SetDrawOrder(model,ids);
+}
 // Explicit conversion of a rigid region into a two-triangle rigid-weight mesh.
-// Preserve ID/name/path, binding bone and exact local shape; mesh draw order
-// intentionally follows regions in the native model.
+// Preserve ID/name/path, binding bone and exact local shape; retain explicit
+// draw position, or follow the legacy implicit region-then-mesh convention.
 pub fn ConvertRegionToMesh(model:project.Model,id:string)->EditResult {
     const index=FindSlot(model,id);if(index<0){return Failure("unknown region");}
     const region=model.Slots[index];
@@ -316,7 +335,9 @@ pub fn ConvertRegionToMesh(model:project.Model,id:string)->EditResult {
         vertices.Push(new project.MeshVertex{U:us[i],V:vs[i],Influences:[new project.MeshInfluence{BoneIndex:region.BoneIndex,X:x,Y:y,WeightUnits:1000000}]});
     }
     const removed=RemoveRegion(model,id);if(!removed.Ok){return removed;}
-    return SetMesh(removed.Value,new project.MeshSlot{Id:id,Name:region.Name,AssetPath:region.AssetPath,Vertices:vertices,Indices:[0,1,2,0,2,3]});
+    const converted=SetMesh(removed.Value,new project.MeshSlot{Id:id,Name:region.Name,AssetPath:region.AssetPath,Vertices:vertices,Indices:[0,1,2,0,2,3]});
+    if(!converted.Ok || model.DrawOrder.Len()==0){return converted;}
+    return SetDrawOrder(converted.Value,model.DrawOrder);
 }
 pub fn SetIk(model:project.Model,id:string,root:int32,child:int32,targetX:float64,targetY:float64,bend:int32)->EditResult {
     var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
