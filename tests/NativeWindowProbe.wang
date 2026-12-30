@@ -1,0 +1,110 @@
+// A real non-activating stock window and a separate, memory-only WGIE replay.
+import Input;
+import Presentation;
+import OperatingSystem;
+import "../src/NativeWindow.wang" as Window;
+
+fn Observation(sequence:int64,kind:int32,x:int32,a:int32,b:int32,text:string)->Input.InputEvent {
+    return new Input.InputEvent{Kind:kind,Flags:0,Modifiers:0,Sequence:sequence,TimeMicros:sequence,
+        XQ8:x*256,YQ8:0,A:a,B:b,C:0,D:0,Text:text};
+}
+
+fn ReplayInput() {
+    const h=Window.Memory(260,9);
+    Assert(!h.closed && h.focused);
+    const press=Observation(1,2,2,1,0,"");
+    press.Modifiers=2;
+    const events:List<Input.InputEvent> = [press,Observation(2,1,8,0,0,""),Observation(3,1,9,0,0,""),
+        Observation(4,3,-3,1,0,""),Observation(5,4,2,0,11520,""),Observation(6,4,2,0,11520,""),
+        Observation(7,5,0,44,0,""),Observation(8,8,0,3,0,"中"),Observation(9,7,0,0,0,"中"),
+        Observation(10,14,0,0,0,""),Observation(11,10,0,0,0,"")];
+    const packet=Input.Encode(1,0,0,events);
+    Assert(packet.Ok && h.Replay(packet.Data));
+    Assert(!h.Replay(packet.Data));
+    h.Poll();Assert(h.code==513 && h.x==2 && h.ctrl && h.pending);
+    h.Poll();Assert(h.code==512 && h.x==9 && !h.ctrl);
+    h.Poll();Assert(h.code==514 && h.x== -3);
+    h.Poll();Assert(h.wheel==0);
+    h.Poll();Assert(h.code==522 && h.wheel== -1);
+    h.Poll();Assert(h.code==32);
+    h.Poll();Assert(h.input=="" && h.preedit=="中");
+    h.Poll();Assert(h.code==258 && h.input=="中" && h.preedit=="");
+    h.Poll();Assert(h.cancelled && h.focused);
+    h.Poll();Assert(h.cancelled && !h.focused && !h.pending);
+    Assert(!h.Replay(packet.Data));
+    Assert(h.Replay(Input.EncodeReset(1,11,19).Data));
+    h.Poll();Assert(h.cancelled && !h.focused && !h.pending);
+    const resize=Observation(20,11,0,2049,2049,"");
+    resize.C=2049*256;resize.D=2049*256;
+    const next:List<Input.InputEvent> = [resize,Observation(21,10,0,1,0,""),Observation(22,12,0,0,0,"")];
+    Assert(h.Replay(Input.Encode(1,19,11,next).Data));
+    h.Poll();Assert(h.width==2049 && h.height==2049 && h.changed && h.extent==256);
+    h.Poll();Assert(h.focused);
+    h.Poll();Assert(h.closed && h.cancelled);
+    h.Close();
+    Assert(Window.Memory(4096,2049).closed);
+}
+
+fn FrameTransactions(h:Window.Host) {
+    Assert(!h.closed && h.width>0 && h.height>0);
+    const columns=(h.width+h.extent-1)/h.extent;
+    const count=columns*((h.height+h.extent-1)/h.extent);
+    Assert(count>=2);
+    const tiles:List<bytes> = List.New();
+    for index in 0..count {
+        const shape=Presentation.Tile(h.width as int32,h.height as int32,h.extent as int32,index as int32);
+        Assert(shape.Ok);
+        const pixels=Bytes.New(shape.ByteLength);
+        for i in 0..shape.ByteLength/4 {
+            pixels[i*4]=(i+index) as int32%256;
+            pixels[i*4+2]=21;
+            pixels[i*4+3]=255;
+        }
+        tiles.Push(pixels);
+    }
+    Assert(h.Present(tiles) && h.dirtyTiles==count && h.revision==1);
+    for i in 0..tiles.Len() { Assert(h.Readback(i)==tiles[i]); }
+    const detached=h.Readback(0);
+    detached[0]=99;
+    Assert(h.Readback(0)[0]==0);
+    Assert(h.Present(tiles) && h.dirtyTiles==0 && h.revision==1);
+    const last=tiles.Len()-1;
+    // Caller mutation must not alter the committed frame or dirty comparison.
+    tiles[last][0]=79;
+    Assert(h.Readback(last)[0]!=79);
+    Assert(h.Present(tiles) && h.dirtyTiles==1);
+    Assert(h.Readback(last)[0]==79);
+    const committed=h.revision;
+    tiles[0][0]=72;
+    tiles[last][3]=254;
+    Assert(!h.Present(tiles) && h.error!="" && h.revision==committed);
+    Assert(h.Readback(0)[0]==0 && h.Readback(last)[3]==255);
+    tiles[last][3]=255;
+    Assert(h.Present(tiles) && h.dirtyTiles==1 && h.revision>committed && h.error=="");
+    Assert(h.Readback(0)==tiles[0]);
+    const empty:List<bytes> = List.New();
+    Assert(!h.Present(empty));
+    tiles[last]=b"bad";
+    Assert(!h.Present(tiles));
+    Assert(h.Readback(-1).Len()==0);
+    h.Close();h.Close();
+    Assert(h.closed && !h.Present(tiles) && h.Readback(0).Len()==0);
+}
+
+fn main() {
+    const args=OperatingSystem.args();
+    Assert(args.Len()==0 || (args.Len()==1 && args.Get(0)=="--memory"));
+    ReplayInput();
+    FrameTransactions(Window.Memory(260,9));
+    if (args.Len()==1) {
+        Io.Println("OpenSpine memory-only WGIE replay and tile transactions passed");
+        return;
+    }
+    const h=Window.Open("OpenSpine WGCP probe",260,9,false);
+    if (h.closed) { Panic(h.error); }
+    Assert(!h.Replay(Input.EncodeReset(1,0,2).Data));
+    h.Poll();h.Poll();h.Poll();
+    Assert(!h.pending && !h.focused && h.error=="");
+    FrameTransactions(h);
+    Io.Println("OpenSpine stock CPU window events, dirty frames, cancellation and readback passed");
+}

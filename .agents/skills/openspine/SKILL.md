@@ -120,3 +120,25 @@ description: Develop or automate the OpenSpine Wang-native 2D skeleton editor an
 - Verification (upgraded batch): staged full suite **229/229** under Wang 1.0.11 + explicit `CWANG=0` in 48 s (67 files); stock0 native CLI `src/Main.wang` build **2.99 MB**; external ffprobe/ffmpeg decode of 64x64 outputs exit 0: WebP lossless RGBA exact RGB match vs PSD (0 mismatches/4096), WebM VP8 3 frames 18432 bytes, AVI rawvideo 3 frames, MOV MJPEG 3 frames, JPEG 64x64. ffmpeg/ffprobe are external oracles only, not runtime dependencies.
 - **Open platform gate**: Wang 1.0.11 stock0 native AOT of `src/EditorMain.wang` fails at `Ptr.CallVoid external C FFI requires CWANG=1` from wang-gui legacy `Windows.wang`/`Dx12Host.wang` (Wang 1.0.11 has no typed visible-window/present/input stock0 provider; hybrid/VM build-bin rejected/incomplete). Do **not** fall back to `CWANG=1`. Unified exe build, installer packaging and idempotent silent-install verification are NOT verified for this batch; old 4.24 MB exe / 1.76 MB verification setup are historical Wang 1.0.10 artifacts only. No Release/tag/new installer created.
 - Known open limits (do not claim full 219-item parity): grouped multi-skin clipping/path validation limitation; bounded pure-Wang WebP VP8L / WebM VP8 intra (25/1 fps); AVI/MOV verified with ffprobe/ffmpeg, not a desktop media player; unified stock0 visible Windows GUI provider blocked in Wang 1.0.11.
+
+## 0.2.0 current stock workflow
+
+- Use the reviewed Wang 1.1.0 candidate in `profiles/StockWindows.json`.
+  Run `pwsh -NoProfile -File tools/BuildWindows.ps1 -InstallExact -Dev`
+  with CWANG=0. The v3 root and Dev locks share Gui cb86c5a and Apple
+  f2fa951. Keep the exact installed graph. No path copies of packages.
+  [Stock desktop procedure](../../../docs/StockDesktop.md).
+- The unified Windows x64 entry uses Desktop, NativeWindow, Raster,
+  DesktopText, CanvasTexture and opaque Chrome. Real WGCP and WGIE
+  controls are independent of the Dev protocol. The Windows Dev test
+  uses paired hashes and an isolated NTFS owner-only sandbox with explicit
+  offscreen CPU. Keep the private token out of arguments and logs.
+- `export-workspace INPUT.spx NEW.png FONT.ttf modeling` or
+  `animation|graph CLIP SECONDS`, MCP `openspine_export_workspace`.
+  1280x800 CPU only, new-only publication, no arbitrary OS capture.
+  Scalar pinned font, RGBA8 texture limits, no GPU or IME parity claim.
+- Validate the staged VM and native suites, the release and Dev boundaries
+  and actual outputs. `-Portable` writes a verified new Windows x64 ZIP.
+  XPRESS pack/inspect is experimental. The installer project disables
+  installation until ownership is established. Do not switch to an old
+  installer to replace that gate. Preserve historical receipts above.

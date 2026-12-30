@@ -37,7 +37,7 @@ def main():
         print("native source offsets exact boundaries/setup reset and invalid permutation/collision/order refused")
         # Native synthetic overlapping region and rigid-weight mesh.
         overlap,keyed,reset=[f/n for n in ("Overlap.spx","Keyed.spx","Reset.spx")]
-        overlap.write_text(source_text());run(core,"add-clip",overlap,overlap,"Move",1)
+        overlap.write_bytes(source_text().encode("utf-8"));run(core,"add-clip",overlap,overlap,"Move",1)
         before=overlap.read_bytes()
         run(core,"move-draw-key",overlap,keyed,"Move",.5,"Region","later")
         captured=keyed.read_bytes()

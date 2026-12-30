@@ -1,0 +1,96 @@
+# OpenSpine 0.2.0 stock desktop build
+
+Use PowerShell 7 for the Windows steps. The Windows build uses the exact
+Wang 1.1.0 local candidate identified by [StockWindows.json](../profiles/StockWindows.json).
+The source revision is `cbc0c2f80b5b16fc73388fc451912b3cd1f9c2ad` in the
+Wang repository. This is a candidate build. It does not change the global
+Wang channel or require an external C compiler to build OpenSpine.
+
+## Reproduce the build
+
+```powershell
+$env:CWANG = '0'
+pwsh -NoProfile -File tools/BuildWindows.ps1 -InstallExact -Dev -Portable
+```
+
+The script uses the frozen local snapshot if present, then the sibling
+`../wang/target/release/wang.exe`. An explicit `-Compiler` path takes priority.
+For a separately reviewed build of the same version, supply its independently
+verified `-CompilerSha256` as well. Stop on mismatches. The script uses Git
+for exact named dependency acquisition only when `-InstallExact` is set.
+The root includes the byte codec and JSON aliases for explicit fresh-cache
+provisioning. The exact branch ancestry option admits only the reviewed
+lock commit. Later runs can omit acquisition. GUI, input, presentation and
+the Dev inspector share one source revision.
+
+- `-StageOnly` prepares the isolated source, lock, icon, OFL license and pinned
+  font. The stage uses the Git lock so type identities agree with Apple.
+- The standard build runs `wang build-bin src/EditorMain.wang --mode server --no-plugins -o build`
+  under `build/appstage`. The only shipped Windows x64 app is
+  `build/appstage/build/openspine.exe`. Validate and production-check run on it.
+- `-Dev` builds a separate, unshipped `build/devstage/build/openspine-dev.exe`.
+  Its private NTFS session must receive the same verified font.
+- `-Portable` writes a new ZIP to `dist` and checks every extracted byte
+  stream against its input. The archive includes four synthetic examples.
+  Keep old output intact or select a new release version before repackaging.
+- Optional `-SetupEngine` and `-Output` exercise the existing experimental
+  XPRESS pack/inspect path. Use only a reviewed engine. Installation and
+  removal are disabled upstream pending independent ownership authority.
+  The portable ZIP has no registration, uninstall action or updater.
+
+## Rendering and data boundaries
+
+The CPU painter uses 128 or 256 pixel tiles and WGW1 metrics. WGCP writes
+only changed tiles, retains the last committed snapshot on cancellation
+and verifies actual client readback in native probes. The provider accepts
+at most 4096 backing pixels per dimension, 8,388,608 pixels and 256 tiles.
+Ctrl+1 through Ctrl+4 request logical sizes. A request can fail when current
+DPI, a maximized window or a device budget prevents the requested extent.
+
+The editor uses original Apple style tokens and explicit opaque CPU chrome.
+It cannot claim D3D12, WARP, sampled glass or full Unicode shaping. The
+bundled Noto Sans SC face is verified page by page. Scalar glyphs are
+unhinted. Native Windows text commits are distinct from IME preedit.
+PNG textures use the checked noninterlaced RGBA8 path with consecutive IDAT.
+An unavailable preview keeps the existing solid scene representation.
+Project assets are read only on explicit admission. The application
+directory is a path hint, never authority to edit the asset directory.
+
+## Portable workspace PNG and MCP
+
+```sh
+export CWANG=0
+wang build-bin src/Main.wang --mode server --target linux --no-plugins -o build/linux
+./build/linux/openspine export-workspace examples/ClockworkBirdMeshPreview.spx Frame.png fonts/NotoSansSC-Regular.ttf animation Flap 0.5
+```
+
+Run the second command on the corresponding target, from the extracted
+package directory using its executable path. Supply a new PNG output and
+an explicit copy of the pinned font. Choose `modeling` without clip or time,
+or `animation` or `graph` with an exact clip and in-range decimal seconds.
+The frame is a new 1280 by 800 CPU rendering. It fits the selected pose,
+leaves scene texture admission off and does not capture the OS desktop.
+The persistent interactive camera stays anchored to setup while scrubbing.
+
+MCP adds `openspine_export_workspace` with path, output, font, mode and
+optional clip and time. `openspine_production_check` executes the CLI's
+four bounded checks. The transport limits one request to 2 MiB, validates
+UTF-8 after reassembly and discards an oversized line through its newline.
+New binary, media, runtime and image-copy destinations use exclusive atomic
+publication. An existing output remains unchanged.
+
+## Verification
+
+Run `wang test tests --strict -j 1` and its `--native` counterpart on a
+single frozen stage. The targeted `tests/NativeWindowProbe.wang` covers
+real Win64 dirty updates, failure recovery and event replay. The optional
+`--memory` argument isolates replay and CPU transactions. The bounded
+`tests/ResidentProbe.wang` exercises 48 animation frames without user input.
+The release boundary verifier rejects debug arguments before window creation.
+
+For the Windows Dev probe pass the exact independently reviewed Dev and
+Release PE hashes to `tools/VerifyWindowsOffscreenDev.ps1`. It uses
+fresh, owner-only NTFS roots, per-instance local authentication and
+synthetic projects. ReFS, redirects, extra ACL entries, malformed tokens
+and multiple hard links are refused. No physical keyboard, IME, GPU,
+Mac or Linux native window evidence follows from the Dev probe.

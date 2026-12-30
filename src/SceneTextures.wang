@@ -1,4 +1,5 @@
-import Gui;
+import "./Desktop.wang" as Desktop;
+import "./CanvasTexture.wang" as Texture;
 import FileSystem;
 import OperatingSystem;
 import "../runtime/src/Project.wang" as Project;
@@ -10,7 +11,7 @@ import "../runtime/src/TextureLimits.wang" as Limits;
 pub class Wanted { Key:string; Path:string; }
 pub class Demand { Items:[Wanted]; Total:int32; }
 pub class Crop { Ok:bool; X:int64; Y:int64; Width:int64; Height:int64; }
-pub class Entry { Key:string; Path:string; Stamp:string; Texture:Gui.Texture; Bytes:int64; Last:int64; Visible:bool; State:string; }
+pub class Entry { Key:string; Path:string; Stamp:string; Texture:Texture.Texture; Bytes:int64; Last:int64; Visible:bool; State:string; }
 pub fn Key(model:Project.Model,id:string,path:string)->string{
     const guid=Project.AttachmentAssetGuid(model,id);if(guid!=""){return "g:"+guid;}return "p:"+path;
 }
@@ -37,14 +38,15 @@ fn Stamp(projectPath:string,assetPath:string)->string{
     const size=Json.AsI64(Json.Get(value,"size"));if(size<45||size>Limits.MaxEncodedBytes()){return "size:"+ToString(size);}
     return "regular:"+ToString(size)+":"+ToString(Json.AsI64(Json.Get(value,"modified")));
 }
-pub fn Upload(view:Gui.Ui,candidate:Png.Candidate)->Gui.Texture{
-    if(!candidate.Ok){return Gui.blank();}
-    const scratch=FileSystem.temp_dir("openspine-png-preview");const file=FileSystem.join(scratch,"Preview.png");const write=Sys.FsWriteBytes(file,Crypto.HexEncode(candidate.Data));
-    var loaded=Gui.blank();if(Json.AsBool(Json.Get(write,"ok"))){var actual=file;if(!FileSystem.is_absolute(file)){actual=FileSystem.join(FileSystem.root(),file);}loaded=Gui.texture_for(view,actual);}
-    FileSystem.grant("delete");FileSystem.remove_all(scratch);FileSystem.revoke("delete");
-    if(loaded.width!=candidate.Width||loaded.height!=candidate.Height){if(loaded.width>0){Gui.release_texture_for(view,loaded);}return Gui.blank();}return loaded;
+pub fn Upload(view:Desktop.Ui,candidate:Png.Candidate)->Texture.Texture{
+    if(!candidate.Ok){return Texture.Blank();}
+    const loaded=Texture.Decode(view.canvas.owner,candidate.Data);
+    if(loaded.width!=candidate.Width||loaded.height!=candidate.Height){
+        Texture.Release(view.canvas.owner,loaded);return Texture.Blank();
+    }
+    return loaded;
 }
-fn BlankEntry(key:string,path:string)->Entry{return new Entry{Key:key.AsBytes().AsString(),Path:path.AsBytes().AsString(),Stamp:"",Texture:Gui.blank(),Bytes:0,Last:0,Visible:false,State:"pending"};}
+fn BlankEntry(key:string,path:string)->Entry{return new Entry{Key:key.AsBytes().AsString(),Path:path.AsBytes().AsString(),Stamp:"",Texture:Texture.Blank(),Bytes:0,Last:0,Visible:false,State:"pending"};}
 pub class Cache {
     Enabled:bool; ProjectPath:string; Items:[Entry]; EntryLimit:int32; ByteLimit:int64;
     Bytes:int64; Epoch:int64; Revision:int64; Pending:int32; NextStat:int64; Loads:int64; Evictions:int64; VisibleCount:int32; TotalVisible:int32; Fault:bool;
@@ -52,36 +54,36 @@ pub class Cache {
     pub fn Lookup(model:Project.Model,id:string,path:string)->int32{
         if(!self.Enabled){return -1;}const i=self.Index(Key(model,id,path));if(i<0){return -1;}const item=self.Items[i];if(!item.Visible||item.State!="ready"||item.Path!=path||item.Texture.width<=0){return -1;}return i;
     }
-    fn DropTexture(view:Gui.Ui,index:int32)->bool{
+    fn DropTexture(view:Desktop.Ui,index:int32)->bool{
         if(self.Items[index].Bytes>0){
-            if(!Gui.release_texture_for(view,self.Items[index].Texture)){self.Fault=true;self.Enabled=false;self.Revision+=1;return false;}
-            self.Bytes-=self.Items[index].Bytes;self.Items[index].Texture=Gui.blank();self.Items[index].Bytes=0;self.Revision+=1;
+            if(!Texture.Release(view.canvas.owner,self.Items[index].Texture)){self.Fault=true;self.Enabled=false;self.Revision+=1;return false;}
+            self.Bytes-=self.Items[index].Bytes;self.Items[index].Texture=Texture.Blank();self.Items[index].Bytes=0;self.Revision+=1;
         }return true;
     }
-    fn ResetItems(view:Gui.Ui)->bool{
+    fn ResetItems(view:Desktop.Ui)->bool{
         var ok=true;for i in 0..self.Items.Len(){if(!self.DropTexture(view,i)){ok=false;}}
         if(!ok){return false;}self.Items=[];self.Bytes=0;self.Pending=0;self.VisibleCount=0;self.TotalVisible=0;self.NextStat=0;self.Fault=false;self.Revision+=1;return true;
     }
-    pub fn Disable(view:Gui.Ui){self.ResetItems(view);self.Enabled=false;self.ProjectPath="";}
-    pub fn Enable(view:Gui.Ui,path:string)->bool{
-        self.Disable(view);if(self.Fault||path==""||!path.EndsWith(".spx")||Gui.backend(view)=="d3d12"){return false;}
+    pub fn Disable(view:Desktop.Ui){self.ResetItems(view);self.Enabled=false;self.ProjectPath="";}
+    pub fn Enable(view:Desktop.Ui,path:string)->bool{
+        self.Disable(view);if(self.Fault||path==""||!path.EndsWith(".spx")||Desktop.Backend(view)=="d3d12"){return false;}
         self.ProjectPath=path.AsBytes().AsString();self.Enabled=true;return true;
     }
-    pub fn Refresh(view:Gui.Ui){if(self.Enabled){self.ResetItems(view);}}
+    pub fn Refresh(view:Desktop.Ui){if(self.Enabled){self.ResetItems(view);}}
     pub fn NeedsDraw(now:int64)->bool{return self.Enabled&&(self.Pending>0||now>=self.NextStat);}
     fn OldestInactive()->int32{
         var index:int32=-1;for i in 0..self.Items.Len(){const e=self.Items[i];if(e.Visible||e.Key==""){continue;}if(index<0||e.Last<self.Items[index].Last){index=i;}}
         return index;
     }
-    fn EvictInactive(view:Gui.Ui)->bool{
+    fn EvictInactive(view:Desktop.Ui)->bool{
         const i=self.OldestInactive();if(i<0||!self.DropTexture(view,i)){return false;}
         self.Items[i]=BlankEntry("", "");self.Items[i].State="empty";self.Evictions+=1;self.Revision+=1;return true;
     }
-    fn Room(view:Gui.Ui,required:int64)->bool{
+    fn Room(view:Desktop.Ui,required:int64)->bool{
         if(required>self.ByteLimit){return false;}
         while(self.Bytes+required>self.ByteLimit){if(!self.EvictInactive(view)){return false;}}return true;
     }
-    pub fn Prepare(view:Gui.Ui,model:Project.Model,path:string,clip:int32,time:float64){
+    pub fn Prepare(view:Desktop.Ui,model:Project.Model,path:string,clip:int32,time:float64){
         if(!self.Enabled){return;}if(path!=self.ProjectPath){self.Disable(view);return;}
         self.Epoch+=1;const now=OperatingSystem.monotonic_ms();const check=now>=self.NextStat;if(check){self.NextStat=now+1000;}
         const demand=Desired(model,clip,time,self.EntryLimit);const wanted=demand.Items;var topology=false;if(self.TotalVisible!=demand.Total){self.TotalVisible=demand.Total;self.Revision+=1;}

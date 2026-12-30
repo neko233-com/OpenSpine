@@ -9,7 +9,7 @@ def order(core,path,time):
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument("core",type=Path);p.add_argument("--ui",type=Path);a=p.parse_args();core=a.core.resolve()
     with tempfile.TemporaryDirectory(prefix="clipboard-",dir=ROOT/"build") as temp:
-        d=Path(temp).relative_to(ROOT);source=d/"Source.spx";source.write_text(source_text())
+        d=Path(temp).relative_to(ROOT);source=d/"Source.spx";source.write_bytes(source_text().encode("utf-8"))
         run(core,"add-clip",source,source,"Source",1);run(core,"add-clip",source,source,"Target",1)
         run(core,"set-key",source,source,"Source","Root",.25,0,0,0);run(core,"set-key",source,source,"Source","Root",.5,0,0,0)
         run(core,"set-curve",source,source,"Source","Root",.25,"x",.25,0,.75,0)

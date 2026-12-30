@@ -1,0 +1,82 @@
+import Png;
+import "../src/CanvasTexture.wang" as Texture;
+import "../src/Raster.wang" as Raster;
+
+// Top row red/green, bottom row blue/half-transparent white.
+fn Png2x2()->bytes{
+    const rgba=Crypto.HexDecodeBytes("ff0000ff00ff00ff0000ffffffffff80");
+    const encoded=Png.encode_rgba8(rgba,0,2,2,8,1024);
+    Assert(encoded.ok);return encoded.data;
+}
+
+fn Quad(r:Raster.Canvas,t:Texture.Texture)->bool{
+    return Texture.Region(r,t,0,0,2,2,0.0,0.0,1.0,4.0,0.0,1.0,4.0,4.0,1.0,0.0,4.0,1.0,0xffffff,255);
+}
+
+@Test
+fn CanvasTextureChecksPngOwnershipAndRelease(){
+    const encoded=Png2x2();
+    const t=Texture.Decode(42,encoded);AssertEq(t.width,2);AssertEq(t.height,2);
+    Assert(Texture.Owns(42,t));Assert(!Texture.Owns(41,t));Assert(!Texture.Owns(42,Texture.Blank()));
+    Assert(!Texture.Release(41,t));Assert(Texture.Owns(42,t));
+    AssertEq(Texture.Decode(0,encoded).width,0);
+    AssertEq(Texture.Decode(42,encoded.Slice(0,encoded.Len()-1)).width,0);
+    encoded[encoded.Len()-1]=255-encoded[encoded.Len()-1];
+    AssertEq(Texture.Decode(42,encoded).width,0);
+    const r=Raster.Create(8,8,128,41);Assert(!Quad(r,t));
+    const own=Raster.Create(8,8,128,42);Assert(Quad(own,t));AssertEq(own.Rgb(0,0),0xff0000);
+    Assert(Texture.Release(42,t));AssertEq(t.width,0);AssertEq(t.height,0);
+    Assert(!Texture.Owns(42,t));Assert(!Quad(own,t));Assert(Texture.Release(42,t));
+}
+
+@Test
+fn CanvasTextureCropsTintsAndBlendsDiagonalOnce(){
+    const t=Texture.Decode(1,Png2x2());const r=Raster.Create(8,8,128,1);
+    r.dx=1;r.dy=2;
+    Assert(Quad(r,t));
+    AssertEq(r.Rgb(1,2),0xff0000);AssertEq(r.Rgb(4,2),0x00ff00);AssertEq(r.Rgb(1,5),0x0000ff);
+    r.Pixel(7,7,0xffffff,128);
+    AssertEq(r.Rgb(4,5),r.Rgb(7,7));AssertEq(r.Rgb(4,4),r.Rgb(7,7));
+    for y in 0..8{for x in 0..8{r.Pixel(x,y,0x102030,255);}}
+    r.Pixel(0,0,0xff8040,64);
+    // Reflected quad using only the bottom-right texel. Both external
+    // scissor edges and the internal shared diagonal are half-open.
+    r.Clip(1,1,3,3);
+    Assert(Texture.Region(r,t,1,1,1,1,4.0,0.0,1.0,0.0,0.0,1.0,0.0,4.0,1.0,4.0,4.0,1.0,0xff8040,128));
+    for y in 2..7{for x in 1..6{
+        if(x>=2&&x<5&&y>=3&&y<6){AssertEq(r.Rgb(x,y),r.Rgb(0,0));}
+        else{AssertEq(r.Rgb(x,y),0x102030);}
+    }}
+}
+
+@Test
+fn CanvasTextureTriangleUsesReciprocalDepthAndCropLocalUvs(){
+    const t=Texture.Decode(2,Png2x2());const r=Raster.Create(8,8,128,2);
+    // At pixel center (2.5,0.5) affine interpolation would pick green,
+    // while the far green vertex contributes only a quarter of its weight.
+    Assert(Texture.Triangle(r,t,0,0,2,1,0.0,0.0,1.0,0.0,0.0,4.0,0.0,4.0,1.0,0.0,0.0,4.0,1.0,0.0,0.0,0xffffff,255));
+    AssertEq(r.Rgb(2,0),0xff0000);
+    // Constant UVs at the far crop edge are valid and cannot bleed.
+    Assert(Texture.Triangle(r,t,0,1,1,1,0.0,0.0,1.0,1.0,1.0,0.0,4.0,1.0,1.0,1.0,4.0,0.0,1.0,1.0,1.0,0xffffff,255));
+    AssertEq(r.Rgb(2,0),0x0000ff);
+    Assert(Texture.Triangle(r,t,0,0,2,1,0.0,0.0,1.0,0.0,0.0,4.0,0.0,1.0,1.0,0.0,0.0,4.0,1.0,0.0,0.0,0xffffff,255));
+    AssertEq(r.Rgb(2,0),0x00ff00);
+}
+
+@Test
+fn CanvasTextureInvalidGeometryLeavesCanvasUntouched(){
+    const t=Texture.Decode(3,Png2x2());const r=Raster.Create(8,8,128,3);
+    const nan=Math.Float64FromBits(0x7ff8000000000000);
+    const infinity=Math.Float64FromBits(0x7ff0000000000000);
+    for y in 0..8{for x in 0..8{r.Pixel(x,y,0x123456,255);}}
+    Assert(!Texture.Region(r,t,0,0,2,2,0.0,0.0,1.0,4.0,0.0,1.0,4.0,4.0,1.0,nan,1.0,1.0,0xffffff,255));
+    Assert(!Texture.Region(r,t,0,0,2,2,0.0,0.0,1.0,4.0,0.0,1.0,4.0,4.0,1.0,0.0,4.0,infinity,0xffffff,255));
+    Assert(!Texture.Region(r,t,0,0,2,2,0.0,0.0,1.0,4.0,0.0,1.0,4.0,4.0,1.0,5.0,1.0,1.0,0xffffff,255));
+    Assert(!Texture.Region(r,t,0,0,2,2,0.0,0.0,1.0,4.0,0.0,1.0,4.0,4.0,1.0,0.0,4.0,0.0,0xffffff,255));
+    Assert(!Texture.Region(r,t,1,0,2,2,0.0,0.0,1.0,4.0,0.0,1.0,4.0,4.0,1.0,0.0,4.0,1.0,0xffffff,255));
+    Assert(!Texture.Region(r,t,0,0,2,2,0.0,0.0,1.0,4.0,0.0,1.0,4.0,4.0,1.0,0.0,4.0,1.0,0xffffff,256));
+    Assert(!Texture.Triangle(r,t,0,0,2,2,0.0,0.0,1.0,0.0,0.0,4.0,0.0,1.0,1.0,0.0,0.0,4.0,1.0,1.1,0.0,0xffffff,255));
+    Assert(!Texture.Triangle(r,t,0,0,2,2,0.0,0.0,1.0,0.0,0.0,2.0,2.0,1.0,1.0,0.0,4.0,4.0,1.0,0.0,0.0,0xffffff,255));
+    Assert(Texture.Region(r,t,0,0,2,2,0.0,0.0,1.0,4.0,0.0,1.0,4.0,4.0,1.0,0.0,4.0,1.0,0xffffff,0));
+    for y in 0..8{for x in 0..8{AssertEq(r.Rgb(x,y),0x123456);}}
+}

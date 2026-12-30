@@ -8,14 +8,15 @@ OpenSpine has three independent entrypoints:
 | Desktop Release | `profiles/Release/wang.toml` | `wang.lock` | `src/EditorMain.wang` |
 | Desktop Dev | `profiles/Dev/wang.toml` | `profiles/Dev/wang.lock` | `src/EditorDevMain.wang` |
 
-Release and Dev share exactly the same `src/` tree, compiler, `gui` and
-`apple` commit pins. Only Dev declares the typed `gui_dev` subpackage,
-the loopback inspector. The root ordinary project uses a legacy exact lock
-so direct fixture checks/tests remain supported. The typed installed Git
-Dev subpackage is deliberately built as an **ordinary staged filesystem
-package**: bounded copy of `src/` plus the Dev manifest/lock, and
-`wang build <candidate-directory>`. Do not invoke the typed Dev entry as
-a standalone file or bypass the compiler's package-scope contract.
+Release and Dev use the same v3 lock pins for `Gui`, `Apple`, `Input`,
+`Presentation` and the media stack. Only Dev declares `GuiDev`.
+Use [the current Windows procedure](../docs/StockDesktop.md) with
+`tools/BuildWindows.ps1 -InstallExact -Dev`. The separate Dev manifest
+runs in a bounded source stage and needs an isolated private NTFS sandbox.
+Use `tools/VerifyWindowsOffscreenDev.ps1` for the current paired check.
+The compiler pin and packaged asset digests are in `StockWindows.json`.
+
+## Historical GPU supervisor workflow
 
 Use the reusable Wang GUI `scripts/gui_dev.py` at the exact Git commit
 /content hash in `GuiDevTool.json` (the app verification tools enforce this

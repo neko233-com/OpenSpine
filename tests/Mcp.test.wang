@@ -1,10 +1,34 @@
 import "../src/Mcp.wang" as Mcp;
 import FileSystem;
 @Test
+fn ProductionToolAndBoundedRequests(){
+    const production=Mcp.Dispatch(r#"{"jsonrpc":"2.0","method":"tools/call","id":18,"params":{"name":"openspine_production_check","arguments":{}}}"#);
+    Assert(production.Contains("checks=4"));Assert(production.Contains("production self-check passed"));
+    AssertEq(Mcp.Dispatch(r#"{"jsonrpc":"2.0","method":"ping"}"#),"");
+    Assert(Mcp.Dispatch(r#"{"#).Contains("-32700"));
+    Assert(Mcp.Dispatch(r#"{"method":"ping","id":4}"#).Contains("-32600"));
+    const bad=Mcp.Dispatch(r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"openspine_export_workspace","arguments":{"path":"examples/ClockworkBird.spx","output":"unused.png","font":"unused.ttf","mode":"animation","time":"0junk","clip":"Flap"}}}"#);
+    Assert(bad.Contains("numeric time"));
+}
+@Test
+fn SplitUtf8AndResetLongLine(){
+    const lines=Mcp.NewLines();
+    const req=r#"{"jsonrpc":"2.0","method":"ping","id":"骨骼"}"#.AsBytes();
+    const split=req.Len()-6;
+    lines.Append(req,0,split);lines.Append(req,split,req.Len()-split);
+    Assert(lines.Finish().Contains("骨骼"));
+    const block=Bytes.New(65536);
+    for n in 0..33{lines.Append(block,0,65536);}
+    lines.Append(req,0,req.Len());Assert(lines.Finish().Contains("-32600"));
+    const invalid=Bytes.New(1);invalid[0]=255;
+    lines.Append(invalid,0,1);Assert(lines.Finish().Contains("-32700"));
+    lines.Append(req,0,req.Len());Assert(lines.Finish().Contains("骨骼"));
+}
+@Test
 fn InitializeAndListTools(){
     const init=Json.Parse(Mcp.Dispatch(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#));
     AssertEq(Json.AsString(Json.Get(Json.Get(Json.Get(init,"result"),"serverInfo"),"name")),"openspine");
-    AssertEq(Json.AsString(Json.Get(Json.Get(Json.Get(init,"result"),"serverInfo"),"version")),"0.1.7");
+    AssertEq(Json.AsString(Json.Get(Json.Get(Json.Get(init,"result"),"serverInfo"),"version")),"0.2.0");
     AssertEq(Json.AsString(Json.Get(Json.Get(init,"result"),"protocolVersion")),"2024-11-05");
     const listed=Json.Parse(Mcp.Dispatch(r#"{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}"#));
     const tools=Json.Get(Json.Get(listed,"result"),"tools");

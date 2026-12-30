@@ -2,6 +2,7 @@
 # Run only exact cross/host-built reviewed PE files. No visible HWND or user project.
 param([Parameter(Mandatory)][string]$DevExe,[Parameter(Mandatory)][string]$DevSha256,[Parameter(Mandatory)][string]$ReleaseExe,[Parameter(Mandatory)][string]$ReleaseSha256)
 $ErrorActionPreference='Stop';if(-not $IsWindows){throw 'Native Windows required'}
+$env:CWANG='0'
 $dev=(Resolve-Path -LiteralPath $DevExe).ProviderPath;$release=(Resolve-Path -LiteralPath $ReleaseExe).ProviderPath
 foreach($pair in @(@($dev,$DevSha256),@($release,$ReleaseSha256))){if((Get-FileHash -LiteralPath $pair[0] -Algorithm SHA256).Hash.ToLower() -ne $pair[1].ToLower()){throw 'PE hash mismatch'}}
 $parent=(Resolve-Path -LiteralPath ([IO.Path]::GetTempPath())).ProviderPath;$root=Join-Path $parent ('openspine-win-offscreen-'+[guid]::NewGuid().ToString('N'))
@@ -36,13 +37,18 @@ function Action($s,$f,[string]$id,[string]$kind='activate',$value=$null){
 $children=@()
 function StartDev([string]$id){
     $run=Join-Path $root $id;NewPrivate $run;foreach($n in @('data','cache','tmp')){NewPrivate (Join-Path $run $n)}
+    $font=Join-Path (Split-Path -Parent $dev) 'fonts/NotoSansSC-Regular.ttf'
+    $pins=Get-Content -LiteralPath (Join-Path $PSScriptRoot '../profiles/StockWindows.json') -Raw | ConvertFrom-Json
+    if((Get-FileHash -LiteralPath $font).Hash -ne $pins.font){throw 'pinned Dev font missing or changed'}
+    NewPrivate (Join-Path $run 'fonts')
+    Copy-Item -LiteralPath $font -Destination (Join-Path $run 'fonts')
     $token=[Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32)).ToLower();$tokenPath=Join-Path $run 'token';[IO.File]::WriteAllText($tokenPath,$token,[Text.Encoding]::ASCII)
     $out=Join-Path $run 'out.txt';$err=Join-Path $run 'err.txt';$environment=@{WANG_SANDBOX=$run;TEMP=(Join-Path $run 'tmp');TMP=(Join-Path $run 'tmp');XDG_DATA_HOME=(Join-Path $run 'data');XDG_CACHE_HOME=(Join-Path $run 'cache')}
     $p=Start-Process -FilePath $dev -ArgumentList @('--session-root',('"'+$run+'"'),'--instance',$id,'--address','127.0.0.1:0','--offscreen') -WorkingDirectory $run -WindowStyle Hidden -PassThru -RedirectStandardOutput $out -RedirectStandardError $err -Environment $environment
     $script:children+=,$p
     $ready=Join-Path $run 'ready.json';$until=[DateTime]::UtcNow.AddSeconds(15)
     while(-not(Test-Path -LiteralPath $ready)){$p.Refresh();if($p.HasExited){throw ('Dev exited before ready: '+$p.ExitCode+' '+(Get-Content -LiteralPath $out -Raw)+' '+(Get-Content -LiteralPath $err -Raw))};if([DateTime]::UtcNow -gt $until){throw 'Dev ready timeout'};Start-Sleep -Milliseconds 50}
-    $d=Get-Content -LiteralPath $ready -Raw|ConvertFrom-Json -AsHashtable;if($d.schema -ne 'openspine-dev/v1' -or $d.instance -ne $id -or $d.surface -ne 'offscreen' -or $d.address -notmatch '^127\.0\.0\.1:([1-9][0-9]{0,4})$'){throw 'invalid ready receipt'}
+    $d=Get-Content -LiteralPath $ready -Raw|ConvertFrom-Json -AsHashtable;if($d.schema -ne 'openspine-dev/v1' -or $d.instance -ne $id -or $d.surface -ne 'offscreen' -or $d.backend -ne 'cpu' -or $d.address -notmatch '^127\.0\.0\.1:([1-9][0-9]{0,4})$'){throw 'invalid ready receipt'}
     $port=[int]$Matches[1];if($port -gt 65535){throw 'invalid port'};return @{run=$run;id=$id;token=$token;port=$port;process=$p}
 }
 function Capture($s){

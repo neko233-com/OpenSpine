@@ -1,0 +1,156 @@
+// Bounded RGBA8 snapshots for the CPU window. No file access or native handles.
+import Binary;
+import PngCompressed;
+import "../runtime/src/TextureLimits.wang" as Limits;
+import "./Raster.wang" as Raster;
+
+pub class Texture {
+    width:int64; height:int64;
+    private Owner:int64;
+    private Stride:int64;
+    private Pixels:bytes;
+
+    fn Clear(){
+        self.Pixels=Bytes.New(0);self.Owner=0;self.Stride=0;
+        self.width=0;self.height=0;
+    }
+}
+
+pub fn Blank()->Texture {
+    return new Texture{width:0,height:0,Owner:0,Stride:0,Pixels:Bytes.New(0)};
+}
+
+pub fn Decode(owner:int64,data:bytes)->Texture {
+    if(owner<=0||data.Len()<57||data.Len()>Limits.MaxEncodedBytes()){return Blank();}
+    // Gate both dimensions before inflation, including very narrow images.
+    // The decoder independently verifies signature, chunks, CRC and zlib.
+    const width=Binary.read_be(data,16,4);const height=Binary.read_be(data,20,4);
+    if(!Limits.DimensionsAllowed(width,height)){return Blank();}
+    const output=width*height*4;
+    const work=65536+(data.Len() as int64)*32+output*16;
+    const decoded=PngCompressed.decode_rgba8(data,0,data.Len(),Limits.MaxEncodedBytes(),output as int32,work);
+    if(!decoded.ok||decoded.width!=width||decoded.height!=height||decoded.data.Len()!=output){return Blank();}
+    return new Texture{width:width,height:height,Owner:owner,Stride:width*4,Pixels:decoded.data};
+}
+
+pub fn Owns(owner:int64,t:Texture)->bool {
+    return owner>0&&owner==t.Owner&&Limits.DimensionsAllowed(t.width,t.height)&&
+        t.Stride==t.width*4&&t.Pixels.Len()==t.Stride*t.height;
+}
+
+pub fn Release(owner:int64,t:Texture)->bool {
+    if(t.Owner==0&&t.width==0&&t.height==0&&t.Pixels.Len()==0){return true;}
+    if(!Owns(owner,t)){return false;}
+    t.Clear();return true;
+}
+
+fn ValidCrop(r:Raster.Canvas,t:Texture,left:int64,top:int64,width:int64,height:int64,rgb:int64,alpha:int64)->bool {
+    return r.ok&&Owns(r.owner,t)&&left>=0&&top>=0&&width>0&&height>0&&
+        width<=t.width&&height<=t.height&&left<=t.width-width&&top<=t.height-height&&
+        rgb>=0&&rgb<=0xffffff&&alpha>=0&&alpha<=255;
+}
+
+class Vertex {x:float64;y:float64;w:float64;u:float64;v:float64;}
+fn Point(r:Raster.Canvas,x:float64,y:float64,w:float64,u:float64,v:float64)->Vertex {
+    return new Vertex{x:x+(r.dx as float64),y:y+(r.dy as float64),w:w,u:u,v:v};
+}
+fn Valid(p:Vertex)->bool {
+    if(p.x!=p.x||p.y!=p.y||p.w!=p.w||p.u!=p.u||p.v!=p.v){return false;}
+    return Math.Abs(p.x)<=1000000000000.0&&Math.Abs(p.y)<=1000000000000.0&&
+        p.w>=0.000000000001&&p.w<=1000000000000.0&&p.u>=0.0&&p.u<=1.0&&p.v>=0.0&&p.v<=1.0;
+}
+fn Turn(a:Vertex,b:Vertex,c:Vertex)->float64 {
+    return (b.x-a.x)*(c.y-a.y)-(b.y-a.y)*(c.x-a.x);
+}
+
+// All triangles passed here have positive signed area in y-down coordinates.
+// Opposite orientations of an edge use exactly negated coefficients. Evaluate
+// at absolute pixel centers so neighboring triangles agree even after clipping.
+fn Paint(r:Raster.Canvas,t:Texture,left:int64,top:int64,width:int64,height:int64,
+    a:Vertex,b:Vertex,c:Vertex,rgb:int64,alpha:int64){
+    var x0=Math.Min(a.x,Math.Min(b.x,c.x)) as int64;
+    var y0=Math.Min(a.y,Math.Min(b.y,c.y)) as int64;
+    var x1=(Math.Max(a.x,Math.Max(b.x,c.x)) as int64)+1;
+    var y1=(Math.Max(a.y,Math.Max(b.y,c.y)) as int64)+1;
+    x0=Math.Imax(0,Math.Imax(x0,r.left));y0=Math.Imax(0,Math.Imax(y0,r.top));
+    x1=Math.Imin(r.width,Math.Imin(x1,r.right));y1=Math.Imin(r.height,Math.Imin(y1,r.bottom));
+    if(x0>=x1||y0>=y1){return;}
+    const xa=b.y-c.y;const ya=c.x-b.x;const ca=b.x*c.y-b.y*c.x;
+    const xb=c.y-a.y;const yb=a.x-c.x;const cb=c.x*a.y-c.y*a.x;
+    const xc=a.y-b.y;const yc=b.x-a.x;const cc=a.x*b.y-a.y*b.x;
+    const includeA=xa>0.0||(xa==0.0&&ya>0.0);
+    const includeB=xb>0.0||(xb==0.0&&yb>0.0);
+    const includeC=xc>0.0||(xc==0.0&&yc>0.0);
+    const ia=1.0/a.w;const ib=1.0/b.w;const ic=1.0/c.w;
+    const red=rgb/65536;const green=rgb/256%256;const blue=rgb%256;
+    const pixels=t.Pixels;const stride=t.Stride;
+    var y=y0;
+    while(y<y1){
+        const py=(y as float64)+0.5;
+        const rowA=ya*py+ca;const rowB=yb*py+cb;const rowC=yc*py+cc;
+        var x=x0;
+        while(x<x1){
+            const px=(x as float64)+0.5;
+            const ea=xa*px+rowA;const eb=xb*px+rowB;const ec=xc*px+rowC;
+            if((ea>0.0||(ea==0.0&&includeA))&&(eb>0.0||(eb==0.0&&includeB))&&(ec>0.0||(ec==0.0&&includeC))){
+                const qa=ea*ia;const qb=eb*ib;const qc=ec*ic;
+                const sum=qa+qb+qc;
+                if(sum>0.0){
+                    // Perspective-correct point sampling. UV 1 selects the last
+                    // texel within this crop, never a neighbor in the atlas.
+                    var u=((qa*a.u+qb*b.u+qc*c.u)*(width as float64)/sum) as int64;
+                    var v=((qa*a.v+qb*b.v+qc*c.v)*(height as float64)/sum) as int64;
+                    if(u>=width){u=width-1;}if(v>=height){v=height-1;}
+                    const at=((top+v)*stride+(left+u)*4) as int32;
+                    const opacity=((pixels[at+3] as int64)*alpha+127)/255;
+                    if(opacity>0){
+                        const rr=((pixels[at] as int64)*red+127)/255;
+                        const gg=((pixels[at+1] as int64)*green+127)/255;
+                        const bb=((pixels[at+2] as int64)*blue+127)/255;
+                        r.Pixel(x,y,rr*65536+gg*256+bb,opacity);
+                    }
+                }
+            }
+            x+=1;
+        }
+        y+=1;
+    }
+}
+
+pub fn Triangle(r:Raster.Canvas,t:Texture,left:int64,top:int64,width:int64,height:int64,
+    ax:float64,ay:float64,aw:float64,au:float64,av:float64,
+    bx:float64,by:float64,bw:float64,bu:float64,bv:float64,
+    cx:float64,cy:float64,cw:float64,cu:float64,cv:float64,
+    rgb:int64,alpha:int64)->bool{
+    if(!ValidCrop(r,t,left,top,width,height,rgb,alpha)){return false;}
+    const a=Point(r,ax,ay,aw,au,av);const b=Point(r,bx,by,bw,bu,bv);const c=Point(r,cx,cy,cw,cu,cv);
+    if(!Valid(a)||!Valid(b)||!Valid(c)){return false;}
+    const area=Turn(a,b,c);if(area==0.0){return false;}
+    if(alpha==0){return true;}
+    if(area>0.0){Paint(r,t,left,top,width,height,a,b,c,rgb,alpha);}
+    else{Paint(r,t,left,top,width,height,a,c,b,rgb,alpha);}
+    return true;
+}
+
+pub fn Region(r:Raster.Canvas,t:Texture,left:int64,top:int64,width:int64,height:int64,
+    x0:float64,y0:float64,w0:float64,x1:float64,y1:float64,w1:float64,
+    x2:float64,y2:float64,w2:float64,x3:float64,y3:float64,w3:float64,
+    rgb:int64,alpha:int64)->bool{
+    if(!ValidCrop(r,t,left,top,width,height,rgb,alpha)){return false;}
+    const a=Point(r,x0,y0,w0,0.0,0.0);const b=Point(r,x1,y1,w1,1.0,0.0);
+    const c=Point(r,x2,y2,w2,1.0,1.0);const d=Point(r,x3,y3,w3,0.0,1.0);
+    if(!Valid(a)||!Valid(b)||!Valid(c)||!Valid(d)){return false;}
+    // Validate the whole quadrilateral before painting either half.
+    const ab=Turn(a,b,c);const bc=Turn(b,c,d);const cd=Turn(c,d,a);const da=Turn(d,a,b);
+    const forward=ab>0.0&&bc>0.0&&cd>0.0&&da>0.0;
+    if(!forward&&!(ab<0.0&&bc<0.0&&cd<0.0&&da<0.0)){return false;}
+    if(alpha==0){return true;}
+    if(forward){
+        Paint(r,t,left,top,width,height,a,b,c,rgb,alpha);
+        Paint(r,t,left,top,width,height,a,c,d,rgb,alpha);
+    }else{
+        Paint(r,t,left,top,width,height,a,c,b,rgb,alpha);
+        Paint(r,t,left,top,width,height,a,d,c,rgb,alpha);
+    }
+    return true;
+}

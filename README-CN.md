@@ -1,11 +1,27 @@
 # OpenSpine
 
-原生 Wang 二维骨骼动画编辑器及 Agent CLI。当前核心阶段使用原创
-SPX/1 工程格式，不宣称与 Spine 的专有工程兼容，不含第三方素材。
+OpenSpine 是用 Wang 编写的二维骨骼动画编辑器。它编辑原生 SPX 工程，也支持部分 Spine 4.3 JSON 和二进制交换格式。
+
+## 直接使用 0.2.0
+
+Windows x64 用户解压整个便携包，保留 `fonts`、`icons` 和 `examples`，双击 `openspine.exe` 即可打开样例。选择 **Animation**，点击时间线或按空格播放。切到 **Modeling** 编辑骨骼，保存前可以撤销。指定 `--new` 可以在新路径创建工程。关闭窗口不会自动保存。
+
+```powershell
+./openspine.exe examples/ClockworkBirdMeshPreview.spx
+./openspine.exe --new Drawing.spx
+./openspine.exe production-check
+./openspine.exe export-workspace examples/ClockworkBirdMeshPreview.spx Frame.png fonts/NotoSansSC-Regular.ttf animation Flap 0.5
+./openspine.exe mcp
+```
+
+Windows x64 的窗口、CLI 和 MCP 共用一个二进制。Linux 和 macOS 构建使用无窗口入口，可用同一套 CPU 绘制代码导出工作区 PNG。便携包内的 Noto Sans SC 附有 OFL 许可。当前实验性 setup 引擎已停用安装和卸载。
+
+从源码构建请使用已核验的 Wang 1.1.0 候选编译器和仓库的 v3 依赖锁，详见[构建说明](docs/StockDesktop.md)。
 
 参见 [英文 README](README.md)、[格式规范](docs/SPX.md) 与 [开发计划](PLAN.md)。
 
 ```sh
+export CWANG=0
 wang run src/Main.wang -- create examples/NewProject.spx
 wang run src/Main.wang -- validate examples/ClockworkBird.spx
 wang run src/Main.wang -- evaluate examples/ClockworkBird.spx Flap 0.25

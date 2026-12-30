@@ -1,6 +1,11 @@
 // MCP stdio JSON-RPC 2.0 server (newline-delimited). Pure Wang.
 import "../runtime/src/Project.wang" as Project;
 import FileSystem;
+import Binary;
+import JsonWire;
+import Utf8;
+import "./Production.wang" as Production;
+import "./WorkspaceExport.wang" as Workspace;
 import "./Interchange.wang" as Interchange;
 import "./Formats.wang" as Formats;
 import "./SpineBinary.wang" as Spinebin;
@@ -9,7 +14,10 @@ import "./Edit.wang" as Edit;
 
 fn Tool(name:string,description:string,properties:string)->json {
     const t=Json.Object();Json.Set(t,"name",Json.FromString(name));Json.Set(t,"description",Json.FromString(description));
-    const schema=Json.Parse(r#"{"type":"object","properties":"#+properties+r#","required":["path"]}"#);
+    var required=r#"["path"]"#;
+    if(name=="openspine_production_check"){required="[]";}
+    else if(name=="openspine_export_workspace"){required=r#"["path","output","font","mode"]"#;}
+    const schema=Json.Parse(r#"{"type":"object","properties":"#+properties+r#","required":"#+required+r#"}"#);
     Json.Set(t,"inputSchema",schema);return t;
 }
 fn ToolsResult()->json {
@@ -44,7 +52,8 @@ fn ToolsResult()->json {
     Json.Push(list,Tool("openspine_set_attachment_key","Set a slot attachment switch key and save a new .spx Project.",r#"{"path":{"type":"string"},"output":{"type":"string"},"clip":{"type":"string"},"time":{"type":"number"},"group":{"type":"string"},"active":{"type":"string"}}"#));
     Json.Push(list,Tool("openspine_remove_attachment_key","Remove a slot attachment switch key and save a new .spx Project.",r#"{"path":{"type":"string"},"output":{"type":"string"},"clip":{"type":"string"},"time":{"type":"number"},"group":{"type":"string"}}"#));
     Json.Push(list,Tool("openspine_import_spine_json","Import official Spine 4.3 skeleton JSON (bones, regions, meshes, slot groups, affine and event/attachment timelines) to a new .spx Project.",r#"{"path":{"type":"string","description":"Input .json"},"output":{"type":"string","description":"New .spx path"}}"#));
-    Json.Push(list,Tool("openspine_production_check","Run bounded production self-check.",r#"{"path":{"type":"string","description":"Optional ignored path"}}"#));
+    Json.Push(list,Tool("openspine_export_workspace","Draw the CPU editor to a new 1280x800 PNG. Animation and graph need clip and time.",r#"{"path":{"type":"string"},"output":{"type":"string"},"font":{"type":"string","description":"Pinned NotoSansSC-Regular.ttf path"},"mode":{"type":"string","enum":["modeling","animation","graph"]},"clip":{"type":"string"},"time":{"type":"number","minimum":0}}"#));
+    Json.Push(list,Tool("openspine_production_check","Run bounded production self-check.",r#"{}"#));
     const result=Json.Object();Json.Set(result,"tools",list);return result;
 }
 fn TextResult(text:string,failed:bool)->json {
@@ -55,14 +64,32 @@ fn ArgString(args:json,key:string)->string {
     if(Json.Type(args)!="object"){return "";}
     const value=Json.Get(args,key);if(Json.Type(value)=="string"){return Json.AsString(value);}return "";
 }
-fn ParseDec(text:string)->float64 {
-    const b=text.AsBytes();if(b.Len()==0||b.Len()>32){return 0.0;}var i=0;var neg=false;if(b[0]==45){neg=true;i=1;}
-    var whole:float64=0.0;var frac:float64=0.0;var div:float64=1.0;var dot=false;
-    while(i<b.Len()){const c=b[i] as int32;if(c==46){dot=true;}else if(c>=48&&c<=57){if(dot){div=div*10.0;frac=frac+((c-48) as float64)/div;}else{whole=whole*10.0+(c-48) as float64;}}i+=1;}
-    const v=whole+frac;if(neg){return -v;}return v;
+// Validate all supplied scalar carriers before opening or editing a document.
+fn CheckNumbers(args:json)->string {
+    for key in ["index","parent","axis","int","mask"] {
+        if(Json.Has(args,key)){
+            const value=Json.Get(args,key);
+            if(Json.Type(value)!="int"){return "expected integer "+key;}
+            const n=Json.AsF64(value);
+            if(n< -2147483648.0||n>2147483647.0){return "integer out of range: "+key;}
+        }
+    }
+    for key in ["duration","float","width","height","length","rotation","time","value","x","y"]{
+        if(Json.Has(args,key)){
+            const value=Json.Get(args,key);
+            if(Json.Type(value)!="float"&&Json.Type(value)!="int"){return "expected numeric "+key;}
+        }
+    }
+    for key in ["step","source"]{
+        if(Json.Has(args,key)&&Json.Type(Json.Get(args,key))!="bool"){return "expected boolean "+key;}
+    }
+    return "";
 }
 fn ArgInt(args:json,key:string)->int32 {return ArgFloat(args,key) as int32;}
-fn ArgFloat(args:json,key:string)->float64 {const v=Json.Get(args,key);const s=Json.Stringify(v);if(s=="null"||s==""){return 0.0;}return ParseDec(s);}
+fn ArgFloat(args:json,key:string)->float64 {
+    if(!Json.Has(args,key)){return 0.0;}
+    return Json.AsF64(Json.Get(args,key));
+}
 fn ArgBool(args:json,key:string)->bool {const v=Json.Get(args,key);if(Json.Type(v)=="bool"){return Json.AsBool(v);}return false;}
 fn ArgStrings(args:json,key:string)->[string] {
     var out:[string]=[];const v=Json.Get(args,key);const n=Json.Len(v);
@@ -77,9 +104,31 @@ fn SaveEdited(model:Project.Model,args:json)->json {
 }
 fn CallResult(name:string,args:json)->json {
     if(name=="openspine_production_check"){
-        return TextResult("production-check ok",false);
+        const report=Production.SelfCheck();
+        return TextResult(Production.ReportText(report),!report.Ok);
     }
     const path=ArgString(args,"path");if(path==""){return TextResult("missing path",true);}
+    const invalid=CheckNumbers(args);if(invalid!=""){return TextResult(invalid,true);}
+    if(name=="openspine_export_workspace"){
+        const mode=ArgString(args,"mode");const clip=ArgString(args,"clip");var time=0.0;
+        if(mode=="modeling"){
+            if(Json.Has(args,"time")||Json.Has(args,"clip")){return TextResult("modeling uses the setup pose",true);}
+        }else{
+            const value=Json.Get(args,"time");
+            if(clip==""||(Json.Type(value)!="float"&&Json.Type(value)!="int")){return TextResult("expected clip and numeric time",true);}
+            time=Json.AsF64(value);
+        }
+        const output=ArgString(args,"output");
+        const error=Workspace.Export(path,output,ArgString(args,"font"),mode,clip,time);
+        if(error!=""){return TextResult(error,true);}
+        return TextResult("exported workspace 1280x800 -> "+output,false);
+    }
+    if(name=="openspine_import_spine_binary"){
+        const output=ArgString(args,"output");if(output==""||!output.EndsWith(".spx")){return TextResult("output must be .spx",true);}const read=FileSystem.read_byte_buf_limited_large(path,8388608);if(!read.ok){return TextResult("read failed: "+read.kind,true);}const decoded=Spinebin.Decode(read.data,"Imported");if(!decoded.Ok){return TextResult(decoded.Error,true);}const encoded=Project.Encode(decoded.Value);if(encoded==""){return TextResult("imported model failed validation",true);}const written=Sys.FsWriteTextNewAtomic(output,encoded);if(!Json.AsBool(Json.Get(written,"ok"))){return TextResult("write failed",true);}return TextResult("imported Spine 4.3 binary -> "+output,false);
+    }
+    if(name=="openspine_import_spine_json"){
+        const output=ArgString(args,"output");if(output==""||!output.EndsWith(".spx")){return TextResult("output must be .spx",true);}const read=FileSystem.read_byte_buf_limited_large(path,4194304);if(!read.ok){return TextResult("read failed: "+read.kind,true);}const decoded=Spinejson.Import(read.data.AsString(),"Imported");if(!decoded.Ok){return TextResult(decoded.Error,true);}const encoded=Project.Encode(decoded.Value);if(encoded==""){return TextResult("imported model failed validation",true);}const written=Sys.FsWriteTextNewAtomic(output,encoded);if(!Json.AsBool(Json.Get(written,"ok"))){return TextResult("write failed",true);}return TextResult("imported Spine 4.3 JSON -> "+output,false);
+    }
     const loaded=Project.Load(path);
     if(name=="openspine_validate"){
         if(loaded.Ok){return TextResult("valid bones="+ToString(loaded.Value.Bones.Len())+" slots="+ToString(loaded.Value.Slots.Len())+" clips="+ToString(loaded.Value.Clips.Len()),false);}
@@ -163,17 +212,12 @@ fn CallResult(name:string,args:json)->json {
         if(!loaded.Ok){return TextResult(loaded.Error,true);}const ci=Edit.FindClip(loaded.Value,ArgString(args,"clip"));if(ci<0){return TextResult("clip not found",true);}const res=Edit.RemoveAttachmentKey(loaded.Value,ci,ArgFloat(args,"time"),ArgString(args,"group"));if(!res.Ok){return TextResult(res.Error,true);}return SaveEdited(res.Value,args);
     }
     if(name=="openspine_export_media"){
-        if(!loaded.Ok){return TextResult(loaded.Error,true);}const output=ArgString(args,"output");const format=ArgString(args,"format").ToLower();if(output==""||!Formats.Supported(format)){return TextResult("missing output or unsupported format",true);}const frames=Formats.RenderFrames(loaded.Value,64,64);if(frames.Len()==0){return TextResult("no frames",true);}const media=Formats.Encode(format,frames);if(!media.Ok){return TextResult(media.Error,true);}if(FileSystem.exists(output)){return TextResult("output exists",true);}const written=Sys.FsWriteByteBufAtomic(output,media.Data);if(!Json.AsBool(Json.Get(written,"ok"))){return TextResult("write failed",true);}return TextResult("exported "+media.Format+" "+ToString(media.Width)+"x"+ToString(media.Height)+" "+ToString(media.Frames)+" frames -> "+output,false);
+        if(!loaded.Ok){return TextResult(loaded.Error,true);}const output=ArgString(args,"output");const format=ArgString(args,"format").ToLower();if(output==""||!Formats.Supported(format)){return TextResult("missing output or unsupported format",true);}const frames=Formats.RenderFrames(loaded.Value,64,64);if(frames.Len()==0){return TextResult("no frames",true);}const media=Formats.Encode(format,frames);if(!media.Ok){return TextResult(media.Error,true);}if(FileSystem.exists(output)){return TextResult("output exists",true);}const written=Sys.FsWriteByteBufNewAtomic(output,media.Data);if(!Json.AsBool(Json.Get(written,"ok"))){return TextResult("write failed",true);}return TextResult("exported "+media.Format+" "+ToString(media.Width)+"x"+ToString(media.Height)+" "+ToString(media.Frames)+" frames -> "+output,false);
     }
     if(name=="openspine_export_spine_binary"){
-        if(!loaded.Ok){return TextResult(loaded.Error,true);}const output=ArgString(args,"output");if(output==""||!output.EndsWith(".skel")){return TextResult("output must be .skel",true);}const encoded=Spinebin.Encode(loaded.Value,"4.3.00");if(!encoded.Ok){return TextResult(encoded.Error,true);}if(FileSystem.exists(output)){return TextResult("output exists",true);}const written=Sys.FsWriteByteBufAtomic(output,encoded.Data);if(!Json.AsBool(Json.Get(written,"ok"))){return TextResult("write failed",true);}return TextResult("exported Spine 4.3 binary -> "+output,false);
+        if(!loaded.Ok){return TextResult(loaded.Error,true);}const output=ArgString(args,"output");if(output==""||!output.EndsWith(".skel")){return TextResult("output must be .skel",true);}const encoded=Spinebin.Encode(loaded.Value,"4.3.00");if(!encoded.Ok){return TextResult(encoded.Error,true);}if(FileSystem.exists(output)){return TextResult("output exists",true);}const written=Sys.FsWriteByteBufNewAtomic(output,encoded.Data);if(!Json.AsBool(Json.Get(written,"ok"))){return TextResult("write failed",true);}return TextResult("exported Spine 4.3 binary -> "+output,false);
     }
-    if(name=="openspine_import_spine_binary"){
-        const output=ArgString(args,"output");if(output==""||!output.EndsWith(".spx")){return TextResult("output must be .spx",true);}const read=FileSystem.read_byte_buf_limited_large(path,8388608);if(!read.ok){return TextResult("read failed: "+read.kind,true);}const decoded=Spinebin.Decode(read.data,"Imported");if(!decoded.Ok){return TextResult(decoded.Error,true);}const encoded=Project.Encode(decoded.Value);if(encoded==""){return TextResult("imported model failed validation",true);}const written=Sys.FsWriteTextNewAtomic(output,encoded);if(!Json.AsBool(Json.Get(written,"ok"))){return TextResult("write failed",true);}return TextResult("imported Spine 4.3 binary -> "+output,false);
-    }
-    if(name=="openspine_import_spine_json"){
-        const output=ArgString(args,"output");if(output==""||!output.EndsWith(".spx")){return TextResult("output must be .spx",true);}const read=FileSystem.read_byte_buf_limited_large(path,4194304);if(!read.ok){return TextResult("read failed: "+read.kind,true);}const decoded=Spinejson.Import(read.data.AsString(),"Imported");if(!decoded.Ok){return TextResult(decoded.Error,true);}const encoded=Project.Encode(decoded.Value);if(encoded==""){return TextResult("imported model failed validation",true);}const written=Sys.FsWriteTextNewAtomic(output,encoded);if(!Json.AsBool(Json.Get(written,"ok"))){return TextResult("write failed",true);}return TextResult("imported Spine 4.3 JSON -> "+output,false);
-    }    if(name=="openspine_export_spine_json"||name=="openspine_export_offline_html"){
+    if(name=="openspine_export_spine_json"||name=="openspine_export_offline_html"){
         if(!loaded.Ok){return TextResult(loaded.Error,true);}
         const output=ArgString(args,"output");if(output==""){return TextResult("missing output",true);}
         const kind="json";const isJson=name=="openspine_export_spine_json";
@@ -195,9 +239,16 @@ fn Failure(id:json,code:int64,message:string)->json {const r=Json.Object();Json.
 
 // Core request dispatcher, transport-independent and deterministic.
 pub fn Dispatch(request:string)->string {
-    const req=Json.Parse(request);if(Json.Type(req)!="object"){return Json.Stringify(Failure(Json.Parse("null"),-32700,"parse error"));}
-    const id=Json.Get(req,"id");const method=Json.AsString(Json.Get(req,"method"));
-    if(method=="initialize"){const result=Json.Object();Json.Set(result,"protocolVersion",Json.FromString("2024-11-05"));const caps=Json.Object();Json.Set(caps,"tools",Json.Object());Json.Set(caps,"resources",Json.Object());Json.Set(caps,"prompts",Json.Object());Json.Set(result,"capabilities",caps);const info=Json.Object();Json.Set(info,"name",Json.FromString("openspine"));Json.Set(info,"version",Json.FromString("0.1.7"));Json.Set(result,"serverInfo",info);Json.Set(result,"instructions",Json.FromString("OpenSpine project tools. Paths are .spx files; editing tools write a new .spx via output."));return Json.Stringify(Success(id,result));}
+    if(request.Len()>2097152){return Json.Stringify(Failure(Json.Null(),-32600,"request too large"));}
+    const wire=request.AsBytes();
+    if(!JsonWire.scan_window(wire,0,wire.Len(),2097152,64,65536).ok){return Json.Stringify(Failure(Json.Null(),-32700,"parse error"));}
+    const req=Json.Parse(request);
+    if(Json.Type(req)!="object"||ArgString(req,"jsonrpc")!="2.0"||ArgString(req,"method")==""){return Json.Stringify(Failure(Json.Null(),-32600,"invalid request"));}
+    // A notification must not accidentally trigger an editing tool.
+    if(!Json.Has(req,"id")){return "";}
+    const id=Json.Get(req,"id");const method=ArgString(req,"method");
+    if(Json.Type(id)!="int"&&Json.Type(id)!="string"&&Json.Type(id)!="null"){return Json.Stringify(Failure(Json.Null(),-32600,"invalid id"));}
+    if(method=="initialize"){const result=Json.Object();Json.Set(result,"protocolVersion",Json.FromString("2024-11-05"));const caps=Json.Object();Json.Set(caps,"tools",Json.Object());Json.Set(caps,"resources",Json.Object());Json.Set(caps,"prompts",Json.Object());Json.Set(result,"capabilities",caps);const info=Json.Object();Json.Set(info,"name",Json.FromString("openspine"));Json.Set(info,"version",Json.FromString("0.2.0"));Json.Set(result,"serverInfo",info);Json.Set(result,"instructions",Json.FromString("OpenSpine project tools. Paths are .spx files; editing tools write a new .spx via output."));return Json.Stringify(Success(id,result));}
     if(method=="ping"){return Json.Stringify(Success(id,Json.Object()));}
     if(method=="resources/list"){
         const r=Json.Object();const arr=Json.Array();const ver=Json.Object();Json.Set(ver,"uri",Json.FromString("openspine://version"));Json.Set(ver,"name",Json.FromString("OpenSpine MCP version"));Json.Set(ver,"mimeType",Json.FromString("text/plain"));Json.Push(arr,ver);Json.Set(r,"resources",arr);return Json.Stringify(Success(id,r));
@@ -218,22 +269,43 @@ pub fn Dispatch(request:string)->string {
     if(method=="prompts/list"){const r=Json.Object();Json.Set(r,"prompts",Json.Array());return Json.Stringify(Success(id,r));}
     if(method=="tools/list"){return Json.Stringify(Success(id,ToolsResult()));}
     if(method=="tools/call"){const params=Json.Get(req,"params");const name=ArgString(params,"name");if(name==""){return Json.Stringify(Failure(id,-32602,"missing tool name"));}const result=CallResult(name,Json.Get(params,"arguments"));return Json.Stringify(Success(id,result));}
-    if(Json.Type(id)=="null"||Json.Type(id)=="absent"){return "";}
     return Json.Stringify(Failure(id,-32601,"method not found: "+method));
 }
 
+// Split on byte boundaries. UTF-8 code points can span physical reads.
+// Discard an overlong line up to its LF, then resume at the next request.
+pub class Lines {
+    private data:bytes; private length:int32; private overflow:bool;
+    pub fn Append(chunk:bytes,offset:int32,count:int32){
+        if(self.overflow||count==0){return;}
+        if(count>self.data.Len()-self.length||!Binary.copy(self.data,self.length,chunk,offset,count)){
+            self.overflow=true;return;
+        }
+        self.length+=count;
+    }
+    pub fn Finish()->string{
+        const n=self.length;self.length=0;
+        if(self.overflow){self.overflow=false;return Json.Stringify(Failure(Json.Null(),-32600,"request too large"));}
+        var end=n;if(end>0&&self.data[end-1]==13){end-=1;}
+        if(end==0){return "";}
+        const raw=self.data.Slice(0,end);
+        if(Utf8.first_error(raw)>=0){return Json.Stringify(Failure(Json.Null(),-32700,"invalid UTF-8"));}
+        return Dispatch(raw.AsString());
+    }
+}
+pub fn NewLines()->Lines{return new Lines{data:Bytes.New(2097152),length:0,overflow:false};}
 pub fn Serve() {
-    var pending="";
+    const pending=NewLines();
     while(true){
         const chunk=Io.ReadChunk(65536);if(chunk.Len()==0){break;}
-        pending+=chunk.AsString();const raw=pending.AsBytes();var start:int32=0;
-        for i in 0..raw.Len(){if(raw[i]==10){
-            var line=pending.Substr(start,i-start);if(line.EndsWith("\r")){line=line.Substr(0,line.Len()-1);}
-            if(line!=""&&line.Len()<=2097152){const reply=Dispatch(line);if(reply!=""){Io.Println(reply);}}
+        var start:int32=0;
+        for i in 0..chunk.Len(){if(chunk[i]==10){
+            pending.Append(chunk,start,i-start);
+            const reply=pending.Finish();if(reply!=""){Io.Println(reply);}
             start=i+1;
         }}
-        pending=pending.Substr(start,pending.Len()-start);
+        pending.Append(chunk,start,chunk.Len()-start);
     }
-    if(pending.Len()>0&&pending.Len()<=2097152){const reply=Dispatch(pending);if(reply!=""){Io.Println(reply);}}
+    const reply=pending.Finish();if(reply!=""){Io.Println(reply);}
 }
 pub fn Version()->string { return "openspine-mcp/1"; }

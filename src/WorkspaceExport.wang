@@ -1,0 +1,55 @@
+// Explicit CPU workspace export. No display, OS input, project write or
+// external texture discovery. Output is a fixed bounded new-only PNG.
+import Binary;
+import Png;
+import FileSystem;
+import "../runtime/src/Project.wang" as Project;
+import "./Edit.wang" as Edit;
+import "./Editor.wang" as Editor;
+import "./EditorState.wang" as State;
+import "./Desktop.wang" as Desktop;
+import "./Raster.wang" as Raster;
+
+pub fn Flatten(r:Raster.Canvas)->bytes{
+    if(!r.ok||r.width*r.height>1048576){return b"";}
+    const rgba=Bytes.New((r.width*r.height*4) as int32);
+    for i in 0..r.tiles.Len(){
+        const x=(i%r.columns)*r.extent;
+        const y=(i/r.columns)*r.extent;
+        const w=Math.Imin(r.width-x,r.extent) as int32;
+        const h=Math.Imin(r.height-y,r.extent) as int32;
+        if(!Binary.copy_rows(rgba,((y*r.width+x)*4) as int32,(r.width*4) as int32,r.tiles[i],0,w*4,w*4,h)){return b"";}
+    }
+    return rgba;
+}
+pub fn Export(path:string,output:string,font:string,mode:string,clip:string,time:float64)->string{
+    if(!path.EndsWith(".spx")||!output.EndsWith(".png")||output.Len()>4096||font==""||font.Len()>4096){
+        return "Expected an SPX, a new PNG and the pinned Noto Sans SC font";
+    }
+    if(FileSystem.exists(output)){return "Workspace destination already exists";}
+    const loaded=Project.Load(path);if(!loaded.Ok){return loaded.Error;}
+    const state=State.Create();state.Model=loaded.Value;state.Bone=0;state.Clip= -1;
+    if(state.Model.Clips.Len()>0){state.Clip=0;}
+    state.ResetHistory();
+    if(mode=="modeling"){
+        if(clip!=""||time!=0.0){return "Modeling uses the setup pose";}
+    }else{
+        var stage=3;
+        if(mode=="graph"){stage=4;}else if(mode!="animation"){return "Expected modeling, animation or graph";}
+        const index=Edit.FindClip(state.Model,clip);
+        if(index<0||!state.SelectClip(index)||time!=time||time<0.0||time>state.Duration()||
+           !state.Scrub(time)||!state.SetWorkspace(stage)){return "Invalid workspace clip or time";}
+    }
+    const view=Desktop.Offscreen(1280,800,font);
+    if(view.close){view.CloseMemory();return view.host.error;}
+    const preview=Editor.NewPreview();preview.FitSample=true;
+    Editor.Draw(view,state,path,preview);
+    const rgba=Flatten(view.canvas);
+    preview.Clear(view);view.CloseMemory();
+    if(rgba.Len()!=4096000||state.Dirty||view.hits.Len()==0){return "Invalid workspace render";}
+    const encoded=Png.encode_rgba8(rgba,0,1280,800,5120,8388608);
+    if(!encoded.ok){return "Workspace PNG encoding failed";}
+    const result=Sys.FsWriteByteBufNewAtomic(output,encoded.data);
+    if(!Json.AsBool(Json.Get(result,"ok"))){return "Workspace PNG publication failed: "+Json.AsString(Json.Get(result,"kind"));}
+    return "";
+}

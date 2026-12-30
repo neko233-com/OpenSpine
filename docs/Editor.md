@@ -1,18 +1,21 @@
 # OpenSpine editor
 
-The editor is a native Wang desktop application using `wang-gui`. The Wang CLI, project model, and editor share the original open `.spx` format. The checked package dependency uses the `main` selector and a committed exact lock revision, not a floating install: wang-gui commit `3d10db2464d73973c4363d5021a43ab2bed146d3`. It requires the canonical PascalCase/const-capable Wang compiler. The historic v0.6.0 tag remains unchanged.
+The CLI and the editor share the same SPX model. See [0.2.0 stock desktop](StockDesktop.md)
+for the current Windows CPU implementation, exact dependencies and verified
+scope. The historical renderer and packaging receipts below retain their
+original platform and version boundaries.
 
 ## Launch and editing
 
-```sh
-wang get .
-wang build-bin src/EditorMain.wang --backend native --no-plugins -o build/editor
-./build/editor/openspine examples/ClockworkBird.spx
+```powershell
+$env:CWANG='0'
+pwsh -NoProfile -File tools/BuildWindows.ps1 -InstallExact
+./build/appstage/build/openspine.exe examples/ClockworkBird.spx
 ```
 
-The ordinary Release entry accepts only a project path, `--new FILE.spx`
-and `--help`; the previous one-frame `--capture` command is removed from
-this entry. Native visual probes are separate build targets. The actual
+The Release entry handles a project path, `--new FILE.spx`, `--resolution WxH`,
+`--help`, the CLI and stdio MCP. Debug capture flags are rejected.
+Native visual probes are separate build targets. The actual
 Release binary rejected four debug/agent argument forms before creating a
 window (`python3 tools/VerifyReleaseBoundary.py build/editor/openspine`).
 The independent Dev profile is implemented below. Ordinary Release opens

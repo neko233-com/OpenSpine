@@ -8,7 +8,7 @@ from VerifyBatch import batch_request
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument("core",type=Path);p.add_argument("--ui",type=Path);a=p.parse_args();core=a.core.resolve()
     with tempfile.TemporaryDirectory(prefix="multi-retime-",dir=ROOT/"build") as temp:
-        d=Path(temp).relative_to(ROOT);source=d/"Source.spx";source.write_text(source_text())
+        d=Path(temp).relative_to(ROOT);source=d/"Source.spx";source.write_bytes(source_text().encode("utf-8"))
         run(core,"add-clip",source,source,"Move",1)
         run(core,"set-key",source,source,"Move","Root",.25,0,0,0)
         run(core,"set-key",source,source,"Move","Root",.5,0,0,0)

@@ -20,7 +20,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="slot-group-",dir=ROOT/"build") as temp:
         f=Path(temp).relative_to(ROOT)
         source,group,keyed,reset=[f/n for n in ("Source.spx","Group.spx","Keyed.spx","Reset.spx")]
-        source.write_text(source_text());run(core,"add-clip",source,source,"Move",1)
+        source.write_bytes(source_text().encode("utf-8"));run(core,"add-clip",source,source,"Move",1)
         original=source.read_bytes()
         run(core,"set-slot-group",source,group,"Slot","Region","Region","Mesh")
         assert visible(core,group)==["Region"]

@@ -2,8 +2,8 @@ import OperatingSystem;
 import FileSystem;
 // 生成 OpenSpine 的 wang-pc-setup-recipe/1 并调用 wang-pc-installer 打包。
 // 用法（仓库根目录）：
-//   wang run tools\PackageWindows.wang -- --setup-engine <setup.exe> [--editor <exe>] [--cli <exe>] [--output <setup.exe>] [--version <x.y.z>]
-// 默认读取 build\appstage\build\openspine.exe 与 build\appstage\build\cli\openspine.exe；
+//   wang run tools\PackageWindows.wang -- --setup-engine <setup.exe> [--editor <exe>] [--output <setup.exe>] [--version <x.y.z>]
+// 默认读取 build\appstage\build\openspine.exe；
 // 版本默认读取 wang.toml。
 
 fn TrimEndSep(s: string) -> string {
@@ -65,12 +65,6 @@ fn MkdirAll(path: string) -> void {
     if (!Json.Get(r, "ok").AsBool()) { Fail("cannot create directory: " + abs); }
 }
 
-fn RemoveIfExists(path: string) {
-    const abs = AbsPath(path);
-    UseRootFor(abs);
-    if (Fs.Exists(abs)) { const _ = Sys.FsRemove(abs); }
-}
-
 fn ParseWangTomlVersion(text: string) -> string {
     const lines = text.Replace("\r", "").Split("\n");
     for i in 0..lines.Len() {
@@ -101,14 +95,26 @@ fn ExecOut(exe: string, args: [string]) -> string {
     return Json.Get(r, "stdout").AsString();
 }
 
-fn FileSha256(path: string) -> string {
-    const out = ExecOut("certutil.exe", ["-hashfile", path, "SHA256"]).Replace("\r", "");
-    const lines = out.Split("\n");
-    for i in 0..lines.Len() {
-        const l = lines.Get(i).Trim();
-        if (l.Len() == 64) { return l.ToLower(); }
+fn FileSha256(path:string)->string {
+    UseRootFor(path);
+    const reader=Result.UnwrapOr(FileSystem.open_byte_reader(path),0 as int64);
+    if(reader<=0){return "";}
+    const length=Result.UnwrapOr(FileSystem.byte_reader_size(reader),-1 as int64);
+    const hash=Result.UnwrapOr(Crypto.Sha256Begin(length),0 as int64);
+    if(hash<=0){FileSystem.close_byte_reader(reader);return "";}
+    var at:int64=0;
+    while(at<length){
+        const n=Math.Imin(262144,length-at);
+        const b=Result.UnwrapOr(FileSystem.read_byte_reader_range(reader,at,n),b"");
+        if(b.Len()!=n||Result.UnwrapOr(Crypto.Sha256Append(hash,at,b),-1 as int64)!=at+n){
+            Crypto.Sha256Abort(hash);FileSystem.close_byte_reader(reader);return "";
+        }
+        at+=n;
     }
-    return "";
+    const closed=Result.UnwrapOr(FileSystem.close_byte_reader(reader),false);
+    const digest=Result.UnwrapOr(Crypto.Sha256Finish(hash),"");
+    if(!closed){return "";}
+    return digest;
 }
 
 fn Fail(msg: string) {
@@ -117,15 +123,14 @@ fn Fail(msg: string) {
 }
 
 fn Usage() {
-    Io.Println("usage: package-windows --setup-engine <setup.exe> [--editor <exe>] [--cli <exe>] [--output <setup.exe>] [--version <x.y.z>]");
-    Io.Println("defaults: editor=build\\appstage\\build\\openspine.exe cli=build\\appstage\\build\\cli\\openspine.exe version=wang.toml");
+    Io.Println("usage: package-windows --setup-engine <setup.exe> [--editor <exe>] [--output <setup.exe>] [--version <x.y.z>]");
+    Io.Println("defaults: editor=build\\appstage\\build\\openspine.exe version=wang.toml");
 }
 
 fn main() {
     const argv = Os.Args();
     var setupArg = "";
     var editorArg = "";
-    var cliArg = "";
     var outputArg = "";
     var versionArg = "";
     var i: int32 = 0;
@@ -133,7 +138,6 @@ fn main() {
         const a = argv.Get(i);
         if (a == "--setup-engine" && i + 1 < argv.Len()) { i = i + 1; setupArg = argv.Get(i); }
         else if (a == "--editor" && i + 1 < argv.Len()) { i = i + 1; editorArg = argv.Get(i); }
-        else if (a == "--cli" && i + 1 < argv.Len()) { i = i + 1; cliArg = argv.Get(i); }
         else if (a == "--output" && i + 1 < argv.Len()) { i = i + 1; outputArg = argv.Get(i); }
         else if (a == "--version" && i + 1 < argv.Len()) { i = i + 1; versionArg = argv.Get(i); }
         else if (a == "-h" || a == "--help") { Usage(); return; }
@@ -153,18 +157,23 @@ fn main() {
     if (version == "") { version = ParseWangTomlVersion(ReadText(Join(repo, "wang.toml"))); }
     if (version == "") { Fail("cannot determine version; pass --version or check wang.toml"); }
     if (editorArg == "") { editorArg = Join(repo, "build\\appstage\\build\\openspine.exe"); }
-    if (cliArg == "") { cliArg = Join(repo, "build\\appstage\\build\\cli\\openspine.exe"); }
     if (outputArg == "") { outputArg = Join(repo, "build\\package\\OpenSpine-" + version + "-setup.exe"); }
 
     const setupEngine = AbsPath(setupArg);
     const editorExe = AbsPath(editorArg);
-    const cliExe = AbsPath(cliArg);
     const outputExe = AbsPath(outputArg);
     if (!Exists(setupEngine)) { Fail("setup engine not found: " + setupEngine); }
     if (!Exists(editorExe)) { Fail("editor executable not found: " + editorExe); }
-    if (!Exists(cliExe)) { Fail("cli executable not found: " + cliExe); }
+    const font = Join(repo, "build\\appstage\\fonts\\NotoSansSC-Regular.ttf");
+    const license = Join(repo, "build\\appstage\\fonts\\OFL-NotoSansSC.txt");
+    if(FileSha256(font)!="d45f67f0a7c0ca3f256950777ce6a61cc7ce5f9696d02900cbbaac25f8aa7d16"
+        ||FileSha256(license)!="2053744949540e32c4bc1e2cea901edf80102d694fe52b424f2769aa8fe8bec2"){
+        Fail("missing or changed pinned GUI font or OFL license");
+    }
     const payload = [
         ["openspine.exe", editorExe],
+        ["fonts/NotoSansSC-Regular.ttf", font],
+        ["fonts/OFL-NotoSansSC.txt", license],
         ["icons/openspine.ico", Join(repo, "assets\\openspine.ico")],
         ["LICENSE", Join(repo, "LICENSE")],
         ["README.md", Join(repo, "README.md")],
@@ -203,7 +212,7 @@ fn main() {
     }
     if (!WriteText(recipePath, recipe)) { Fail("cannot write recipe: " + recipePath); }
 
-    RemoveIfExists(outputExe);
+    if (Exists(outputExe)) { Fail("output already exists: " + outputExe); }
     Io.Println("package-windows: recipe=" + recipePath);
     Io.Println("package-windows: payload_files=" + ToString(payload.Len()) + " version=" + version);
     const code = ExecCode(setupEngine, ["pack", "--recipe", recipePath, "--output", outputExe]);
@@ -213,5 +222,7 @@ fn main() {
     if (!inspected.Contains("format=wang-pc-setup/1")) { Fail("setup inspect failed: " + inspected); }
     if (!inspected.Contains("name=OpenSpine") || !inspected.Contains("version=" + version)) { Fail("setup inspect mismatch: " + inspected); }
     Io.Println(inspected.Trim());
-    Io.Println("package-windows ok: output=" + outputExe + " sha256=" + FileSha256(outputExe));
+    const digest=FileSha256(outputExe);
+    if(digest.Len()!=64){Fail("cannot verify setup digest");}
+    Io.Println("package-windows ok: output=" + outputExe + " sha256=" + digest);
 }

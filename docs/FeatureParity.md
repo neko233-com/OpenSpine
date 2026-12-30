@@ -87,3 +87,14 @@ skins, static path slots and malformed cases. The SPX geometry order remains
 distinct from the logical interchange slot table. Independent convex masks
 and static root-bone paths are supported. Skin-specific masks and path
 variants are refused. This addresses the grouped combination in follow-up 4.
+
+## 0.2.0 stock desktop scope
+
+See [StockDesktop](StockDesktop.md) and [current evidence](../PLAN.md).
+F01 and F12 have a working Windows x64 CPU entry with real client readback,
+input and typed resize/icon handling. F14 and F15 add CPU workspace PNG
+publication with explicit font and pose, exclusive binary outputs, bounded
+MCP input and a real production self-check. The Windows-only legacy
+`Ptr.CallVoid` blocking path is no longer reachable from the unified app.
+Only the headless CLI was built for the other four targets. Windows Dev
+requires isolated NTFS storage. XPRESS installation remains disabled.

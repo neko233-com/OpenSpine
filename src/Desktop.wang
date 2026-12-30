@@ -1,0 +1,259 @@
+// A visible host and isolated probes share exactly the same canvas and hits.
+import OperatingSystem;
+import FileSystem;
+import Binary;
+import Gui;
+import "./NativeWindow.wang" as Native;
+import "./Raster.wang" as Raster;
+import "./DesktopText.wang" as Text;
+
+pub class Hit { id:string; x:int64; y:int64; w:int64; h:int64; }
+var NextOwner:int64=0;
+pub class Ui {
+    host:Native.Host;
+    canvas:Raster.Canvas;
+    private font:Text.Cache;
+    hits:List<Hit>;
+    width:int64;height:int64;
+    key:int64;text:string;ctrl:bool;wheel:int64;target:string;
+    dirty:bool;close:bool;captured:bool;capture_path:string;
+    splitStart:int64;splitFirst:int64;
+    pub fn At(x:int64,y:int64)->string {
+        var i=self.hits.Len();
+        while(i>0){
+            i-=1;const h=self.hits[i];
+            if(x>=h.x&&y>=h.y&&x<h.x+h.w&&y<h.y+h.h){return h.id;}
+        }
+        return "";
+    }
+    pub fn Label(x:int64,y:int64,w:int64,h:int64,s:string,fg:int64) {
+        self.font.Paint(self.canvas,x+self.canvas.dx,y+self.canvas.dy,w,h,s,fg);
+    }
+
+    pub fn Begin(){
+        self.hits.Clear();self.canvas.dx=0;self.canvas.dy=0;self.canvas.Clip(0,0,0,0);
+    }
+
+    pub fn Poll() {
+        const host=self.host;host.Poll();
+        self.close=self.close||host.closed;self.key=host.code;self.ctrl=host.ctrl;self.text=host.input;
+        self.wheel=host.wheel;self.target="";
+        if(host.changed){self.dirty=true;}
+        if(host.cancelled||!host.focused){self.captured=false;}
+        self.SyncCanvas();
+        if(self.key==513||self.key==516||self.key==519||self.key==522){self.target=self.At(host.x,host.y);}
+    }
+    pub fn Resize(w:int32,h:int32)->bool {
+        if(self.captured||self.close){return false;}
+        const ok=self.host.RequestSize(w,h);
+        self.SyncCanvas();return ok;
+    }
+    fn SyncCanvas(){
+        const host=self.host;
+        if(host.width!=self.width||host.height!=self.height||host.extent!=self.canvas.extent){
+            self.width=host.width;self.height=host.height;self.hits.Clear();self.captured=false;self.dirty=true;
+            if(self.width>0&&self.height>0){
+                self.canvas=Raster.Create(self.width,self.height,host.extent,self.canvas.owner);
+                if(!self.canvas.ok){self.Fail("Invalid resized canvas");return;}
+            }
+        }
+    }
+
+    pub fn CapturePointer()->bool{
+        if(!PointerFocused(self)||self.captured){return false;}
+        self.captured=true;return true;
+    }
+
+    pub fn ReleasePointer(){self.captured=false;}
+
+    pub fn Origin(x:int64,y:int64){self.canvas.dx=x;self.canvas.dy=y;}
+
+    pub fn Register(id:string,x:int64,y:int64,w:int64,h:int64) {
+        const r=self.canvas;const l=Math.Imax(x+r.dx,r.left);const t=Math.Imax(y+r.dy,r.top);
+        const right=Math.Imin(x+r.dx+w,r.right);const bottom=Math.Imin(y+r.dy+h,r.bottom);
+        if(right>l&&bottom>t&&id!=""){self.hits.Push(new Hit{id:id,x:l,y:t,w:right-l,h:bottom-t});}
+    }
+
+    pub fn Present() {
+        if(self.close||self.width<=0||self.height<=0){return;}
+        if(!self.host.Present(self.canvas.tiles)){self.close=true;return;}
+        self.dirty=false;
+        if(self.capture_path!=""){
+            const path=self.capture_path;self.capture_path="";
+            if(!Capture(self,path)){self.Fail("Workspace capture refused");}
+        }
+    }
+    fn StartSplit(pixel:int64,first:int64){self.splitStart=pixel;self.splitFirst=first;self.dirty=true;}
+    pub fn MarkDirty(){self.dirty=true;}
+    fn Fail(reason:string){self.close=true;self.host.error=reason.AsBytes().AsString();}
+    pub fn Shutdown(){self.host.Close();self.font.Close();self.close=true;}
+    pub fn CloseMemory(){self.font.Close();self.close=true;}
+}
+
+fn LoadIcon(host:Native.Host,app:string) {
+    for path in [app+"/icons/openspine.ico","icons/openspine.ico","assets/openspine.ico","openspine.ico"] {
+        if(Fs.Exists(path)){
+            const icon=FileSystem.read_byte_buf_limited(path,1048576);
+            if(!icon.ok||!host.SetIcon(icon.data)){OperatingSystem.stdio_write("stderr","OpenSpine icon rejected\n");}
+            return;
+        }
+    }
+}
+pub fn Create(title:string,width:int64,height:int64,interactive:bool)->Ui {
+    const host=Native.Open(title,width,height,interactive);
+    NextOwner+=1;
+    const app=host.AppDirectory();
+    const root=FileSystem.root();
+    var restore="";
+    const absolute=app.Replace("\\","/").ToLower()+"/";
+    var prefix=root.Replace("\\","/").ToLower();if(!prefix.EndsWith("/")){prefix+="/";}
+    if(app!=""&&!absolute.StartsWith(prefix)){
+        if(Json.AsBool(Json.Get(Sys.FsSetRoot(app),"ok"))){restore=root;}
+    }
+    if(!host.closed){LoadIcon(host,app);}
+    const name="fonts/NotoSansSC-Regular.ttf";
+    var path="assets/"+name;
+    if(app!=""&&Fs.Exists(app+"/"+name)){path=app+"/"+name;}
+    else if(Fs.Exists(name)){path=name;}
+    const font=Text.Open(path,app,restore);
+    const canvas=Raster.Create(host.width,host.height,host.extent,NextOwner);
+    const v=new Ui{host:host,canvas:canvas,font:font,
+        hits:List.New(),width:host.width,height:host.height,key:0,text:"",ctrl:false,wheel:0,target:"",
+        dirty:true,close:host.closed,captured:false,capture_path:"",splitStart:0,splitFirst:0};
+    if(font.error!=""&&!host.closed){v.Fail("Bundled Noto Sans SC unavailable: "+font.error);}
+    if(!canvas.ok&&!host.closed){v.Fail("Invalid CPU canvas size");}
+    return v;
+}
+pub fn Window(title:string,width:int64,height:int64)->Ui {
+    return Create(title,width,height,true);
+}
+pub fn Memory(width:int64,height:int64)->Ui {
+    return Offscreen(width,height,"fonts/NotoSansSC-Regular.ttf");
+}
+// This constructor has no native-window dependency. It can be reached from
+// a stock POSIX CLI even when the same package contains a Win32 entry.
+pub fn Offscreen(width:int64,height:int64,fontPath:string)->Ui {
+    NextOwner+=1;
+    const host=Native.Memory(width,height);
+    const font=Text.Open(fontPath,"","");
+    const canvas=Raster.Create(width,height,host.extent,NextOwner);
+    const v=new Ui{host:host,canvas:canvas,font:font,
+        hits:List.New(),width:host.width,height:host.height,key:0,text:"",ctrl:false,wheel:0,target:"",
+        dirty:true,close:host.closed,captured:false,capture_path:"",splitStart:0,splitFirst:0};
+    if(font.error!=""){v.Fail("Bundled Noto Sans SC unavailable: "+font.error);}
+    if(!canvas.ok){v.Fail("Invalid CPU canvas size");}
+    return v;
+}
+pub fn Poll(v:Ui) {v.Poll();}
+pub fn Begin(v:Ui){v.Begin();}
+pub fn Shutdown(v:Ui){v.Shutdown();}
+pub fn Backend(v:Ui)->string{return "cpu";}
+pub fn PointerFocused(v:Ui)->bool{return v.host.focused&&!v.host.cancelled&&!v.close;}
+pub fn CapturePointer(v:Ui)->bool{return v.CapturePointer();}
+pub fn HasCapture(v:Ui)->bool{return v.captured&&PointerFocused(v);}
+pub fn ReleasePointer(v:Ui){v.ReleasePointer();}
+pub fn Origin(v:Ui,x:int64,y:int64){v.Origin(x,y);}
+pub fn Clip(v:Ui,x:int64,y:int64,w:int64,h:int64){v.canvas.Clip(x,y,w,h);}
+pub fn Box(v:Ui,x:int64,y:int64,w:int64,h:int64,rgb:int64){v.canvas.Box(x,y,w,h,rgb);}
+pub fn Line(v:Ui,x:int64,y:int64,a:int64,b:int64,rgb:int64){v.canvas.Line(x,y,a,b,rgb);}
+pub fn Tri(v:Ui,x:int64,y:int64,a:int64,b:int64,c:int64,d:int64,rgb:int64){v.canvas.Triangle(x,y,a,b,c,d,rgb,255);}
+pub fn AlphaTri(v:Ui,x:int64,y:int64,a:int64,b:int64,c:int64,d:int64,rgb:int64,opacity:int64)->bool{
+    v.canvas.Triangle(x,y,a,b,c,d,rgb,opacity);return true;
+}
+pub fn Register(v:Ui,id:string,x:int64,y:int64,w:int64,h:int64) {v.Register(id,x,y,w,h);}
+pub fn Label(v:Ui,x:int64,y:int64,w:int64,s:string,fg:int64,bg:int64){v.Label(x,y,w,23,s,fg);}
+pub fn LabelSized(v:Ui,x:int64,y:int64,w:int64,h:int64,s:string,fg:int64,bg:int64)->bool{
+    if(w<1||h<1){return false;}v.Label(x,y,w,h,s,fg);return true;
+}
+pub fn ButtonSized(v:Ui,id:string,x:int64,y:int64,w:int64,h:int64,s:string,fg:int64,bg:int64)->bool{
+    if(id==""||w<8||h<12){return false;}
+    Box(v,x,y,w,h,bg);v.Label(x+3,y,w-6,h,s,fg);Register(v,id,x,y,w,h);return true;
+}
+pub fn DrawIcon(v:Ui,x:int64,y:int64,size:int64,kind:string,fg:int64)->bool{
+    if(size<5){return false;}
+    const m=size/2;const end=size-2;
+    if(kind=="play"||kind=="caret-right"){Tri(v,x+2,y+1,x+2,y+end,x+end,y+m,fg);}
+    else if(kind=="caret-down"){Tri(v,x+1,y+3,x+end,y+3,x+m,y+end,fg);}
+    else if(kind=="bone"){
+        Tri(v,x+1,y+end-3,x+4,y+end,x+end,y+1,fg);
+        Box(v,x,y+end-2,4,4,fg);Box(v,x+end-2,y,3,3,fg);
+    }else if(kind=="image"||kind=="region"){
+        Box(v,x+2,y+1,3,3,fg);Tri(v,x,y+end,x+m,y+m,x+end,y+end,fg);
+        Tri(v,x+m,y+end,x+end,y+3,x+end,y+end,fg);
+    }else{
+        Line(v,x+m,y,x+end,y+m,fg);Line(v,x+end,y+m,x+m,y+end,fg);
+        Line(v,x+m,y+end,x,y+m,fg);Line(v,x,y+m,x+m,y,fg);
+        if(kind=="mesh"){Line(v,x,y+m,x+end,y+m,fg);Line(v,x+m,y,x+m,y+end,fg);}
+    }
+    return true;
+}
+
+// Use the GUI library's checked axis and keep capture on this window only.
+pub class Splitter { control:Gui.SplitterControl; vertical:bool; gap:int64; active:bool;
+    fn SetGap(gap:int64){self.gap=gap;}
+    fn Active(value:bool){self.active=value;}
+}
+pub fn SplitterCreate(vertical:bool,total:int64,first:int64,minFirst:int64,minSecond:int64,gap:int64)->Splitter {
+    return new Splitter{control:Gui.splitter_create(vertical,total,first,minFirst,minSecond,gap),vertical:vertical,gap:gap,active:false};
+}
+pub fn SplitterConfigure(s:Splitter,total:int64,minFirst:int64,minSecond:int64,gap:int64)->bool {
+    if(s.active||!Gui.splitter_configure(s.control,total,minFirst,minSecond,gap)){return false;}
+    s.SetGap(gap);return true;
+}
+pub fn SplitterSet(s:Splitter,first:int64)->bool{return !s.active&&Gui.splitter_set(s.control,first);}
+pub fn SplitterDragging(s:Splitter)->bool{return s.active;}
+pub fn SplitterFirst(s:Splitter)->int64{return Gui.splitter_first(s.control);}
+pub fn SplitterSecond(s:Splitter)->int64{return Gui.splitter_second(s.control);}
+pub fn SplitterDraw(v:Ui,s:Splitter,id:string,x:int64,y:int64,cross:int64,rgb:int64){
+    var sx=x;var sy=y;var w=s.gap;var h=cross;
+    if(s.vertical){sy+=SplitterFirst(s);w=cross;h=s.gap;}else{sx+=SplitterFirst(s);}
+    Box(v,sx,sy,w,h,rgb);Register(v,id,sx,sy,w,h);
+}
+fn Coordinate(v:Ui,s:Splitter)->int64{if(s.vertical){return v.host.y;}return v.host.x;}
+pub fn SplitterBegin(v:Ui,s:Splitter,id:string)->bool{
+    if(v.key!=513||v.target!=id||v.At(v.host.x,v.host.y)!=id||s.active||!CapturePointer(v)){return false;}
+    v.StartSplit(Coordinate(v,s),SplitterFirst(s));s.Active(true);return true;
+}
+pub fn SplitterCancel(v:Ui,s:Splitter){
+    if(s.active){Gui.splitter_set(s.control,v.splitFirst);ReleasePointer(v);s.Active(false);v.MarkDirty();}
+}
+pub fn SplitterUpdate(v:Ui,s:Splitter)->string{
+    if(!s.active){return "idle";}
+    if(v.key==27||!HasCapture(v)){SplitterCancel(v,s);return "cancelled";}
+    if(v.key!=512&&v.key!=514){return "idle";}
+    Gui.splitter_set(s.control,v.splitFirst+Coordinate(v,s)-v.splitStart);v.MarkDirty();
+    if(v.key==514){ReleasePointer(v);s.Active(false);return "released";}
+    return "moving";
+}
+
+// Probe paths are set only by the dedicated synthetic test entrypoints.
+// Compare actual owned-window pixels before admitting any BMP receipt.
+pub fn Capture(v:Ui,path:string)->bool{
+    var pixel:int32=4;
+    if(v.width*v.height*4+54>8388608){pixel=3;}
+    const stride=((v.width*pixel+3)/4)*4;
+    if(path==""||v.height<=0||stride*v.height+54>8388608||Fs.Exists(path)){return false;}
+    const n=(stride*v.height+54) as int32;const bmp=Bytes.New(n);
+    bmp[0]=66;bmp[1]=77;Binary.write_le(bmp,2,4,n);bmp[10]=54;bmp[14]=40;
+    Binary.write_le(bmp,18,4,v.width);Binary.write_le(bmp,22,4,v.height);
+    bmp[26]=1;bmp[28]=pixel*8;Binary.write_le(bmp,34,4,stride*v.height);
+    const e=v.canvas.extent;
+    for i in 0..v.canvas.tiles.Len(){
+        const actual=v.host.Readback(i);
+        if(actual.Len()==0||actual!=v.canvas.tiles[i]){return false;}
+        const x=(i%v.canvas.columns)*e;const y=(i/v.canvas.columns)*e;
+        const w=Math.Imin(e,v.width-x);const h=Math.Imin(e,v.height-y);
+        for j in 0..h{
+            var to=(54+(v.height-1-y-j)*stride+x*pixel) as int32;
+            var at=(j*w*4) as int32;
+            for k in 0..w{
+                bmp[to]=actual[at+2];bmp[to+1]=actual[at+1];bmp[to+2]=actual[at];
+                if(pixel==4){bmp[to+3]=255;}
+                at+=4;to+=pixel;
+            }
+        }
+    }
+    return Json.AsBool(Json.Get(FileSystem.write_byte_buf_new_atomic_result(path,bmp),"ok"));
+}
+pub fn Present(v:Ui) {v.Present();}
+pub fn GlassSnapshotCount(v:Ui)->int64{return 0;}

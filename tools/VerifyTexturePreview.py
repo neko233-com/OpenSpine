@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A tiny original PNG and native GPU framebuffer acceptance. Run from repo root.
+"""A tiny original PNG and owned native framebuffer acceptance. Run from repo root.
 Usage: python3 tools/VerifyTexturePreview.py build/texture-probe/openspine
 """
 import argparse
@@ -9,6 +9,7 @@ import hashlib
 import pathlib
 import struct
 import subprocess
+import sys
 from NativeProbeCommand import probe_command
 import tempfile
 import zlib
@@ -25,16 +26,41 @@ def png():
             + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
 
 
+def expected_extent():
+    if sys.platform != "win32":
+        return 1120, 760
+    # Match the window owner's scoped DPI context and logical client size.
+    import ctypes
+    user = ctypes.WinDLL("user32", use_last_error=True)
+    scope = user.SetThreadDpiAwarenessContext
+    scope.argtypes = [ctypes.c_void_p]
+    scope.restype = ctypes.c_void_p
+    prior = scope(-4) or scope(-3)
+    if not prior:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        dpi = user.GetDpiForSystem()
+        assert 48 <= dpi <= 960
+        return tuple((value * dpi + 48) // 96 for value in (1120, 760))
+    finally:
+        if not scope(prior):
+            raise ctypes.WinError(ctypes.get_last_error())
+
+
 def readback(path):
     data = path.read_bytes()
     offset = struct.unpack_from("<I", data, 10)[0]
     width, height = struct.unpack_from("<ii", data, 18)
     bits = struct.unpack_from("<H", data, 28)[0]
-    assert (width, abs(height), bits) == (1120, 760, 32)
+    assert (width, abs(height)) == expected_extent(), (width, height)
+    assert bits == (24 if width * abs(height) * 4 + 54 > 8388608 else 32)
+    pixel = bits // 8
+    stride = (width * pixel + 3) & ~3
+    assert data[:2] == b"BM" and offset == 54 and len(data) == offset + stride * abs(height)
     mask, hits = set(), collections.Counter()
     for y in range(abs(height)):
         for x in range(width):
-            at = offset + (y * width + x) * 4
+            at = offset + y * stride + x * pixel
             rgb = tuple(data[at:at + 3][::-1])
             if rgb in COLORS:
                 hits[rgb] += 1

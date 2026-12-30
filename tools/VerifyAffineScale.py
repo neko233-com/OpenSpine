@@ -30,7 +30,18 @@ def main():
         row=run(core,"evaluate-mesh",target,mesh,"Move",.375).splitlines()[1].split("\t");assert close(row[1],-5.625) and close(row[2],125.0),row
         run(core,"roundtrip",target,copy);assert copy.read_bytes()==exact
         run(core,"set-scale-key",target,copy,"Move","Root","x",.375,"linear","source",.45)
-        for invalid in (text.replace('"normal"','"noScale"'),text.replace('"rotation":90','"rotation":90,"shearX":3601'),text.replace('"stepped"','[0,0,1,1]')):
+        # SPX/30 preserves four-component affine Bezier controls. Keep a
+        # malformed three-component rejection next to the positive wire test.
+        curved=f/"Curved.spx"
+        bad.write_text(text.replace('"stepped"','[0,0,1,1]'),encoding="utf-8")
+        run(core,"import-editor-project",bad,curved)
+        rows=curved.read_bytes().splitlines()
+        assert rows[0]==b"SPX\t30"
+        tracks=[row.split(b"\t") for row in rows if row.startswith(b"scale-curve\t")]
+        assert len(tracks)==1 and tracks[0][-4:]==[b"0000000000000000"]*2+[b"3ff0000000000000"]*2
+        run(core,"roundtrip",curved,copy)
+        assert curved.read_bytes()==copy.read_bytes()
+        for invalid in (text.replace('"normal"','"noScale"'),text.replace('"rotation":90','"rotation":90,"shearX":3601'),text.replace('"stepped"','[0,0,1]')):
             bad.write_text(invalid);run(core,"import-editor-project",bad,rejected,success=False);assert not rejected.exists()
         assert target.read_bytes()==exact and source.read_text()==text and texture.read_bytes()==original
         print("Native source affine matrices, signed scale, weighted deform, exact roundtrip and guards")

@@ -1,0 +1,89 @@
+import Gui;
+import Utf8;
+import "./Raster.wang" as Raster;
+
+class Glyph {
+    width:int32; height:int32; x:int64; y:int64; advance:int64; alpha:bytes;
+}
+pub class Cache {
+    private face:Gui.OwnFontControl;
+    private glyphs:Map<int64,Glyph>;
+    private bytesUsed:int64;
+    private app:string; private restore:string; private path:string;
+    private attached:bool;
+    error:string;
+    // A window and a project can live on different drives. Changing the
+    // filesystem root retires held readers. Restore the document root
+    // before rendering another control or accepting an editor action.
+    fn Detach(){
+        if(self.restore!=""&&self.attached){
+            self.face.Model.Close();self.attached=false;
+            if(!Json.AsBool(Json.Get(Sys.FsSetRoot(self.restore),"ok"))){Panic("Cannot restore project root");}
+        }
+    }
+    pub fn Close(){if(self.attached){self.face.Model.Close();self.attached=false;}self.glyphs.Clear();self.bytesUsed=0;}
+    fn Ensure(cp:int32,size:int64) {
+        const id=(cp as int64)*64+size;
+        if(self.glyphs.Has(id)){return;}
+        if(!self.attached){
+            if(self.restore==""||!Json.AsBool(Json.Get(Sys.FsSetRoot(self.app),"ok"))){Panic("Cannot enter font root");}
+            self.face=Gui.open_pinned_noto_sans_sc(self.path);self.attached=true;
+            if(!self.face.Model.Ok){self.Detach();Panic("Pinned font changed or unavailable");}
+        }
+        const m=self.face.Model.Metrics(cp);
+        const result=new Glyph{width:0,height:0,x:0,y:0,advance:size*500,alpha:Bytes.New(0)};
+        if(m.Ok&&m.Units>0){
+            result.advance=m.Advance*size*1000/m.Units;
+            if(cp!=32&&cp!=12288){
+                const mask=self.face.Model.RasterScalar(cp,size);
+                if(mask.Ok){
+                    result.width=mask.Width;result.height=mask.Height;
+                    result.x=mask.OffsetX;result.y=mask.OffsetY;
+                    result.alpha=mask.Alpha;
+                }
+            }
+        }
+        if(self.glyphs.Len()>=512||self.bytesUsed+result.alpha.Len()>2097152){
+            self.glyphs.Clear();self.bytesUsed=0;
+        }
+        self.glyphs.Set(id,result);self.bytesUsed+=result.alpha.Len();
+    }
+    pub fn Paint(r:Raster.Canvas,x:int64,y:int64,w:int64,h:int64,s:string,rgb:int64) {
+        if(w<=0||h<=0||y>=r.bottom||y+h<=r.top||x>=r.right||x+w<=r.left){return;}
+        const raw=s.AsBytes();var i:int32=0;var at:int64=0;
+        const size=Math.Imax(9,Math.Imin(15,h*7/10));
+        const baseline=y+(h+size)/2-2;
+        while(i<raw.Len() && i<4096 && at<w*1000){
+            const u=Utf8.read(raw,i);if(u.size<=0||u.point==10){break;}i+=u.size;
+            self.Ensure(u.point,size);const g=self.glyphs.Get((u.point as int64)*64+size);
+            const gx=x+(at+500)/1000+g.x;const gy=baseline+g.y;
+            if(at+g.advance>w*1000){break;}
+            if(g.width==0&&u.point>32&&u.point!=12288){
+                r.Box(gx-r.dx,baseline-size-r.dy,size/2,1,rgb);
+                r.Box(gx-r.dx,baseline-1-r.dy,size/2,1,rgb);
+                r.Box(gx-r.dx,baseline-size-r.dy,1,size,rgb);
+                r.Box(gx-r.dx+size/2-1,baseline-size-r.dy,1,size,rgb);
+            }
+            for row in 0..g.height {
+                const py=gy+row;
+                if(py>=y&&py<y+h){
+                    for col in 0..g.width {
+                        const coverage=g.alpha[row*g.width+col];
+                        if(coverage>0&&gx+col>=x&&gx+col<x+w){r.Pixel(gx+col,py,rgb,coverage);}
+                    }
+                }
+            }
+            at+=g.advance;
+        }
+        self.Detach();
+    }
+}
+pub fn Open(path:string,app:string,restore:string)->Cache {
+    const face=Gui.open_pinned_noto_sans_sc(path);
+    const cache=new Cache{face:face,glyphs:Map.New(),bytesUsed:0,error:face.Model.Code,
+        path:path.AsBytes().AsString(),app:app.AsBytes().AsString(),restore:restore.AsBytes().AsString(),attached:true};
+    if(restore!=""&&face.Model.Ok){
+        for size in [11,12,14,15]{for c in 32..127{cache.Ensure(c,size);}}
+    }
+    cache.Detach();return cache;
+}

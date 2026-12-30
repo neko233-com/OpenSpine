@@ -1,0 +1,124 @@
+// CPU painter for the editor. Each edge tile stores exactly its real RGBA8
+// extent. No full-window intermediate allocation or system drawing calls.
+pub class Canvas {
+    width:int64; height:int64; extent:int64; columns:int64; owner:int64; ok:bool;
+    dx:int64; dy:int64; left:int64; top:int64; right:int64; bottom:int64;
+    tiles:List<bytes>;
+
+    pub fn Clip(x:int64,y:int64,w:int64,h:int64) {
+        if(w==0 && h==0){
+            self.left=0;self.top=0;self.right=self.width;self.bottom=self.height;
+            return;
+        }
+        self.left=Math.Imax(0,x+self.dx);self.top=Math.Imax(0,y+self.dy);
+        self.right=Math.Imin(self.width,x+self.dx+w);self.bottom=Math.Imin(self.height,y+self.dy+h);
+    }
+    pub fn Rgb(x:int64,y:int64)->int64 {
+        if(x<0||y<0||x>=self.width||y>=self.height){return -1;}
+        const e=self.extent;const tx=x/e;
+        const data=self.tiles[((y/e)*self.columns+tx) as int32];
+        const at=((y%e*Math.Imin(e,self.width-tx*e)+x%e)*4) as int32;
+        return data[at] as int64*65536+data[at+1] as int64*256+data[at+2] as int64;
+    }
+    pub fn Pixel(x:int64,y:int64,rgb:int64,alpha:int64) {
+        if(x<self.left||x>=self.right||y<self.top||y>=self.bottom||alpha<=0){return;}
+        const e=self.extent;const tx=x/e;
+        const data=self.tiles[((y/e)*self.columns+tx) as int32];
+        const at=((y%e*Math.Imin(e,self.width-tx*e)+x%e)*4) as int32;
+        const r=rgb/65536%256;const g=rgb/256%256;const b=rgb%256;
+        if(alpha>=255){
+            data[at]=r as int32;data[at+1]=g as int32;data[at+2]=b as int32;
+        }else{
+            const inv=255-alpha;
+            data[at]=((r*alpha+(data[at] as int64)*inv+127)/255) as int32;
+            data[at+1]=((g*alpha+(data[at+1] as int64)*inv+127)/255) as int32;
+            data[at+2]=((b*alpha+(data[at+2] as int64)*inv+127)/255) as int32;
+        }
+        data[at+3]=255;
+    }
+
+    pub fn Box(x:int64,y:int64,w:int64,h:int64,rgb:int64) {
+        const l=Math.Imax(x+self.dx,self.left);const t=Math.Imax(y+self.dy,self.top);
+        const r=Math.Imin(x+self.dx+w,self.right);const b=Math.Imin(y+self.dy+h,self.bottom);
+        if(l>=r||t>=b){return;}
+        const e=self.extent;const red=rgb/65536%256;const green=rgb/256%256;const blue=rgb%256;
+        const lane=(red+green*256+blue*65536-16777216) as int32;
+        const pack=Simd.Int32x4(lane,lane,lane,lane);
+        for ty in t/e..(b-1)/e+1 {
+            const first=Math.Imax(t-ty*e,0);const end=Math.Imin(b-ty*e,e);
+            for tx in l/e..(r-1)/e+1 {
+                const stride=Math.Imin(e,self.width-tx*e);
+                const start=Math.Imax(0,l-tx*e);const limit=Math.Imin(stride,r-tx*e);
+                const data=self.tiles[(ty*self.columns+tx) as int32];
+                for row in first..end {
+                    var at=((row*stride+start)*4) as int32;
+                    const stop=((row*stride+limit)*4) as int32;
+                    while(at+16<=stop){Simd.Store(data,at,pack);at+=16;}
+                    while(at<stop){
+                        data[at]=red as int32;data[at+1]=green as int32;
+                        data[at+2]=blue as int32;data[at+3]=255;at+=4;
+                    }
+                }
+            }
+        }
+    }
+
+    // Bound work by the visible major axis even for far-offstage control points.
+    pub fn Line(x:int64,y:int64,a:int64,b:int64,rgb:int64) {
+        const x0=x+self.dx;const y0=y+self.dy;const x1=a+self.dx;const y1=b+self.dy;
+        if(y0==y1){self.Box(Math.Imin(x,a),y,Math.Imax(x,a)-Math.Imin(x,a)+1,1,rgb);return;}
+        if(x0==x1){self.Box(x,Math.Imin(y,b),1,Math.Imax(y,b)-Math.Imin(y,b)+1,rgb);return;}
+        const vx=(x1-x0) as float64;const vy=(y1-y0) as float64;
+        if(Math.Abs(vx)>=Math.Abs(vy)){
+            const first=Math.Imax(self.left,Math.Imin(x0,x1));const last=Math.Imin(self.right-1,Math.Imax(x0,x1));
+            for ix in first..last+1 {self.Pixel(ix,Math.Floor((y0 as float64)+((ix-x0) as float64)*vy/vx+0.5) as int64,rgb,255);}
+        }else{
+            const first=Math.Imax(self.top,Math.Imin(y0,y1));const last=Math.Imin(self.bottom-1,Math.Imax(y0,y1));
+            for iy in first..last+1 {self.Pixel(Math.Floor((x0 as float64)+((iy-y0) as float64)*vx/vy+0.5) as int64,iy,rgb,255);}
+        }
+    }
+
+    // Scan horizontal spans at pixel centres. Each shared edge belongs to
+    // just one adjacent triangle, including when applying slot opacity.
+    pub fn Triangle(x:int64,y:int64,a:int64,b:int64,c:int64,d:int64,rgb:int64,alpha:int64) {
+        if(alpha<=0){return;}
+        const first=Math.Imax(self.top,Math.Imin(y,Math.Imin(b,d))+self.dy);
+        const end=Math.Imin(self.bottom,Math.Imax(y,Math.Imax(b,d))+self.dy);
+        if(first>=end){return;}
+        const xs:[int64]=[x+self.dx,a+self.dx,c+self.dx,x+self.dx];
+        const ys:[int64]=[y+self.dy,b+self.dy,d+self.dy,y+self.dy];
+        for row in first..end {
+            var low=self.right;var high=self.left;
+            for edge in 0..3 {
+                const p=ys[edge];const q=ys[edge+1];
+                if((p<=row&&row<q)||(q<=row&&row<p)){
+                    const t=(((row-p) as float64)+0.5)/((q-p) as float64);
+                    const cut=Math.Ceil((xs[edge] as float64)+t*((xs[edge+1]-xs[edge]) as float64)-0.5) as int64;
+                    low=Math.Imin(low,cut);high=Math.Imax(high,cut);
+                }
+            }
+            const l=Math.Imax(low,self.left);const r=Math.Imin(high,self.right);
+            if(l<r){
+                if(alpha>=255){self.Box(l-self.dx,row-self.dy,r-l,1,rgb);}
+                else{for col in l..r {self.Pixel(col,row,rgb,alpha);}}
+            }
+        }
+    }
+}
+
+pub fn Create(width:int64,height:int64,extent:int64,owner:int64)->Canvas {
+    const r=new Canvas{width:0,height:0,extent:128,columns:0,owner:owner,ok:false,
+        dx:0,dy:0,left:0,top:0,right:0,bottom:0,tiles:List.New()};
+    if(owner<=0||width<1||height<1||width>4096||height>4096||width*height>8388608||(extent!=128&&extent!=256)){return r;}
+    const columns=(width+extent-1)/extent;const rows=(height+extent-1)/extent;
+    if(columns*rows>256){return r;}
+    r.width=width;r.height=height;r.right=width;r.bottom=height;
+    r.extent=extent;r.columns=columns;
+    for y in 0..rows {
+        for x in 0..columns {
+            const pixels=Math.Imin(extent,width-x*extent)*Math.Imin(extent,height-y*extent);
+            r.tiles.Push(Bytes.New((pixels*4) as int32));
+        }
+    }
+    r.ok=true;return r;
+}

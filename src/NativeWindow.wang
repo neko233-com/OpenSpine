@@ -1,0 +1,321 @@
+// Typed desktop host. Only the compiler owns the native window and event queue.
+// Physical WGIE coordinates and WGCP tiles share the same backing-pixel grid.
+import Input;
+import Presentation;
+import Binary;
+
+fn Extent(width:int64,height:int64)->int64 {
+    if (width<1 || height<1 || width>4096 || height>4096 || width*height>8388608) { return 0; }
+    if (((width+127)/128)*((height+127)/128)>256) { return 256; }
+    return 128;
+}
+
+fn Pixel(q8:int32)->int64 {
+    if (q8<0) { return ((q8 as int64)-255)/256; }
+    return q8/256;
+}
+
+// Map physical HID positions used by the editor. WGIE diagnostic key codes
+// never dispatch shortcuts. Only kind 7 text commits may alter a text field.
+fn EditorKey(usage:int32)->int64 {
+    if (usage>=4 && usage<=29) { return 65+usage-4; }
+    if (usage>=30 && usage<=38) { return 49+usage-30; }
+    if (usage==39) { return 48; }
+    if (usage==40 || usage==88) { return 13; }
+    if (usage==41) { return 27; }
+    if (usage==42) { return 8; }
+    if (usage==43) { return 9; }
+    if (usage==44) { return 32; }
+    if (usage==76) { return 46; }
+    if (usage==79) { return 39; }
+    if (usage==80) { return 37; }
+    if (usage==81) { return 40; }
+    if (usage==82) { return 38; }
+    return 0;
+}
+
+pub class Host {
+    width:int64; height:int64; extent:int64;
+    x:int64; y:int64; code:int64; ctrl:bool; input:string; wheel:int64;
+    closed:bool; changed:bool; focused:bool; error:string; pending:bool;
+    cancelled:bool; preedit:string; dirtyTiles:int32; revision:int64;
+
+    private Handle:int64;
+    private MemoryOnly:bool;
+    private Visible:bool;
+    private Epoch:int64;
+    private Issued:int64;
+    private WheelQ8:int64;
+    private Cursor:Input.EventCursor;
+    private Batch:Input.EventBatch;
+    private At:int32;
+    private LastResize:int32;
+    private Previous:List<bytes>;
+
+    fn CancelInput() {
+        self.cancelled=true;self.changed=true;self.ctrl=false;
+        self.code=0;self.input="";self.wheel=0;
+        self.x= -1;self.y= -1;self.WheelQ8=0;self.preedit="";
+    }
+    fn Fail(reason:string)->bool {
+        self.error=reason.AsBytes().AsString();
+        return false;
+    }
+    fn Stop(reason:string) {
+        self.Fail(reason);
+        self.CancelInput();
+        self.closed=true;self.pending=false;
+    }
+    fn Resize(width:int64,height:int64,extent:int64,epoch:int64) {
+        self.Previous.Clear();self.dirtyTiles=0;
+        self.width=width;self.height=height;self.extent=extent;self.Epoch=epoch;
+        self.CancelInput();
+    }
+    fn Refresh()->bool {
+        const result=Sys.GuiWindowInfo(self.Handle);
+        if (!Result.IsOk(result)) { return self.Fail(Result.ErrorOr(result,"WindowInfo")); }
+        const info=Input.DecodeWindowInfo(Result.UnwrapOr(result,b""),self.Handle);
+        if (!info.Ok) { return self.Fail(info.Code); }
+        // Only a newer native epoch can retire a committed backing. Keep the
+        // historical revision and last issued counter across minimize/resize.
+        if (info.Epoch<self.Epoch || info.ActiveRevision!=self.revision || info.LastIssued!=self.Issued) {
+            return self.Fail("UnexpectedWindowRevision");
+        }
+        if (info.Epoch!=self.Epoch) {
+            if (info.FrameReady) { return self.Fail("UnexpectedResizeFrame"); }
+            if (self.Epoch==0) { self.focused=info.Focused;self.Visible=info.Visible; }
+            self.Resize(info.Width,info.Height,info.TileExtent,info.Epoch);
+        } else if (self.width!=info.Width || self.height!=info.Height || self.extent!=info.TileExtent ||
+                   info.FrameReady!=(self.Previous.Len()!=0)) {
+            return self.Fail("UnexpectedWindowShape");
+        }
+        return true;
+    }
+    fn Queue(raw:bytes)->bool {
+        const batch=self.Cursor.Accept(raw);
+        if (!batch.Ok) { return self.Fail(batch.Code); }
+        self.At=0;self.LastResize= -1;
+        self.pending=batch.ResetRequired || batch.Events.Len()>0;
+        // WGW1 already reports the final extent after a native dispatch.
+        // Never apply earlier pointer hits to the newly sized layout.
+        if (!self.MemoryOnly) {
+            for i in 0..batch.Events.Len() {
+                if (batch.Events[i].Kind==11) { self.LastResize=i; }
+            }
+        }
+        self.Batch=batch;
+        return true;
+    }
+    // Explicit fixture source only. A live OS session cannot accept replay.
+    pub fn Replay(raw:bytes)->bool {
+        if (!self.MemoryOnly || self.closed || self.pending) { return false; }
+        self.error="";
+        return self.Queue(raw);
+    }
+    pub fn AppDirectory()->string {
+        if(self.closed||self.MemoryOnly){return "";}
+        return Result.UnwrapOr(Sys.GuiWindowAppDirectory(self.Handle),b"").AsString();
+    }
+    pub fn SetIcon(data:bytes)->bool {
+        if(self.closed||self.MemoryOnly||data.Len()==0||data.Len()>1048576){return false;}
+        return Result.UnwrapOr(Sys.GuiWindowSetIcon(self.Handle,data),false);
+    }
+    pub fn RequestSize(w:int32,h:int32)->bool {
+        if(self.closed||self.MemoryOnly){return false;}
+        const before=self.Epoch;
+        const result=Sys.GuiWindowResize(self.Handle,w,h);
+        // Even a rejected OS clamp may have changed the backing.
+        if(!self.Refresh()){self.Stop(self.error);return false;}
+        if(before!=self.Epoch){self.LastResize=self.Batch.Events.Len();}
+        return Result.UnwrapOr(result,false);
+    }
+    fn Route(e:Input.InputEvent) {
+        if (e.Kind==10) {
+            self.focused=e.A==1;
+            if (!self.focused) { self.CancelInput(); }
+            self.changed=true;return;
+        }
+        if (e.Kind==11) {
+            if (self.MemoryOnly) { self.Resize(e.A,e.B,Extent(e.A,e.B),self.Epoch+1); }
+            self.changed=true;return;
+        }
+        if (e.Kind==12) { self.CancelInput();self.closed=true;self.pending=false;return; }
+        if (e.Kind==13) {
+            self.Visible=e.A==1;
+            if (!self.Visible) { self.CancelInput(); }
+            self.changed=true;return;
+        }
+        if (e.Kind==14) { self.CancelInput();return; }
+        if (e.Kind==9) { self.preedit="";return; }
+        if (!self.Visible || self.width<1 || self.height<1) { return; }
+        self.ctrl=(e.Modifiers/2)%2==1;
+        if (e.Kind<=4) {
+            if (self.At<=self.LastResize) { return; }
+            self.x=Pixel(e.XQ8);self.y=Pixel(e.YQ8);
+            if (e.Kind==1) { self.code=512;return; }
+            if (e.Kind==4) {
+                // The stock Windows profile maps +120 to -90 backing pixels.
+                // Retain fractional scroll until a full editor step is ready.
+                self.WheelQ8-=e.B;
+                self.wheel=self.WheelQ8/23040;
+                self.WheelQ8-=self.wheel*23040;
+                if (self.wheel!=0) { self.code=522; }
+                return;
+            }
+            if (e.A<=3 && self.focused) { self.code=513+(e.A-1)*3+(e.Kind-2); }
+            return;
+        }
+        if (!self.focused) { return; }
+        if (e.Kind==5) { self.code=EditorKey(e.A); }
+        if (e.Kind==7) { self.input=e.Text.AsBytes().AsString();self.preedit="";self.code=258; }
+        if (e.Kind==8) { self.preedit=e.Text.AsBytes().AsString(); }
+    }
+    pub fn Poll() {
+        self.code=0;self.ctrl=false;self.input="";self.wheel=0;
+        self.changed=false;self.cancelled=false;
+        if (self.closed) { return; }
+        if (!self.pending && !self.MemoryOnly) {
+            // One idle poll needs only the header. Three ordinary pointer
+            // records fit in the small allocation. A large IME record is
+            // still queued on capacity failure and retried at the same cursor.
+            var result=Sys.GuiWindowPoll(self.Handle,self.Cursor.LastSequence,240);
+            if(!Result.IsOk(result)&&Result.ErrorOr(result,"")=="InvalidArgument"){
+                result=Sys.GuiWindowPoll(self.Handle,self.Cursor.LastSequence,20528);
+            }
+            if (!Result.IsOk(result)) { self.Stop(Result.ErrorOr(result,"WindowPoll"));return; }
+            if (!self.Queue(Result.UnwrapOr(result,b"")) || !self.Refresh()) {
+                self.Stop(self.error);return;
+            }
+        }
+        if (!self.pending) { return; }
+        if (self.Batch.ResetRequired) {
+            self.CancelInput();self.focused=false;self.pending=false;
+            if (!self.Cursor.AcknowledgeReset(self.Batch.LastSequence)) { self.Stop("WindowReset"); }
+            return;
+        }
+        // Coalesce consecutive motion only. Preserve edges, focus transitions,
+        // text commits and modifier changes in the provider's original order.
+        const events=self.Batch.Events;
+        while (self.At+1<events.Len() && events[self.At].Kind==1 && events[self.At+1].Kind==1 &&
+               events[self.At].Modifiers==events[self.At+1].Modifiers) { self.At+=1; }
+        const index=self.At;
+        self.At+=1;self.pending=self.At<events.Len();
+        self.Route(events[index]);
+    }
+
+    fn Abort(candidate:int64,reason:string)->bool {
+        const canceled=Sys.GuiCpuWindowCancel(self.Handle,self.Epoch,candidate);
+        if (!Result.UnwrapOr(canceled,false)) {
+            self.Stop("WindowCancelFailed");
+            return false;
+        }
+        return self.Fail(reason);
+    }
+    fn Submit(tiles:ReadOnlyList<bytes>,indices:ReadOnlyList<int32>,candidate:int64)->bool {
+        const packet=Presentation.Encode(self.Handle,self.Epoch,self.revision,candidate,
+            self.width as int32,self.height as int32,self.extent as int32,indices);
+        if (!packet.Ok) { return self.Fail(packet.Code); }
+        const begin=Sys.GuiCpuWindowBegin(self.Handle,packet.Data);
+        if (!Result.UnwrapOr(begin,false)) { return self.Fail(Result.ErrorOr(begin,"WindowBegin")); }
+        self.Issued=candidate;
+        for i in 0..indices.Len() {
+            const index=indices[i];
+            const write=Sys.GuiCpuWindowWriteTile(self.Handle,self.Epoch,candidate,index,tiles[index]);
+            if (!Result.UnwrapOr(write,false)) { return self.Abort(candidate,Result.ErrorOr(write,"WindowTile")); }
+        }
+        const commit=Sys.GuiCpuWindowCommit(self.Handle,self.Epoch,candidate);
+        if (!Result.UnwrapOr(commit,false)) { return self.Abort(candidate,Result.ErrorOr(commit,"WindowCommit")); }
+        return true;
+    }
+    pub fn Present(tiles:ReadOnlyList<bytes>)->bool {
+        self.dirtyTiles=0;
+        if (self.closed || Extent(self.width,self.height)==0 || (self.extent!=128 && self.extent!=256)) {
+            return self.Fail("NoWindowFrame");
+        }
+        const count=((self.width+self.extent-1)/self.extent)*((self.height+self.extent-1)/self.extent);
+        if (count!=tiles.Len() || count>256 || (self.Previous.Len()!=0 && count!=self.Previous.Len())) {
+            return self.Fail("InvalidTileCount");
+        }
+        const dirty:List<int32> = List.New();
+        for i in 0..tiles.Len() {
+            const shape=Presentation.Tile(self.width as int32,self.height as int32,self.extent as int32,i);
+            const rgba=tiles[i];
+            if (!shape.Ok || rgba.Len()!=shape.ByteLength) { return self.Fail("InvalidTileLength"); }
+            if (self.Previous.Len()==0 || self.Previous[i]!=rgba) {
+                // Live WGCP validates every alpha byte before native copying.
+                if (self.MemoryOnly) {
+                    for pixel in 0..rgba.Len()/4 {
+                        if (rgba[pixel*4+3]!=255) { return self.Fail("NonOpaqueTile"); }
+                    }
+                }
+                dirty.Push(i);
+            }
+        }
+        self.error="";
+        if (dirty.Len()==0) { return true; }
+        const max:int64=9223372036854775807;
+        if (self.Issued==max) { return self.Fail("RevisionExhausted"); }
+        const candidate=self.Issued+1;
+        if (!self.MemoryOnly && !self.Submit(tiles,dirty,candidate)) { return false; }
+        // Retain one exact comparison frame (at most 32 MiB). No caller alias,
+        // partial update, or digest collision can suppress a later dirty tile.
+        for i in 0..dirty.Len() {
+            const index=dirty[i];const rgba=tiles[index];
+            if (index==self.Previous.Len()) { self.Previous.Push(rgba.Slice(0,rgba.Len())); }
+            else {
+                // Reuse the exact-size private tile across committed frames.
+                // The preflight validated lengths and a resize clears Previous.
+                Assert(Binary.copy(self.Previous[index],0,rgba,0,rgba.Len()));
+            }
+        }
+        self.Issued=candidate;self.revision=candidate;self.dirtyTiles=dirty.Len();
+        return true;
+    }
+    pub fn Readback(index:int32)->bytes {
+        if (self.closed || index<0 || index>=self.Previous.Len()) { return b""; }
+        const expected=self.Previous[index];
+        if (self.MemoryOnly) { return expected.Slice(0,expected.Len()); }
+        const result=Sys.GuiCpuWindowReadbackTile(self.Handle,self.Epoch,self.revision,index);
+        if (!Result.IsOk(result)) { self.Fail(Result.ErrorOr(result,"WindowReadback"));return b""; }
+        const actual=Result.UnwrapOr(result,b"");
+        if (actual!=expected) { self.Fail("WindowPixelMismatch");return b""; }
+        return actual;
+    }
+    pub fn Close() {
+        if (self.Handle>0) {
+            const result=Sys.GuiWindowClose(self.Handle);
+            if (!Result.UnwrapOr(result,false)) { self.Fail(Result.ErrorOr(result,"WindowClose")); }
+            self.Handle=0;
+        }
+        self.Previous.Clear();self.Batch.Events.Clear();self.pending=false;
+        self.closed=true;self.focused=false;self.CancelInput();
+    }
+}
+
+fn Create(memory:bool)->Host {
+    const empty=new Input.EventBatch{Ok:true,Code:"",SurfaceHandle:0,LastSequence:0,LastTimeMicros:0,
+        ResetRequired:false,Events:List.New()};
+    return new Host{width:0,height:0,extent:128,x:0,y:0,code:0,ctrl:false,input:"",wheel:0,
+        closed:false,changed:true,focused:memory,error:"",pending:false,cancelled:false,preedit:"",
+        dirtyTiles:0,revision:0,Handle:0,MemoryOnly:memory,Visible:memory,Epoch:0,Issued:0,
+        WheelQ8:0,Cursor:Input.CreateCursor(1),Batch:empty,At:0,LastResize: -1,Previous:List.New()};
+}
+
+pub fn Open(title:string,width:int64,height:int64,interactive:bool)->Host {
+    const host=Create(false);
+    if (Extent(width,height)==0) { host.Stop("InvalidWindowSize");return host; }
+    var policy:int32=0;if (interactive) { policy=1; }
+    const opened=Sys.GuiCpuWindowOpen(width as int32,height as int32,title,policy);
+    if (!Result.IsOk(opened)) { host.Stop(Result.ErrorOr(opened,"WindowOpen"));return host; }
+    host.Handle=Result.UnwrapOr(opened,0 as int64);
+    host.Cursor=Input.CreateCursor(host.Handle);
+    if (!host.Refresh()) { host.Close(); }
+    return host;
+}
+
+// Memory mode is selected explicitly. A failed Open never selects this path.
+pub fn Memory(width:int64,height:int64)->Host {
+    const host=Create(true);const extent=Extent(width,height);
+    if (extent==0) { host.Stop("InvalidWindowSize");return host; }
+    host.Resize(width,height,extent,1);return host;
+}

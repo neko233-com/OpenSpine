@@ -1,17 +1,37 @@
 # OpenSpine
 
-A native Wang 2D skeletal animation editor and agent-friendly CLI. The first local
-milestone is an original, editable skeletal project model, not an importer for
-Spine's proprietary projects. No third-party art is bundled.
+OpenSpine is a Wang-native 2D skeletal animation editor and CLI. It edits
+SPX projects and supports a documented subset of Spine 4.3 interchange.
 
 [简体中文](README-CN.md) · [Development plan](PLAN.md) · [SPX format](docs/SPX.md)
 
+## Try 0.2.0 on Windows x64
+
+Extract the portable archive with its fonts and icons intact. Double-click
+`openspine.exe` for a sample, select **Animation**, then click the ruler
+or press Space. Use **Modeling** to edit the setup pose. Saving is explicit.
+The same executable serves desktop, CLI and newline-delimited MCP.
+
+```powershell
+./openspine.exe examples/ClockworkBirdMeshPreview.spx
+./openspine.exe --new Drawing.spx
+./openspine.exe production-check
+./openspine.exe export-workspace examples/ClockworkBirdMeshPreview.spx Frame.png fonts/NotoSansSC-Regular.ttf animation Flap 0.5
+./openspine.exe mcp
+```
+
+For a source build see [stock desktop setup](docs/StockDesktop.md).
+Windows uses a self-drawn CPU window. Linux and macOS deliver the
+headless entry including the same CPU workspace PNG export. The supplied
+Noto Sans SC font is distributed with its OFL license. The unsigned
+experimental setup engine has installation disabled.
+
 ## Core CLI
 
-Use a Wang compiler that supports the current project sources (tested with
-Wang 1.0.9, macOS arm64):
+Use the reviewed Wang 1.1.0 candidate and the committed v3 package graph.
 
 ```sh
+export CWANG=0
 wang run src/Main.wang -- create examples/NewProject.spx
 wang run src/Main.wang -- validate examples/ClockworkBird.spx
 wang run src/Main.wang -- evaluate examples/ClockworkBird.spx Flap 0.25

@@ -5,7 +5,30 @@ and headless CLI. `D:\Code\neko233-Projects\SpineEditorX` is used only as a
 behavior checklist; no reference source or private asset is copied. All public
 fixtures are original synthetic bounded data.
 
-## Current status: F01–F16 complete, production sign-off passed (2026-12-30)
+## 0.2.0 desktop candidate and outstanding production checks
+
+Use [the current build and verification procedure](docs/StockDesktop.md).
+The Windows x64 unified editor, CLI and MCP now build and run under explicit
+`CWANG=0`. The native Win32 window uses CPU tiles, bounded input and a
+licensed font. The separate Dev profile uses isolated offscreen CPU frames.
+Historical GPU or installer receipts below are scoped to their original
+versions. They do not establish hardware or production qualification here.
+
+| Target | Current evidence |
+| --- | --- |
+| Windows x64 | Unified native app, real window and readback, application clicks, CLI/MCP, portable packaging and two offscreen Dev instances. |
+| Linux x64 | Static CLI executed in Kiri WSL, including validation, self-check and workspace rendering. |
+| Linux ARM64 | CLI cross-linked. Native execution pending. |
+| Apple ARM64 | CLI cross-linked. Native execution pending. |
+| Windows ARM64 | CLI cross-linked with the later relocation working-set change. Native execution pending. |
+
+Open gates include visible hosts outside Windows x64, independent GPU and
+WARP coverage, physical IME and accessibility, full shaping and custom fonts,
+verified installer ownership and rollback, large-project storage integration
+and remaining interchange variants. The F01–F16 table is a historical
+feature inventory. It is not an unconditional production guarantee.
+
+## Historical F01–F16 inventory (2026-12-30)
 
 | Family | Status | Implementation / evidence |
 | --- | --- | --- |
@@ -97,3 +120,43 @@ fixtures are original synthetic bounded data.
 - Full staged suite under Wang 1.0.11 + explicit `CWANG=0`: **229 passed, 0 skipped, 0 failed, 229 total** across 67 test files in **48 s** (`build/appstage/fulltest_final.log`).
 - **Open platform gate (unified GUI native exe)**: `wang build-bin src/EditorMain.wang --mode server --no-plugins -o build` under `CWANG=0` fails with `Ptr.CallVoid external C FFI requires CWANG=1` in wang-gui legacy `Windows.wang`/`Dx12Host.wang`. Wang 1.0.11 stock0 currently has no typed visible-window/present/input provider (only offscreen `Sys.GuiSurface*`), and hybrid/VM `build-bin` is rejected/incomplete. Per AGENTS no `CWANG=1` fallback; unified exe rebuild, installer packaging and idempotent silent-install verification are **NOT claimed for this batch**. previous 4.24 MB exe and 1.76 MB verification setup remain historical Wang 1.0.10 artifacts (stale, not rebuilt/published). No GitHub Release, tag, or new installer was created.
 - Known open limits: bounded pure-Wang WebP lossless and VP8 intra WebM (fixed 25/1 fps); AVI/MOV verified with ffprobe/ffmpeg, not a desktop media player; grouped multi-skin clipping/path validation limitation; unified stock0 visible Windows GUI provider blocked in Wang 1.0.11.
+
+## 0.2.0 stock Windows, portable workspace and MCP evidence
+
+- Windows x64 unified PE 4.00 MB, SHA-256
+  `ae34917b22d5d526fbfb4effb767f8ff40d23312bbd0d1eedddd6b37a5a0f58a`.
+  The ordinary executable passed Release argument isolation, project
+  validation, production-check, MCP initialize and workspace export.
+  The verified portable ZIP is 7.06 MB. A separate 9-file XPRESS
+  pack/inspect check succeeded. No installation, uninstall or publication.
+- Windows Dev 2.58 MB, isolated dual instances on NTFS. The paired script
+  verified per-instance authorization, typed tree/search/timeline/snap,
+  edit and Undo, stale-frame rejection, two distinct captures and close.
+  Private session validation refused missing, nonhex, short, hard-linked
+  and additional-ACE fixtures. The source VM and WBC refuse Windows
+  private reads and the twelve native window operations.
+- Final application builds used Wang 1.1.0 at `cbc0c2f8` with explicit
+  `CWANG=0`. The SHA-256 and external font hashes are committed in
+  `profiles/StockWindows.json`. The preceding `4f6ad9f4` candidate ran
+  the frozen stage suite, 248/248 VM and 248/248 Windows native tests
+  in 71 files, zero skipped or unsupported. Its Windows x64 and Linux/
+  macOS application outputs matched the later ARM64-only linker update
+  byte for byte on the same source. Subsequent CLI root handling was
+  rechecked with actual stdio and 38/38 CLI scripts, including 26 wire
+  goldens and 52 record boundaries. The independent runtime consumer
+  passed VM and native with exclusive publication and crossfade checks.
+- Actual Windows and Kiri Linux x64 CPU workspace PNG for
+  `ClockworkBirdMeshPreview.spx`, animation Flap at 0.5 s, 1280×800
+  SHA-256 `4cfe9fc520b462de3ace47f1200d61b00f18cdb0b8576ba105e5bca4b3ed6f39`.
+  Windows native probes read back setup/animation/graph and verified
+  visible rigid/weighted texture mask changes of 33,669 and 77,837
+  pixels with unchanged input files. Desktop automation switched tabs,
+  scrubbed the timeline and closed a synthetic sample. Physical input
+  and full IME are separate checks.
+- The bounded 928×640 logical 48-frame resident probe peaked at about
+  408 MiB then 69 MiB in independent Windows runs across font-cache and
+  tile reuse changes. These are sampled working sets under different
+  build loads, not a long-session stability or frame-rate guarantee.
+- Windows ARM64, Linux ARM64 and macOS ARM64 artifacts are cross-links.
+  Only the Windows x64 package has a visible editor. A 100% production
+  or universal interchange sign-off remains open.
