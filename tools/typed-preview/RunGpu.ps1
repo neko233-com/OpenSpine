@@ -1,9 +1,11 @@
 param([Parameter(Mandatory=$true)][string]$Compiler)
 $ErrorActionPreference='Stop'
 $Compiler=(Resolve-Path -LiteralPath $Compiler).Path
+$version=(& $Compiler version | Out-String).Trim()
+if ($LASTEXITCODE -ne 0 -or $version -cne 'wang 1.0.11') { throw 'Required Wang 1.0.11 compiler' }
 $root=(Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../..')).Path
 $original=(Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $PSScriptRoot 'wang.lock')).Hash
-$expected='48bb4a5e7017f61046c2c8bd214a97eb2a535d26552c7dedf3c75319c164845a'
+$expected='d1464e1d919936f79973574e846384ed3e6bfbd5553822a85a96ef56b7c68722'
 if ($original.ToLowerInvariant() -ne $expected) { throw 'Reviewed exact lock changed' }
 $work=[System.IO.Directory]::CreateTempSubdirectory('openspine-typed-gpu-').FullName
 $prior=$env:CWANG
@@ -12,6 +14,7 @@ try {
     $env:CWANG='0'
     New-Item -ItemType Directory -Path (Join-Path $work 'src'),(Join-Path $work 'Fixtures') | Out-Null
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'wang.lock') -Destination $work
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'wang-toolchain.toml') -Destination $work
     $manifest=Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'wang.toml')
     if (!$manifest.Contains('entry = "src/Main.wang"')) { throw 'Reviewed entry changed' }
     [System.IO.File]::WriteAllText((Join-Path $work 'wang.toml'),$manifest.Replace('entry = "src/Main.wang"','entry = "src/GpuMain.wang"'))
@@ -26,7 +29,7 @@ try {
         Copy-Item -LiteralPath $source -Destination (Join-Path $work "Fixtures/$($f.Name)")
     }
     Push-Location -LiteralPath $work; $entered=$true
-    & $Compiler check . --error-format json
+    & $Compiler check . --ownership --error-format json
     if ($LASTEXITCODE -ne 0) { throw 'Strict check failed' }
     & $Compiler build . --target native -o Out
     if ($LASTEXITCODE -ne 0) { throw 'Stock native build failed' }

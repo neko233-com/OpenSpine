@@ -1,0 +1,105 @@
+// Scene-only CPU export. No editor session, font, window, hit UI or native surface.
+import Rig;
+import Paint;
+import "Preview.wang" as Preview;
+import "EditorAssets.wang" as Assets;
+
+pub class FramePixels {
+    Ok:bool;Code:string;Index:int64;TimeNumerator:int64;TimeDenominator:int32;
+    Width:int32;Height:int32;Stride:int32;PixelFormat:string;RowOrder:string;
+    ColorEncoding:string;AlphaMode:string;Data:bytes;
+}
+fn Missing(code:string)->FramePixels {
+    return new FramePixels{Ok:false,Code:code,Index:-1,TimeNumerator:0,TimeDenominator:1,
+        Width:0,Height:0,Stride:0,PixelFormat:"",RowOrder:"",ColorEncoding:"",AlphaMode:"",Data:Bytes.New(0)};
+}
+pub class SceneCursor {
+    private Opened:bool;private Code:string;private Model:Rig.Rig;
+    private Surface:Paint.CpuSurface;private Bindings:[Preview.ResourceBinding];
+    private Clip:string;private Skin:string;private Width:int32;private Height:int32;
+    private OriginX:float64;private OriginY:float64;private Scale:float64;private Matte:int64;
+    private Sampler:int32;private Budget:int32;private FpsNumerator:int32;private FpsDenominator:int32;
+    private OwnerId:int64;private NextIndex:int64;private EndExclusive:int64;
+    pub fn Ready()->bool{return self.Opened;}
+    pub fn Error()->string{return self.Code;}
+    // Non-consuming exact read-plan admission for bounded media sinks.
+    pub fn CanRead(width:int32,height:int32,first:int64,count:int64,fpsNumerator:int32,fpsDenominator:int32)->bool {
+        return self.Opened&&width==self.Width&&height==self.Height&&first==self.NextIndex&&
+            fpsNumerator==self.FpsNumerator&&fpsDenominator==self.FpsDenominator&&count>0&&
+            self.NextIndex<=self.EndExclusive&&count<=self.EndExclusive-self.NextIndex;
+    }
+    pub fn Close()->bool {
+        if(!self.Opened){return false;}
+        self.Opened=false;self.Code="closed";self.Bindings=[];
+        self.Model=Rig.Parse(Bytes.New(0));return self.Surface.Close();
+    }
+    // Frame timestamps are absolute clip positions i*denominator/numerator.
+    // Failure returns no partial pixels and never advances the index.
+    pub fn Next()->FramePixels {
+        if(!self.Opened){return Missing("closed_or_invalid");}
+        if(self.NextIndex>=self.EndExclusive){return Missing("end_of_stream");}
+        const index=self.NextIndex;
+        const pts=index*(self.FpsDenominator as int64);
+        const time=(pts as float64)/(self.FpsNumerator as float64);
+        const frame=self.Model.Sample(self.Clip,time,self.Skin);
+        if(!frame.Ok){return Missing("sample:"+frame.Error);}
+        const packet=Preview.Prepare(frame,self.Bindings,self.OwnerId,self.Width,self.Height,
+            self.OriginX,self.OriginY,self.Scale,self.Matte,self.Sampler,self.Budget);
+        if(!packet.Ok){return Missing("scene:"+packet.Code);}
+        const submitted=self.Surface.SubmitV2(packet.Data);
+        if(submitted!=""){return Missing("raster:"+submitted);}
+        const length=(self.Width as int64)*(self.Height as int64)*4;
+        const pixels=self.Surface.Readback(length);
+        if(!pixels.Ok||pixels.Data.Len() as int64!=length){return Missing("readback");}
+        // Existing CPU raster is explicitly opaque over a supplied matte, not RGBA transparency.
+        for i in 0..pixels.Data.Len()/4 {if(pixels.Data[i*4+3]!=255){return Missing("unexpected_alpha");}}
+        const owned=pixels.Data.Slice(0,pixels.Data.Len());
+        self.NextIndex=index+1;
+        return new FramePixels{Ok:true,Code:"",Index:index,TimeNumerator:pts,TimeDenominator:self.FpsNumerator,
+            Width:self.Width,Height:self.Height,Stride:self.Width*4,PixelFormat:"RGBA8",RowOrder:"TopDown",
+            ColorEncoding:"EncodedRgb8",AlphaMode:"OpaqueMatte",Data:owned};
+    }
+}
+fn Rejected(code:string)->SceneCursor {
+    return new SceneCursor{Opened:false,Code:code,Model:Rig.Parse(Bytes.New(0)),
+        Surface:Paint.CreateCpuTextureSurface(0,0,0,0),Bindings:[],Clip:"",Skin:"",
+        Width:0,Height:0,OriginX:0.0,OriginY:0.0,Scale:1.0,Matte:0,Sampler:0,Budget:0,
+        FpsNumerator:1,FpsDenominator:1,OwnerId:0,NextIndex:0,EndExclusive:0};
+}
+fn Gcd(a:int32,b:int32)->int32 {
+    var x=a;var y=b;while(y!=0){const r=x%y;x=y;y=r;}return x;
+}
+fn Finite(value:float64)->bool{return (Math.Float64ToBits(value)/4503599627370496)%2048!=2047;}
+pub fn Open(source:string,sourceSha:string,projectRoot:string,pins:[Assets.ExpectedImage],
+    clip:string,skin:string,width:int32,height:int32,originX:float64,originY:float64,scale:float64,
+    alphaMode:string,matte:int64,sampler:int32,budget:int32,ownerId:int64,
+    fpsNumerator:int32,fpsDenominator:int32,first:int64,count:int64)->SceneCursor {
+    // Bound the physical preview and exact rational numerator before multiplication.
+    // 1,000,000*1,000,000 < 2^53; no repeated floating time accumulation.
+    if(width<1||height<1||width>4096||height>4096||(width as int64)*(height as int64)>2097152
+        ||!Finite(originX)||!Finite(originY)||!Finite(scale)||scale<=0.0||scale>10000.0
+        ||alphaMode!="OpaqueMatte"||matte<0||matte>0xffffff||(sampler!=0&&sampler!=1)
+        ||budget<1||budget>4096||ownerId<1||ownerId>2147483647
+        ||fpsNumerator<1||fpsNumerator>1000000||fpsDenominator<1||fpsDenominator>1000000
+        ||Gcd(fpsNumerator,fpsDenominator)!=1||first<0||first>1000000||count<1||count>1000001-first
+        ||clip==""||source.Len()<1||source.Len()>1048576||pins.Len()>4){return Rejected("request_bounds");}
+    const raw=source.AsBytes();if(raw.Len()>1048576||Crypto.Sha256Hex(Crypto.HexEncode(raw))!=sourceSha){return Rejected("source_digest");}
+    const packed=Rig.PackProject(source);if(!packed.Ok){return Rejected("pack");}
+    const model=Rig.Parse(packed.Data);if(!model.Ok){return Rejected("rig");}
+    const end=first+count;const startTime=((first*(fpsDenominator as int64)) as float64)/(fpsNumerator as float64);
+    const lastTime=(((end-1)*(fpsDenominator as int64)) as float64)/(fpsNumerator as float64);
+    // Runtime itself checks clip/skin membership and exact time bounds.
+    if(!model.Sample(clip,startTime,skin).Ok||!model.Sample(clip,lastTime,skin).Ok){return Rejected("clip_range");}
+    const images=Assets.Load(projectRoot,model.Resources(),pins);if(!images.Ok){return Rejected("images:"+images.Code);}
+    var cpu=Paint.CreateCpuTextureSurface(width as int64,height as int64,16777216,ownerId);
+    if(!cpu.Ok){return Rejected("surface");}
+    var bindings:[Preview.ResourceBinding]=[];
+    for i in 0..images.Images.Len(){
+        const image=images.Images[i];const upload=cpu.UploadTexture(image.Width,image.Height,image.Data);
+        if(!upload.Ok){cpu.Close();return Rejected("upload:"+upload.Code);}
+        bindings.Push(Assets.Binding(image,ownerId,upload.Handle));
+    }
+    return new SceneCursor{Opened:true,Code:"",Model:model,Surface:cpu,Bindings:bindings,Clip:clip.AsBytes().AsString(),Skin:skin.AsBytes().AsString(),
+        Width:width,Height:height,OriginX:originX,OriginY:originY,Scale:scale,Matte:matte,Sampler:sampler,Budget:budget,
+        FpsNumerator:fpsNumerator,FpsDenominator:fpsDenominator,OwnerId:ownerId,NextIndex:first,EndExclusive:end};
+}

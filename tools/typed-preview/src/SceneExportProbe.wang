@@ -1,0 +1,31 @@
+// Standalone synthetic proof, no user assets or file writes.
+// Stage fixture/Scene.spx and fixture/Art/Scene.png as exact public test bytes.
+import "SceneExport.wang" as Export;
+import "EditorAssets.wang" as Assets;
+fn Open(source:string,sha:string,mode:string,clip:string,first:int64,count:int64)->Export.SceneCursor {
+    return Export.Open(source,sha,"fixture",
+        [new Assets.ExpectedImage{Guid:"1234567890abcdef1234567890abcdef",Path:"Art/Scene.png",
+            EncodedSha:"ef72435971adf56b2cac9758121b47df84552741825b1a51c529fabd90fa0fb7"}],
+        clip,"",7,5,1.0,4.0,1.0,mode,0x204060,0,32,81,30000,1001,first,count);
+}
+fn main(){
+    const read=Sys.FsReadText("fixture/Scene.spx");Assert(Json.AsBool(Json.Get(read,"ok")));
+    const source=Json.AsString(Json.Get(read,"value"));const sha="a4af3d64659df50a33f6f2f222a257a67ba1df85b06986280567551171664b71";
+    Assert(!Open(source,sha,"Transparent","Move",0,3).Ready());
+    Assert(!Open(source,"wrong","OpaqueMatte","Move",0,3).Ready());
+    Assert(!Open(source,sha,"OpaqueMatte","Missing",0,3).Ready());
+    Assert(!Open(source,sha,"OpaqueMatte","Move",0,100).Ready());
+    Assert(!Open(source,sha,"OpaqueMatte","Move",0,0).Ready());
+    var cursor=Open(source,sha,"OpaqueMatte","Move",0,3);if(!cursor.Ready()){Io.Println(cursor.Error());Assert(false);}
+    const expected=["99ffb9158c9a5ea58974e24eb795afa7b729a0cc236f4640c3735e0c9f90b4ed",
+        "d0346749f8b0b4b0432f08bf4e15debb376e2fae8e18504c96b637ae5c1c6891",
+        "510d78a7334b43e57da01b270142d1cccc299598295a2071d37db5d3fc2342f8"];
+    for i in 0..3 {
+        const f=cursor.Next();if(!f.Ok){Io.Println(f.Code);Assert(false);}AssertEq(f.Index,i as int64);AssertEq(f.TimeNumerator,(i as int64)*1001);AssertEq(f.TimeDenominator,30000);
+        AssertEq(f.Width,7);AssertEq(f.Height,5);AssertEq(f.Stride,28);AssertEq(f.Data.Len(),140);
+        AssertEq(f.AlphaMode,"OpaqueMatte");AssertEq(f.PixelFormat,"RGBA8");AssertEq(f.RowOrder,"TopDown");AssertEq(f.ColorEncoding,"EncodedRgb8");
+        const rgb=Crypto.HexEncode(f.Data);AssertEq(Crypto.Sha256Hex(rgb),expected[i]);Io.Println("Frame"+ToString(i)+":"+rgb);
+    }
+    const eof=cursor.Next();Assert(!eof.Ok&&eof.Code=="end_of_stream"&&eof.Data.Len()==0);
+    Assert(cursor.Close());Assert(!cursor.Close());Assert(!cursor.Next().Ok);Io.Println("SceneExport exact 3 frames");
+}

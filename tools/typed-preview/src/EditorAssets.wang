@@ -1,18 +1,18 @@
 // Explicit project-relative, digest-pinned PNG resources. No directory scan,
 // OS codec, ambient permission grant, cache or mutation on decode failure.
-import rig;
-import fs;
-import png_compressed;
-import paint;
-import "Preview.wang" as preview;
+import Rig;
+import FileSystem;
+import PngCompressed;
+import Paint;
+import "Preview.wang" as AssetsPreview;
 @Version("1")
 pub class ExpectedImage { Guid:string;Path:string;EncodedSha:string; }
 pub class ImageSnapshot { Guid:string;Key:string;Path:string;EncodedSha:string;RgbaSha:string;Width:int32;Height:int32;Data:bytes; }
 pub class ImageSet { Ok:bool;Code:string;Images:[ImageSnapshot];DecodedBytes:int64; }
 fn Bad(code:string)->ImageSet{return new ImageSet{Ok:false,Code:code,Images:[],DecodedBytes:0};}
 fn Hex(text:string,count:int32)->bool{const raw=text.AsBytes();if(raw.Len()!=count){return false;}for i in 0..raw.Len(){const c=raw[i];if(!((c>=48&&c<=57)||(c>=97&&c<=102))){return false;}}return true;}
-fn SafeRelative(path:string)->bool{if(path.AsBytes().Len()>256){return false;}const p=fs.virtual_path(path);return p.ok&&p.value==path;}
-pub fn Load(projectRoot:string,resources:[rig.Resource],expected:[ExpectedImage])->ImageSet{
+fn SafeRelative(path:string)->bool{if(path.AsBytes().Len()>256){return false;}const p=FileSystem.virtual_path(path);return p.ok&&p.value==path;}
+pub fn Load(projectRoot:string,resources:[Rig.Resource],expected:[ExpectedImage])->ImageSet{
     // Caller explicitly selects an existing permitted project-relative root.
     // The held bounded reader rejects symlink redirections. Never grant access.
     if(!SafeRelative(projectRoot)||resources.Len()>4||expected.Len()!=resources.Len()){return Bad("invalid_manifest");}
@@ -20,10 +20,10 @@ pub fn Load(projectRoot:string,resources:[rig.Resource],expected:[ExpectedImage]
     for i in 0..expected.Len(){const e=expected[i];if(!Hex(e.Guid,32)||!Hex(e.EncodedSha,64)||!SafeRelative(e.Path)||!e.Path.EndsWith(".png")||byGuid.Has(e.Guid)||paths.Has(e.Path)){return Bad("invalid_manifest_identity");}byGuid.Set(e.Guid,i);paths.Set(e.Path,true);}
     var seen:Map<string,bool> = Map.New();var output:[ImageSnapshot]=[];var total:int64=0;
     for i in 0..resources.Len(){const r=resources[i];if(!Hex(r.Guid,32)||r.Key!="g:"+r.Guid||!byGuid.Has(r.Guid)||seen.Has(r.Guid)){return Bad("missing_or_foreign_guid");}seen.Set(r.Guid,true);const e=expected[byGuid.Get(r.Guid)];if(r.Path!=e.Path){return Bad("resource_path_identity_mismatch");}
-        const read=fs.read_byte_buf_limited(projectRoot+"/"+r.Path,1048576);if(!read.ok){return Bad("resource_read:"+read.kind);}
+        const read=FileSystem.read_byte_buf_limited(projectRoot+"/"+r.Path,1048576);if(!read.ok){return Bad("resource_read:"+read.kind);}
         const sha=Crypto.Sha256Hex(Crypto.HexEncode(read.data));if(sha!=e.EncodedSha){return Bad("resource_digest_mismatch");}
-        const decoded=png_compressed.decode_rgba8(read.data,0,read.data.Len(),1048576,2097152,32000000);if(!decoded.ok){return Bad("png:"+decoded.code);}
-        const upload=paint.PrepareTextureUpload(decoded.width,decoded.height,decoded.data);if(!upload.Ok){return Bad("texture:"+upload.Code);}
+        const decoded=PngCompressed.decode_rgba8(read.data,0,read.data.Len(),1048576,2097152,32000000);if(!decoded.ok){return Bad("png:"+decoded.code);}
+        const upload=Paint.PrepareTextureUpload(decoded.width,decoded.height,decoded.data);if(!upload.Ok){return Bad("texture:"+upload.Code);}
         total+=decoded.data.Len() as int64;if(total>4194304){return Bad("decoded_aggregate_limit");}
         output.Push(new ImageSnapshot{Guid:r.Guid.AsBytes().AsString(),Key:r.Key.AsBytes().AsString(),Path:r.Path.AsBytes().AsString(),EncodedSha:sha,RgbaSha:Crypto.Sha256Hex(Crypto.HexEncode(decoded.data)),Width:decoded.width,Height:decoded.height,Data:decoded.data.Slice(0,decoded.data.Len())});
     }return new ImageSet{Ok:true,Code:"",Images:output,DecodedBytes:total};
@@ -31,8 +31,8 @@ pub fn Load(projectRoot:string,resources:[rig.Resource],expected:[ExpectedImage]
 // Validate real dimensions/crops and all sampled surface bindings with the
 // same Preview.Prepare policy, before any actual upload. Placeholders here
 // are never accepted by a renderer: only proof of geometry admission.
-pub fn ValidateFrame(images:ImageSet,frame:rig.Frame)->string{
-    if(!images.Ok){return images.Code;}var bindings:[preview.ResourceBinding]=[];for i in 0..images.Images.Len(){const a=images.Images[i];bindings.Push(Binding(a,1,(i as int64)+1));}
-    const verified=preview.Prepare(frame,bindings,1,800,480,391.0,205.0,3.0,0x202126,0,4096);return verified.Code;
+pub fn ValidateFrame(images:ImageSet,frame:Rig.Frame)->string{
+    if(!images.Ok){return images.Code;}var bindings:[AssetsPreview.ResourceBinding]=[];for i in 0..images.Images.Len(){const a=images.Images[i];bindings.Push(Binding(a,1,(i as int64)+1));}
+    const verified=AssetsPreview.Prepare(frame,bindings,1,800,480,391.0,205.0,3.0,0x202126,0,4096);return verified.Code;
 }
-pub fn Binding(image:ImageSnapshot,surface:int64,handle:int64)->preview.ResourceBinding{return new preview.ResourceBinding{Key:image.Key.AsBytes().AsString(),Path:image.Path.AsBytes().AsString(),RgbaSha256:image.RgbaSha.AsBytes().AsString(),SurfaceHandle:surface,TextureHandle:handle,Width:image.Width,Height:image.Height};}
+pub fn Binding(image:ImageSnapshot,surface:int64,handle:int64)->AssetsPreview.ResourceBinding{return new AssetsPreview.ResourceBinding{Key:image.Key.AsBytes().AsString(),Path:image.Path.AsBytes().AsString(),RgbaSha256:image.RgbaSha.AsBytes().AsString(),SurfaceHandle:surface,TextureHandle:handle,Width:image.Width,Height:image.Height};}

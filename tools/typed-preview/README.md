@@ -15,9 +15,14 @@ no silent downgrade. Pure handle metadata is NOT authority/general renderer
 and no file or GPU call. Real provider must issue/validate actual texture
 handles and parent lifetime; examples use deliberate placeholder handles.
 
-`wang.lock` exact v3 runtime `27c8cab671beb798fdf6a8b4e0ab937b9172baa3` and
-GUI drawlist `acc59c534adce5744ac3db8d078e9b91f671b7ae`, SHA256
-`48bb4a5e7017f61046c2c8bd214a97eb2a535d26552c7dedf3c75319c164845a`.
+Required exact Wang 1.0.11 (`v1.0.11`), declared in `wang-toolchain.toml`.
+The ordinary root package canonical aliases are `Rig` and `Paint`.
+Official resolver-generated `wang.lock` exact v3 runtime
+`b12ef3f39dd8daf4f10fd8ca93f21090a64367aa` and GUI drawlist
+`9f1891461a73ce5d61e8717f1ee14c688910896c`, SHA256
+`d1464e1d919936f79973574e846384ed3e6bfbd5553822a85a96ef56b7c68722`.
+Do not update the lock or interpret historical lowercase names as current
+runtime policy.
 From this directory `pwsh -NoProfile -File PrepareFixtures.ps1` copies only
 existing exact public tiny fixture bytes into ignored `Fixtures/`, refuses
 changed or unrelated output. Exact named packages via ordinary verified Git
@@ -26,7 +31,71 @@ then explicit `CWANG=0 wang run .`, `CWANG=0 wang build . -o Out`, run native
 binary from here. No hosted fallback. Keep fixture/source hashes and output
 outside user projects.
 
-Actual Mac stock0 pure source strict15 modules/613 funcs/120 types ownership0,
+## Current root scope and historical receipts
+
+Only the root CPU packet package, the scene-only package-entry probe and
+source checking the offscreen GPU entry are part of the current 1.0.11
+checkpoint. Historical acceptance records below describe their exact older
+compiler/source/lock and must not be interpreted as current editor, GPU,
+Dev/Release, other-platform or physical-input qualification. No old-syntax
+fallback is provided.
+
+### Actual official 1.0.11 installed-source CPU checkpoint
+
+The root package was resolved by the official compiler with the exact two
+public Git pins listed above, with no lock update. Both installed source roots
+and manifests matched the previously tested runtime/DrawList source bytes,
+and both had the exact toolchain sidecar. Validation used a private Git-only
+metadata PATH with all transports disabled, `CWANG=0`, no external C tools.
+Compiler SHA256 `da1e03b7ec26f5a51114ba8cb23aaad987791f16a361fcdc2c4cd2a0422f9f9b`.
+Root CPU Main strict ownership passed (15 modules, 697 functions); Source and
+Native output matched byte-for-byte SHA256
+`a0fa762857396b2b0a243cca9ec24f972f778fc0d51d243c36dc9423735b32f3`.
+Actual ARM64 native SHA256
+`4d7c3f4b197ef6f9de0132d01cad76522d21f44bc18e9fee9c5740f74ae45682`.
+Existing crop/GUID/animation packet digests and rejection controls below
+remained exact. `GpuMain` separately passed strict ownership (15 modules,
+700 functions) as a copied filesystem package entry; no GPU invocation or
+current physical provider claim was performed.
+
+### Scene-only opaque matte frame export
+
+`src/SceneExport.wang` provides a bounded owned CPU cursor over a checked
+source digest, exact selected clip/skin, resource GUID/path/digest and
+explicit FPS rational, frame range, geometry and pixel limits. It reads only
+the caller's validated project-relative PNG resources through `EditorAssets`
+and renders the same `Preview`/DrawList triangle pipeline, never the editor UI.
+Frames are top-down RGBA8, EncodedRgb8, alpha255 on explicit `OpaqueMatte`.
+No transparent scene/pixel-copy elimination, file writer, codec, sound,
+window or GPU support is claimed. `CanRead` preflights exact current cursor
+shape/rate/index/count without consumption; `Close` and EOF fail closed.
+
+To reproduce the independent scene probe, use a new owned filesystem package
+copy; retain exact root `wang.toml`, `wang.lock`, `wang-toolchain.toml`, copy
+only `src/Preview.wang`, `src/EditorAssets.wang`, `src/SceneExport.wang`,
+`src/SceneExportProbe.wang` and `fixture/`, and set the copy's manifest
+entry to `src/SceneExportProbe.wang`. Do not run it as a single-file source
+with installed Git dependencies (the compiler correctly refuses that route).
+After installing the same exact reviewed public pins in a private cache, run
+`CWANG=0 wang check . --ownership --json`, `CWANG=0 wang run .`, and
+`CWANG=0 wang build . --target native --no-plugins -o Out` in that copy;
+execute the generated `Out/openspine-typed-preview` on the admitted target.
+The three `fixture/Expected*.rgba` files are independent mathematical golden
+frames, not captured user pixels. Compare each printed Frame row to its
+140-byte expected array. `fixture/Oracle.json` states exact hashes, 7×5 stride28,
+30000/1001 FPS, and numerator timestamps0/1001/2002.
+
+Actual official Apple ARM64 strict ownership passed (21 modules, 781 functions),
+Source and Native output both matched all three independent golden byte arrays,
+SHA256 `5bdbdd77269d4c17bebd41866a507b8eb7fc9296f0262798b14b9ccfd27d2dfd`,
+actual ARM64 native SHA256
+`94f1c89cae2b76f14875e464bb7e72360c80fd934312c6a70fff44d715f111bc`.
+The exact same installed lock was retained; bad digest/clip/range/transparency,
+EOF and close controls also passed. No WBC/other-platform, codec, full editor or
+actual physical-device claim. Future JPEG/WebP/MOV integration must consume
+exact independently qualified public codec packages, never private drafts.
+
+Historical Mac stock0 pure source strict15 modules/613 funcs/120 types ownership0,
 VM and native exact same real runtime→WGDL packet output:
 - V23 trimmed rotated atlas/mesh: 6/6 triangles, Q8 transform and crop UV
   exact, SHA `0270bb18f4b014c9b5db1e85629812aca7cc840191d8e998c34d0af670d7b5ba`.
@@ -40,7 +109,7 @@ VM and native exact same real runtime→WGDL packet output:
   `0e5cca784e06c41dea1f259b2ca2af40bf61fbf2220c4f8d932457198c9f61b9`,
   actual pure native SHA `4ae99f3d12cd3b42327b00bb89312c5de3c06736f70b4fb592d119309736ec1e`.
 
-## Actual typed Metal texture preview (macOS arm64, stock0)
+## Typed Metal texture preview (historical macOS arm64 stock0 evidence)
 
 The pure packet test above uses placeholder handles. The separate `GpuMain.wang`
 entry uses **actual provider-issued immutable texture handles** and no raw FFI.
@@ -49,10 +118,10 @@ The script creates a private temporary package from exact checked-in source,
 lock and existing public fixtures, verifies the lock remains exact, builds the
 native entry and executes it, then deletes its own scratch directory. It does
 not update dependencies; install the exact locked packages first with
-`wang get . --install rig --commit 27c8cab671beb798fdf6a8b4e0ab937b9172baa3 --install paint --commit acc59c534adce5744ac3db8d078e9b91f671b7ae --reachable`
+`wang get . --install Rig --commit b12ef3f39dd8daf4f10fd8ca93f21090a64367aa --install Paint --commit 9f1891461a73ce5d61e8717f1ee14c688910896c --reachable`
 (explicit `CWANG=0`). No system modal, user project, GUI root or hosted fallback.
 
-Actual compiler core `2687a4bb978ebe3caae5696e5c030978fbe8f467`, executable
+Historical compiler core `2687a4bb978ebe3caae5696e5c030978fbe8f467`, executable
 SHA `454d33da279383ff1a10bf77bdf90ec0e17f8f60696655c9139491e3f5e98a4e`.
 Strict check 15 modules/616 functions/120 structs, ownership0. Native probe
 SHA `fff31947fc8f2362cc7a0f78b5512a15d8dc41e0b0b1ed4e14c19985d2ac3b64`,
@@ -76,7 +145,12 @@ This proves only bounded offscreen texture preview on Apple Metal. Visible
 editor/window/input, general image loading/caching, v3 sampled material,
 Windows/Linux provider and physical input remain separate gates.
 
-## Independent typed Editor profile: actual CPU workflow
+## Independent typed Editor profile: historical CPU workflow (migration pending)
+
+Editor and EditorDev are separate packages. The historical profile locks,
+commands and receipts below are retained as history only, not valid current
+1.0.11 ordinary source or fallback. Both profiles require separate canonical
+source/dependency and actual current provider qualification.
 
 This separate `profiles/Editor` ordinary staged package does not alter
 the legacy OpenSpine editor, its Dev/Release entrypoints or the exact
