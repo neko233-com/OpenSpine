@@ -62,3 +62,7 @@ All new modules are pure Wang and each has dedicated VM tests (`tests/Psd.test.w
 - Spine JSON import covers the same rich subset: slot groups, weighted/rigid meshes, affine timelines, event overrides, attachment switching, explicit draw order; unsupported sections remain fail-closed.
 - MCP: `ping`, resources/prompts capability endpoints, 31 tools including affine/event/slot-group/attachment editing; inspect adds mesh/affine/event counts.
 - Honest gaps remain: binary codec still core subset (no mesh/IK/multi-skin/deform/tint/scale/shear/bezier), WebP/WebM are templates, AVI/MOV not externally played, full 219-item parity not claimed.
+
+## 0.1.7 delta
+- `src/SpineBinary.wang`: real Spine 4.3 binary writer/reader extended with default-skin weighted/rigid mesh attachments (hull, vertices, influences, UVs, triangles, timeline slots, metadata edges/width/height), nonessential=1 output, setup affine scale/shear, scale/shear timelines (kinds 4-9) and event definition/key round-trip. Synthetic mesh slots are emitted on write and removed on read. Tested by synthetic mesh+affine+event round-trip.
+- Still open in binary/JSON/export parity: non-default skins, IK/transform/path/physics constraints, deform/tint/draw-order/attachment timelines, clipping attachments, full JS bezier curves, real WebP/WebM pixels, external AVI/MOV playback verification, complete MCP resource bodies.
