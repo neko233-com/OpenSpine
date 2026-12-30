@@ -1,0 +1,45 @@
+import "../src/BatchExport.wang" as bake;
+import "../runtime/src/Project.wang" as project;
+@Test
+fn BakesInclusiveFramesDeterministically(){
+    const m=project.NewSample();
+    const result=bake.BakeClip(m,0,2,0.0,1.0);
+    Assert(result.Ok);AssertEq(result.ClipName,"Flap");AssertEq(result.Fps,2);AssertEq(result.Frames.Len(),3);
+    AssertEq(result.Frames[0].Index,0);AssertEq(result.Frames[1].Time,0.5);AssertEq(result.Frames[2].Time,1.0);
+    AssertEq(result.Frames[0].Poses.Len(),3);
+    const encoded=bake.EncodeFrames(result);
+    Assert(encoded.StartsWith("OPENSPINE-BAKE/1\n"));
+    Assert(encoded.Contains("clip\t0\tFlap\t2\t"));
+    Assert(encoded.Contains("frames\t3\n"));
+    Assert(project.FloatHex(result.Frames[1].Time)=="3fe0000000000000");
+    const output=bake.BakeProjectAll(m,2);
+    Assert(output.StartsWith("OPENSPINE-BATCH/1\n"));
+    Assert(output.Contains("baked\t0\t3\n"));
+    Assert(output.Contains("pose\t1\t"));
+}
+@Test
+fn AppendsRepeatedFinalFrameAndCountsRange(){
+    const m=project.NewSample();
+    const result=bake.BakeClip(m,0,2,0.0,0.75);
+    Assert(result.Ok);AssertEq(result.Frames.Len(),3);
+    AssertEq(result.Frames[0].Time,0.0);AssertEq(result.Frames[1].Time,0.5);AssertEq(result.Frames[2].Time,0.75);
+    AssertEq(result.Frames[2].Index,2);
+    const sub=bake.BakeClip(m,0,4,0.25,0.5);
+    Assert(sub.Ok);AssertEq(sub.Frames.Len(),2);
+    AssertEq(sub.Frames[0].Time,0.25);AssertEq(sub.Frames[1].Time,0.5);
+}
+@Test
+fn RejectsInvalidBakeRequests(){
+    const m=project.NewSample();
+    Assert(!bake.BakeClip(m,-1,2,0.0,1.0).Ok);
+    Assert(!bake.BakeClip(m,1,2,0.0,1.0).Ok);
+    Assert(!bake.BakeClip(m,0,0,0.0,1.0).Ok);
+    Assert(!bake.BakeClip(m,0,241,0.0,1.0).Ok);
+    Assert(!bake.BakeClip(m,0,2,-0.1,1.0).Ok);
+    Assert(!bake.BakeClip(m,0,2,0.5,0.4).Ok);
+    Assert(!bake.BakeClip(m,0,2,0.0,1.1).Ok);
+    AssertEq(bake.BakeProjectAll(m,0),"");
+    const manifest=bake.ClipManifest(m);
+    Assert(manifest.StartsWith("clips\t1\n"));
+    Assert(manifest.Contains("clip\t0\tFlap\t"));
+}

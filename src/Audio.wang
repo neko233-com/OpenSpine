@@ -1,0 +1,126 @@
+// Bounded PCM WAV decoder, multi-clip timing/gain mixer, and WAV encoder.
+// Supports 16-bit PCM mono/stereo inputs (the interchange format emitted by
+// OpenSpine audio tooling); compressed codecs are rejected explicitly.
+pub class Wav {
+    Ok:bool;
+    Error:string;
+    SampleRate:int32;
+    Channels:int32;
+    Bits:int32;
+    Frames:int32;
+    DataOffset:int32;
+    DataLength:int32;
+    Data:bytes;
+}
+pub class WavMix {
+    Wav:Wav;
+    StartFrame:int32;
+    Gain:float64;
+}
+pub class MixResult {
+    Ok:bool;
+    Error:string;
+    SampleRate:int32;
+    Channels:int32;
+    Frames:int32;
+    Data:bytes;
+}
+fn Reject(reason:string)->Wav { return new Wav{Ok:false,Error:reason,SampleRate:0,Channels:0,Bits:0,Frames:0,DataOffset:0,DataLength:0,Data:Bytes.New(0)}; }
+fn BadMix(reason:string)->MixResult { return new MixResult{Ok:false,Error:reason,SampleRate:0,Channels:0,Frames:0,Data:Bytes.New(0)}; }
+fn U16(data:bytes,at:int32)->int32 { return (data[at] as int32)+(data[at+1] as int32)*256; }
+fn U32(data:bytes,at:int32)->int64 { return (data[at] as int64)+(data[at+1] as int64)*256+(data[at+2] as int64)*65536+(data[at+3] as int64)*16777216; }
+fn Four(data:bytes,at:int32)->string { return data.Slice(at,at+4).AsString(); }
+fn SampleI16(data:bytes,at:int32)->int32 {
+    const v=(data[at] as int32)+(data[at+1] as int32)*256;if(v>=32768){return v-65536;}return v;
+}
+
+pub fn Parse(data:bytes)->Wav {
+    if(data.Len()<44||data.Len()>8388608){return Reject("WAV size outside bounded limit");}
+    if(Four(data,0)!="RIFF"||Four(data,8)!="WAVE"){return Reject("Invalid RIFF/WAVE header");}
+    const riffSize=U32(data,4);if(riffSize<36||riffSize+8>(data.Len() as int64)){return Reject("Invalid RIFF size");}
+    var at:int32=12;var hasFmt=false;var hasData=false;
+    var format=0;var channels=0;var rate=0;var bits=0;var blockAlign=0;var dataOffset=0;var dataLength=0;
+    while(at+8<=data.Len()){
+        const id=Four(data,at);const size=U32(data,at+4);
+        if(size<0||size>2147483647||(size as int64)+at+8>(data.Len() as int64)){return Reject("Truncated WAV chunk");}
+        const body=at+8;
+        if(id=="fmt "){
+            if(hasFmt||size<16){return Reject("Invalid WAV fmt chunk");}
+            format=U16(data,body);channels=U16(data,body+2);rate=U32(data,body+4) as int32;blockAlign=U16(data,body+12);bits=U16(data,body+14);
+            hasFmt=true;
+        }else if(id=="data"){
+            if(!hasFmt||hasData){return Reject("WAV data chunk before fmt or duplicate");}
+            dataOffset=body;dataLength=size as int32;hasData=true;
+        }
+        at=body+(size as int32);if((size%2)!=0){at+=1;}
+        if(hasData&&at>=data.Len()){break;}
+    }
+    if(!hasFmt||!hasData){return Reject("Missing WAV fmt or data chunk");}
+    if(format!=1){return Reject("Only PCM WAV is supported");}
+    if(channels!=1&&channels!=2){return Reject("Only mono or stereo WAV is supported");}
+    if(bits!=16){return Reject("Only 16-bit PCM WAV is supported");}
+    if(rate<8000||rate>192000){return Reject("WAV sample rate outside bound");}
+    if(blockAlign!=channels*2||dataLength<=0||(dataLength%blockAlign)!=0){return Reject("Invalid WAV block alignment or data size");}
+    const frames=dataLength/blockAlign;
+    if(frames>4194304){return Reject("WAV frame count exceeds bound");}
+    const owned=Bytes.New(data.Len());for i in 0..data.Len(){owned[i]=data[i] as int32;}
+    return new Wav{Ok:true,Error:"",SampleRate:rate,Channels:channels,Bits:bits,Frames:frames,DataOffset:dataOffset,DataLength:dataLength,Data:owned};
+}
+
+pub fn Encode(sampleRate:int32,channels:int32,frames:int32,pcm:bytes)->bytes {
+    const size=44+pcm.Len();const out=Bytes.New(size);
+    out[0]=82;out[1]=73;out[2]=70;out[3]=70;
+    const riff=(size-8) as int64;out[4]=(riff%256) as int32;out[5]=((riff/256)%256) as int32;out[6]=((riff/65536)%256) as int32;out[7]=((riff/16777216)%256) as int32;
+    out[8]=87;out[9]=65;out[10]=86;out[11]=69;
+    out[12]=102;out[13]=109;out[14]=116;out[15]=32;
+    out[16]=16;out[17]=0;out[18]=0;out[19]=0;
+    out[20]=1;out[21]=0;out[22]=(channels%256) as int32;out[23]=((channels/256)%256) as int32;
+    out[24]=(sampleRate%256) as int32;out[25]=((sampleRate/256)%256) as int32;out[26]=((sampleRate/65536)%256) as int32;out[27]=((sampleRate/16777216)%256) as int32;
+    const br=(sampleRate*channels*2) as int64;out[28]=(br%256) as int32;out[29]=((br/256)%256) as int32;out[30]=((br/65536)%256) as int32;out[31]=((br/16777216)%256) as int32;
+    out[32]=((channels*2)%256) as int32;out[33]=0;out[34]=16;out[35]=0;
+    out[36]=100;out[37]=97;out[38]=116;out[39]=97;
+    const dl=pcm.Len() as int64;out[40]=(dl%256) as int32;out[41]=((dl/256)%256) as int32;out[42]=((dl/65536)%256) as int32;out[43]=((dl/16777216)%256) as int32;
+    for i in 0..pcm.Len(){out[44+i]=pcm[i] as int32;}
+    return out;
+}
+// Mixes clips into stereo 16-bit PCM. Clips are summed at their start frames
+// with linear gain and hard-clamped to the signed 16-bit range.
+pub fn Mix(clips:[WavMix],totalFrames:int32,sampleRate:int32)->MixResult {
+    if(totalFrames<=0||totalFrames>4194304){return BadMix("Mix frame count outside bound");}
+    if(sampleRate<8000||sampleRate>192000){return BadMix("Mix sample rate outside bound");}
+    if(clips.Len()>64){return BadMix("Too many mix clips");}
+    const pcm=Bytes.New(totalFrames*4);
+    for c in 0..clips.Len(){
+        const clip=clips[c];if(!clip.Wav.Ok){return BadMix("Invalid mix clip");}
+        if(clip.Wav.SampleRate!=sampleRate){return BadMix("Clip sample rate mismatch");}
+        if(clip.StartFrame<0||clip.StartFrame>2147483647-clip.Wav.Frames){return BadMix("Clip start outside bound");}
+        if(clip.Gain!=clip.Gain||clip.Gain<-16.0||clip.Gain>16.0){return BadMix("Clip gain outside bound");}
+        for f in 0..clip.Wav.Frames{
+            const dstFrame=clip.StartFrame+f;if(dstFrame>=totalFrames){break;}
+            const base=clip.Wav.DataOffset+f*clip.Wav.Channels*2;
+            const left=SampleI16(clip.Wav.Data,base);
+            var right=left;if(clip.Wav.Channels==2){right=SampleI16(clip.Wav.Data,base+2);}
+            const dl=pcm[dstFrame*4] as int32+pcm[dstFrame*4+1]*256;const curL=ifSigned16(dl);
+            const dr=pcm[dstFrame*4+2] as int32+pcm[dstFrame*4+3]*256;const curR=ifSigned16(dr);
+            const nl=Clamp16((curL as float64)+(left as float64)*clip.Gain);const nr=Clamp16((curR as float64)+(right as float64)*clip.Gain);
+            var ul=nl;if(ul<0){ul+=65536;}var ur=nr;if(ur<0){ur+=65536;}
+            pcm[dstFrame*4]=ul%256;pcm[dstFrame*4+1]=(ul/256)%256;pcm[dstFrame*4+2]=ur%256;pcm[dstFrame*4+3]=(ur/256)%256;
+        }
+    }
+    return new MixResult{Ok:true,Error:"",SampleRate:sampleRate,Channels:2,Frames:totalFrames,Data:pcm};
+}
+fn ifSigned16(v:int32)->int32 {if(v>=32768){return v-65536;}return v;}
+fn Clamp16(value:float64)->int32 {
+    const rounded=Math.Round(value);if(rounded<-32768.0){return -32768;}if(rounded>32767.0){return 32767;}
+    return rounded as int32;
+}
+pub fn MixToWav(clips:[WavMix],totalFrames:int32,sampleRate:int32)->bytes {
+    const result=Mix(clips,totalFrames,sampleRate);if(!result.Ok){return Bytes.New(0);}
+    return Encode(sampleRate,2,totalFrames,result.Data);
+}
+pub fn Peak(data:bytes)->int32 {
+    var peak=0;var at=0;while(at+1<data.Len()){var v=SampleI16(data,at);if(v<0){v=-v;}if(v>peak){peak=v;}at+=2;}return peak;
+}pub fn SampleAt(pcm:bytes,frame:int32,channel:int32)->int32 {
+    if(channel<0||channel>1||frame<0||frame*4+3>=pcm.Len()){return 0;}
+    return SampleI16(pcm,frame*4+channel*2);
+}

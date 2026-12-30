@@ -1,0 +1,177 @@
+// Bounded Adobe Photoshop PSD metadata reader and native SPX layer importer.
+// Reads 8BPS v1 layer records (bounds, opacity, blend key, visibility, ids,
+// Unicode/Pascal names, folder sections) without decoding pixel channels.
+import utf8;
+import "../runtime/src/Project.wang" as project;
+
+pub class PsdLayer {
+    Id:int32;
+    Name:string;
+    Group:string;
+    Section:int32;
+    Left:int32;
+    Top:int32;
+    Right:int32;
+    Bottom:int32;
+    Opacity:int32;
+    Visible:bool;
+    Blend:string;
+    Channels:int32;
+}
+pub class PsdDocument {
+    Ok:bool;
+    Error:string;
+    Width:int32;
+    Height:int32;
+    Channels:int32;
+    Depth:int32;
+    ColorMode:int32;
+    Layers:[PsdLayer];
+}
+
+fn Reject(reason:string)->PsdDocument { return new PsdDocument{Ok:false,Error:reason,Width:0,Height:0,Channels:0,Depth:0,ColorMode:0,Layers:[]}; }
+fn U16(data:bytes,at:int32)->int32 { return (data[at] as int32)*256+(data[at+1] as int32); }
+fn I16(data:bytes,at:int32)->int32 { const v=U16(data,at);if(v>=32768){return v-65536;}return v; }
+fn U32(data:bytes,at:int32)->int32 {
+    const v=(data[at] as int64)*16777216+(data[at+1] as int64)*65536+(data[at+2] as int64)*256+(data[at+3] as int64);
+    if(v>2147483647){return -1;}return v as int32;
+}
+fn FourCC(data:bytes,at:int32)->string { return data.Slice(at,at+4).AsString(); }
+fn CleanName(text:string)->string {
+    const raw=text.AsBytes();var end:int32=raw.Len();for i in 0..raw.Len(){if(raw[i]==0){end=i;break;}}
+    return raw.Slice(0,end).AsString();
+}
+fn PascalName(data:bytes,start:int32,limit:int32)->string {
+    if(start>=limit){return "";}
+    const n=(data[start] as int32);const end=start+1+n;if(end>limit){return "";}
+    return CleanName(data.Slice(start+1,end).AsString());
+}
+fn UnicodeName(data:bytes,start:int32,length:int32)->string {
+    if(length<4||start+4>start+length){return "";}
+    const count=U32(data,start);if(count<0||start+4+count*2>start+length){return "";}
+    const decoded=utf8.from_utf16_be(data,start+4,count*2,4096);
+    if(!decoded.ok){return "";}
+    return CleanName(decoded.data.AsString());
+}
+fn SkipBytes(at:int32,count:int32,total:int32)->int32 {
+    if(at<0||count<0||at+count>total){return -1;}return at+count;
+}
+
+pub fn Parse(data:bytes)->PsdDocument {
+    if(data.Len()<26||data.Len()>16777216){return Reject("PSD size outside bounded limit");}
+    if(FourCC(data,0)!="8BPS"){return Reject("Invalid PSD signature");}
+    const version=U16(data,4);if(version!=1){return Reject("Only PSD version 1 is supported");}
+    const channels=U16(data,12);const height=U32(data,14);const width=U32(data,18);const depth=U16(data,22);const mode=U16(data,24);
+    if(width<=0||height<=0||width>32768||height>32768||channels<1||channels>56){return Reject("Invalid PSD header dimensions");}
+    if(depth!=8&&depth!=16&&depth!=32){return Reject("Unsupported PSD depth");}
+    // Color mode data, image resources.
+    var at=26;
+    if(at+4>data.Len()){return Reject("Truncated PSD color mode block");}
+    at=SkipBytes(at,4+U32(data,at),data.Len());
+    if(at<0||at+4>data.Len()){return Reject("Truncated PSD resource block");}
+    at=SkipBytes(at,4+U32(data,at),data.Len());
+    if(at<0||at+4>data.Len()){return Reject("Truncated PSD layer mask block");}
+    const layerMaskLen=U32(data,at);at+=4;
+    if(layerMaskLen<0||at+layerMaskLen>data.Len()){return Reject("Truncated PSD layer mask data");}
+    if(layerMaskLen<4){return new PsdDocument{Ok:true,Error:"",Width:width,Height:height,Channels:channels,Depth:depth,ColorMode:mode,Layers:[]};}
+    const layerInfoLen=U32(data,at);
+    if(layerInfoLen<2||at+4+layerInfoLen>at+layerMaskLen){return Reject("Invalid PSD layer info length");}
+    const layerEnd=at+4+layerInfoLen;
+    var pos=at+4;
+    var layerCount=I16(data,pos);pos+=2;
+    if(layerCount<0){layerCount=-layerCount;}
+    if(layerCount>2048){return Reject("PSD layer count exceeds bounded limit");}
+    var layers:[PsdLayer]=[];
+    var groupStack:[string]=[];
+    for index in 0..layerCount {
+        if(pos+16>layerEnd){return Reject("Truncated PSD layer record");}
+        const top=U32(data,pos);const left=U32(data,pos+4);const bottom=U32(data,pos+8);const right=U32(data,pos+12);pos+=16;
+        if(pos+2>layerEnd){return Reject("Truncated PSD channel count");}
+        const layerChannels=U16(data,pos);pos+=2;
+        if(layerChannels<1||layerChannels>56||pos+layerChannels*6>layerEnd){return Reject("Invalid PSD layer channel table");}
+        pos+=layerChannels*6;
+        if(pos+16>layerEnd){return Reject("Truncated PSD layer extras");}
+        const blend=FourCC(data,pos+4);pos+=8;
+        const opacity=data[pos] as int32;const clipping=data[pos+1] as int32;const flags=data[pos+2] as int32;pos+=4;
+        const extraLen=U32(data,pos);pos+=4;
+        if(extraLen<0||pos+extraLen>layerEnd||extraLen<12){return Reject("Invalid PSD extra block");}
+        const extraEnd=pos+extraLen;
+        const maskLen=U32(data,pos);pos+=4;
+        if(maskLen<0||pos+maskLen>extraEnd){return Reject("Invalid PSD mask block");}
+        pos+=maskLen;
+        const rangesLen=U32(data,pos);pos+=4;
+        if(rangesLen<0||pos+rangesLen>extraEnd){return Reject("Invalid PSD blending ranges");}
+        pos+=rangesLen;
+        if(pos>=extraEnd){return Reject("Missing PSD layer name");}
+        const nameLen=data[pos] as int32;
+        if(pos+1+nameLen>extraEnd){return Reject("Invalid PSD Pascal name");}
+        var name=CleanName(data.Slice(pos+1,pos+1+nameLen).AsString());
+        const nameBlock=(1+nameLen+3)/4*4;
+        pos+=nameBlock;
+        if(pos>extraEnd){pos=extraEnd;}
+        var layerId=index;var section=0;
+        while(pos+12<=extraEnd){
+            const sig=FourCC(data,pos);
+            if(sig!="8BIM"&&sig!="8B64"){break;}
+            const key=FourCC(data,pos+4);const size=U32(data,pos+8);pos+=12;
+            if(size<0||pos+size>extraEnd){return Reject("Invalid PSD additional layer info");}
+            if(key=="luni"){const candidate=UnicodeName(data,pos,size);if(candidate!=""){name=candidate;}}
+            else if(key=="lsct"&&size>=4){section=U32(data,pos);}
+            else if(key=="lyid"&&size>=4){const id=U32(data,pos);if(id>=0){layerId=id;}}
+            pos+=size;if((size % 2)!=0){pos+=1;}
+        }
+        pos=extraEnd;
+        var group="";if(groupStack.Len()>0){group=groupStack[groupStack.Len()-1].AsBytes().AsString();}
+        const layer=new PsdLayer{Id:layerId,Name:name,Group:group,Section:section,Left:left,Top:top,Right:right,Bottom:bottom,Opacity:opacity,Visible:((flags/2)%2)==0,Blend:blend,Channels:layerChannels};
+        layers.Push(layer);
+        if(section==1||section==2){groupStack.Push(name.AsBytes().AsString());}
+        else if(section==3&&groupStack.Len()>0){groupStack.Pop();}
+        if(pos>layerEnd){return Reject("PSD layer record overrun");}
+    }
+    return new PsdDocument{Ok:true,Error:"",Width:width,Height:height,Channels:channels,Depth:depth,ColorMode:mode,Layers:layers};
+}
+pub fn Shape(layer:PsdLayer)->int32 { return (layer.Right-layer.Left)*(layer.Bottom-layer.Top); }
+
+pub fn SafeName(text:string)->string {
+    const raw=text.AsBytes();var out="";for i in 0..raw.Len(){const c=raw[i];if((c>=48&&c<=57)||(c>=65&&c<=90)||(c>=97&&c<=122)||c==45||c==95){out+=raw.Slice(i,i+1).AsString();}else if(c==32||c==46){out+="_";}}
+    if(out==""){out="layer";}if(out.AsBytes().Len()>48){out=out.AsBytes().Slice(0,48).AsString();}
+    return out;
+}
+fn BuildLayerId(layer:PsdLayer)->string { return "layer_"+ToString(layer.Id); }
+fn BuildLayerName(layer:PsdLayer)->string {
+    var text=layer.Name;if(text==""){text="Layer "+ToString(layer.Id);}if(layer.Group!=""){text=layer.Group+"/"+text;}
+    const raw=text.AsBytes();if(raw.Len()>120){text=raw.Slice(0,120).AsString();}
+    return text;
+}
+fn BuildAssetPath(layer:PsdLayer,prefix:string)->string {
+    var base=prefix;if(base!=""&&!base.EndsWith("/")){base+="/";}
+    return base+SafeName(layer.Name)+"_"+ToString(layer.Id)+".png";
+}
+
+// Builds a native SPX model: one root bone at the PSD bottom-left origin and one
+// region per non-empty visible pixel layer; folder sections are encoded in the
+// layer name (`Group/Layer`) and layer ids stay stable from PSD lyid records.
+pub fn BuildModel(doc:PsdDocument,name:string,assetPrefix:string)->project.Model {
+    const m=project.NewEmpty(name);
+    var rootName="Root";var count=0;for i in 0..m.Bones.Len(){if(m.Bones[i].Name==rootName){count+=1;}}
+    if(count>0){rootName="RootPSD";}
+    m.Bones.Push(new project.Bone{Name:rootName,Parent:-1,X:0.0,Y:0.0,Rotation:0.0,Length:32.0});
+    for i in 0..doc.Layers.Len(){
+        const layer=doc.Layers[i];if(layer.Section!=0||!layer.Visible){continue;}
+        const w=layer.Right-layer.Left;const h=layer.Bottom-layer.Top;if(w<=0||h<=0){continue;}
+        if(m.Slots.Len()>=256){break;}
+        const id=BuildLayerId(layer);var exists=false;for j in 0..m.Slots.Len(){if(m.Slots[j].Id==id){exists=true;}}if(exists){continue;}
+        const cx=((layer.Left+layer.Right) as float64)*0.5;const cy=(doc.Height as float64)-((layer.Top+layer.Bottom) as float64)*0.5;
+        const asset=BuildAssetPath(layer,assetPrefix);
+        m.Slots.Push(new project.RegionSlot{Id:id.AsBytes().AsString(),Name:BuildLayerName(layer).AsBytes().AsString(),BoneIndex:0,AssetPath:asset.AsBytes().AsString(),X:cx,Y:cy,Rotation:0.0,Width:w as float64,Height:h as float64});
+        m.DrawOrder.Push(id.AsBytes().AsString());
+        if(layer.Opacity<255&&layer.Opacity>=0){m.Tints.Push(new project.TintRecord{Kind:2,TargetId:id.AsBytes().AsString(),Value:new project.TintColor{R:1.0,G:1.0,B:1.0,A:(layer.Opacity as float64)/255.0}});}
+    }
+    return m;
+}
+pub fn EncodeModel(m:project.Model)->string { return project.Encode(m); }
+pub fn ImportSummary(doc:PsdDocument,m:project.Model)->string {
+    var text="psd\t"+ToString(doc.Width)+"\t"+ToString(doc.Height)+"\t"+ToString(doc.Layers.Len())+"\n";
+    for i in 0..m.Slots.Len(){const s=m.Slots[i];text+="slot\t"+s.Id+"\t"+s.Name+"\t"+ToString(s.X)+"\t"+ToString(s.Y)+"\t"+ToString(s.Width)+"\t"+ToString(s.Height)+"\t"+s.AssetPath+"\n";}
+    return text;
+}

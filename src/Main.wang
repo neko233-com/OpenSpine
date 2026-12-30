@@ -11,6 +11,9 @@ import baseenc;
 import "./PngPreview.wang" as png;
 import "./VerifiedImage.wang" as verified;
 import "./AtlasImport.wang" as atlas;
+import "./Psd.wang" as psd;
+import "./Audio.wang" as audio;
+import "./BatchExport.wang" as bake;
 fn Fail(message: string) {
     os.stdio_write("stderr","error: "+message+"\n");
     os.exit(1);
@@ -426,6 +429,55 @@ fn main() {
         return;
     }
     var command = args.Get(0);
+    if(command=="inspect-psd"&&args.Len()==2){
+        const read=fs.read_byte_buf_limited_large(args.Get(1),1048576);
+        if(!read.ok){Fail("PSD read failed: "+read.kind);return;}
+        const doc=psd.Parse(read.data);if(!doc.Ok){Fail(doc.Error);return;}
+        Io.Println("psd\t"+ToString(doc.Width)+"\t"+ToString(doc.Height)+"\t"+ToString(doc.Channels)+"\t"+ToString(doc.Depth)+"\t"+ToString(doc.ColorMode)+"\t"+ToString(doc.Layers.Len()));
+        for i in 0..doc.Layers.Len(){const l=doc.Layers[i];Io.Println("layer\t"+ToString(l.Id)+"\t"+l.Name+"\t"+ToString(l.Left)+"\t"+ToString(l.Top)+"\t"+ToString(l.Right)+"\t"+ToString(l.Bottom)+"\t"+ToString(l.Opacity)+"\t"+l.Blend+"\t"+ToString(l.Section));}
+        return;
+    }
+    if((command=="import-psd")&&(args.Len()==3||args.Len()==4)){
+        const output=args.Get(2);if(!output.EndsWith(".spx")||output.AsBytes().Len()>4096){Fail("expected new .spx PSD import destination");return;}
+        const read=fs.read_byte_buf_limited_large(args.Get(1),1048576);if(!read.ok){Fail("PSD read failed: "+read.kind);return;}
+        const doc=psd.Parse(read.data);if(!doc.Ok){Fail(doc.Error);return;}
+        var prefix="assets";if(args.Len()==4){prefix=args.Get(3);}
+        const model=psd.BuildModel(doc,output,prefix);const encoded=psd.EncodeModel(model);if(encoded==""){Fail("PSD imported model failed validation");return;}
+        const written=Sys.FsWriteTextNewAtomic(output,encoded);if(!Json.AsBool(Json.Get(written,"ok"))){Fail("new PSD import failed: "+Json.AsString(Json.Get(written,"kind")));return;}
+        Io.Println("imported PSD "+args.Get(1)+" -> "+output+" slots="+ToString(model.Slots.Len()));return;
+    }
+    if(command=="inspect-wav"&&args.Len()==2){
+        const read=fs.read_byte_buf_limited_large(args.Get(1),8388608);if(!read.ok){Fail("WAV read failed: "+read.kind);return;}
+        const wav=audio.Parse(read.data);if(!wav.Ok){Fail(wav.Error);return;}
+        Io.Println("wav\t"+ToString(wav.SampleRate)+"\t"+ToString(wav.Channels)+"\t"+ToString(wav.Bits)+"\t"+ToString(wav.Frames)+"\t"+ToString(audio.Peak(wav.Data.Slice(wav.DataOffset,wav.DataOffset+wav.DataLength))));return;
+    }
+    if(command=="mix-wav"&&args.Len()>=7&&args.Len()<=196&&((args.Len()-4)%3)==0){
+        const rate=Number(args.Get(2)) as int32;const total=Number(args.Get(3)) as int32;var clips:[audio.WavMix]=[];
+        var at=4;while(at+2<args.Len()){
+            const read=fs.read_byte_buf_limited_large(args.Get(at),8388608);if(!read.ok){Fail("WAV read failed: "+read.kind);return;}
+            const wav=audio.Parse(read.data);if(!wav.Ok){Fail(wav.Error);return;}
+            const start=Number(args.Get(at+1)) as int32;const gain=Number(args.Get(at+2));if(start<0||gain>1000000.0){Fail("invalid WAV mix start or gain");return;}
+            clips.Push(new audio.WavMix{Wav:wav,StartFrame:start,Gain:gain});at+=3;
+        }
+        const mixed=audio.Mix(clips,total,rate);if(!mixed.Ok){Fail(mixed.Error);return;}
+        const bytes=audio.Encode(rate,2,total,mixed.Data);if(fs.exists(args.Get(1))){Fail("new WAV output already exists");return;}
+        const written=Sys.FsWriteByteBufAtomic(args.Get(1),bytes);if(!Json.AsBool(Json.Get(written,"ok"))){Fail("new WAV output failed: "+Json.AsString(Json.Get(written,"kind")));return;}
+        Io.Println("mixed "+ToString(clips.Len())+" clip(s) -> "+args.Get(1)+" frames="+ToString(total));return;
+    }
+    if(command=="bake-clip"&&args.Len()==7){
+        const input=project.Load(args.Get(1));if(!input.Ok){Fail(input.Error);return;}
+        const clip=edit.FindClip(input.Value,args.Get(2));const fps=Number(args.Get(3)) as int32;const start=Number(args.Get(4));const end=Number(args.Get(5));
+        const result=bake.BakeClip(input.Value,clip,fps,start,end);if(!result.Ok){Fail(result.Error);return;}
+        const text=bake.EncodeFrames(result);if(args.Get(6).AsBytes().Len()>4096){Fail("bake output path too long");return;}
+        const written=Sys.FsWriteTextNewAtomic(args.Get(6),text);if(!Json.AsBool(Json.Get(written,"ok"))){Fail("new bake output failed: "+Json.AsString(Json.Get(written,"kind")));return;}
+        Io.Println("baked "+ToString(result.Frames.Len())+" frames -> "+args.Get(6));return;
+    }
+    if(command=="bake-all"&&args.Len()==4){
+        const input=project.Load(args.Get(1));if(!input.Ok){Fail(input.Error);return;}
+        const fps=Number(args.Get(2)) as int32;const text=bake.BakeProjectAll(input.Value,fps);if(text==""){Fail("invalid bake-all request");return;}
+        const written=Sys.FsWriteTextNewAtomic(args.Get(3),text);if(!Json.AsBool(Json.Get(written,"ok"))){Fail("new batch bake failure: "+Json.AsString(Json.Get(written,"kind")));return;}
+        Io.Println("baked all "+ToString(input.Value.Clips.Len())+" clip(s) -> "+args.Get(3));return;
+    }
     if((command=="verify-local-png"&&args.Len()==3)||(command=="copy-local-png"&&args.Len()==5)||(command=="attach-local-png"&&args.Len()==9)){
         const model=project.Load(args.Get(1));if(!model.Ok){Fail(model.Error);return;}
         if(command=="copy-local-png"){const err=verified.CopyNew(args.Get(1),args.Get(2),args.Get(3),args.Get(4));if(err!=""){Fail(err);return;}Io.Println("published new PNG");return;}

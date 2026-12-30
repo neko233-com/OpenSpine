@@ -15,13 +15,24 @@ or art was copied.
   inspect/SHA check) and `tools/VerifyWindowsSetup.wang` (real silent install,
   CLI validation, shortcut/HKCU checks, silent uninstall cleanup). See
   `docs/WindowsDistribution.md`.
-- Packed `build/package/OpenSpine-0.1.0-setup.exe` (1,890,209 bytes, 7 files)
-  with `wang-pc-installer/setup`; payload SHA-256
-  `2a1bbddec4dc39e679567f149a7da5497e54046743b60e8388c4a1938029b254`.
-  Real install/uninstall smoke passed 26/26 checks.
-- Tests: `VerifiedImage.test.wang` 2/2, `Project.test.wang` 10/10,
-  `Storage.test.wang` 7/7 (VM). Remaining gap: full SpineEditorX F01–F16
-  parity and comprehensive Windows/native visual suites are still open.
+- Repacked `dist/OpenSpine-0.1.0-setup.exe` (1,917,627 bytes, 7 files, payload
+  1,651,843 bytes) with `wang-pc-installer/setup`; setup SHA-256
+  `fb5d1d22742f836692e6bd2a4e081bfee5c85145e5c79599de032d31cb568e24`,
+  payload SHA-256
+  `250a06979ce36267861eb6cb2e4d3115a888cf258888a7e212d0bdb52d05362e`.
+  Real install/uninstall smoke passed all 26 checks; rebuilt native editor
+  (2,631,168 bytes, 45 modules) and CLI (1,928,192 bytes, 29 modules).
+- Added pure-Wang `src/Psd.wang` (bounded 8BPS v1 parse + layer/group/Unicode/
+  lyid/opacity model build), `src/Audio.wang` (16-bit PCM WAV parse/encode,
+  scheduled stereo mix with gain and clamp), and `src/BatchExport.wang`
+  (inclusive clip frame baking and whole-project batch bake). CLI commands
+  `inspect-psd`, `import-psd`, `inspect-wav`, `mix-wav`, `bake-clip`,
+  `bake-all` are wired into `src/Main.wang`.
+- Tests: `Psd.test.wang` 3/3, `Audio.test.wang` 3/3, `BatchExport.test.wang`
+  3/3, all VM; full `wang test tests --strict -j 1` passes 197/199, with the
+  two GUI-lock-cache-dependent suites (`HierarchySession`, `SceneTextures`)
+  requiring the staged `build/deps` lock checkout. See
+  `docs/FeatureParity.md` for the F01–F16 implementation/test matrix.
 
 ## Current frozen macOS comprehensive receipt (SPX/28, source b5519f6)
 

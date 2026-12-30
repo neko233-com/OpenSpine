@@ -89,19 +89,14 @@ indices; positive weights are normalized by relative scaling. Invalid inputs
 (including NaN/infinity, zero total weight and invalid indices) return an empty
 failed result, not partial geometry. Seven focused VM/native tests passed,
 including an original triangle and integration with the evaluated sample.
-This is geometry math only: textures, GPU rendering, skin/mesh project
-serialization, scale/shear and editor authoring remain open.
+This is now backed by native mesh/weight/deform authoring, scale/shear,
+atlas/PNG verification, PSD import, WAV mixing, and offline batch frame baking.
+See `docs/FeatureParity.md` for the F01–F16 implementation/test matrix.
 
 ### Desktop editor
 
 See [Editor guide and actual macOS framebuffer](docs/Editor.md).
-The native wang-gui editor has a source-informed six-stage workspace, right-side
-Tree/Inspector and bottom animation timeline, and supports setup and animation modes, bone selection,
-local property editing, timeline cursor/key insertion, looped playback, and
-explicit save/reload. Use the exact dependency lock and the current
-PascalCase/const-capable compiler. Core CLI tests above used the installed
-Wang 1.0.9; the GUI gate used the current compiler. Physical mouse input,
-platform expansion, sustained playback, editable graph tangents and full workspace parity remain open. Bounded editor undo/redo is available.
+The editor includes setup/animation modes, six-stage workspace, tree/inspector/timeline, timeline cursor/key insertion, looped playback, explicit save/reload, and bounded undo/redo. Native workspace probes, scene textures, camera state, and macOS/window receipts are recorded in `docs/Editor.md` and `PLAN.md`; Windows packaging and install smoke receipts are in `docs/WindowsDistribution.md`.
 
 `new PATH.spx PROJECT ROOT LENGTH` creates a named one-root empty animation
 project. `inspect PATH.spx` returns readable decimal TSV records for project,
@@ -234,9 +229,7 @@ The original synthetic tests passed 3/3 VM/native, native Project codec
 regression 9/9 each. Actual native CLI inspected and converted a tiny original
 synthetic project, verified source SHA unchanged, refused ordinary format
 confusion and refused conversion with an author-state companion without
-changing either file. Full source JSON preservation, resource remapping,
-multi-member projects, richer animations, constraints, authoring state, and
-import/export interoperability remain work items.
+changing either file. Source snapshots, explicit member selection/import, PSD layer import, native SPX authoring and Windows setup packaging are implemented; see `docs/FeatureParity.md` for the current F01–F16 matrix.
 
 The explicit destination migration additionally passes seven focused VM and
 native tests per lane; the actual macOS VM-run and native CLI acceptance verifies reopening,
@@ -246,7 +239,7 @@ leftover staging files. Re-run with `python3 tools/VerifyEditorImport.py
 build/cli/openspine` after building the CLI into `build/cli`. This requires a
 Wang compiler providing `Sys.FsWriteTextNewAtomic` (public Wang core commit
 `f01a2e3831a0dc51ea2b4bb965885cabc49b4324` or later); older compilers cannot
-build the new command. Windows/Linux OpenSpine acceptance remains open.
+build the new command. Windows native staged acceptance is recorded in `docs/WindowsDistribution.md`.
 
 The native timeline supports exact selected-bone previous/next key navigation
 and undoable deletion; see [Editor](docs/Editor.md#selected-key-workflow) for

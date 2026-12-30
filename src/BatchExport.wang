@@ -1,0 +1,91 @@
+// Deterministic offline clip baking and batch export encoding. Evaluates the
+// shared runtime model at exact frame times (inclusive range, repeated final
+// frame when the end is not an exact sample) and emits canonical text frames
+// suitable for offline player, video, or engine pipeline consumption.
+import "../runtime/src/Project.wang" as project;
+
+pub class BakedFrame { Index:int32; Time:float64; Poses:[project.Pose]; }
+pub class BakeResult {
+    Ok:bool;
+    Error:string;
+    ClipIndex:int32;
+    ClipName:string;
+    Fps:int32;
+    Start:float64;
+    End:float64;
+    Frames:[BakedFrame];
+}
+fn Reject(reason:string)->BakeResult {
+    return new BakeResult{Ok:false,Error:reason,ClipIndex:-1,ClipName:"",Fps:0,Start:0.0,End:0.0,Frames:[]};
+}
+fn Finite(value:float64)->bool { return (Math.Float64ToBits(value)/4503599627370496) % 2048 != 2047; }
+
+pub fn ClipManifest(m:project.Model)->string {
+    var text="clips\t"+ToString(m.Clips.Len())+"\n";
+    for i in 0..m.Clips.Len(){
+        const c=m.Clips[i];text+="clip\t"+ToString(i)+"\t"+c.Name+"\t"+project.FloatHex(c.Duration)+"\t"+ToString(c.Keys.Len())+"\n";
+    }
+    return text;
+}
+
+pub fn BakeClip(m:project.Model,clipIndex:int32,fps:int32,start:float64,end:float64)->BakeResult {
+    if(clipIndex<0||clipIndex>=m.Clips.Len()){return Reject("unknown clip");}
+    if(fps<1||fps>240){return Reject("fps outside 1..240");}
+    if(!Finite(start)||!Finite(end)||start<0.0||end<start){return Reject("invalid bake range");}
+    const clip=m.Clips[clipIndex];
+    if(end>clip.Duration+0.000001){return Reject("bake range exceeds clip duration");}
+    const span=end-start;
+    const approximate=Math.Floor(span*(fps as float64)+0.000000001) as int32;
+    if(approximate<0||approximate>24000){return Reject("bake frame count exceeds bound");}
+    var frames:[BakedFrame]=[];
+    var i:int32=0;
+    while(i<=approximate){
+        const time=start+(i as float64)/(fps as float64);
+        var sampleTime=time;if(sampleTime>end){sampleTime=end;}
+        const source=project.Evaluate(m,clipIndex,sampleTime);
+        var poses:[project.Pose]=[];
+        for j in 0..source.Len(){const p=source[j];poses.Push(new project.Pose{X:p.X,Y:p.Y,Rotation:p.Rotation,Length:p.Length,Affine:p.Affine,A:p.A,B:p.B,C:p.C,D:p.D});}
+        frames.Push(new BakedFrame{Index:i,Time:sampleTime,Poses:poses});
+        i+=1;
+    }
+    // Repeated final frame: if the last sample is short of end, append exact end.
+    const framesLen=frames.Len();
+    if(framesLen>0&&frames[framesLen-1].Time<end-0.000000001){
+        const source=project.Evaluate(m,clipIndex,end);var poses:[project.Pose]=[];
+        for j in 0..source.Len(){const p=source[j];poses.Push(new project.Pose{X:p.X,Y:p.Y,Rotation:p.Rotation,Length:p.Length,Affine:p.Affine,A:p.A,B:p.B,C:p.C,D:p.D});}
+        frames.Push(new BakedFrame{Index:framesLen,Time:end,Poses:poses});
+    }
+    return new BakeResult{Ok:true,Error:"",ClipIndex:clipIndex,ClipName:clip.Name,Fps:fps,Start:start,End:end,Frames:frames};
+}
+
+pub fn EncodeFrames(result:BakeResult)->string {
+    if(!result.Ok){return "";}
+    var text="OPENSPINE-BAKE/1\n";
+    text+="clip\t"+ToString(result.ClipIndex)+"\t"+result.ClipName+"\t"+ToString(result.Fps)+"\t"+project.FloatHex(result.Start)+"\t"+project.FloatHex(result.End)+"\n";
+    text+="frames\t"+ToString(result.Frames.Len())+"\n";
+    for i in 0..result.Frames.Len(){
+        const f=result.Frames[i];
+        text+="frame\t"+ToString(f.Index)+"\t"+project.FloatHex(f.Time)+"\t"+ToString(f.Poses.Len())+"\n";
+        for j in 0..f.Poses.Len(){
+            const p=f.Poses[j];
+            text+="pose\t"+ToString(j)+"\t"+project.FloatHex(p.X)+"\t"+project.FloatHex(p.Y)+"\t"+project.FloatHex(p.Rotation)+"\t"+project.FloatHex(p.Length)+"\n";
+        }
+    }
+    return text;
+}
+
+pub fn BakeProjectAll(m:project.Model,fps:int32)->string {
+    if(fps<1||fps>240){return "";}
+    var text="OPENSPINE-BATCH/1\nproject\t"+m.Name+"\n";
+    text+=ClipManifest(m);
+    for i in 0..m.Clips.Len(){
+        const clip=m.Clips[i];
+        const baked=BakeClip(m,i,fps,0.0,clip.Duration);
+        if(!baked.Ok){return "";}
+        text+="baked\t"+ToString(i)+"\t"+ToString(baked.Frames.Len())+"\n";
+        const frames=EncodeFrames(baked);
+        const cut=frames.IndexOf("frame\t");
+        if(cut>=0){text+=frames.Substr(cut,frames.Len()-cut);}
+    }
+    return text;
+}

@@ -1,0 +1,42 @@
+import "../src/Audio.wang" as audio;
+fn StereoPcm()->bytes { return Crypto.HexDecodeBytes("e80318fcd00730f8e80318fcd00730f8"); }
+@Test
+fn EncodesParsesAndRejectsMalformedWav(){
+    const wav=audio.Encode(8000,2,4,StereoPcm());
+    AssertEq(wav.Len(),44+16);
+    const parsed=audio.Parse(wav);
+    Assert(parsed.Ok);AssertEq(parsed.SampleRate,8000);AssertEq(parsed.Channels,2);AssertEq(parsed.Bits,16);AssertEq(parsed.Frames,4);
+    AssertEq(parsed.Error,"");
+    Assert(!audio.Parse(wav.Slice(0,wav.Len()-1)).Ok);
+    Assert(!audio.Parse(Bytes.New(0)).Ok);
+    Assert(!audio.Parse(Crypto.HexDecodeBytes("4d54486400000000")).Ok);
+    const mono=audio.Encode(16000,1,2,Crypto.HexDecodeBytes("e803d007"));
+    const parsedMono=audio.Parse(mono);Assert(parsedMono.Ok);AssertEq(parsedMono.Channels,1);AssertEq(parsedMono.Frames,2);
+    Assert(!audio.Parse(mono.Slice(0,20)).Ok);
+}
+@Test
+fn MixesTimingGainAndClamps(){
+    const wav=audio.Parse(audio.Encode(8000,2,4,StereoPcm()));Assert(wav.Ok);
+    var clips:[audio.WavMix]=[];clips.Push(new audio.WavMix{Wav:wav,StartFrame:1,Gain:0.5});
+    const mixed=audio.Mix(clips,6,8000);
+    Assert(mixed.Ok);AssertEq(mixed.Channels,2);AssertEq(mixed.Frames,6);
+    AssertEq(audio.SampleAt(mixed.Data,0,0),0);AssertEq(audio.SampleAt(mixed.Data,0,1),0);
+    AssertEq(audio.SampleAt(mixed.Data,1,0),500);AssertEq(audio.SampleAt(mixed.Data,1,1),-500);
+    AssertEq(audio.SampleAt(mixed.Data,2,0),1000);AssertEq(audio.SampleAt(mixed.Data,2,1),-1000);
+    AssertEq(audio.SampleAt(mixed.Data,5,0),0);
+    var twice:[audio.WavMix]=[];twice.Push(new audio.WavMix{Wav:wav,StartFrame:0,Gain:1.0});twice.Push(new audio.WavMix{Wav:wav,StartFrame:0,Gain:1.0});
+    const sum=audio.Mix(twice,4,8000);Assert(sum.Ok);AssertEq(audio.SampleAt(sum.Data,1,0),4000);AssertEq(audio.SampleAt(sum.Data,1,1),-4000);
+    Assert(audio.Peak(sum.Data)==4000);
+    Assert(audio.MixToWav(twice,4,8000).Len()==44+16);
+}
+@Test
+fn MixRejectsInvalidClips(){
+    const wav=audio.Parse(audio.Encode(8000,2,4,StereoPcm()));Assert(wav.Ok);
+    var wrongRate:[audio.WavMix]=[];wrongRate.Push(new audio.WavMix{Wav:wav,StartFrame:0,Gain:1.0});
+    Assert(!audio.Mix(wrongRate,4,16000).Ok);
+    var badGain:[audio.WavMix]=[];badGain.Push(new audio.WavMix{Wav:wav,StartFrame:0,Gain:99.0});
+    Assert(!audio.Mix(badGain,4,8000).Ok);
+    Assert(!audio.Mix([],0,8000).Ok);
+    var late:[audio.WavMix]=[];late.Push(new audio.WavMix{Wav:wav,StartFrame:-1,Gain:1.0});
+    Assert(!audio.Mix(late,4,8000).Ok);
+}
