@@ -4,6 +4,7 @@ import fs;
 import "./Interchange.wang" as interchange;
 import "./Formats.wang" as formats;
 import "./SpineBinary.wang" as spinebin;
+import "./SpineJson.wang" as spinejson;
 import "./Edit.wang" as edit;
 
 fn Tool(name:string,description:string,properties:string)->json {
@@ -23,7 +24,8 @@ fn ToolsResult()->json {
     Json.Push(list,Tool("openspine_add_bone","Add a bone and save a new .spx project.",r#"{"path":{"type":"string","description":"Input .spx"},"output":{"type":"string","description":"New .spx path"},"name":{"type":"string"},"parent":{"type":"integer","description":"Parent bone index or -1"},"x":{"type":"number"},"y":{"type":"number"},"rotation":{"type":"number"},"length":{"type":"number"}}"#));
     Json.Push(list,Tool("openspine_add_clip","Add an empty animation clip and save a new .spx project.",r#"{"path":{"type":"string","description":"Input .spx"},"output":{"type":"string","description":"New .spx path"},"name":{"type":"string"},"duration":{"type":"number"}}"#));
     Json.Push(list,Tool("openspine_set_key","Set a bone transform key and save a new .spx project.",r#"{"path":{"type":"string","description":"Input .spx"},"output":{"type":"string","description":"New .spx path"},"clip":{"type":"string"},"bone":{"type":"string"},"time":{"type":"number"},"x":{"type":"number"},"y":{"type":"number"},"rotation":{"type":"number"}}"#));
-    Json.Push(list,Tool("openspine_set_region","Bind a region attachment to a bone and save a new .spx project.",r#"{"path":{"type":"string","description":"Input .spx"},"output":{"type":"string","description":"New .spx path"},"id":{"type":"string"},"name":{"type":"string"},"bone":{"type":"string"},"asset":{"type":"string"},"x":{"type":"number"},"y":{"type":"number"},"rotation":{"type":"number"},"width":{"type":"number"},"height":{"type":"number"}}"#));    Json.Push(list,Tool("openspine_production_check","Run bounded production self-check.",r#"{"path":{"type":"string","description":"Optional ignored path"}}"#));
+    Json.Push(list,Tool("openspine_set_region","Bind a region attachment to a bone and save a new .spx project.",r#"{"path":{"type":"string","description":"Input .spx"},"output":{"type":"string","description":"New .spx path"},"id":{"type":"string"},"name":{"type":"string"},"bone":{"type":"string"},"asset":{"type":"string"},"x":{"type":"number"},"y":{"type":"number"},"rotation":{"type":"number"},"width":{"type":"number"},"height":{"type":"number"}}"#));    Json.Push(list,Tool("openspine_import_spine_json","Import official Spine 4.3 skeleton JSON core data to a new .spx project.",r#"{"path":{"type":"string","description":"Input .json"},"output":{"type":"string","description":"New .spx path"}}"#));
+    Json.Push(list,Tool("openspine_production_check","Run bounded production self-check.",r#"{"path":{"type":"string","description":"Optional ignored path"}}"#));
     const result=Json.Object();Json.Set(result,"tools",list);return result;
 }
 fn TextResult(text:string,failed:bool)->json {
@@ -87,7 +89,9 @@ fn CallResult(name:string,args:json)->json {
     if(name=="openspine_import_spine_binary"){
         const output=ArgString(args,"output");if(output==""||!output.EndsWith(".spx")){return TextResult("output must be .spx",true);}const read=fs.read_byte_buf_limited_large(path,8388608);if(!read.ok){return TextResult("read failed: "+read.kind,true);}const decoded=spinebin.Decode(read.data,"Imported");if(!decoded.Ok){return TextResult(decoded.Error,true);}const encoded=project.Encode(decoded.Value);if(encoded==""){return TextResult("imported model failed validation",true);}const written=Sys.FsWriteTextNewAtomic(output,encoded);if(!Json.AsBool(Json.Get(written,"ok"))){return TextResult("write failed",true);}return TextResult("imported Spine 4.3 binary -> "+output,false);
     }
-    if(name=="openspine_export_spine_json"||name=="openspine_export_offline_html"){
+    if(name=="openspine_import_spine_json"){
+        const output=ArgString(args,"output");if(output==""||!output.EndsWith(".spx")){return TextResult("output must be .spx",true);}const read=fs.read_byte_buf_limited_large(path,4194304);if(!read.ok){return TextResult("read failed: "+read.kind,true);}const decoded=spinejson.Import(read.data.AsString(),"Imported");if(!decoded.Ok){return TextResult(decoded.Error,true);}const encoded=project.Encode(decoded.Value);if(encoded==""){return TextResult("imported model failed validation",true);}const written=Sys.FsWriteTextNewAtomic(output,encoded);if(!Json.AsBool(Json.Get(written,"ok"))){return TextResult("write failed",true);}return TextResult("imported Spine 4.3 JSON -> "+output,false);
+    }    if(name=="openspine_export_spine_json"||name=="openspine_export_offline_html"){
         if(!loaded.Ok){return TextResult(loaded.Error,true);}
         const output=ArgString(args,"output");if(output==""){return TextResult("missing output",true);}
         const kind="json";const isJson=name=="openspine_export_spine_json";
@@ -111,7 +115,7 @@ fn Failure(id:json,code:int64,message:string)->json {const r=Json.Object();Json.
 pub fn Dispatch(request:string)->string {
     const req=Json.Parse(request);if(Json.Type(req)!="object"){return Json.Stringify(Failure(Json.Parse("null"),-32700,"parse error"));}
     const id=Json.Get(req,"id");const method=Json.AsString(Json.Get(req,"method"));
-    if(method=="initialize"){const result=Json.Object();Json.Set(result,"protocolVersion",Json.FromString("2024-11-05"));const caps=Json.Object();Json.Set(caps,"tools",Json.Object());Json.Set(result,"capabilities",caps);const info=Json.Object();Json.Set(info,"name",Json.FromString("openspine"));Json.Set(info,"version",Json.FromString("0.1.4"));Json.Set(result,"serverInfo",info);return Json.Stringify(Success(id,result));}
+    if(method=="initialize"){const result=Json.Object();Json.Set(result,"protocolVersion",Json.FromString("2024-11-05"));const caps=Json.Object();Json.Set(caps,"tools",Json.Object());Json.Set(result,"capabilities",caps);const info=Json.Object();Json.Set(info,"name",Json.FromString("openspine"));Json.Set(info,"version",Json.FromString("0.1.5"));Json.Set(result,"serverInfo",info);return Json.Stringify(Success(id,result));}
     if(method=="tools/list"){return Json.Stringify(Success(id,ToolsResult()));}
     if(method=="tools/call"){const params=Json.Get(req,"params");const name=ArgString(params,"name");if(name==""){return Json.Stringify(Failure(id,-32602,"missing tool name"));}const result=CallResult(name,Json.Get(params,"arguments"));return Json.Stringify(Success(id,result));}
     if(Json.Type(id)=="null"||Json.Type(id)=="absent"){return "";}

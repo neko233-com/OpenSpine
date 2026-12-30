@@ -101,3 +101,7 @@ description: Develop or automate the OpenSpine Wang-native 2D skeleton editor an
 - `export-media` now also accepts `avi|mov|webm`.
 - MCP added editing tools: `openspine_add_bone`, `openspine_add_clip`, `openspine_set_key`, `openspine_set_region` (use absolute paths; writes a new `.spx`).
 - Tests 216/216; setup `dist/OpenSpine-0.1.4-setup.exe` 1.52 MB; unified exe 3.50 MB.
+## 0.1.5 JSON core import
+- import-spine-json INPUT.json NEW.spx and MCP openspine_import_spine_json (bones + affine setup, region slots from default skin, events, bone translate/rotate linear keys; fail-closed for rich timelines/attachments).
+- JSON export now emits valid default-skin region attachments instead of empty skin data.
+- Tests 218/218.

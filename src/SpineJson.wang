@@ -1,0 +1,148 @@
+// Official Spine 4.3 skeleton JSON core importer in pure Wang.
+// Supports bones (with setup affine), region slots via default skin, events
+// and bone translate/rotate animation keys. Rich unsupported sections fail
+// closed instead of being silently dropped.
+import "../runtime/src/Project.wang" as project;
+import jsonwire;
+import "./JsonFields.wang" as strictjson;
+
+fn Num(scan:jsonwire.Scan,f:strictjson.Fields,name:string,def:float64)->float64 {
+    const r=strictjson.Numeric(scan,strictjson.FieldAt(f,name),def);if(!r.Ok){return 1000001.0;}return r.Value;
+}
+fn Str(scan:jsonwire.Scan,f:strictjson.Fields,name:string)->string {
+    return strictjson.Text(scan,strictjson.FieldAt(f,name));
+}
+fn HasField(scan:jsonwire.Scan,f:strictjson.Fields,name:string)->bool {return strictjson.FieldAt(f,name)>=0;}
+fn Fail(name:string,message:string)->project.DecodeResult {return new project.DecodeResult{Ok:false,Value:project.NewEmpty(name),Error:message};}
+fn FindBone(m:project.Model,name:string)->int32 {for i in 0..m.Bones.Len(){if(m.Bones[i].Name==name){return i;}}return -1;}
+
+pub fn Import(text:string,name:string)->project.DecodeResult {
+    const raw=text.AsBytes();if(raw.Len()==0||raw.Len()>4194304){return Fail(name,"Spine JSON input missing or too large");}
+    const scan=jsonwire.scan_window(raw,0,raw.Len(),262144,16,8192);if(!scan.ok){return Fail(name,"invalid Spine JSON syntax");}
+    const top=strictjson.Object(scan,0,"*");if(!top.Ok){return Fail(name,"Spine JSON root must be an object");}
+    const skelAt=strictjson.FieldAt(top,"skeleton");if(skelAt>=0){const sk=strictjson.Object(scan,skelAt,"*");if(!sk.Ok){return Fail(name,"invalid skeleton section");}}
+    const bonesAt=strictjson.FieldAt(top,"bones");if(bonesAt<0||strictjson.Kind(scan,bonesAt)!="array_start"){return Fail(name,"missing bones array");}
+    var m=project.NewEmpty(name);
+    // bones
+    var bi=bonesAt+1;var boneGuard=0;
+    while(strictjson.Kind(scan,bi)!="array_end"&&bi<scan.tokens.Len()){
+        const bf=strictjson.Object(scan,bi,"*");if(!bf.Ok){return Fail(name,"invalid bone entry");}
+        const bn=Str(scan,bf,"name");if(bn==""){return Fail(name,"bone name missing");}
+        const parentName=Str(scan,bf,"parent");var parent:int32=-1;
+        if(parentName!=""){parent=FindBone(m,parentName);if(parent<0){return Fail(name,"bone parent must precede child");}}
+        m.Bones.Push(new project.Bone{Name:bn,Parent:parent,X:Num(scan,bf,"x",0.0),Y:Num(scan,bf,"y",0.0),Rotation:Num(scan,bf,"rotation",0.0),Length:Num(scan,bf,"length",0.0)});
+        const sx=Num(scan,bf,"scaleX",1.0);const sy=Num(scan,bf,"scaleY",1.0);const shx=Num(scan,bf,"shearX",0.0);const shy=Num(scan,bf,"shearY",0.0);
+        if(sx!=1.0||sy!=1.0){m.BoneScales.Push(new project.BoneScale{BoneIndex:m.Bones.Len()-1,X:sx,Y:sy});}
+        if(shx!=0.0||shy!=0.0){m.BoneShears.Push(new project.BoneShear{BoneIndex:m.Bones.Len()-1,X:shx,Y:shy});}
+        bi=strictjson.Next(scan,bi);if(strictjson.Kind(scan,bi)=="comma"){bi+=1;}boneGuard+=1;if(boneGuard>256){return Fail(name,"too many bones");}
+    }
+    if(m.Bones.Len()==0){return Fail(name,"skeleton has no bones");}
+    // events
+    const eventsAt=strictjson.FieldAt(top,"events");if(eventsAt>=0&&strictjson.Kind(scan,eventsAt)=="array_start"){
+        var ei=eventsAt+1;while(strictjson.Kind(scan,ei)!="array_end"&&ei<scan.tokens.Len()){
+            const ef=strictjson.Object(scan,ei,"*");if(!ef.Ok){return Fail(name,"invalid event entry");}
+            const en=Str(scan,ef,"name");if(en==""){return Fail(name,"event name missing");}
+            const inum=Num(scan,ef,"int",0.0) as int32;
+            m.EventDefinitions.Push(new project.EventDefinition{Name:en,Integer:inum,Number:Num(scan,ef,"float",0.0),Text:Str(scan,ef,"string")});
+            ei=strictjson.Next(scan,ei);if(strictjson.Kind(scan,ei)=="comma"){ei+=1;}
+        }
+    }
+    // slots and default-skin regions
+    const slotsAt=strictjson.FieldAt(top,"slots");if(slotsAt>=0&&strictjson.Kind(scan,slotsAt)=="array_start"){
+        var si=slotsAt+1;while(strictjson.Kind(scan,si)!="array_end"&&si<scan.tokens.Len()){
+            const sf=strictjson.Object(scan,si,"*");if(!sf.Ok){return Fail(name,"invalid slot entry");}
+            const sn=Str(scan,sf,"name");const sb=Str(scan,sf,"bone");if(sn==""||sb==""){return Fail(name,"slot name or bone missing");}
+            const boneAt=FindBone(m,sb);if(boneAt<0){return Fail(name,"slot bone not found");}
+            m.Slots.Push(new project.RegionSlot{Id:sn,Name:sn,BoneIndex:boneAt,AssetPath:sn,X:0.0,Y:0.0,Rotation:0.0,Width:1.0,Height:1.0});
+            si=strictjson.Next(scan,si);if(strictjson.Kind(scan,si)=="comma"){si+=1;}if(m.Slots.Len()>256){return Fail(name,"too many slots");}
+        }
+    }
+    const skinsAt=strictjson.FieldAt(top,"skins");
+    if(skinsAt>=0&&strictjson.Kind(scan,skinsAt)=="array_start"){
+        var ki=skinsAt+1;
+        while(strictjson.Kind(scan,ki)!="array_end"&&ki<scan.tokens.Len()){
+            const kf=strictjson.Object(scan,ki,"*");if(!kf.Ok){return Fail(name,"invalid skin entry");}
+            if(Str(scan,kf,"name")=="default"){
+                const attAt=strictjson.FieldAt(kf,"attachments");if(attAt>=0&&strictjson.Kind(scan,attAt)=="object_start"){
+                    var pi=attAt+1;
+                    while(strictjson.Kind(scan,pi)!="object_end"&&pi<scan.tokens.Len()){
+                        const slotName=strictjson.Text(scan,pi);pi+=2; // key colon value
+                        if(strictjson.Kind(scan,pi)!="object_start"){return Fail(name,"invalid skin slot attachments");}
+                        var ai=pi+1;
+                        while(strictjson.Kind(scan,ai)!="object_end"&&ai<scan.tokens.Len()){
+                            const attName=strictjson.Text(scan,ai);ai+=2;
+                            const af=strictjson.Object(scan,ai,"*");if(!af.Ok){return Fail(name,"invalid attachment entry");}
+                            const typ=Str(scan,af,"type");if(typ!=""&&typ!="region"){return Fail(name,"Spine JSON import supports region attachments only");}
+                            var slotAt:int32=-1;for q in 0..m.Slots.Len(){if(m.Slots[q].Id==slotName){slotAt=q;break;}}
+                            if(slotAt<0){return Fail(name,"skin references unknown slot");}
+                            if(attName==m.Slots[slotAt].Id){
+                                const w=Num(scan,af,"width",-1.0);const h=Num(scan,af,"height",-1.0);if(w<=0.0||h<=0.0){return Fail(name,"region attachment needs positive width and height");}
+                                var path=Str(scan,af,"path");if(path==""){path=attName;}
+                                m.Slots[slotAt].AssetPath=path;m.Slots[slotAt].X=Num(scan,af,"x",0.0);m.Slots[slotAt].Y=Num(scan,af,"y",0.0);m.Slots[slotAt].Rotation=Num(scan,af,"rotation",0.0);m.Slots[slotAt].Width=w;m.Slots[slotAt].Height=h;
+                            }else{return Fail(name,"alternate placeholder attachments are not supported");}
+                            ai=strictjson.Next(scan,ai);if(strictjson.Kind(scan,ai)=="comma"){ai+=1;}
+                        }
+                        pi=strictjson.Next(scan,pi);if(strictjson.Kind(scan,pi)=="comma"){pi+=1;}
+                    }
+                }
+            }
+            ki=strictjson.Next(scan,ki);if(strictjson.Kind(scan,ki)=="comma"){ki+=1;}
+        }
+    }
+    for s in 0..m.Slots.Len(){if(m.Slots[s].Width<=0.0||m.Slots[s].Height<=0.0||m.Slots[s].Width>1000000.0){return Fail(name,"slot region missing from default skin");}}
+    // animations (bone translate + rotate only)
+    const animsAt=strictjson.FieldAt(top,"animations");
+    if(animsAt>=0&&strictjson.Kind(scan,animsAt)=="object_start"){
+        var ci=animsAt+1;
+        while(strictjson.Kind(scan,ci)!="object_end"&&ci<scan.tokens.Len()){
+            const clipName=strictjson.Text(scan,ci);ci+=2;
+            const cf=strictjson.Object(scan,ci,"*");if(!cf.Ok){return Fail(name,"invalid animation entry");}
+            if(HasField(scan,cf,"slots")||HasField(scan,cf,"ik")||HasField(scan,cf,"transform")||HasField(scan,cf,"path")||HasField(scan,cf,"physics")||HasField(scan,cf,"attachments")||HasField(scan,cf,"events")||HasField(scan,cf,"drawOrder")){return Fail(name,"Spine JSON import supports bone timelines only");}
+            var clip=new project.Clip{Name:clipName,Duration:0.0,Keys:[]};
+            const bt=strictjson.FieldAt(cf,"bones");
+            if(bt>=0&&strictjson.Kind(scan,bt)=="object_start"){
+                var bti=bt+1;
+                while(strictjson.Kind(scan,bti)!="object_end"&&bti<scan.tokens.Len()){
+                    const trackBone=strictjson.Text(scan,bti);bti+=2;const target=FindBone(m,trackBone);
+                    const tf=strictjson.Object(scan,bti,"*");if(!tf.Ok||target<0){return Fail(name,"invalid or unknown animated bone");}
+                    // translate keys
+                    const trAt=strictjson.FieldAt(tf,"translate");
+                    if(trAt>=0&&strictjson.Kind(scan,trAt)=="array_start"){
+                        var ti=trAt+1;while(strictjson.Kind(scan,ti)!="array_end"&&ti<scan.tokens.Len()){
+                            const kf=strictjson.Object(scan,ti,"*");if(!kf.Ok){return Fail(name,"invalid translate key");}
+                            if(HasField(scan,kf,"curve")){const curveToken=strictjson.Raw(scan,strictjson.FieldAt(kf,"curve"));if(curveToken!="\"linear\""){return Fail(name,"curved timelines are not supported");}}
+                            const t=Num(scan,kf,"time",-1.0);if(t<0.0){return Fail(name,"invalid key time");}
+                            var found:int32=-1;for q in 0..clip.Keys.Len(){if(clip.Keys[q].BoneIndex==target&&clip.Keys[q].Time==t){found=q;}}
+                            if(found<0){clip.Keys.Push(new project.Key{BoneIndex:target,StepMask:0,Time:t,X:m.Bones[target].X,Y:m.Bones[target].Y,Rotation:m.Bones[target].Rotation});found=clip.Keys.Len()-1;}
+                            clip.Keys[found].X=Num(scan,kf,"x",m.Bones[target].X);clip.Keys[found].Y=Num(scan,kf,"y",m.Bones[target].Y);
+                            ti=strictjson.Next(scan,ti);if(strictjson.Kind(scan,ti)=="comma"){ti+=1;}
+                        }
+                    }
+                    // rotate keys
+                    const roAt=strictjson.FieldAt(tf,"rotate");
+                    if(roAt>=0&&strictjson.Kind(scan,roAt)=="array_start"){
+                        var ri=roAt+1;while(strictjson.Kind(scan,ri)!="array_end"&&ri<scan.tokens.Len()){
+                            const kf=strictjson.Object(scan,ri,"*");if(!kf.Ok){return Fail(name,"invalid rotate key");}
+                            if(HasField(scan,kf,"curve")){const curveToken=strictjson.Raw(scan,strictjson.FieldAt(kf,"curve"));if(curveToken!="\"linear\""){return Fail(name,"curved timelines are not supported");}}
+                            const t=Num(scan,kf,"time",-1.0);if(t<0.0){return Fail(name,"invalid key time");}
+                            var found:int32=-1;for q in 0..clip.Keys.Len(){if(clip.Keys[q].BoneIndex==target&&clip.Keys[q].Time==t){found=q;}}
+                            if(found<0){clip.Keys.Push(new project.Key{BoneIndex:target,StepMask:0,Time:t,X:m.Bones[target].X,Y:m.Bones[target].Y,Rotation:m.Bones[target].Rotation});found=clip.Keys.Len()-1;}
+                            clip.Keys[found].Rotation=Num(scan,kf,"angle",m.Bones[target].Rotation);
+                            ri=strictjson.Next(scan,ri);if(strictjson.Kind(scan,ri)=="comma"){ri+=1;}
+                        }
+                    }
+                    if(HasField(scan,tf,"scale")||HasField(scan,tf,"shear")){return Fail(name,"scale/shear timelines are not supported");}
+                    bti=strictjson.Next(scan,bti);if(strictjson.Kind(scan,bti)=="comma"){bti+=1;}
+                }
+            }
+            if(clip.Keys.Len()==0){return Fail(name,"animation has no supported bone keys");}
+            var dur:float64=0.0;for q in 0..clip.Keys.Len(){if(clip.Keys[q].Time>dur){dur=clip.Keys[q].Time;}}clip.Duration=dur;
+            m.Clips.Push(clip);
+            ci=strictjson.Next(scan,ci);if(strictjson.Kind(scan,ci)=="comma"){ci+=1;}
+            if(m.Clips.Len()>128){return Fail(name,"too many clips");}
+        }
+    }
+    const err=project.Validate(m);if(err!=""){return new project.DecodeResult{Ok:false,Value:m,Error:err};}
+    return new project.DecodeResult{Ok:true,Value:m,Error:""};
+}
+pub fn Version()->string {return "openspine-spine-json/1";}

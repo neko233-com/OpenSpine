@@ -53,3 +53,5 @@ All new modules are pure Wang and each has dedicated VM tests (`tests/Psd.test.w
 - Official Spine 4.3 binary core codec (`src/SpineBinary.wang`), CLI + MCP import/export; unsupported rich sections fail closed.
 - Media containers extended with AVI, MOV, WebM.
 - MCP adds bone/clip/key/region edit tools and binary export/import (10 tools total).
+## 0.1.5 delta
+- Official Spine JSON core importer (src/SpineJson.wang) wired to CLI + MCP; JSON export default-skin region attachments fixed and JSON-validated.
