@@ -90,3 +90,8 @@ description: Develop or automate the OpenSpine Wang-native 2D skeleton editor an
 - Idempotent install: powershell -File tools/InstallOpenSpine.ps1. Window/installer icon assets/openspine.ico.
 - Tests 214/214; setup dist/OpenSpine-0.1.2-setup.exe 1.45 MB; unified exe 3.30 MB.
 
+
+## 0.1.3 Media export
+- `openspine.exe export-media INPUT.spx NEW_OUTPUT apng|gif|psd|jpeg|webp` and MCP `openspine_export_media`.
+- Formats: APNG/GIF multi-frame real; PSD merged RGB; JPEG/WebP are bounded 8x8/64x64 preview templates, not project rasterizations. AVI/MOV/WebM and Spine Binary remain unimplemented.
+- Tests 215/215; setup dist/OpenSpine-0.1.3-setup.exe 1.47 MB; unified exe 3.37 MB.

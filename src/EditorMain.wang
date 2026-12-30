@@ -1,22 +1,43 @@
 // Unified OpenSpine entry: one executable serves both the native desktop editor
-// (no arguments, a .spx path, or --new FILE.spx) and the CLI/MCP commands.
+// (no arguments, a .spx path, --new FILE.spx, --resolution WxH) and CLI/MCP.
 import os;
 import "./Editor.wang" as editor;
 import "./Main.wang" as cli;
 @Version("1")
 
-fn Usage(){Io.Println("Usage: openspine [FILE.spx | --new FILE.spx] | <cli command> [...args] | mcp");}
+fn Usage(){Io.Println("Usage: openspine [FILE.spx | --new FILE.spx] [--resolution 1600x1000] | <cli command> [...args] | mcp");}
+fn ParseDigits(text:string,from:int32,to:int32)->int64 {
+    if(from>=to){return -1;}var value:int64=0;const raw=text.AsBytes();
+    for i in from..to{const c=raw[i] as int32;if(c<48||c>57){return -1;}value=value*10+(c-48) as int64;if(value>10000){return -1;}}
+    return value;
+}
+fn ParseWidth(text:string)->int64 {const raw=text.AsBytes();for i in 0..raw.Len(){if(raw[i]==120||raw[i]==88){return ParseDigits(text,0,i);}}return -1;}
+fn ParseHeight(text:string)->int64 {const raw=text.AsBytes();for i in 0..raw.Len(){if(raw[i]==120||raw[i]==88){return ParseDigits(text,i+1,raw.Len());}}return -1;}
+
 fn main() {
     const args=os.args();
-    if(args.Len()==0){editor.Run("",false);return;}
+    if(args.Len()==0){editor.RunSized("",false,1600,1000);return;}
     const first=args.Get(0);
-    if(first=="--new"){
-        if(args.Len()!=2 || args.Get(1).StartsWith("-")){Usage();os.exit(2);return;}
-        editor.Run(args.Get(1),true);return;
+    if(first!="--new"&&first!="--resolution"&&!first.EndsWith(".spx")&&!first.EndsWith(".SPX")){cli.Run(args);return;}
+    var path="";var newFile=false;var width:int64=1600;var height:int64=1000;var index:int32=0;
+    while(index<args.Len()){
+        const arg=args.Get(index);index+=1;
+        if(arg=="--resolution"){
+            if(index>=args.Len()){Usage();Sys.OsExit(2);return;}
+            const dim=args.Get(index);index+=1;const w=ParseWidth(dim);const h=ParseHeight(dim);
+            if(w<800||h<600||w>7680||h>4320){Usage();Sys.OsExit(2);return;}
+            width=w;height=h;
+        }else if(arg=="--new"){
+            if(index>=args.Len()||args.Get(index).StartsWith("-")||path!=""){Usage();Sys.OsExit(2);return;}
+            path=args.Get(index);newFile=true;index+=1;
+        }else if(arg.StartsWith("-")){Usage();Sys.OsExit(2);return;}
+        else if(path==""){path=arg;}
+        else{Usage();Sys.OsExit(2);return;}
     }
-    if(first.EndsWith(".spx")){
-        if(args.Len()!=1){Usage();os.exit(2);return;}
-        editor.Run(first,false);return;
+    if(newFile){editor.RunSized(path,true,width,height);return;}
+    if(path!=""){
+        if(!(path.EndsWith(".spx")||path.EndsWith(".SPX"))){Usage();Sys.OsExit(2);return;}
+        editor.RunSized(path,false,width,height);return;
     }
-    cli.Run(args);
+    editor.RunSized("",false,width,height);
 }

@@ -40,7 +40,7 @@ fixtures are original synthetic bounded data.
   overflow/overlap, audio gain/frame/cue overflow, stale edit tokens and atomic
   new-only publication conflicts return explicit errors without partial output.
 - Full VM/native test gate (staged lock dependencies, explicit `CWANG=0`):
-  `wang test tests --strict -j 1` → **214 passed, 0 failed, 0 skipped**.
+  `wang test tests --strict -j 1` → **215 passed, 0 failed, 0 skipped**.
 - Native builds (Wang 1.0.10, `CWANG=0`): editor `build/appstage/build/openspine.exe`
   2,631,168 bytes (45 modules), CLI `build/appstage/build/cli/openspine.exe`
   1,972,736 bytes (32 modules).
@@ -59,3 +59,8 @@ fixtures are original synthetic bounded data.
 - src/Mcp.wang: JSON-RPC 2.0 stdio server (initialize, tools/list, tools/call with validate/inspect/exports/production check), 2 tests; suite 214/214.
 - App icon ssets/openspine.ico wired into window and installer; 	ools/InstallOpenSpine.ps1 idempotent silent per-user install, run twice successfully to %LOCALAPPDATA%\\Programs\\OpenSpine.
 - Fixed absolute-path drive-root sandbox selection and CLI error exit codes; setup 1.45 MB.
+
+## 0.1.3 Media export + wang-gui clarity
+- Added src/Formats.wang pure-Wang rasterizer and container writers: APNG (real multi-frame chunks), GIF89a (per-frame LZW, 3-frame decode verified), PSD (uncompressed RGB merged), bounded JPEG/WebP preview templates. CLI export-media and MCP openspine_export_media wired.
+- Formats.test.wang 1/1; full suite 215/215; setup dist/OpenSpine-0.1.3-setup.exe 1.47 MB; unified exe 3.37 MB.
+- Remaining parity gaps (not claimed complete): Spine 4.3 Binary import/export, full Spine JSON curve/mesh/skin/event coverage, rasterized JPEG/WebP, AVI/MOV/WebM/real animated HTML, complete MCP editing toolset.

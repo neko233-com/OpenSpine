@@ -21,7 +21,7 @@ private assets are copied. Synthetic bounded fixtures are used for all tests.
 | F13 PSD import/update | Bounded 8BPS v1 parse (header/blocks/layers/groups/Unicode names/lyid/opacity), model build, SPX import | `src/Psd.wang`; `tests/Psd.test.wang`; `inspect-psd`, `import-psd` |
 | F14 Export/batch | SPX roundtrip, runtime/resource export, atlas/PNG verification, clip frame bake, project batch bake, bounded atlas shelf packing + chunked manifest stream, Windows setup packaging | `src/BatchExport.wang`, `src/AtlasPack.wang`, `tools/PackageWindows.wang`, `src/Main.wang`; `BatchExport.test.wang`, `AtlasPack.test.wang`, `Batch/EditorImport/VerifiedImage` tests |
 | F15 Agent/headless | Full CLI command surface, `plan-batch`/`apply-batch`, clipboard packet, inspector/supervisor protocol and Dev/Release boundary | `src/Main.wang`, `src/Batch.wang`, `src/Clipboard.wang`, `docs/AgentBatch.md`, `tools/*` |
-| F16 Production acceptance | Pure Wang native builds, production budgets + bounded self-check (`production-check`), 210/210 VM tests, installer smoke, storage recovery, Windows package | `src/Production.wang`, `tests/Production.test.wang`, `build/appstage/build/openspine.exe`, `dist/OpenSpine-0.1.0-setup.exe`, `tools/VerifyWindowsSetup.wang` |
+| F16 Production acceptance | Pure Wang native builds, production budgets + bounded self-check (`production-check`), 215/215 VM tests, installer smoke, storage recovery, Windows package | `src/Production.wang`, `tests/Production.test.wang`, `build/appstage/build/openspine.exe`, `dist/OpenSpine-0.1.3-setup.exe`, `tools/VerifyWindowsSetup.wang` |
 
 ## Latest verified commands
 
@@ -44,3 +44,7 @@ All new modules are pure Wang and each has dedicated VM tests (`tests/Psd.test.w
 `tests/Audio.test.wang`, `tests/BatchExport.test.wang`, 3/3 each).
 ## Interchange increment (0.1.1)
 - F03/F04/F15/F16: pure-Wang Spine-compatible 4.3 JSON export and standalone offline HTML viewer added in src/Interchange.wang, tested 2/2; full suite 212/212.
+
+## 0.1.3 increment (honest status)
+- Added `src/Formats.wang` and `export-media` / MCP `openspine_export_media`: APNG/GIF multi-frame raster exports, PSD merged RGB, bounded JPEG/WebP preview templates.
+- Not yet at 219-feature parity: official Spine 4.3 JSON remains partial; Binary import/export absent; JPEG/WebP are template previews; AVI/MOV/WebM absent; MCP has 6 tools, not full editor toolset.
