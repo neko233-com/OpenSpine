@@ -6,6 +6,7 @@
 import "../runtime/src/Project.wang" as project;
 import jsonwire;
 import "./JsonFields.wang" as strictjson;
+import "./EditorImport.wang" as legacy;
 
 class JSlot { Name:string; Bone:int32; Attachment:string; Found:bool; Members:[string]; }
 class NumListResult { Ok:bool; Value:[float64]; }
@@ -119,7 +120,7 @@ fn ParseMesh(scan:jsonwire.Scan,af:strictjson.Fields,attName:string,slotBone:int
     return new MeshParse{Ok:true,Error:"",Value:slot,Meta:meta,HasMeta:hasMeta};
 }
 
-pub fn Import(text:string,name:string)->project.DecodeResult {
+fn ImportCore(text:string,name:string)->project.DecodeResult {
     const raw=text.AsBytes();if(raw.Len()==0||raw.Len()>4194304){return Fail(name,"Spine JSON input missing or too large");}
     const scan=jsonwire.scan_window(raw,0,raw.Len(),262144,16,8192);if(!scan.ok){return Fail(name,"invalid Spine JSON syntax");}
     const top=strictjson.Object(scan,0,"*");if(!top.Ok){return Fail(name,"Spine JSON root must be an object");}
@@ -371,3 +372,18 @@ pub fn Import(text:string,name:string)->project.DecodeResult {
     return new project.DecodeResult{Ok:true,Value:m,Error:""};
 }
 pub fn Version()->string {return "openspine-spine-json/1";}
+
+// Rich Spine 4.3 importer: reuse the full conservative legacy-document adapter
+// for non-default skins, constraints, clipping, deform/tint/draw-order and curves.
+fn ImportRich(text:string,name:string)->project.DecodeResult {
+    const wrapped=r#"{"format":"spine-editor-x-project","version":1,"skeletons":[{"name":"Imported","document":"#+text+"}]}";
+    const res=legacy.ConvertLegacy(wrapped);
+    if(!res.Ok){return Fail(name,res.Error);}
+    res.Value.Name=name;
+    return new project.DecodeResult{Ok:true,Value:res.Value,Error:""};
+}
+pub fn Import(text:string,name:string)->project.DecodeResult {
+    const core=ImportCore(text,name);if(core.Ok){return core;}
+    const rich=ImportRich(text,name);if(rich.Ok){return rich;}
+    return core;
+}
