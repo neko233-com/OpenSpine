@@ -217,10 +217,17 @@ fn ImportRegions(scan:jsonwire.Scan,slots:int32,skins:int32,model:project.Model,
         if(!row.Ok || row.Value.Len()==0){return RegionFailure("source slot has no supported default attachments");}
         var groupNeeded=row.Value.Len()!=1 || reference!=name || row.Value[0].Name!=name;
         for a in 0..animated.Len(){if(animated[a]==name){groupNeeded=true;}}
-        var members:[string]=[];var setup="";
+        var members:[string]=[];var setup="";var hasPath=false;
         for j in 0..row.Value.Len(){
             if(regions.Len()+meshes.Len()>=288){return RegionFailure("native attachment count limit");}
             const entry=row.Value[j];const general=strictjson.Object(scan,entry.Value,"*");if(!general.Ok){return RegionFailure("invalid attachment fields");}
+            if(strictjson.Text(scan,strictjson.FieldAt(general,"type"))=="path"){
+                const fields=strictjson.Object(scan,entry.Value,"type|vertexCount|vertices|lengths|closed");const count=project.ParseEventInteger(strictjson.Raw(scan,strictjson.FieldAt(fields,"vertexCount")));const raw=MeshArray(scan,strictjson.FieldAt(fields,"vertices"),256);
+                if(!fields.Ok||!count.Ok||count.Value<6||count.Value>64||count.Value%2!=0||!raw.Ok||raw.Values.Len()!=count.Value*2||model.PathAttachments.Len()>=64){return RegionFailure("unsupported or invalid path attachment");}
+                const closed=strictjson.FieldAt(fields,"closed");if(closed>=0&&strictjson.Raw(scan,closed)!="true"&&strictjson.Raw(scan,closed)!="false"){return RegionFailure("invalid path attachment closed flag");}
+                var pathPoints:[float64]=[];for k in 0..raw.Values.Len(){pathPoints.Push((raw.Values[k] as float32) as float64);}
+                model.PathAttachments.Push(new project.PathAttachment{Slot:name.AsBytes().AsString(),Name:entry.Name.AsBytes().AsString(),Points:pathPoints,Closed:closed>=0&&strictjson.Raw(scan,closed)=="true"});hasPath=true;continue;
+            }
             if(strictjson.Text(scan,strictjson.FieldAt(general,"type"))=="clipping"){
                 if(clippings.Len()>0||row.Value.Len()!=1||reference!=entry.Name||used.Has(name)){return RegionFailure("nested, alternative or inactive clipping unsupported");}
                 for a in 0..animated.Len(){if(animated[a]==name){return RegionFailure("animated clipping attachment unsupported");}}
@@ -256,8 +263,8 @@ fn ImportRegions(scan:jsonwire.Scan,slots:int32,skins:int32,model:project.Model,
             regions.Push(new project.RegionSlot{Id:id,Name:entry.Name,BoneIndex:bone,AssetPath:prefix+path,X:x.Value,Y:y.Value,Rotation:rotation.Value,Width:width.Value,Height:height.Value});
             members.Push(id);order.Push(id);if(entry.Name==reference){setup=id;}
         }
-        if(reference!="" && setup==""){return RegionFailure("setup attachment missing from default skin");}
-        if(groupNeeded){groups.Push(new project.SlotGroup{Id:name,Setup:setup,Members:members});}
+        if(reference!="" && setup=="" && !hasPath){return RegionFailure("setup attachment missing from default skin");}
+        if(groupNeeded && members.Len()>0){groups.Push(new project.SlotGroup{Id:name,Setup:setup,Members:members});}
         i=strictjson.Next(scan,i);if(strictjson.Kind(scan,i)=="comma"){i+=1;}else if(strictjson.Kind(scan,i)!="array_end"){return RegionFailure("invalid slot array");}
     }
     for i in 0..clippings.Len(){if(clippings[i].EndKind==1){for j in 0..groups.Len(){if(groups[j].Id==clippings[i].EndId){clippings[i].EndKind=2;}}}}
@@ -314,7 +321,7 @@ fn ReadTrack(scan: jsonwire.Scan,index: int32,rotation: bool) -> LinearTrack {
         if (strictjson.Kind(scan,i) == "comma") { i += 1; }
         else if (strictjson.Kind(scan,i) != "array_end") { return track; }
     }
-    track.Ok = track.Keys.Len() > 0 && !track.Keys[track.Keys.Len()-1].Stepped && track.Keys[track.Keys.Len()-1].Controls.Len()==0;
+    track.Ok = track.Keys.Len() > 0 && track.Keys[track.Keys.Len()-1].Controls.Len()==0;
     return track;
 }
 fn NormalizeTrack(track:LinearTrack)->LinearTrack{
@@ -356,15 +363,35 @@ class EventDefinitionImport { Error:string; Definitions:[project.EventDefinition
 fn ImportEventDefinitions(scan:jsonwire.Scan,index:int32)->EventDefinitionImport{
     var definitions:[project.EventDefinition]=[];
     if(index<0){return new EventDefinitionImport{Error:"",Definitions:definitions};}
-    const root=strictjson.Object(scan,index,"*");
-    if(!root.Ok || root.Value.Len()>256){return new EventDefinitionImport{Error:"invalid source event definitions",Definitions:[]};}
-    for i in 0..root.Value.Len(){
-        const entry=root.Value[i];const fields=strictjson.Object(scan,entry.Value,"int|float|string");
+    const rootKind=strictjson.Kind(scan,index);
+    if(rootKind=="object_start"){
+        var i=index+1;
+        while(strictjson.Kind(scan,i)!="object_end"&&i<scan.tokens.Len()){
+            if(definitions.Len()>=256){return new EventDefinitionImport{Error:"invalid source event definitions",Definitions:[]};}
+            if(strictjson.Kind(scan,i)!="key"){return new EventDefinitionImport{Error:"invalid source event definitions",Definitions:[]};}
+            const keyName=strictjson.Text(scan,i);const valueAt=i+2;
+            if(keyName==""||strictjson.Kind(scan,valueAt)!="object_start"){return new EventDefinitionImport{Error:"invalid source event definitions",Definitions:[]};}
+            const fields=strictjson.Object(scan,valueAt,"int|float|string");if(!fields.Ok){return new EventDefinitionImport{Error:"unsupported source event metadata/audio",Definitions:[]};}
+            const payload=ReadEventPayload(scan,fields);if(!payload.Ok){return new EventDefinitionImport{Error:"invalid source event payload",Definitions:[]};}
+            definitions.Push(new project.EventDefinition{Name:keyName,Integer:payload.Integer,Number:payload.Number,Text:payload.Text});
+            i=strictjson.Next(scan,valueAt);if(strictjson.Kind(scan,i)=="comma"){i+=1;}else if(strictjson.Kind(scan,i)!="object_end"){return new EventDefinitionImport{Error:"invalid source event definitions",Definitions:[]};}
+        }
+        if(strictjson.Kind(scan,i)!="object_end"){return new EventDefinitionImport{Error:"invalid source event definitions",Definitions:[]};}
+        return new EventDefinitionImport{Error:"",Definitions:definitions};
+    }
+    if(rootKind!="array_start"){return new EventDefinitionImport{Error:"invalid source event definitions",Definitions:[]};}
+    var i=index+1;
+    while(strictjson.Kind(scan,i)!="array_end"&&i<scan.tokens.Len()){
+        if(definitions.Len()>=256){return new EventDefinitionImport{Error:"invalid source event definitions",Definitions:[]};}
+        const fields=strictjson.Object(scan,i,"name|int|float|string");
         if(!fields.Ok){return new EventDefinitionImport{Error:"unsupported source event metadata/audio",Definitions:[]};}
+        const name=strictjson.Text(scan,strictjson.FieldAt(fields,"name"));if(name==""){return new EventDefinitionImport{Error:"invalid source event payload",Definitions:[]};}
         const payload=ReadEventPayload(scan,fields);
         if(!payload.Ok){return new EventDefinitionImport{Error:"invalid source event payload",Definitions:[]};}
-        definitions.Push(new project.EventDefinition{Name:entry.Name,Integer:payload.Integer,Number:payload.Number,Text:payload.Text});
+        definitions.Push(new project.EventDefinition{Name:name,Integer:payload.Integer,Number:payload.Number,Text:payload.Text});
+        i=strictjson.Next(scan,i);if(strictjson.Kind(scan,i)=="comma"){i+=1;}else if(strictjson.Kind(scan,i)!="array_end"){return new EventDefinitionImport{Error:"invalid source event definitions",Definitions:[]};}
     }
+    if(strictjson.Kind(scan,i)!="array_end"){return new EventDefinitionImport{Error:"invalid source event definitions",Definitions:[]};}
     return new EventDefinitionImport{Error:"",Definitions:definitions};
 }
 class SourceLogicalSlot { Name:string; Members:[string]; }
@@ -522,6 +549,26 @@ fn SourceSkinTracks(scan:jsonwire.Scan,index:int32,model:project.Model)->SourceS
         }result.Durations.Push(duration);
     }return result;
 }
+fn SourceRawJsonQuote(text:string)->string{
+    var out=r#"""#;const b=text.AsBytes();
+    for i in 0..b.Len(){const c=b[i] as int32;if(c==34){out+=r#"\"#+r#"""#;}else if(c==92){out+=r#"\\"#;}else if(c==10){out+=r#"\n"#;}else if(c==13){out+=r#"\r"#;}else if(c==9){out+=r#"\t"#;}else if(c<32){out+=" ";}else{out+=text.Substr(i,1);}}
+    return out+r#"""#;
+}
+class SourceRawAnimations { Ok:bool; Text:string; }
+fn SourceConstraintTimelines(scan:jsonwire.Scan,index:int32)->SourceRawAnimations{
+    if(index<0){return new SourceRawAnimations{Ok:true,Text:""};}
+    if(strictjson.Kind(scan,index)!="object_start"){return new SourceRawAnimations{Ok:false,Text:""};}
+    const all=strictjson.Object(scan,index,"*");if(!all.Ok||all.Value.Len()>32){return new SourceRawAnimations{Ok:false,Text:""};}
+    var out=r#"{"#;var count=0;
+    for a in 0..all.Value.Len(){
+        const fields=strictjson.Object(scan,all.Value[a].Value,"*");if(!fields.Ok){return new SourceRawAnimations{Ok:false,Text:""};}
+        var entry="";var has=false;
+        const names=["ik","transform","path","physics","slider"];
+        for k in 0..names.Len(){const at=strictjson.FieldAt(fields,names[k]);if(at<0){continue;}if(strictjson.Kind(scan,at)!="array_start"&&strictjson.Kind(scan,at)!="object_start"){return new SourceRawAnimations{Ok:false,Text:""};}if(has){entry+=",";}entry+=SourceRawJsonQuote(names[k])+":"+strictjson.RawSubtree(scan,at);has=true;}
+        if(has){if(count>0){out+=",";}out+=SourceRawJsonQuote(all.Value[a].Name)+":"+r#"{"#+entry+"}";count+=1;}
+    }
+    if(count==0){return new SourceRawAnimations{Ok:true,Text:""};}return new SourceRawAnimations{Ok:true,Text:out+"}"};
+}
 class SourceTintImport {Ok:bool;Tints:[project.TintRecord];Keys:[project.TintKey];Curves:[project.TintCurve];Durations:[float64];}
 fn SlotTintKind(m:project.Model,id:string)->int32{
     if(project.FindSlotGroup(m,id)>=0){return 1;}
@@ -540,6 +587,8 @@ fn SourceTints(scan:jsonwire.Scan,slots:int32,skins:int32,animations:int32,m:pro
         var i=slots+1;while(strictjson.Kind(scan,i)!="array_end"){
             const f=strictjson.Object(scan,i,"name|bone|attachment|color|blend");const name=strictjson.Text(scan,strictjson.FieldAt(f,"name"));const kind=SlotTintKind(m,name);
             if(project.ClippingIndex(m,name)>=0){if(!f.Ok||strictjson.FieldAt(f,"color")>=0||strictjson.FieldAt(f,"blend")>=0){return failure;}i=strictjson.Next(scan,i);if(strictjson.Kind(scan,i)=="comma"){i+=1;}else if(strictjson.Kind(scan,i)!="array_end"){return failure;}continue;}
+            var pathOnly=false;if(kind<0){for q in 0..m.PathAttachments.Len(){if(m.PathAttachments[q].Slot==name){pathOnly=true;}}}
+            if(pathOnly){if(!f.Ok||strictjson.FieldAt(f,"color")>=0||strictjson.FieldAt(f,"blend")>=0){return failure;}i=strictjson.Next(scan,i);if(strictjson.Kind(scan,i)=="comma"){i+=1;}else if(strictjson.Kind(scan,i)!="array_end"){return failure;}continue;}
             if(!f.Ok||kind<0){return failure;}const blendAt=strictjson.FieldAt(f,"blend");if(blendAt>=0&&strictjson.Text(scan,blendAt)!="normal"&&strictjson.Raw(scan,blendAt)!=r#""""#){return failure;}
             const at=strictjson.FieldAt(f,"color");if(at>=0){
                 const color=project.ParseTintHex(strictjson.Text(scan,at));if(!color.Ok){return failure;}
@@ -599,9 +648,31 @@ fn SourceTints(scan:jsonwire.Scan,slots:int32,skins:int32,animations:int32,m:pro
         }result.Durations.Push(duration);
     }return result;
 }
-class SourceScaleImport { Ok:bool; Keys:[project.ScaleKey]; Durations:[float64]; }
+class NumListResult { Ok:bool; Value:[float64]; }
+class IntListResult { Ok:bool; Value:[int32]; }
+fn ReadCurveControls(scan:jsonwire.Scan,at:int32,expected:int32)->NumListResult{
+    if(at<0||strictjson.Kind(scan,at)=="null"){return new NumListResult{Ok:true,Value:[]};}
+    if(strictjson.Kind(scan,at)=="string"){if(strictjson.Text(scan,at)=="stepped"){return new NumListResult{Ok:true,Value:[]};}return new NumListResult{Ok:false,Value:[]};}
+    if(strictjson.Kind(scan,at)!="array_start"){return new NumListResult{Ok:false,Value:[]};}
+    var out:[float64]=[];var i=at+1;
+    while(strictjson.Kind(scan,i)!="array_end"&&i<scan.tokens.Len()){
+        const r=strictjson.Numeric(scan,i,0.0);if(!r.Ok||!project.ValidNumber(r.Value)||out.Len()>=expected){return new NumListResult{Ok:false,Value:[]};}out.Push(r.Value);i+=1;
+        if(strictjson.Kind(scan,i)=="comma"){i+=1;}else if(strictjson.Kind(scan,i)!="array_end"){return new NumListResult{Ok:false,Value:[]};}
+    }
+    if(strictjson.Kind(scan,i)!="array_end"||out.Len()!=expected){return new NumListResult{Ok:false,Value:[]};}return new NumListResult{Ok:true,Value:out};
+}
+fn ValidCurveControls(v:[float64],at:int32)->bool{
+    if(v.Len()<at+4){return false;}return v[at]>=0.0&&v[at+2]>=v[at]&&v[at+2]<=1.0&&project.ValidNumber(v[at+1])&&project.ValidNumber(v[at+3]);
+}
+fn ScaleCurvePush(out:[project.ScaleCurve],clip:int32,bone:int32,axis:int32,start:float64,end:float64,controls:[float64],at:int32)->bool{
+    if(!ValidCurveControls(controls,at)){return false;}out.Push(new project.ScaleCurve{ClipIndex:clip,BoneIndex:bone,Axis:axis,Start:start,End:end,X1:controls[at],Y1:controls[at+1],X2:controls[at+2],Y2:controls[at+3]});return true;
+}
+fn ShearCurvePush(out:[project.ShearCurve],clip:int32,bone:int32,axis:int32,start:float64,end:float64,controls:[float64],at:int32)->bool{
+    if(!ValidCurveControls(controls,at)){return false;}out.Push(new project.ShearCurve{ClipIndex:clip,BoneIndex:bone,Axis:axis,Start:start,End:end,X1:controls[at],Y1:controls[at+1],X2:controls[at+2],Y2:controls[at+3]});return true;
+}
+class SourceScaleImport { Ok:bool; Keys:[project.ScaleKey]; Curves:[project.ScaleCurve]; Durations:[float64]; }
 fn SourceScales(scan:jsonwire.Scan,animations:int32,m:project.Model)->SourceScaleImport{
-    var result=new SourceScaleImport{Ok:true,Keys:[],Durations:[]};const failure=new SourceScaleImport{Ok:false,Keys:[],Durations:[]};
+    var result=new SourceScaleImport{Ok:true,Keys:[],Curves:[],Durations:[]};const failure=new SourceScaleImport{Ok:false,Keys:[],Curves:[],Durations:[]};
     if(animations<0){return result;}const all=strictjson.Object(scan,animations,"*");if(!all.Ok){return failure;}
     for a in 0..all.Value.Len(){var duration:float64=0.0;const anim=strictjson.Object(scan,all.Value[a].Value,"*");const at=strictjson.FieldAt(anim,"bones");
         if(at<0){result.Durations.Push(duration);continue;}const tracks=strictjson.Object(scan,at,"*");if(!tracks.Ok){return failure;}
@@ -609,22 +680,32 @@ fn SourceScales(scan:jsonwire.Scan,animations:int32,m:project.Model)->SourceScal
             const fields=strictjson.Object(scan,row.Value,"translate|rotate|scale|scalex|scaley|shear|shearx|sheary");if(bone<0||!fields.Ok){return failure;}
             const both=strictjson.FieldAt(fields,"scale");const onlyX=strictjson.FieldAt(fields,"scalex");const onlyY=strictjson.FieldAt(fields,"scaley");if(both>=0&&(onlyX>=0||onlyY>=0)){return failure;}
             const timelines:[int32]=[both,onlyX,onlyY];for k in 0..3{const track=timelines[k];if(track<0){continue;}if(strictjson.Kind(scan,track)!="array_start"){return failure;}
-                var i=track+1;var previous:float64=-1.0;while(strictjson.Kind(scan,i)!="array_end"){
+                var i=track+1;var previous:float64=-1.0;var prevCurveTime:float64=-1.0;var prevControls:[float64]=[];var prevAxis:int32=-1;var prevStep:bool=false;
+                while(strictjson.Kind(scan,i)!="array_end"){
                     if(result.Keys.Len()>=4095){return failure;}var allowed="time|value|curve";if(k==0){allowed="time|x|y|curve";}const key=strictjson.Object(scan,i,allowed);
-                    const raw=strictjson.Numeric(scan,strictjson.FieldAt(key,"time"),0.0);const time=(raw.Value as float32) as float64;if(!key.Ok||!raw.Ok||raw.Value<0.0||time<=previous){return failure;}previous=time;duration=Math.Max(duration,time);
-                    const curve=strictjson.FieldAt(key,"curve");var step=false;if(curve>=0&&strictjson.Kind(scan,curve)!="null"){if(strictjson.Text(scan,curve)!="stepped"){return failure;}step=true;}
+                    const raw=strictjson.Numeric(scan,strictjson.FieldAt(key,"time"),0.0);const time=(raw.Value as float32) as float64;if(!key.Ok||!raw.Ok||raw.Value<0.0||time<=previous){return failure;}
+                    const curve=strictjson.FieldAt(key,"curve");var step=false;var controls:[float64]=[];
+                    if(curve>=0&&strictjson.Kind(scan,curve)!="null"){
+                        if(strictjson.Kind(scan,curve)=="string"){if(strictjson.Text(scan,curve)!="stepped"){return failure;}step=true;}
+                        else{const expected:int32=4;if(k==0){if(!ReadCurveControls(scan,curve,8).Ok){return failure;}const cc=ReadCurveControls(scan,curve,8).Value;for q in 0..8{controls.Push(cc[q]);}}else{const cc=ReadCurveControls(scan,curve,expected);if(!cc.Ok){return failure;}controls=cc.Value;}
+                            if(prevCurveTime>=0){if(prevStep){return failure;}if(k==0){if(!ScaleCurvePush(result.Curves,a,bone,0,prevCurveTime,time,prevControls,0)||!ScaleCurvePush(result.Curves,a,bone,1,prevCurveTime,time,prevControls,4)){return failure;}}else{if(!ScaleCurvePush(result.Curves,a,bone,prevAxis,prevCurveTime,time,prevControls,0)){return failure;}}}
+                            prevCurveTime=time;prevControls=controls;prevStep=false;if(controls.Len()>0&&!ValidCurveControls(controls,0)){return failure;}if(k==0&&controls.Len()>0&&!ValidCurveControls(controls,4)){return failure;}
+                        }
+                    }else if(prevCurveTime>=0){if(prevStep){return failure;}if(k==0){if(!ScaleCurvePush(result.Curves,a,bone,0,prevCurveTime,time,prevControls,0)||!ScaleCurvePush(result.Curves,a,bone,1,prevCurveTime,time,prevControls,4)){return failure;}}else{if(!ScaleCurvePush(result.Curves,a,bone,prevAxis,prevCurveTime,time,prevControls,0)){return failure;}}prevCurveTime=-1.0;prevControls=[];}
+                    if(step){prevStep=true;}previous=time;duration=Math.Max(duration,time);
                     if(k==0){const x=strictjson.Numeric(scan,strictjson.FieldAt(key,"x"),1.0);const y=strictjson.Numeric(scan,strictjson.FieldAt(key,"y"),1.0);if(!x.Ok||!y.Ok||!project.ValidScale(x.Value)||!project.ValidScale(y.Value)){return failure;}
                         result.Keys.Push(new project.ScaleKey{ClipIndex:a,BoneIndex:bone,Axis:0,Time:time,Value:(x.Value as float32) as float64,Source:true,Step:step});result.Keys.Push(new project.ScaleKey{ClipIndex:a,BoneIndex:bone,Axis:1,Time:time,Value:(y.Value as float32) as float64,Source:true,Step:step});}
-                    else{const value=strictjson.Numeric(scan,strictjson.FieldAt(key,"value"),1.0);if(!value.Ok||!project.ValidScale(value.Value)){return failure;}result.Keys.Push(new project.ScaleKey{ClipIndex:a,BoneIndex:bone,Axis:k-1,Time:time,Value:(value.Value as float32) as float64,Source:true,Step:step});}
+                    else{const value=strictjson.Numeric(scan,strictjson.FieldAt(key,"value"),1.0);if(!value.Ok||!project.ValidScale(value.Value)){return failure;}result.Keys.Push(new project.ScaleKey{ClipIndex:a,BoneIndex:bone,Axis:k-1,Time:time,Value:(value.Value as float32) as float64,Source:true,Step:step});if(curve>=0&&strictjson.Kind(scan,curve)!="null"&&strictjson.Kind(scan,curve)!="string"){prevAxis=k-1;}}
                     i=strictjson.Next(scan,i);if(strictjson.Kind(scan,i)=="comma"){i+=1;}else if(strictjson.Kind(scan,i)!="array_end"){return failure;}
                 }
+                if(prevCurveTime>=0){return failure;}
             }
         }result.Durations.Push(duration);
     }return result;
 }
-class SourceShearImport { Ok:bool; Keys:[project.ShearKey]; Durations:[float64]; }
+class SourceShearImport { Ok:bool; Keys:[project.ShearKey]; Curves:[project.ShearCurve]; Durations:[float64]; }
 fn SourceShears(scan:jsonwire.Scan,animations:int32,m:project.Model)->SourceShearImport{
-    var result=new SourceShearImport{Ok:true,Keys:[],Durations:[]};const failure=new SourceShearImport{Ok:false,Keys:[],Durations:[]};
+    var result=new SourceShearImport{Ok:true,Keys:[],Curves:[],Durations:[]};const failure=new SourceShearImport{Ok:false,Keys:[],Curves:[],Durations:[]};
     if(animations<0){return result;}const all=strictjson.Object(scan,animations,"*");if(!all.Ok){return failure;}
     for a in 0..all.Value.Len(){var duration:float64=0.0;const anim=strictjson.Object(scan,all.Value[a].Value,"*");const at=strictjson.FieldAt(anim,"bones");
         if(at<0){result.Durations.Push(duration);continue;}const tracks=strictjson.Object(scan,at,"*");if(!tracks.Ok){return failure;}
@@ -632,15 +713,25 @@ fn SourceShears(scan:jsonwire.Scan,animations:int32,m:project.Model)->SourceShea
             const fields=strictjson.Object(scan,row.Value,"translate|rotate|scale|scalex|scaley|shear|shearx|sheary");if(bone<0||!fields.Ok){return failure;}
             const both=strictjson.FieldAt(fields,"shear");const onlyX=strictjson.FieldAt(fields,"shearx");const onlyY=strictjson.FieldAt(fields,"sheary");if(both>=0&&(onlyX>=0||onlyY>=0)){return failure;}
             const timelines:[int32]=[both,onlyX,onlyY];for k in 0..3{const track=timelines[k];if(track<0){continue;}if(strictjson.Kind(scan,track)!="array_start"){return failure;}
-                var i=track+1;var previous:float64=-1.0;while(strictjson.Kind(scan,i)!="array_end"){
+                var i=track+1;var previous:float64=-1.0;var prevCurveTime:float64=-1.0;var prevControls:[float64]=[];var prevAxis:int32=-1;var prevStep:bool=false;
+                while(strictjson.Kind(scan,i)!="array_end"){
                     if(result.Keys.Len()>=4095){return failure;}var allowed="time|value|curve";if(k==0){allowed="time|x|y|curve";}const key=strictjson.Object(scan,i,allowed);
-                    const raw=strictjson.Numeric(scan,strictjson.FieldAt(key,"time"),0.0);const time=(raw.Value as float32) as float64;if(!key.Ok||!raw.Ok||raw.Value<0.0||time<=previous){return failure;}previous=time;duration=Math.Max(duration,time);
-                    const curve=strictjson.FieldAt(key,"curve");var step=false;if(curve>=0&&strictjson.Kind(scan,curve)!="null"){if(strictjson.Text(scan,curve)!="stepped"){return failure;}step=true;}
+                    const raw=strictjson.Numeric(scan,strictjson.FieldAt(key,"time"),0.0);const time=(raw.Value as float32) as float64;if(!key.Ok||!raw.Ok||raw.Value<0.0||time<=previous){return failure;}
+                    const curve=strictjson.FieldAt(key,"curve");var step=false;var controls:[float64]=[];
+                    if(curve>=0&&strictjson.Kind(scan,curve)!="null"){
+                        if(strictjson.Kind(scan,curve)=="string"){if(strictjson.Text(scan,curve)!="stepped"){return failure;}step=true;}
+                        else{if(k==0){const cc=ReadCurveControls(scan,curve,8);if(!cc.Ok){return failure;}controls=cc.Value;}else{const cc=ReadCurveControls(scan,curve,4);if(!cc.Ok){return failure;}controls=cc.Value;}
+                            if(prevCurveTime>=0){if(prevStep){return failure;}if(k==0){if(!ShearCurvePush(result.Curves,a,bone,0,prevCurveTime,time,prevControls,0)||!ShearCurvePush(result.Curves,a,bone,1,prevCurveTime,time,prevControls,4)){return failure;}}else{if(!ShearCurvePush(result.Curves,a,bone,prevAxis,prevCurveTime,time,prevControls,0)){return failure;}}}
+                            prevCurveTime=time;prevControls=controls;prevStep=false;if(controls.Len()>0&&!ValidCurveControls(controls,0)){return failure;}if(k==0&&controls.Len()>0&&!ValidCurveControls(controls,4)){return failure;}
+                        }
+                    }else if(prevCurveTime>=0){if(prevStep){return failure;}if(k==0){if(!ShearCurvePush(result.Curves,a,bone,0,prevCurveTime,time,prevControls,0)||!ShearCurvePush(result.Curves,a,bone,1,prevCurveTime,time,prevControls,4)){return failure;}}else{if(!ShearCurvePush(result.Curves,a,bone,prevAxis,prevCurveTime,time,prevControls,0)){return failure;}}prevCurveTime=-1.0;prevControls=[];}
+                    if(step){prevStep=true;}previous=time;duration=Math.Max(duration,time);
                     if(k==0){const x=strictjson.Numeric(scan,strictjson.FieldAt(key,"x"),0.0);const y=strictjson.Numeric(scan,strictjson.FieldAt(key,"y"),0.0);if(!x.Ok||!y.Ok||!project.ValidShear(x.Value)||!project.ValidShear(y.Value)){return failure;}
                         result.Keys.Push(new project.ShearKey{ClipIndex:a,BoneIndex:bone,Axis:0,Time:time,Value:(x.Value as float32) as float64,Source:true,Step:step});result.Keys.Push(new project.ShearKey{ClipIndex:a,BoneIndex:bone,Axis:1,Time:time,Value:(y.Value as float32) as float64,Source:true,Step:step});}
-                    else{const value=strictjson.Numeric(scan,strictjson.FieldAt(key,"value"),0.0);if(!value.Ok||!project.ValidShear(value.Value)){return failure;}result.Keys.Push(new project.ShearKey{ClipIndex:a,BoneIndex:bone,Axis:k-1,Time:time,Value:(value.Value as float32) as float64,Source:true,Step:step});}
+                    else{const value=strictjson.Numeric(scan,strictjson.FieldAt(key,"value"),0.0);if(!value.Ok||!project.ValidShear(value.Value)){return failure;}result.Keys.Push(new project.ShearKey{ClipIndex:a,BoneIndex:bone,Axis:k-1,Time:time,Value:(value.Value as float32) as float64,Source:true,Step:step});if(curve>=0&&strictjson.Kind(scan,curve)!="null"&&strictjson.Kind(scan,curve)!="string"){prevAxis=k-1;}}
                     i=strictjson.Next(scan,i);if(strictjson.Kind(scan,i)=="comma"){i+=1;}else if(strictjson.Kind(scan,i)!="array_end"){return failure;}
                 }
+                if(prevCurveTime>=0){return failure;}
             }
         }result.Durations.Push(duration);
     }return result;
@@ -653,7 +744,7 @@ fn ImportAnimations(scan: jsonwire.Scan,index: int32,model: project.Model,allowS
     var total: int32 = 0;
     for a in 0..animations.Value.Len() {
         const animation = animations.Value[a];
-        const fields = strictjson.Object(scan,animation.Value,"bones|events|drawOrder|slots|attachments");
+        const fields = strictjson.Object(scan,animation.Value,"bones|events|drawOrder|slots|attachments|ik|transform|path|physics|slider");
         if (!fields.Ok) { return new AnimationImport{Error:"unsupported animation data",Clips:[],Curves:[],EventKeys:[],DrawKeys:[],AttachmentKeys:[]}; }
         var tracks=new strictjson.Fields{Ok:true,Value:[]};
         const boneAt=strictjson.FieldAt(fields,"bones");if(boneAt>=0){tracks=strictjson.Object(scan,boneAt,"*");}
@@ -800,20 +891,115 @@ fn ReadSourceProfile(scan:jsonwire.Scan,rootAt:int32,metadataAt:int32)->SourcePr
     if(root=="." && metadata==r#"{}"#){return new SourceProfile{Ok:true,Root:"",RootLexeme:"",Metadata:"",Prefix:rootPrefix+imagePrefix};}
     return new SourceProfile{Ok:true,Root:root,RootLexeme:rootLexeme,Metadata:metadata,Prefix:rootPrefix+imagePrefix};
 }
-class SourceIkImport{Ok:bool;Constraints:[project.IkConstraint];Bindings:[project.IkBinding];Mixes:[project.IkMix];}
-fn SourceIkFailure()->SourceIkImport{return new SourceIkImport{Ok:false,Constraints:[],Bindings:[],Mixes:[]};}
+class SourceBoolResult{Ok:bool;Value:bool;}
+fn SourceBoolField(scan:jsonwire.Scan,f:strictjson.Fields,name:string,def:bool)->SourceBoolResult{
+    const at=strictjson.FieldAt(f,name);if(at<0){return new SourceBoolResult{Ok:true,Value:def};}
+    const raw=strictjson.Raw(scan,at);if(raw=="true"){return new SourceBoolResult{Ok:true,Value:true};}if(raw=="false"){return new SourceBoolResult{Ok:true,Value:false};}
+    return new SourceBoolResult{Ok:false,Value:false};
+}
+fn SourceBoneList(scan:jsonwire.Scan,at:int32,m:project.Model,exclude:int32)->IntListResult{
+    if(strictjson.Kind(scan,at)!="array_start"){return new IntListResult{Ok:false,Value:[]};}
+    var out:[int32]=[];var i=at+1;
+    while(strictjson.Kind(scan,i)!="array_end"&&i<scan.tokens.Len()){
+        if(strictjson.Kind(scan,i)!="string"||out.Len()>=32){return new IntListResult{Ok:false,Value:[]};}
+        const name=strictjson.Text(scan,i);const bone=SourceBone(m,name);if(bone<0||bone==exclude){return new IntListResult{Ok:false,Value:[]};}
+        for j in 0..out.Len(){if(out[j]==bone){return new IntListResult{Ok:false,Value:[]};}}out.Push(bone);
+        i=strictjson.Next(scan,i);if(strictjson.Kind(scan,i)=="comma"){i+=1;}else if(strictjson.Kind(scan,i)!="array_end"){return new IntListResult{Ok:false,Value:[]};}
+    }
+    if(strictjson.Kind(scan,i)!="array_end"||out.Len()==0){return new IntListResult{Ok:false,Value:[]};}return new IntListResult{Ok:true,Value:out};
+}
+fn SourcePathMode(scan:jsonwire.Scan,f:strictjson.Fields,name:string,def:int32,kind:int32)->int32{
+    const at=strictjson.FieldAt(f,name);if(at<0){return def;}
+    if(strictjson.Kind(scan,at)=="string"){const s=strictjson.Text(scan,at);
+        if(kind==0){if(s=="percent"){return 0;}if(s=="fixed"){return 1;}if(s=="proportional"){return 2;}return -1;}
+        if(kind==1){if(s=="length"){return 0;}if(s=="fixed"){return 1;}if(s=="percent"){return 2;}return -1;}
+        if(s=="tangent"){return 0;}if(s=="chain"){return 1;}if(s=="chainScale"){return 2;}return -1;
+    }
+    if(strictjson.Kind(scan,at)=="number"){const n=strictjson.Numeric(scan,at,0.0);if(!n.Ok||n.Value<0.0||n.Value>2.0||((n.Value as int32) as float64)!=n.Value){return -1;}return n.Value as int32;}
+    return -1;
+}
+class SourceIkImport{Ok:bool;Constraints:[project.IkConstraint];Bindings:[project.IkBinding];Mixes:[project.IkMix];Raw:string;Transform:[project.TransformConstraint];Path:[project.PathConstraint];Physics:[project.PhysicsConstraint];}
+fn SourceIkFailure()->SourceIkImport{return new SourceIkImport{Ok:false,Constraints:[],Bindings:[],Mixes:[],Raw:"",Transform:[],Path:[],Physics:[]};}
 fn SourceBone(m:project.Model,name:string)->int32{for i in 0..m.Bones.Len(){if(m.Bones[i].Name==name){return i;}}return -1;}
 fn SourceIkConstraints(scan:jsonwire.Scan,index:int32,m:project.Model,version:string)->SourceIkImport{
-    var result=new SourceIkImport{Ok:true,Constraints:[],Bindings:[],Mixes:[]};if(index<0){return result;}
+    var result=new SourceIkImport{Ok:true,Constraints:[],Bindings:[],Mixes:[],Raw:"",Transform:[],Path:[],Physics:[]};var extraRaw:[string]=[];if(index<0){return result;}
     if(strictjson.Kind(scan,index)!="array_start"){return SourceIkFailure();}
     if(strictjson.Kind(scan,index+1)=="array_end"){return result;}
-    if((version!="4.3"&&!version.StartsWith("4.3."))||project.HasAffine(m)){return SourceIkFailure();}
+    if((version!="4.3"&&!version.StartsWith("4.3."))){return SourceIkFailure();}
     const poses=project.Evaluate(m,-1,0.0);if(poses.Len()!=m.Bones.Len()){return SourceIkFailure();}
     var i=index+1;
     while(strictjson.Kind(scan,i)!="array_end"){
-        if(result.Constraints.Len()>=32){return SourceIkFailure();}
+        const anyObj=strictjson.Object(scan,i,"*");if(!anyObj.Ok){return SourceIkFailure();}
+        const elementKind=strictjson.Text(scan,strictjson.FieldAt(anyObj,"type"));
+        if(elementKind=="slider"){
+            const elementEnd=strictjson.Next(scan,i);
+            const rawToken=scan.data.Slice(scan.tokens.Get(i).start,scan.tokens.Get(elementEnd-1).end).AsString();
+            if(rawToken.AsBytes().Len()>2048||extraRaw.Len()>=32){return SourceIkFailure();}
+            extraRaw.Push(rawToken);
+            i=elementEnd;if(strictjson.Kind(scan,i)=="comma"){i+=1;}else if(strictjson.Kind(scan,i)!="array_end"){return SourceIkFailure();}continue;
+        }
+        if(elementKind=="transform"){
+            if(result.Transform.Len()>=32){return SourceIkFailure();}
+            const fields=strictjson.Object(scan,i,"type|name|source|target|bones|mixRotate|mixX|mixY|mixScaleX|mixScaleY|mixShearY|offsetRotation|offsetX|offsetY|offsetScaleX|offsetScaleY|offsetShearY|relative|local|properties|skin|order|rotateMix|translateMix|scaleMix|shearMix");
+            if(!fields.Ok){return SourceIkFailure();}
+            const id=strictjson.Text(scan,strictjson.FieldAt(fields,"name"));if(id==""){return SourceIkFailure();}
+            var sourceName=strictjson.Text(scan,strictjson.FieldAt(fields,"source"));if(sourceName==""){sourceName=strictjson.Text(scan,strictjson.FieldAt(fields,"target"));}
+            const source=SourceBone(m,sourceName);if(source<0){return SourceIkFailure();}
+            const bones=SourceBoneList(scan,strictjson.FieldAt(fields,"bones"),m,source);if(!bones.Ok){return SourceIkFailure();}
+            const skinAt=strictjson.FieldAt(fields,"skin");if(skinAt>=0&&strictjson.Raw(scan,skinAt)!="false"){return SourceIkFailure();}
+            const propAt=strictjson.FieldAt(fields,"properties");if(propAt>=0&&strictjson.Kind(scan,propAt)!="object_start"){return SourceIkFailure();}
+            const relative=SourceBoolField(scan,fields,"relative",false);const local=SourceBoolField(scan,fields,"local",false);if(!relative.Ok||!local.Ok){return SourceIkFailure();}
+            const mr=strictjson.Numeric(scan,strictjson.FieldAt(fields,"mixRotate"),strictjson.Numeric(scan,strictjson.FieldAt(fields,"rotateMix"),1.0).Value);
+            const mx=strictjson.Numeric(scan,strictjson.FieldAt(fields,"mixX"),strictjson.Numeric(scan,strictjson.FieldAt(fields,"translateMix"),1.0).Value);
+            const my=strictjson.Numeric(scan,strictjson.FieldAt(fields,"mixY"),strictjson.Numeric(scan,strictjson.FieldAt(fields,"translateMix"),1.0).Value);
+            const msx=strictjson.Numeric(scan,strictjson.FieldAt(fields,"mixScaleX"),strictjson.Numeric(scan,strictjson.FieldAt(fields,"scaleMix"),1.0).Value);
+            const msy=strictjson.Numeric(scan,strictjson.FieldAt(fields,"mixScaleY"),strictjson.Numeric(scan,strictjson.FieldAt(fields,"scaleMix"),1.0).Value);
+            const msh=strictjson.Numeric(scan,strictjson.FieldAt(fields,"mixShearY"),strictjson.Numeric(scan,strictjson.FieldAt(fields,"shearMix"),1.0).Value);
+            const orot=strictjson.Numeric(scan,strictjson.FieldAt(fields,"offsetRotation"),0.0);const ox=strictjson.Numeric(scan,strictjson.FieldAt(fields,"offsetX"),0.0);const oy=strictjson.Numeric(scan,strictjson.FieldAt(fields,"offsetY"),0.0);
+            const osx=strictjson.Numeric(scan,strictjson.FieldAt(fields,"offsetScaleX"),0.0);const osy=strictjson.Numeric(scan,strictjson.FieldAt(fields,"offsetScaleY"),0.0);const osh=strictjson.Numeric(scan,strictjson.FieldAt(fields,"offsetShearY"),0.0);
+            if(!mr.Ok||!mx.Ok||!my.Ok||!msx.Ok||!msy.Ok||!msh.Ok||!orot.Ok||!ox.Ok||!oy.Ok||!osx.Ok||!osy.Ok||!osh.Ok){return SourceIkFailure();}
+            result.Transform.Push(new project.TransformConstraint{Id:id,SourceBone:source,Bones:bones.Value,MixRotate:mr.Value,MixX:mx.Value,MixY:my.Value,MixScaleX:msx.Value,MixScaleY:msy.Value,MixShearY:msh.Value,OffsetRotation:orot.Value,OffsetX:ox.Value,OffsetY:oy.Value,OffsetScaleX:osx.Value,OffsetScaleY:osy.Value,OffsetShearY:osh.Value,Relative:relative.Value,Local:local.Value});
+            i=strictjson.Next(scan,i);if(strictjson.Kind(scan,i)=="comma"){i+=1;}else if(strictjson.Kind(scan,i)!="array_end"){return SourceIkFailure();}continue;
+        }
+        if(elementKind=="path"){
+            if(result.Path.Len()>=32){return SourceIkFailure();}
+            const fields=strictjson.Object(scan,i,"type|name|bones|slot|targetOffsetX|targetOffsetY|position|spacing|mixRotate|mixX|mixY|positionMode|spacingMode|rotateMode|closed|points|skin|order|rotateMix|translateMix");
+            if(!fields.Ok){return SourceIkFailure();}
+            const id=strictjson.Text(scan,strictjson.FieldAt(fields,"name"));if(id==""){return SourceIkFailure();}
+            const bones=SourceBoneList(scan,strictjson.FieldAt(fields,"bones"),m,-1);if(!bones.Ok){return SourceIkFailure();}
+            const slotName=strictjson.Text(scan,strictjson.FieldAt(fields,"slot"));if(slotName==""){return SourceIkFailure();}
+            var slot:int32=-1;for q in 0..m.Slots.Len(){if(m.Slots[q].Name==slotName){slot=q;}}
+            var points:[float64]=[];var closed=false;for q in 0..m.PathAttachments.Len(){if(m.PathAttachments[q].Slot==slotName&&points.Len()==0){for x in 0..m.PathAttachments[q].Points.Len(){points.Push(m.PathAttachments[q].Points[x]);}closed=m.PathAttachments[q].Closed;}}
+            const tx=strictjson.Numeric(scan,strictjson.FieldAt(fields,"targetOffsetX"),0.0);const ty=strictjson.Numeric(scan,strictjson.FieldAt(fields,"targetOffsetY"),0.0);
+            const pos=strictjson.Numeric(scan,strictjson.FieldAt(fields,"position"),0.0);const spacing=strictjson.Numeric(scan,strictjson.FieldAt(fields,"spacing"),0.0);
+            const mr=strictjson.Numeric(scan,strictjson.FieldAt(fields,"mixRotate"),strictjson.Numeric(scan,strictjson.FieldAt(fields,"rotateMix"),1.0).Value);
+            const mx=strictjson.Numeric(scan,strictjson.FieldAt(fields,"mixX"),strictjson.Numeric(scan,strictjson.FieldAt(fields,"translateMix"),1.0).Value);
+            const my=strictjson.Numeric(scan,strictjson.FieldAt(fields,"mixY"),strictjson.Numeric(scan,strictjson.FieldAt(fields,"translateMix"),1.0).Value);
+            const pm=SourcePathMode(scan,fields,"positionMode",0,0);const sm=SourcePathMode(scan,fields,"spacingMode",0,1);const rm=SourcePathMode(scan,fields,"rotateMode",0,2);
+            const cl=SourceBoolField(scan,fields,"closed",closed);
+            if(!tx.Ok||!ty.Ok||!pos.Ok||!spacing.Ok||!mr.Ok||!mx.Ok||!my.Ok||pm<0||sm<0||rm<0||!cl.Ok){return SourceIkFailure();}
+            result.Path.Push(new project.PathConstraint{Id:id,Slot:slot,SlotName:slotName,Bones:bones.Value,TargetOffsetX:tx.Value,TargetOffsetY:ty.Value,Position:pos.Value,Spacing:spacing.Value,MixRotate:mr.Value,MixX:mx.Value,MixY:my.Value,PositionMode:pm,SpacingMode:sm,RotateMode:rm,Points:points,Closed:cl.Value});
+            i=strictjson.Next(scan,i);if(strictjson.Kind(scan,i)=="comma"){i+=1;}else if(strictjson.Kind(scan,i)!="array_end"){return SourceIkFailure();}continue;
+        }
+        if(elementKind=="physics"){
+            if(result.Physics.Len()>=32){return SourceIkFailure();}
+            const fields=strictjson.Object(scan,i,"type|name|bone|inertia|strength|damping|mass|wind|gravity|x|y|rotate|scaleX|shearX|mix|skin|order|limit");
+            if(!fields.Ok){return SourceIkFailure();}
+            const id=strictjson.Text(scan,strictjson.FieldAt(fields,"name"));if(id==""){return SourceIkFailure();}
+            const bone=SourceBone(m,strictjson.Text(scan,strictjson.FieldAt(fields,"bone")));if(bone<0){return SourceIkFailure();}
+            const skinAt=strictjson.FieldAt(fields,"skin");if(skinAt>=0&&strictjson.Raw(scan,skinAt)!="false"){return SourceIkFailure();}
+            const inertia=strictjson.Numeric(scan,strictjson.FieldAt(fields,"inertia"),0.5);const strength=strictjson.Numeric(scan,strictjson.FieldAt(fields,"strength"),100.0);const damping=strictjson.Numeric(scan,strictjson.FieldAt(fields,"damping"),0.85);
+            const mass=strictjson.Numeric(scan,strictjson.FieldAt(fields,"mass"),1.0);const wind=strictjson.Numeric(scan,strictjson.FieldAt(fields,"wind"),0.0);const gravity=strictjson.Numeric(scan,strictjson.FieldAt(fields,"gravity"),0.0);
+            const x=strictjson.Numeric(scan,strictjson.FieldAt(fields,"x"),0.0);const y=strictjson.Numeric(scan,strictjson.FieldAt(fields,"y"),0.0);const rot=strictjson.Numeric(scan,strictjson.FieldAt(fields,"rotate"),0.0);
+            const sx=strictjson.Numeric(scan,strictjson.FieldAt(fields,"scaleX"),0.0);const shx=strictjson.Numeric(scan,strictjson.FieldAt(fields,"shearX"),0.0);const mix=strictjson.Numeric(scan,strictjson.FieldAt(fields,"mix"),1.0);
+            if(!inertia.Ok||!strength.Ok||!damping.Ok||!mass.Ok||!wind.Ok||!gravity.Ok||!x.Ok||!y.Ok||!rot.Ok||!sx.Ok||!shx.Ok||!mix.Ok){return SourceIkFailure();}
+            result.Physics.Push(new project.PhysicsConstraint{Id:id,Bone:bone,X:x.Value,Y:y.Value,Rotate:rot.Value,ScaleX:sx.Value,ShearX:shx.Value,Inertia:inertia.Value,Strength:strength.Value,Damping:damping.Value,Mass:mass.Value,Wind:wind.Value,Gravity:gravity.Value,Mix:mix.Value});
+            i=strictjson.Next(scan,i);if(strictjson.Kind(scan,i)=="comma"){i+=1;}else if(strictjson.Kind(scan,i)!="array_end"){return SourceIkFailure();}continue;
+        }
+        if(elementKind!="ik"){return SourceIkFailure();}
+        if(result.Constraints.Len()>=32||project.HasAffine(m)){return SourceIkFailure();}
         const fields=strictjson.Object(scan,i,"type|name|bones|target|skin|mix|softness|bendPositive|compress|stretch|scaleY|localSource|localTarget|additive|clamp|properties|inertiaGlobal|strengthGlobal|dampingGlobal|massGlobal|windGlobal|gravityGlobal|mixGlobal");
-        if(!fields.Ok||strictjson.Text(scan,strictjson.FieldAt(fields,"type"))!="ik"){return SourceIkFailure();}
+        if(!fields.Ok){return SourceIkFailure();}
         const id=strictjson.Text(scan,strictjson.FieldAt(fields,"name"));if(id==""){return SourceIkFailure();}
         const target=SourceBone(m,strictjson.Text(scan,strictjson.FieldAt(fields,"target")));
         const bones=strictjson.FieldAt(fields,"bones");
@@ -835,7 +1021,9 @@ fn SourceIkConstraints(scan:jsonwire.Scan,index:int32,m:project.Model,version:st
         result.Constraints.Push(new project.IkConstraint{Id:id,Root:root,Child:child,TargetX:poses[target].X,TargetY:poses[target].Y,Bend:bend});
         result.Bindings.Push(new project.IkBinding{Id:id,BoneIndex:target});if(mix.Value==0.0){result.Mixes.Push(new project.IkMix{Id:id,Value:0.0});}
         i=strictjson.Next(scan,i);if(strictjson.Kind(scan,i)=="comma"){i+=1;}else if(strictjson.Kind(scan,i)!="array_end"){return SourceIkFailure();}
-    }return result;
+    }
+    if(extraRaw.Len()>0){var raw="[";for q in 0..extraRaw.Len(){if(q>0){raw+=",";}raw+=extraRaw[q];}raw+="]";result.Raw=raw;}
+    return result;
 }
 pub fn ConvertLegacy(text: string) -> ImportResult {
     const raw = text.AsBytes();
@@ -905,14 +1093,16 @@ pub fn ConvertLegacy(text: string) -> ImportResult {
     const skinTracks=SourceSkinTracks(scan,strictjson.FieldAt(doc,"animations"),model);if(!skinTracks.Ok){return Error("unsupported source skin attachment timeline");}
     const tints=SourceTints(scan,strictjson.FieldAt(doc,"slots"),strictjson.FieldAt(doc,"skins"),strictjson.FieldAt(doc,"animations"),model);if(!tints.Ok||(tints.Curves.Len()>0&&version!="4.3"&&!version.StartsWith("4.3."))){return Error("unsupported source slot/attachment tint or color timeline");}
     const scales=SourceScales(scan,strictjson.FieldAt(doc,"animations"),model);
-    if(!scales.Ok||((model.BoneScales.Len()>0||scales.Keys.Len()>0)&&version!="4.3"&&!version.StartsWith("4.3."))){return Error("unsupported source affine scale timeline or version");}
+    if(!scales.Ok||((model.BoneScales.Len()>0||scales.Keys.Len()>0||scales.Curves.Len()>0)&&version!="4.3"&&!version.StartsWith("4.3."))){return Error("unsupported source affine scale timeline or version");}
     const shears=SourceShears(scan,strictjson.FieldAt(doc,"animations"),model);
-    if(!shears.Ok||((model.BoneShears.Len()>0||shears.Keys.Len()>0)&&version!="4.3"&&!version.StartsWith("4.3."))){return Error("unsupported source affine shear timeline or version");}
+    if(!shears.Ok||((model.BoneShears.Len()>0||shears.Keys.Len()>0||shears.Curves.Len()>0)&&version!="4.3"&&!version.StartsWith("4.3."))){return Error("unsupported source affine shear timeline or version");}
+    const rawAnim=SourceConstraintTimelines(scan,strictjson.FieldAt(doc,"animations"));if(!rawAnim.Ok){return Error("invalid constraint timeline section");}
+    model.ExtraAnimationsRaw=rawAnim.Text;
     const animations = ImportAnimations(scan,strictjson.FieldAt(doc,"animations"),model,version=="4.3" || version.StartsWith("4.3."),deforms.Durations,skinTracks.Durations,tints.Durations,scales.Durations,shears.Durations);
     if (animations.Error != "") { return Error(animations.Error); }
-    model.Clips=animations.Clips;model.Curves=animations.Curves;model.EventKeys=animations.EventKeys;model.DrawKeys=animations.DrawKeys;model.AttachmentKeys=animations.AttachmentKeys;model.DeformKeys=deforms.Keys;model.DeformCurves=deforms.Curves;model.SkinKeys=skinTracks.Keys;model.Tints=tints.Tints;model.TintKeys=tints.Keys;model.TintCurves=tints.Curves;model.ScaleKeys=scales.Keys;model.ShearKeys=shears.Keys;
+    model.Clips=animations.Clips;model.Curves=animations.Curves;model.EventKeys=animations.EventKeys;model.DrawKeys=animations.DrawKeys;model.AttachmentKeys=animations.AttachmentKeys;model.DeformKeys=deforms.Keys;model.DeformCurves=deforms.Curves;model.SkinKeys=skinTracks.Keys;model.Tints=tints.Tints;model.TintKeys=tints.Keys;model.TintCurves=tints.Curves;model.ScaleKeys=scales.Keys;model.ScaleCurves=scales.Curves;model.ShearKeys=shears.Keys;model.ShearCurves=shears.Curves;
     const constraints=SourceIkConstraints(scan,strictjson.FieldAt(doc,"constraints"),model,version);if(!constraints.Ok){return Error("unsupported source 4.3 IK constraint setup, flags, target or mix");}
-    model.Ik=constraints.Constraints;model.IkBindings=constraints.Bindings;model.IkMixes=constraints.Mixes;
+    model.Ik=constraints.Constraints;model.IkBindings=constraints.Bindings;model.IkMixes=constraints.Mixes;model.ConstraintsRaw=constraints.Raw;model.TransformConstraints=constraints.Transform;model.PathConstraints=constraints.Path;model.PhysicsConstraints=constraints.Physics;
     const validation = project.Validate(model);
     if (validation != "") { return Error(validation); }
     return new ImportResult { Ok: true, Value: model, Error: "" };

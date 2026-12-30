@@ -1,0 +1,1302 @@
+// Official Spine 4.3 binary core writer/reader used by SpineBinary.wang.
+// Keeps rich native data in the standard binary sections (subjects, skins,
+// constraints, slot/attachment/deform/draw-order/Ik timelines and curves); the
+// OpenSpine OSPX extension remains an exact compatibility tail.
+import "../runtime/src/Project.wang" as project;
+import jsonwire;
+import "./JsonFields.wang" as sf;
+
+pub class CoreResult { Ok:bool; Error:string; Data:bytes; }
+pub class SlotInfo { Id:string; BoneIndex:int32; Setup:string; Kind:int32; Group:int32; }
+class RawTrack2 { ClipIndex:int32; BoneIndex:int32; Kind:int32; Times:[float64]; VA:[float64]; VB:[float64]; Steps:[bool]; }
+class RawSlotAtt { ClipIndex:int32; SlotIndex:int32; Times:[float64]; Names:[string]; }
+class RawTint { ClipIndex:int32; SlotIndex:int32; Kind:int32; Mask:int32; Times:[float64]; R:[float64]; G:[float64]; B:[float64]; A:[float64]; Steps:[bool]; Bez:[[float64]]; }
+class RawDeform { ClipIndex:int32; SkinIndex:int32; SlotIndex:int32; Name:string; Times:[float64]; Values:[[float64]]; Steps:[bool]; Curves:[[float64]]; StepMasks:[int32]; }
+class RawDraw { ClipIndex:int32; Time:float64; Offsets:[int32]; Order:[int32]; }
+class RawIk { ClipIndex:int32; ConstraintIndex:int32; Times:[float64]; Mix:[float64]; Bend:[bool]; Compress:[bool]; Stretch:[bool]; Steps:[bool]; }
+class RawEvent { ClipIndex:int32; Time:float64; EventIndex:int32; Integer:int32; Number:float64; Text:string; }
+class ReadCtx { M:project.Model; Strs:[string]; Slots:[SlotInfo]; Clips:[project.Clip]; Duration:[float64]; MaxTime:[float64]; }
+
+fn Pow2(n:int32)->int64 {var v:int64=1;for i in 0..n{v=v*2;}return v;}
+fn CatBytes(a:bytes,b:bytes)->bytes {const out=Bytes.New(a.Len()+b.Len());for i in 0..a.Len(){out[i]=a[i] as int32;}for i in 0..b.Len(){out[a.Len()+i]=b[i] as int32;}return out;}
+fn B8(v:int32)->bytes {const b=Bytes.New(1);b[0]=v%256;return b;}
+fn B32(v:int64)->bytes {const b=Bytes.New(4);var x=v%4294967296;if(x<0){x+=4294967296;}b[0]=((x/16777216)%256) as int32;b[1]=((x/65536)%256) as int32;b[2]=((x/256)%256) as int32;b[3]=(x%256) as int32;return b;}
+fn S32(v:int32)->bytes {return B32(v as int64);}
+fn I32Raw(v:int32)->bytes {return B32(v as int64);}
+fn F32(v:float64)->bytes {const bits=Math.Float32ToBits(v as float32) as int64;return B32(bits);}
+fn VarInt(v:int64)->bytes {if(v<0){return Bytes.New(0);}var out=Bytes.New(0);var x=v;var guard=0;while(guard<10){const part=(x%128) as int32;x=x/128;if(x>0){out=CatBytes(out,B8(part+128));}else{out=CatBytes(out,B8(part));break;}guard+=1;}return out;}
+fn VarU32Bits(v:int32)->bytes{var x=v as int64;if(x<0){x+=4294967296;}return VarInt(x);}
+fn ZigZag(v:int32)->int64 {const x=v as int64;if(v>=0){return x*2;}return (-x)*2-1;}
+fn Utf8Seq(cp:int64)->bytes {
+    if(cp<128){return B8(cp as int32);}
+    if(cp<2048){const b=Bytes.New(2);b[0]=(192+cp/64) as int32;b[1]=(128+cp%64) as int32;return b;}
+    if(cp<65536){const b=Bytes.New(3);b[0]=(224+cp/4096) as int32;b[1]=(128+(cp/64)%64) as int32;b[2]=(128+cp%64) as int32;return b;}
+    const b=Bytes.New(4);b[0]=(240+cp/262144) as int32;b[1]=(128+(cp/4096)%64) as int32;b[2]=(128+(cp/64)%64) as int32;b[3]=(128+cp%64) as int32;return b;
+}
+fn EncSpineString(text:string)->bytes {
+    const raw=text.AsBytes();var out=Bytes.New(0);var i:int32=0;
+    while(i<raw.Len()){
+        const b0=raw[i] as int32;var cp:int64=0;var n:int32=1;
+        if(b0<128){cp=b0 as int64;n=1;}
+        else if(b0<224&&i+1<raw.Len()){cp=(((b0-192) as int64)*64)+((raw[i+1] as int32)-128) as int64;n=2;}
+        else if(b0<240&&i+2<raw.Len()){cp=(((b0-224) as int64)*4096)+((((raw[i+1] as int32)-128) as int64)*64)+((raw[i+2] as int32)-128) as int64;n=3;}
+        else if(i+3<raw.Len()){cp=(((b0-240) as int64)*262144)+((((raw[i+1] as int32)-128) as int64)*4096)+((((raw[i+2] as int32)-128) as int64)*64)+((raw[i+3] as int32)-128) as int64;n=4;}
+        else{i=raw.Len();break;}
+        if(cp<65536){out=CatBytes(out,Utf8Seq(cp));}
+        else{const v=cp-65536;out=CatBytes(out,CatBytes(Utf8Seq(55296+v/1024),Utf8Seq(56320+v%1024)));}
+        i+=n;
+    }
+    return out;
+}
+fn WStr(s:string)->bytes {if(s==""){return VarInt(0);}const enc=EncSpineString(s);return CatBytes(VarInt((enc.Len()+1) as int64),enc);}
+fn WStrNonNull(s:string)->bytes {if(s==""){return VarInt(1);}return WStr(s);}
+fn ListHas(list:[string],v:string)->bool {for i in 0..list.Len(){if(list[i]==v){return true;}}return false;}
+fn AddStr(list:[string],s:string)->[string] {var out:[string]=[];for i in 0..list.Len(){out.Push(list[i].AsBytes().AsString());}if(s!=""&&!ListHas(out,s)){out.Push(s.AsBytes().AsString());}return out;}
+fn StrRef(list:[string],s:string)->bytes {if(s==""){return VarInt(0);}for i in 0..list.Len(){if(list[i]==s){return VarInt((i+1) as int64);}}return VarInt(0);}
+fn CopyBytes(src:bytes)->bytes {const out=Bytes.New(src.Len());for i in 0..src.Len(){out[i]=src[i] as int32;}return out;}
+fn EncColorHex(hex:string,fallback:int64)->int64 {
+    const p=project.ParseTintHex(hex);if(!p.Ok){return fallback;}
+    const r=(p.Value.R*255.0+0.5) as int64;const g=(p.Value.G*255.0+0.5) as int64;const b=(p.Value.B*255.0+0.5) as int64;const a=(p.Value.A*255.0+0.5) as int64;
+    return ((r%256)*16777216)+((g%256)*65536)+((b%256)*256)+(a%256);
+}
+fn Default32()->int64{return 4294967295;}
+fn ByteAt(data:bytes,i:int32)->int32{if(i<0||i>=data.Len()){return 0;}return data[i] as int32;}
+fn CoreHash(data:bytes)->int64 {var h:int64=5381;for i in 0..data.Len(){h=(h*33+(data[i] as int64))%2147483647;}return h;}
+fn MeshGeomId(m:project.Model,id:string)->int32{for i in 0..m.Meshes.Len(){if(m.Meshes[i].Id==id){return i;}}return -1;}
+fn RegionGeomId(m:project.Model,id:string)->int32{for i in 0..m.Slots.Len(){if(m.Slots[i].Id==id){return i;}}return -1;}
+fn ClipGeomId(m:project.Model,id:string)->int32{for i in 0..m.Clippings.Len(){if(m.Clippings[i].Id==id){return i;}}return -1;}
+fn PlaceholderById(m:project.Model,id:string)->int32{for i in 0..m.SkinPlaceholders.Len(){if(m.SkinPlaceholders[i].Id==id){return i;}}return -1;}
+fn SkinIndexById(m:project.Model,id:string)->int32{for i in 0..m.Skins.Len(){if(m.Skins[i].Id==id){return i;}}return -1;}
+fn PathCountForSlot(m:project.Model,slotId:string)->int32{var n=0;for i in 0..m.PathAttachments.Len(){if(m.PathAttachments[i].Slot==slotId){n+=1;}}return n;}
+fn IsSkinGrouped(m:project.Model)->bool{return m.SkinVariants.Len()>0||m.Skins.Len()>0;}
+fn DefaultSkinId(m:project.Model)->string{if(m.Skins.Len()>0){return m.Skins[0].Id;}return "default";}
+fn GroupIndexForGeometry(m:project.Model,id:string)->int32{for i in 0..m.SlotGroups.Len(){for j in 0..m.SlotGroups[i].Members.Len(){if(m.SlotGroups[i].Members[j]==id){return i;}}}return -1;}
+fn BoneOfGeometry(m:project.Model,id:string)->int32{
+    const r=RegionGeomId(m,id);if(r>=0){return m.Slots[r].BoneIndex;}
+    const me=MeshGeomId(m,id);if(me>=0&&m.Meshes[me].Vertices.Len()>0&&m.Meshes[me].Vertices[0].Influences.Len()>0){return m.Meshes[me].Vertices[0].Influences[0].BoneIndex;}
+    const c=ClipGeomId(m,id);if(c>=0){return m.Clippings[c].BoneIndex;}
+    return -1;
+}
+fn SlotIndexById(slots:[SlotInfo],id:string)->int32{for i in 0..slots.Len(){if(slots[i].Id==id){return i;}}return -1;}
+fn AddSlotIfMissing(slots:[SlotInfo],s:SlotInfo)->[SlotInfo]{var out:[SlotInfo]=[];for i in 0..slots.Len(){if(slots[i].Id==s.Id){return out;}}
+    return [];
+}
+fn PushSlot(slots:[SlotInfo],s:SlotInfo)->[SlotInfo]{var out:[SlotInfo]=[];if(SlotIndexById(slots,s.Id)>=0){return out;}return out;}
+
+// Build official logical slot list. Multi-skin mode uses one slot per SlotGroup;
+// otherwise region/mesh/clipping geometries become their own slots in draw order.
+fn BuildSlots(m:project.Model)->[SlotInfo]{
+    var out:[SlotInfo]=[];
+    if(IsSkinGrouped(m)){
+        for gi in 0..m.SlotGroups.Len(){const g=m.SlotGroups[gi];var bone=-1;var setup="";
+            for j in 0..g.Members.Len(){const id=g.Members[j];if(bone<0){bone=BoneOfGeometry(m,id);}if(setup==""){const r=RegionGeomId(m,id);if(r>=0&&m.Slots[r].Name!=""){setup=m.Slots[r].Name;}else{const me=MeshGeomId(m,id);if(me>=0&&m.Meshes[me].Name!=""){setup=m.Meshes[me].Name;}}}}
+            if(setup==""){const ph=project.SkinPlaceholderForGeometry(m,g.Setup);const pi=PlaceholderById(m,ph);if(pi>=0){setup=m.SkinPlaceholders[pi].Name;}}
+            if(setup==""){setup=g.Id;}
+            if(bone<0){bone=0;}
+            out.Push(new SlotInfo{Id:g.Id,BoneIndex:bone,Setup:setup,Kind:1,Group:gi});
+        }
+        for pa in 0..m.PathAttachments.Len(){const a=m.PathAttachments[pa];if(SlotIndexById(out,a.Slot)>=0){continue;}var b=0;for ci in 0..m.PathConstraints.Len(){const pc=m.PathConstraints[ci];if(pc.SlotName==a.Slot&&pc.Bones.Len()>0&&pc.Bones[0]>=0&&pc.Bones[0]<m.Bones.Len()){b=pc.Bones[0];break;}}out.Push(new SlotInfo{Id:a.Slot,BoneIndex:b,Setup:a.Name,Kind:5,Group:-1});}
+        const ord=project.AttachmentOrder(m);
+        for k in 0..ord.Len(){const id=ord[k].Id;if(GroupIndexForGeometry(m,id)>=0){continue;}const r=RegionGeomId(m,id);if(r>=0){out.Push(new SlotInfo{Id:id,BoneIndex:m.Slots[r].BoneIndex,Setup:m.Slots[r].Name,Kind:2,Group:-1});continue;}const me=MeshGeomId(m,id);if(me>=0){var b=0;if(m.Meshes[me].Vertices.Len()>0&&m.Meshes[me].Vertices[0].Influences.Len()>0){b=m.Meshes[me].Vertices[0].Influences[0].BoneIndex;}out.Push(new SlotInfo{Id:id,BoneIndex:b,Setup:m.Meshes[me].Name,Kind:3,Group:-1});continue;}const ci=ClipGeomId(m,id);if(ci>=0){out.Push(new SlotInfo{Id:id,BoneIndex:m.Clippings[ci].BoneIndex,Setup:m.Clippings[ci].Name,Kind:4,Group:-1});}}
+        return out;
+    }
+    const ord=project.AttachmentOrder(m);
+    var seenGroups:[int32]=[];
+    for k in 0..ord.Len(){const id=ord[k].Id;const gi=GroupIndexForGeometry(m,id);
+        if(gi>=0){var seen=false;for q in 0..seenGroups.Len(){if(seenGroups[q]==gi){seen=true;}}if(seen){continue;}seenGroups.Push(gi);}
+        const gidName=id;var slotId=id;if(gi>=0){slotId=m.SlotGroups[gi].Id;}
+        const r=RegionGeomId(m,id);if(r>=0){out.Push(new SlotInfo{Id:slotId,BoneIndex:m.Slots[r].BoneIndex,Setup:m.Slots[r].Name,Kind:2,Group:gi});continue;}
+        const me=MeshGeomId(m,id);if(me>=0){var b=0;if(m.Meshes[me].Vertices.Len()>0&&m.Meshes[me].Vertices[0].Influences.Len()>0){b=m.Meshes[me].Vertices[0].Influences[0].BoneIndex;}out.Push(new SlotInfo{Id:slotId,BoneIndex:b,Setup:m.Meshes[me].Name,Kind:3,Group:gi});continue;}
+        const ci=ClipGeomId(m,id);if(ci>=0){out.Push(new SlotInfo{Id:slotId,BoneIndex:m.Clippings[ci].BoneIndex,Setup:m.Clippings[ci].Name,Kind:4,Group:gi});}}
+    for pa in 0..m.PathAttachments.Len(){const a=m.PathAttachments[pa];if(SlotIndexById(out,a.Slot)>=0){continue;}var b=0;for ci in 0..m.PathConstraints.Len(){const pc=m.PathConstraints[ci];if(pc.SlotName==a.Slot&&pc.Bones.Len()>0&&pc.Bones[0]>=0&&pc.Bones[0]<m.Bones.Len()){b=pc.Bones[0];break;}}out.Push(new SlotInfo{Id:a.Slot,BoneIndex:b,Setup:a.Name,Kind:5,Group:-1});}
+    return out;
+}
+fn WritePathAttachment(out:bytes,placeholder:string,a:project.PathAttachment,strs:[string])->CoreResult{
+    if(a.Points.Len()<6||a.Points.Len()%2!=0){return new CoreResult{Ok:false,Error:"path attachment requires at least 2 points",Data:Bytes.New(0)};}
+    var o=CopyBytes(out);var flags=4;if(a.Name!=""&&a.Name!=placeholder){flags+=8;}if(a.Closed){flags+=16;}
+    o=CatBytes(o,B8(flags));if((flags/8)%2==1){o=CatBytes(o,StrRef(strs,a.Name));}
+    const count=a.Points.Len()/2;o=CatBytes(o,VarInt(count as int64));
+    for i in 0..a.Points.Len(){o=CatBytes(o,F32(a.Points[i]));}
+    const lens=count/3;o=CatBytes(o,VarInt(lens as int64));for i in 0..lens{o=CatBytes(o,F32(0.0));}
+    return new CoreResult{Ok:true,Error:"",Data:o};
+}
+fn SlotGeomId(m:project.Model,s:SlotInfo)->string{
+    if(s.Group>=0&&s.Group<m.SlotGroups.Len()){const g=m.SlotGroups[s.Group];if(g.Setup!=""){return g.Setup;}if(g.Members.Len()>0){return g.Members[0];}}
+    return s.Id;
+}
+fn SlotMatchesGeometry(m:project.Model,s:SlotInfo,geomId:string)->bool{
+    if(s.Group>=0&&s.Group<m.SlotGroups.Len()){const g=m.SlotGroups[s.Group];for q in 0..g.Members.Len(){if(g.Members[q]==geomId){return true;}}return false;}
+    return s.Id==geomId;
+}
+fn GeometryIdForVariant(v:project.SkinVariant)->string{return v.GeometryId;}
+
+fn WriteRegionAttachment(out:bytes,placeholder:string,r:project.RegionSlot,strs:[string])->bytes{
+    var o=CopyBytes(out);const name=r.Name;const path=r.AssetPath;var flags=0;
+    if(name!=""&&name!=placeholder){flags+=8;}
+    if(path!=""&&path!=name){flags+=16;}
+    if(r.Rotation!=0.0){flags+=128;}
+    o=CatBytes(o,B8(flags));
+    if((flags/8)%2==1){o=CatBytes(o,StrRef(strs,name));}
+    if((flags/16)%2==1){o=CatBytes(o,StrRef(strs,path));}
+    if((flags/128)%2==1){o=CatBytes(o,F32(r.Rotation));}
+    o=CatBytes(o,F32(r.X));o=CatBytes(o,F32(r.Y));o=CatBytes(o,F32(1.0));o=CatBytes(o,F32(1.0));o=CatBytes(o,F32(r.Width));o=CatBytes(o,F32(r.Height));
+    return o;
+}
+fn MeshHullNew(m:project.Model,mesh:project.MeshSlot)->int32 {const mi=project.MeshMetadataIndex(m,mesh.Id);if(mi>=0&&m.MeshMetadata[mi].Mask%2==1){return m.MeshMetadata[mi].Hull;}const tri=mesh.Indices.Len()/3;const h=mesh.Vertices.Len()*2-tri-2;if(h<0||h>mesh.Vertices.Len()){return -1;}return h;}
+fn WriteMeshAttachment(out:bytes,m:project.Model,placeholder:string,mesh:project.MeshSlot,strs:[string])->CoreResult{
+    var o=CopyBytes(out);const name=mesh.Name;const path=mesh.AssetPath;var flags=2+128;
+    if(name!=""&&name!=placeholder){flags+=8;}
+    if(path!=""&&path!=name){flags+=16;}
+    o=CatBytes(o,B8(flags));
+    if((flags/8)%2==1){o=CatBytes(o,StrRef(strs,name));}
+    if((flags/16)%2==1){o=CatBytes(o,StrRef(strs,path));}
+    const hull=MeshHullNew(m,mesh);if(hull<0){return new CoreResult{Ok:false,Error:"mesh hull cannot be represented in binary",Data:Bytes.New(0)};}
+    o=CatBytes(o,VarInt(hull as int64));o=CatBytes(o,VarInt(mesh.Vertices.Len() as int64));
+    var total=0;for i in 0..mesh.Vertices.Len(){total+=1+mesh.Vertices[i].Influences.Len();}
+    o=CatBytes(o,VarInt(total as int64));
+    for i in 0..mesh.Vertices.Len(){const v=mesh.Vertices[i];o=CatBytes(o,VarInt(v.Influences.Len() as int64));for k in 0..v.Influences.Len(){const inf=v.Influences[k];o=CatBytes(o,VarInt(inf.BoneIndex as int64));o=CatBytes(o,F32(inf.X));o=CatBytes(o,F32(inf.Y));o=CatBytes(o,F32((inf.WeightUnits as float64)/1000000.0));}}
+    for i in 0..mesh.Vertices.Len(){o=CatBytes(o,F32(mesh.Vertices[i].U));o=CatBytes(o,F32(mesh.Vertices[i].V));}
+    const tris=(mesh.Vertices.Len()*2-hull-2)*3;if(tris!=mesh.Indices.Len()){return new CoreResult{Ok:false,Error:"mesh triangle count does not match hull",Data:Bytes.New(0)};}
+    for i in 0..mesh.Indices.Len(){o=CatBytes(o,VarInt(mesh.Indices[i] as int64));}
+    o=CatBytes(o,VarInt(0));
+    const mi=project.MeshMetadataIndex(m,mesh.Id);
+    if(mi<0){o=CatBytes(o,VarInt(0));o=CatBytes(o,F32(0.0));o=CatBytes(o,F32(0.0));}
+    else{const md=m.MeshMetadata[mi];o=CatBytes(o,VarInt(md.Edges.Len() as int64));for k in 0..md.Edges.Len(){o=CatBytes(o,VarInt(md.Edges[k] as int64));}o=CatBytes(o,F32(md.Width));o=CatBytes(o,F32(md.Height));}
+    return new CoreResult{Ok:true,Error:"",Data:o};
+}
+fn WriteClippingAttachment(out:bytes,m:project.Model,placeholder:string,clip:project.Clipping,strs:[string],slots:[SlotInfo])->CoreResult{
+    var o=CopyBytes(out);var flags=6+32;if(clip.Name!=""&&clip.Name!=placeholder){flags+=8;}
+    o=CatBytes(o,B8(flags));if((flags/8)%2==1){o=CatBytes(o,StrRef(strs,clip.Name));}
+    var endIdx:int32=slots.Len()-1;
+    if(clip.EndKind==1||clip.EndKind==2){var found=-1;for i in 0..slots.Len(){if(slots[i].Id==clip.EndId){found=i;}}
+        if(found<0&&clip.EndKind==1){const r=RegionGeomId(m,clip.EndId);if(r>=0){const sid=m.Slots[r].Id;for i in 0..slots.Len(){if(slots[i].Id==sid){found=i;}}}}
+        if(found<0){return new CoreResult{Ok:false,Error:"clipping end slot cannot be resolved",Data:Bytes.New(0)};}endIdx=found;}
+    if(endIdx<0){return new CoreResult{Ok:false,Error:"clipping requires a slot",Data:Bytes.New(0)};}
+    o=CatBytes(o,VarInt(endIdx as int64));
+    o=CatBytes(o,VarInt((clip.Points.Len()/2) as int64));
+    for i in 0..clip.Points.Len(){o=CatBytes(o,F32(clip.Points[i]));}
+    o=CatBytes(o,B32(EncColorHex(clip.Color,-1)));
+    return new CoreResult{Ok:true,Error:"",Data:o};
+}
+
+// ---------- constraint writers ----------
+fn WriteIkConstraint(out:bytes,m:project.Model,c:project.IkConstraint,strs:[string])->bytes{
+    var o=CopyBytes(out);o=CatBytes(o,WStr(c.Id));o=CatBytes(o,B8(0));
+    var n=0;if(c.Root>=0&&c.Root<m.Bones.Len()){n+=1;}if(c.Child>=0&&c.Child<m.Bones.Len()&&c.Child!=c.Root){n+=1;}
+    o=CatBytes(o,VarInt(n as int64));if(c.Root>=0&&c.Root<m.Bones.Len()){o=CatBytes(o,VarInt(c.Root as int64));}if(c.Child>=0&&c.Child<m.Bones.Len()&&c.Child!=c.Root){o=CatBytes(o,VarInt(c.Child as int64));}
+    var target=c.Root;var bound=false;for i in 0..m.IkBindings.Len(){if(m.IkBindings[i].Id==c.Id&&m.IkBindings[i].BoneIndex>=0&&m.IkBindings[i].BoneIndex<m.Bones.Len()){target=m.IkBindings[i].BoneIndex;bound=true;}}if(!bound){const poses=project.Evaluate(m,-1,0.0);for bi in 0..poses.Len(){if(Math.Abs(poses[bi].X-c.TargetX)<0.001&&Math.Abs(poses[bi].Y-c.TargetY)<0.001){target=bi;break;}}}
+    o=CatBytes(o,VarInt(target as int64));
+    var flags=0;if(c.Bend<=0){flags+=4;}
+    var mix=1.0;for i in 0..m.IkMixes.Len(){if(m.IkMixes[i].Id==c.Id){mix=m.IkMixes[i].Value;}}
+    if(mix!=0.0){flags+=32;if(mix!=1.0){flags+=64;}}
+    o=CatBytes(o,B8(flags));if((flags/64)%2==1){o=CatBytes(o,F32(mix));}
+    return o;
+}
+fn WriteTransformConstraint(out:bytes,m:project.Model,c:project.TransformConstraint,strs:[string])->bytes{
+    var o=CopyBytes(out);o=CatBytes(o,WStr(c.Id));o=CatBytes(o,B8(2));
+    o=CatBytes(o,VarInt(c.Bones.Len() as int64));for i in 0..c.Bones.Len(){o=CatBytes(o,VarInt(c.Bones[i] as int64));}
+    o=CatBytes(o,VarInt(c.SourceBone as int64));
+    var flags=0;if(c.Local){flags+=2+4;}if(c.Relative){flags+=8;}
+    o=CatBytes(o,B8(flags));
+    var offFlags=63;o=CatBytes(o,B8(offFlags));
+    o=CatBytes(o,F32(c.OffsetRotation));o=CatBytes(o,F32(c.OffsetX));o=CatBytes(o,F32(c.OffsetY));o=CatBytes(o,F32(c.OffsetScaleX));o=CatBytes(o,F32(c.OffsetScaleY));o=CatBytes(o,F32(c.OffsetShearY));
+    var mixFlags=0;if(c.MixRotate!=0.0){mixFlags+=1;}if(c.MixX!=0.0){mixFlags+=2;}if(c.MixY!=0.0){mixFlags+=4;}if(c.MixScaleX!=0.0){mixFlags+=8;}if(c.MixScaleY!=0.0){mixFlags+=16;}if(c.MixShearY!=0.0){mixFlags+=32;}
+    o=CatBytes(o,B8(mixFlags));
+    if(mixFlags%2==1){o=CatBytes(o,F32(c.MixRotate));}if((mixFlags/2)%2==1){o=CatBytes(o,F32(c.MixX));}if((mixFlags/4)%2==1){o=CatBytes(o,F32(c.MixY));}
+    if((mixFlags/8)%2==1){o=CatBytes(o,F32(c.MixScaleX));}if((mixFlags/16)%2==1){o=CatBytes(o,F32(c.MixScaleY));}if((mixFlags/32)%2==1){o=CatBytes(o,F32(c.MixShearY));}
+    return o;
+}
+fn PathSlotBinaryIndex(m:project.Model,c:project.PathConstraint,slots:[SlotInfo])->int32{
+    if(c.SlotName!=""){const direct=SlotIndexById(slots,c.SlotName);if(direct>=0){return direct;}const gi=GroupIndexForGeometry(m,c.SlotName);if(gi>=0){for i in 0..slots.Len(){if(slots[i].Id==m.SlotGroups[gi].Id){return i;}}}}
+    if(c.Points.Len()>=6){for pi in 0..m.PathAttachments.Len(){const a=m.PathAttachments[pi];if(a.Slot==c.SlotName||a.Slot==c.Id){const direct=SlotIndexById(slots,a.Slot);if(direct>=0){return direct;}}}}
+    if(c.Slot>=0&&c.Slot<m.Slots.Len()){const id=m.Slots[c.Slot].Id;const idx=SlotIndexById(slots,id);if(idx>=0){return idx;}const g=GroupIndexForGeometry(m,id);if(g>=0){for i in 0..slots.Len(){if(slots[i].Kind==1&&slots[i].Id==m.SlotGroups[g].Id){return i;}}}}
+    return -1;
+}
+fn WritePathConstraint(out:bytes,m:project.Model,c:project.PathConstraint,strs:[string],slots:[SlotInfo])->CoreResult{
+    var o=CopyBytes(out);o=CatBytes(o,WStr(c.Id));o=CatBytes(o,B8(1));
+    o=CatBytes(o,VarInt(c.Bones.Len() as int64));for i in 0..c.Bones.Len(){o=CatBytes(o,VarInt(c.Bones[i] as int64));}
+    const si=PathSlotBinaryIndex(m,c,slots);if(si<0){return new CoreResult{Ok:false,Error:"path constraint slot cannot be resolved",Data:Bytes.New(0)};}
+    o=CatBytes(o,VarInt(si as int64));
+    var posBin=0;if(c.PositionMode==0){posBin=1;}
+    const spBin=c.SpacingMode;const rotBin=c.RotateMode;
+    var flags=0;flags+=(posBin%2)*2;flags+=((spBin%4)*4);flags+=((rotBin%4)*16);
+    o=CatBytes(o,B8(flags));
+    o=CatBytes(o,F32(c.Position));o=CatBytes(o,F32(c.Spacing));o=CatBytes(o,F32(c.MixRotate));o=CatBytes(o,F32(c.MixX));o=CatBytes(o,F32(c.MixY));
+    return new CoreResult{Ok:true,Error:"",Data:o};
+}
+fn WritePhysicsConstraint(out:bytes,m:project.Model,c:project.PhysicsConstraint,strs:[string])->bytes{
+    var o=CopyBytes(out);o=CatBytes(o,WStr(c.Id));o=CatBytes(o,B8(3));o=CatBytes(o,VarInt(c.Bone as int64));
+    var flags=0;if(c.X!=0.0){flags+=2;}if(c.Y!=0.0){flags+=4;}if(c.Rotate!=0.0){flags+=8;}if(c.ScaleX!=0.0){flags+=16;}if(c.ShearX!=0.0){flags+=32;}flags+=128;
+    o=CatBytes(o,B8(flags));
+    if((flags/2)%2==1){o=CatBytes(o,F32(c.X));}if((flags/4)%2==1){o=CatBytes(o,F32(c.Y));}if((flags/8)%2==1){o=CatBytes(o,F32(c.Rotate));}
+    if((flags/16)%2==1){o=CatBytes(o,F32(c.ScaleX));}if((flags/32)%2==1){o=CatBytes(o,F32(c.ShearX));}
+    o=CatBytes(o,B8(60));o=CatBytes(o,F32(c.Inertia));o=CatBytes(o,F32(c.Strength));o=CatBytes(o,F32(c.Damping));
+    if((flags/128)%2==1){var mass=1.0;if(c.Mass!=0.0){mass=c.Mass;}o=CatBytes(o,F32(1.0/mass));}
+    o=CatBytes(o,F32(c.Wind));o=CatBytes(o,F32(c.Gravity));
+    var gf=0;if(c.Mix!=1.0){gf+=128;}o=CatBytes(o,B8(gf));if(gf==128){o=CatBytes(o,F32(c.Mix));}
+    return o;
+}
+
+fn HasCurve(m:project.Model,ci:int32,b:int32,start:float64,end:float64,ch:int32)->bool {for i in 0..m.Curves.Len(){const c=m.Curves[i];if(c.ClipIndex==ci&&c.BoneIndex==b&&c.Channel==ch&&Math.Abs(c.Start-start)<0.000001&&Math.Abs(c.End-end)<0.000001){return true;}}return false;}
+fn CurveAt(m:project.Model,ci:int32,b:int32,start:float64,end:float64,ch:int32)->project.Curve {for i in 0..m.Curves.Len(){const c=m.Curves[i];if(c.ClipIndex==ci&&c.BoneIndex==b&&c.Channel==ch&&Math.Abs(c.Start-start)<0.000001&&Math.Abs(c.End-end)<0.000001){return new project.Curve{ClipIndex:c.ClipIndex,BoneIndex:c.BoneIndex,Start:c.Start,End:c.End,Channel:c.Channel,X1:c.X1,Y1:c.Y1,X2:c.X2,Y2:c.Y2,Source:[]};}}return new project.Curve{ClipIndex:-1,BoneIndex:-1,Start:0.0,End:0.0,Channel:-1,X1:0.0,Y1:0.0,X2:0.0,Y2:0.0,Source:[]};}
+fn ScaleCurveAt(m:project.Model,ci:int32,b:int32,axis:int32,start:float64)->int32{for i in 0..m.ScaleCurves.Len(){const c=m.ScaleCurves[i];if(c.ClipIndex==ci&&c.BoneIndex==b&&c.Axis==axis&&Math.Abs(c.Start-start)<0.000001){return i;}}return -1;}
+fn ShearCurveAt(m:project.Model,ci:int32,b:int32,axis:int32,start:float64)->int32{for i in 0..m.ShearCurves.Len(){const c=m.ShearCurves[i];if(c.ClipIndex==ci&&c.BoneIndex==b&&c.Axis==axis&&Math.Abs(c.Start-start)<0.000001){return i;}}return -1;}
+fn WriteCurveFloats(out:bytes,c:project.Curve)->bytes {return CatBytes(out,CatBytes(F32(c.X1),CatBytes(F32(c.Y1),CatBytes(F32(c.X2),F32(c.Y2)))));}
+fn WriteTimeline1Curve(out:bytes,m:project.Model,ci:int32,b:int32,axis:int32,scale:bool,start:float64,end:float64)->bytes{
+    var idx=ShearCurveAt(m,ci,b,axis,start);if(scale){idx=ScaleCurveAt(m,ci,b,axis,start);}
+    if(idx>=0){
+        if(scale){const c=m.ScaleCurves[idx];return CatBytes(out,CatBytes(F32(c.X1),CatBytes(F32(c.Y1),CatBytes(F32(c.X2),F32(c.Y2)))));}
+        const c=m.ShearCurves[idx];return CatBytes(out,CatBytes(F32(c.X1),CatBytes(F32(c.Y1),CatBytes(F32(c.X2),F32(c.Y2)))));
+    }
+    return CatBytes(out,B8(0));
+}
+fn BoneTimelineCount2(m:project.Model,ci:int32,b:int32)->int32{
+    const clip=m.Clips[ci];var c=0;
+    for k in 0..clip.Keys.Len(){if(clip.Keys[k].BoneIndex==b){c+=2;break;}}
+    for axis in 0..2{for k in 0..m.ScaleKeys.Len(){const sk=m.ScaleKeys[k];if(sk.ClipIndex==ci&&sk.BoneIndex==b&&sk.Axis==axis){c+=1;break;}}}
+    for axis in 0..2{for k in 0..m.ShearKeys.Len(){const sk=m.ShearKeys[k];if(sk.ClipIndex==ci&&sk.BoneIndex==b&&sk.Axis==axis){c+=1;break;}}}
+    return c;
+}
+fn WriteOneAxisTimeline2(m:project.Model,prefix:bytes,ci:int32,b:int32,axis:int32,scale:bool)->bytes{
+    var out=CopyBytes(prefix);var count=0;
+    if(scale){for k in 0..m.ScaleKeys.Len(){const sk=m.ScaleKeys[k];if(sk.ClipIndex==ci&&sk.BoneIndex==b&&sk.Axis==axis){count+=1;}}}
+    else{for k in 0..m.ShearKeys.Len(){const sk=m.ShearKeys[k];if(sk.ClipIndex==ci&&sk.BoneIndex==b&&sk.Axis==axis){count+=1;}}}
+    if(count==0){return out;}
+    var bez=0;var prevT=0.0;var have=false;
+    if(scale){for k in 0..m.ScaleKeys.Len(){const sk=m.ScaleKeys[k];if(sk.ClipIndex!=ci||sk.BoneIndex!=b||sk.Axis!=axis){continue;}if(have&&ScaleCurveAt(m,ci,b,axis,prevT)>=0){bez+=1;}have=true;prevT=sk.Time;}}
+    else{for k in 0..m.ShearKeys.Len(){const sk=m.ShearKeys[k];if(sk.ClipIndex!=ci||sk.BoneIndex!=b||sk.Axis!=axis){continue;}if(have&&ShearCurveAt(m,ci,b,axis,prevT)>=0){bez+=1;}have=true;prevT=sk.Time;}}
+    var kind=8+axis;if(scale){kind=5+axis;}
+    out=CatBytes(out,B8(kind));out=CatBytes(out,VarInt(count as int64));out=CatBytes(out,VarInt(bez as int64));
+    var first=true;var prevStep=false;var pT=0.0;
+    if(scale){const setup=project.SetupScale(m,b,axis);for k in 0..m.ScaleKeys.Len(){const sk=m.ScaleKeys[k];if(sk.ClipIndex!=ci||sk.BoneIndex!=b||sk.Axis!=axis){continue;}var abs=sk.Value;if(sk.Source){abs*=setup;}out=CatBytes(out,CatBytes(F32(sk.Time),F32(abs)));if(!first){if(prevStep){out=CatBytes(out,B8(1));}else if(ScaleCurveAt(m,ci,b,axis,pT)>=0){out=CatBytes(out,B8(2));out=WriteTimeline1Curve(out,m,ci,b,axis,true,pT,sk.Time);}else{out=CatBytes(out,B8(0));}}first=false;prevStep=sk.Step;pT=sk.Time;}}
+    else{const setup=project.SetupShear(m,b,axis);for k in 0..m.ShearKeys.Len(){const sk=m.ShearKeys[k];if(sk.ClipIndex!=ci||sk.BoneIndex!=b||sk.Axis!=axis){continue;}var abs=sk.Value;if(sk.Source){abs+=setup;}out=CatBytes(out,CatBytes(F32(sk.Time),F32(abs)));if(!first){if(prevStep){out=CatBytes(out,B8(1));}else if(ShearCurveAt(m,ci,b,axis,pT)>=0){out=CatBytes(out,B8(2));out=WriteTimeline1Curve(out,m,ci,b,axis,false,pT,sk.Time);}else{out=CatBytes(out,B8(0));}}first=false;prevStep=sk.Step;pT=sk.Time;}}
+    return out;
+}
+fn WriteBoneTimelines2(m:project.Model,prefix:bytes,ci:int32,b:int32)->bytes{
+    var out=CopyBytes(prefix);const clip=m.Clips[ci];var keyCount=0;for k in 0..clip.Keys.Len(){if(clip.Keys[k].BoneIndex==b){keyCount+=1;}}
+    const tl=BoneTimelineCount2(m,ci,b);if(tl==0){return out;}
+    out=CatBytes(out,VarInt(b as int64));out=CatBytes(out,VarInt(tl as int64));
+    if(keyCount>0){
+        var rotBez=0;var trBez=0;var prevT=0.0;var have=false;var prevStep=false;
+        for k in 0..clip.Keys.Len(){const key=clip.Keys[k];if(key.BoneIndex!=b){continue;}if(have){if(!((prevStep)&&false)){if(HasCurve(m,ci,b,prevT,key.Time,2)){rotBez+=1;}}}have=true;prevT=key.Time;var ps=false;for q in 0..k{const pk=clip.Keys[q];if(pk.BoneIndex==b&&pk.Time==prevT){ps=(pk.StepMask/4)%2==1;}}prevStep=ps;}
+        have=false;for k in 0..clip.Keys.Len(){const key=clip.Keys[k];if(key.BoneIndex!=b){continue;}if(have){if(HasCurve(m,ci,b,prevT,key.Time,0)&&HasCurve(m,ci,b,prevT,key.Time,1)){trBez+=2;}}have=true;prevT=key.Time;}
+        out=CatBytes(out,B8(0));out=CatBytes(out,VarInt(keyCount as int64));out=CatBytes(out,VarInt(rotBez as int64));
+        var first=true;var pStep=false;var pT=0.0;
+        for k in 0..clip.Keys.Len(){const key=clip.Keys[k];if(key.BoneIndex!=b){continue;}out=CatBytes(out,CatBytes(F32(key.Time),F32(key.Rotation)));if(!first){if(pStep){out=CatBytes(out,B8(1));}else if(HasCurve(m,ci,b,pT,key.Time,2)){out=CatBytes(out,B8(2));out=WriteCurveFloats(out,CurveAt(m,ci,b,pT,key.Time,2));}else{out=CatBytes(out,B8(0));}}first=false;pStep=(key.StepMask/4)%2==1;pT=key.Time;}
+        out=CatBytes(out,B8(1));out=CatBytes(out,VarInt(keyCount as int64));out=CatBytes(out,VarInt(trBez as int64));
+        first=true;pStep=false;pT=0.0;
+        for k in 0..clip.Keys.Len(){const key=clip.Keys[k];if(key.BoneIndex!=b){continue;}out=CatBytes(out,F32(key.Time));out=CatBytes(out,F32(key.X));out=CatBytes(out,F32(key.Y));if(!first){if(pStep){out=CatBytes(out,B8(1));}else if(HasCurve(m,ci,b,pT,key.Time,0)&&HasCurve(m,ci,b,pT,key.Time,1)){out=CatBytes(out,B8(2));out=WriteCurveFloats(out,CurveAt(m,ci,b,pT,key.Time,0));out=WriteCurveFloats(out,CurveAt(m,ci,b,pT,key.Time,1));}else{out=CatBytes(out,B8(0));}}first=false;pStep=(key.StepMask/2)%2==1;pT=key.Time;}
+    }
+    for axis in 0..2{out=WriteOneAxisTimeline2(m,out,ci,b,axis,true);}
+    for axis in 0..2{out=WriteOneAxisTimeline2(m,out,ci,b,axis,false);}
+    return out;
+}
+fn EventDefIndex(m:project.Model,name:string)->int32 {for i in 0..m.EventDefinitions.Len(){if(m.EventDefinitions[i].Name==name){return i;}}return -1;}
+fn AttachmentPlaceholderName(m:project.Model,slotId:string,geomId:string)->string{
+    if(m.SlotGroups.Len()>0){const ph=project.SkinPlaceholderForGeometry(m,geomId);const pi=PlaceholderById(m,ph);if(pi>=0){return m.SkinPlaceholders[pi].Name;}}
+    const r=RegionGeomId(m,geomId);if(r>=0){return m.Slots[r].Name;}
+    const me=MeshGeomId(m,geomId);if(me>=0){return m.Meshes[me].Name;}
+    const c=ClipGeomId(m,geomId);if(c>=0){return m.Clippings[c].Name;}
+    return slotId;
+}
+fn TintChannel(out:bytes,v:float64)->bytes{var x=(Math.Max(0.0,Math.Min(1.0,v))*255.0+0.5) as int32;return CatBytes(out,B8(x));}
+fn FindTintCurveFor(m:project.Model,ci:int32,target:string,mask:int32,start:float64)->int32{
+    for i in 0..m.TintCurves.Len(){const c=m.TintCurves[i];if(c.ClipIndex==ci&&c.TargetId==target&&c.Mask==mask&&Math.Abs(c.Start-start)<0.00001){return i;}}
+    return -1;
+}
+fn WriteSlotColorTrack(out:bytes,m:project.Model,ci:int32,slotInfo:SlotInfo,mask:int32)->bytes{
+    var out2=CopyBytes(out);const c=m.Clips[ci];var count=0;for k in 0..m.TintKeys.Len(){const tk=m.TintKeys[k];if(tk.ClipIndex==ci&&tk.TargetId==slotInfo.Id&&tk.Mask==mask){count+=1;}}
+    if(count==0){return out2;}
+    var kind=1;var ch=4;if(mask==1){kind=2;ch=3;}else if(mask==2){kind=5;ch=1;}
+    var bez=0;var prevTime=0.0;var prevStep=false;var seen=false;
+    for k in 0..m.TintKeys.Len(){const tk=m.TintKeys[k];if(tk.ClipIndex!=ci||tk.TargetId!=slotInfo.Id||tk.Mask!=mask){continue;}
+        if(seen&&!prevStep&&FindTintCurveFor(m,ci,slotInfo.Id,mask,prevTime)>=0){bez+=ch;}
+        seen=true;prevTime=tk.Time;prevStep=tk.Step;
+    }
+    out2=CatBytes(out2,B8(kind));out2=CatBytes(out2,VarInt(count as int64));out2=CatBytes(out2,VarInt(bez as int64));
+    var first=true;var pStep=false;var pTime=0.0;
+    for k in 0..m.TintKeys.Len(){const tk=m.TintKeys[k];if(tk.ClipIndex!=ci||tk.TargetId!=slotInfo.Id||tk.Mask!=mask){continue;}
+        out2=CatBytes(out2,F32(tk.Time));
+        if(ch==1){out2=TintChannel(out2,tk.Value.A);}
+        else{out2=TintChannel(out2,tk.Value.R);out2=TintChannel(out2,tk.Value.G);out2=TintChannel(out2,tk.Value.B);if(ch==4){out2=TintChannel(out2,tk.Value.A);}}
+        if(!first){
+            if(pStep){out2=CatBytes(out2,B8(1));}
+            else{const cv=FindTintCurveFor(m,ci,slotInfo.Id,mask,pTime);if(cv>=0){const tc=m.TintCurves[cv];if(tc.Channels.Len()!=ch*6){return out2;}out2=CatBytes(out2,B8(2));for q in 0..ch{for z in 0..4{out2=CatBytes(out2,F32(tc.Channels[q*6+2+z]));}}}else{out2=CatBytes(out2,B8(0));}}
+        }
+        first=false;pStep=tk.Step;pTime=tk.Time;
+    }
+    return out2;
+}
+fn WriteSlotAttachmentTrack(out:bytes,m:project.Model,ci:int32,slotInfo:SlotInfo)->bytes{
+    var out2=CopyBytes(out);var count=0;
+    for k in 0..m.AttachmentKeys.Len(){const ak=m.AttachmentKeys[k];if(ak.ClipIndex==ci&&ak.GroupId==slotInfo.Id){count+=1;}}
+    if(m.SlotGroups.Len()>0){for k in 0..m.SkinKeys.Len(){const sk=m.SkinKeys[k];if(sk.ClipIndex==ci&&sk.GroupId==slotInfo.Id){count+=1;}}}
+    if(count==0){return out2;}
+    out2=CatBytes(out2,B8(0));out2=CatBytes(out2,VarInt(count as int64));
+    var first=true;var pStep=false;
+    for k in 0..m.AttachmentKeys.Len(){const ak=m.AttachmentKeys[k];if(ak.ClipIndex!=ci||ak.GroupId!=slotInfo.Id){continue;}
+        var name="";if(ak.Active!=""){const pi=PlaceholderById(m,ak.Active);if(pi>=0){name=m.SkinPlaceholders[pi].Name;}else{name=ak.Active;}}
+        out2=CatBytes(out2,F32(ak.Time));out2=CatBytes(out2,StrRef_bin(name));
+    }
+    for k in 0..m.SkinKeys.Len(){const sk=m.SkinKeys[k];if(sk.ClipIndex!=ci||sk.GroupId!=slotInfo.Id){continue;}var name="";const pi=PlaceholderById(m,sk.PlaceholderId);if(pi>=0){name=m.SkinPlaceholders[pi].Name;}out2=CatBytes(out2,F32(sk.Time));out2=CatBytes(out2,StrRef_bin(name));}
+    return out2;
+}
+var gStrs:[string]=[];
+fn StrRef_bin(s:string)->bytes {return StrRef(gStrs,s);}
+fn SlotTimelineCount(m:project.Model,ci:int32,si:int32,slots:[SlotInfo])->int32{
+    const s=slots[si];var n=0;const clip=m.Clips[ci];
+    for k in 0..m.AttachmentKeys.Len(){const ak=m.AttachmentKeys[k];if(ak.ClipIndex==ci&&ak.GroupId==s.Id){n+=1;break;}}
+    for k in 0..m.SkinKeys.Len(){const sk=m.SkinKeys[k];if(sk.ClipIndex==ci&&sk.GroupId==s.Id){n+=1;break;}}
+    for mask in 1..4{var has=false;for k in 0..m.TintKeys.Len(){const tk=m.TintKeys[k];if(tk.ClipIndex==ci&&tk.TargetId==s.Id&&tk.Mask==mask){has=true;}}if(has){n+=1;}}
+    return n;
+}
+fn WriteIkTimeline(out:bytes,m:project.Model,ci:int32,ikIndex:int32)->bytes{
+    const c=m.Ik[ikIndex];var count=0;for k in 0..m.IkKeys.Len(){const ik=m.IkKeys[k];if(ik.ClipIndex==ci&&ik.Id==c.Id&&ik.Channel==2){count+=1;}}
+    if(count==0){return out;}
+    var o=CopyBytes(out);o=CatBytes(o,VarInt(ikIndex as int64));o=CatBytes(o,VarInt(count as int64));o=CatBytes(o,VarInt(0));
+    var first=true;var pStep=false;
+    for k in 0..m.IkKeys.Len(){const ik=m.IkKeys[k];if(ik.ClipIndex!=ci||ik.Id!=c.Id||ik.Channel!=2){continue;}
+        var flags=0;if(ik.Value!=0.0){flags+=1;if(ik.Value!=1.0){flags+=2;}}if(c.Bend>0){flags+=8;}
+        if(!first&&pStep){flags+=64;}
+        o=CatBytes(o,B8(flags));o=CatBytes(o,F32(ik.Time));if(ik.Value!=1.0){o=CatBytes(o,F32(ik.Value));}
+        first=false;pStep=ik.Step;
+    }
+    return o;
+}
+fn WriteAttachmentTimelineSection(out:bytes,m:project.Model,ci:int32,slots:[SlotInfo])->bytes{
+    var o=CopyBytes(out);var skinCount=0;var activeSkins:[int32]=[];
+    for si in 0..m.Skins.Len(){var used=false;for k in 0..m.DeformKeys.Len(){const dk=m.DeformKeys[k];if(dk.ClipIndex!=ci){continue;}const vi=project.SkinVariantNameForGeometry(m,dk.MeshId);var sid=0;if(m.Skins.Len()>0){if(vi==m.Skins[0].Name){sid=0;}else{for q in 1..m.Skins.Len(){if(m.Skins[q].Name==vi){sid=q;}}}}if(sid==si){used=true;}}if(used){skinCount+=1;activeSkins.Push(si);}}
+    if(skinCount==0){o=CatBytes(o,VarInt(0));return o;}
+    o=CatBytes(o,VarInt(skinCount as int64));
+    for q in 0..activeSkins.Len(){const skinIdx=activeSkins[q];o=CatBytes(o,VarInt(skinIdx as int64));
+        var slotList:[int32]=[];
+        for si in 0..slots.Len(){if(slots[si].Kind==4){continue;}var used=false;for k in 0..m.DeformKeys.Len(){const dk=m.DeformKeys[k];if(dk.ClipIndex!=ci){continue;}const vi=project.SkinVariantNameForGeometry(m,dk.MeshId);var sid=0;if(m.Skins.Len()>0){if(vi==m.Skins[0].Name){sid=0;}else{for z in 1..m.Skins.Len(){if(m.Skins[z].Name==vi){sid=z;}}}}if(sid==skinIdx){const gi=GroupIndexForGeometry(m,dk.MeshId);if(gi>=0&&m.SlotGroups[gi].Id==slots[si].Id){used=true;}}else if(m.SkinVariants.Len()==0&&slots[si].Kind==3&&slots[si].Id==dk.MeshId){used=true;}}if(used){slotList.Push(si);}}
+        o=CatBytes(o,VarInt(slotList.Len() as int64));
+        for z in 0..slotList.Len(){const si=slotList[z];o=CatBytes(o,VarInt(si as int64));var entries=0;for k in 0..m.DeformKeys.Len(){const dk=m.DeformKeys[k];if(dk.ClipIndex!=ci){continue;}/* count distinct later */} 
+            // entries are per distinct mesh attachment in this slot
+            var names:[string]=[];for k in 0..m.DeformKeys.Len(){const dk=m.DeformKeys[k];if(dk.ClipIndex!=ci){continue;}const vi=project.SkinVariantNameForGeometry(m,dk.MeshId);var sid=0;if(m.Skins.Len()>0){if(vi==m.Skins[0].Name){sid=0;}else{for w in 1..m.Skins.Len(){if(m.Skins[w].Name==vi){sid=w;}}}}if(sid!=skinIdx){continue;}const gi=GroupIndexForGeometry(m,dk.MeshId);var belongs=false;if(gi>=0&&m.SlotGroups[gi].Id==slots[si].Id){belongs=true;}if(m.SkinVariants.Len()==0&&slots[si].Kind==3&&slots[si].Id==dk.MeshId){belongs=true;}if(!belongs){continue;}const nm=AttachmentPlaceholderName(m,slots[si].Id,dk.MeshId);if(!ListHas(names,nm)){names.Push(nm);}}
+            o=CatBytes(o,VarInt(names.Len() as int64));
+            for ni in 0..names.Len(){const nm=names[ni];o=CatBytes(o,StrRef_bin(nm));o=CatBytes(o,B8(0));
+                var fcount=0;for k in 0..m.DeformKeys.Len(){const dk=m.DeformKeys[k];if(dk.ClipIndex==ci){const nm2=AttachmentPlaceholderName(m,slots[si].Id,dk.MeshId);if(nm2==nm){fcount+=1;}}}
+                o=CatBytes(o,VarInt(fcount as int64));
+                var idxs:[int32]=[];for k in 0..m.DeformKeys.Len(){const dk=m.DeformKeys[k];if(dk.ClipIndex==ci&&AttachmentPlaceholderName(m,slots[si].Id,dk.MeshId)==nm){idxs.Push(k);}}
+                var bezC=0;for qi in 0..idxs.Len(){if(qi+1>=idxs.Len()){continue;}const dk=m.DeformKeys[idxs[qi]];if(!dk.Step&&project.DeformCurveIndex(m,ci,dk.MeshId,dk.Time)>=0){bezC+=1;}}
+                o=CatBytes(o,VarInt(bezC as int64));
+                var firstKey=true;var pStep=false;var pTime=0.0;
+                // write first time then spans/frame with next times
+                if(fcount>0){o=CatBytes(o,F32(m.DeformKeys[idxs[0]].Time));}
+                for fi in 0..idxs.Len(){const dk=m.DeformKeys[idxs[fi]];o=CatBytes(o,VarInt(dk.Values.Len() as int64));if(dk.Values.Len()>0){o=CatBytes(o,VarInt(0));for v in 0..dk.Values.Len(){o=CatBytes(o,F32(dk.Values[v]));}}
+                    if(fi+1<idxs.Len()){o=CatBytes(o,F32(m.DeformKeys[idxs[fi+1]].Time));
+                        if(dk.Step){o=CatBytes(o,B8(1));}
+                        else{const ciCurve=project.DeformCurveIndex(m,ci,dk.MeshId,dk.Time);if(ciCurve>=0){const dc=m.DeformCurves[ciCurve];o=CatBytes(o,B8(2));o=CatBytes(o,F32(dc.X1));o=CatBytes(o,F32(dc.Y1));o=CatBytes(o,F32(dc.X2));o=CatBytes(o,F32(dc.Y2));}else{o=CatBytes(o,B8(0));}}
+                    }
+                }
+            }
+        }
+    }
+    return o;
+}
+fn WriteDrawOrderSection(out:bytes,m:project.Model,ci:int32,slots:[SlotInfo])->bytes{
+    var o=CopyBytes(out);var keys:[int32]=[];for k in 0..m.DrawKeys.Len(){if(m.DrawKeys[k].ClipIndex==ci){keys.Push(k);}}
+    // verify strictly increasing times
+    o=CatBytes(o,VarInt(keys.Len() as int64));
+    for q in 0..keys.Len(){const dk=m.DrawKeys[keys[q]];o=CatBytes(o,F32(dk.Time));
+        o=CatBytes(o,VarInt(slots.Len() as int64));
+        for si in 0..slots.Len(){var targetPos=-1;for ti in 0..dk.Ids.Len(){if(dk.Ids[ti]==slots[si].Id||SlotMatchesGeometry(m,slots[si],dk.Ids[ti])){targetPos=ti;break;}}
+            if(targetPos<0){targetPos=si;}
+            o=CatBytes(o,VarInt(si as int64));const off=targetPos-si;o=CatBytes(o,VarU32Bits(off));
+        }
+    }
+    return o;
+}
+fn WriteEventSection(out:bytes,m:project.Model,ci:int32)->CoreResult{
+    var o=CopyBytes(out);var count=0;for k in 0..m.EventKeys.Len(){if(m.EventKeys[k].ClipIndex==ci){count+=1;}}
+    o=CatBytes(o,VarInt(count as int64));
+    for k in 0..m.EventKeys.Len(){const ek=m.EventKeys[k];if(ek.ClipIndex!=ci){continue;}const di=EventDefIndex(m,ek.Name);if(di<0){return new CoreResult{Ok:false,Error:"event definition missing for event key",Data:Bytes.New(0)};}const def=m.EventDefinitions[di];var iv=def.Integer;if(ek.OverrideMask%2!=0){iv=ek.Integer;}var fv=def.Number;if((ek.OverrideMask/2)%2!=0){fv=ek.Number;}var tv=def.Text;if((ek.OverrideMask/4)%2!=0){tv=ek.Text;}o=CatBytes(o,F32(ek.Time));o=CatBytes(o,VarInt(di as int64));o=CatBytes(o,VarInt(ZigZag(iv)));o=CatBytes(o,F32(fv));o=CatBytes(o,WStrNonNull(tv));}
+    return new CoreResult{Ok:true,Error:"",Data:o};
+}
+
+// ---------- raw constraint timeline bridge (official JSON shape <-> binary) ----------
+class RawClipSet { Ok:bool; Error:string; HasIk:bool; IkRaw:string; HasTransform:bool; TransformRaw:string; HasPath:bool; PathRaw:string; HasPhysics:bool; PhysicsRaw:string; HasSlider:bool; SliderRaw:string; }
+fn RawClipSetFor(m:project.Model,clip:string)->RawClipSet{
+    var res=new RawClipSet{Ok:true,Error:"",HasIk:false,IkRaw:"",HasTransform:false,TransformRaw:"",HasPath:false,PathRaw:"",HasPhysics:false,PhysicsRaw:"",HasSlider:false,SliderRaw:""};
+    if(m.ExtraAnimationsRaw==""){return res;}
+    const data=m.ExtraAnimationsRaw.AsBytes();const scan=jsonwire.scan_window(data,0,data.Len(),65536,64,8192);
+    if(!scan.ok||scan.tokens.Len()==0||sf.Kind(scan,0)!="object_start"){res.Ok=false;res.Error="invalid raw animation JSON";return res;}
+    const root=sf.Object(scan,0,"*");if(!root.Ok){res.Ok=false;res.Error="invalid raw animation object";return res;}
+    const at=sf.FieldAt(root,clip);if(at<0){return res;}
+    const fields=sf.Object(scan,at,"*");if(!fields.Ok){res.Ok=false;res.Error="invalid clip raw animation object";return res;}
+    var ik=sf.FieldAt(fields,"ik");if(ik>=0){res.HasIk=true;res.IkRaw=sf.RawSubtree(scan,ik);}
+    var tr=sf.FieldAt(fields,"transform");if(tr>=0){res.HasTransform=true;res.TransformRaw=sf.RawSubtree(scan,tr);}
+    var pa=sf.FieldAt(fields,"path");if(pa>=0){res.HasPath=true;res.PathRaw=sf.RawSubtree(scan,pa);}
+    var ph=sf.FieldAt(fields,"physics");if(ph>=0){res.HasPhysics=true;res.PhysicsRaw=sf.RawSubtree(scan,ph);}
+    var sl=sf.FieldAt(fields,"slider");if(sl>=0){res.HasSlider=true;res.SliderRaw=sf.RawSubtree(scan,sl);}
+    return res;
+}
+class MultiFrames { Ok:bool; Error:string; Times:[float64]; Values:[[float64]]; Curves:[int32]; Ctrls:[[float64]]; }
+fn MultiFramesFail(msg:string)->MultiFrames{return new MultiFrames{Ok:false,Error:msg,Times:[],Values:[],Curves:[],Ctrls:[]};}
+fn ParseFloatArrayAt(scan:jsonwire.Scan,at:int32)->[float64]{
+    var out:[float64]=[];if(at<0||sf.Kind(scan,at)!="array_start"){return out;}var j=at+1;
+    while(sf.Kind(scan,j)!="array_end"){const nv=sf.Numeric(scan,j,0.0);if(!nv.Ok){return [];}out.Push(nv.Value);j+=1;if(sf.Kind(scan,j)=="comma"){j+=1;}}
+    return out;
+}
+fn ParseMultiFrames(raw:string,fieldCsv:string)->MultiFrames{
+    if(raw==""){return new MultiFrames{Ok:true,Error:"",Times:[],Values:[],Curves:[],Ctrls:[]};}
+    const data=raw.AsBytes();const scan=jsonwire.scan_window(data,0,data.Len(),65536,64,8192);
+    if(!scan.ok||scan.tokens.Len()==0||sf.Kind(scan,0)!="array_start"){return MultiFramesFail("timeline must be an array");}
+    const names=fieldCsv.Split(",");const ch=names.Len();
+    var times:[float64]=[];var values:[[float64]]=[];var frameCurves:[int32]=[];var frameCtrls:[[float64]]=[];
+    const end=sf.Next(scan,0);var i=1;var first=true;
+    while(i<end-1){
+        if(!first){if(sf.Kind(scan,i)!="comma"){return MultiFramesFail("missing timeline comma");}i+=1;}
+        if(sf.Kind(scan,i)!="object_start"){return MultiFramesFail("timeline frame must be object");}
+        const fields=sf.Object(scan,i,"*");if(!fields.Ok){return MultiFramesFail("invalid timeline frame fields");}
+        const ta=sf.FieldAt(fields,"time");if(ta<0){return MultiFramesFail("timeline frame missing time");}
+        const tv=sf.Numeric(scan,ta,0.0);if(!tv.Ok||tv.Value<0.0){return MultiFramesFail("invalid timeline time");}
+        if(times.Len()>0&&tv.Value<=times[times.Len()-1]){return MultiFramesFail("timeline times must increase");}
+        var row:[float64]=[];
+        for k in 0..ch{const fa=sf.FieldAt(fields,names[k]);if(fa<0){return MultiFramesFail("timeline frame missing channel");}const fv=sf.Numeric(scan,fa,0.0);if(!fv.Ok){return MultiFramesFail("invalid timeline value "+names[k]+" kind="+sf.Kind(scan,fa));}row.Push(fv.Value);}
+        var cv=0;var ctrl:[float64]=[];const ca=sf.FieldAt(fields,"curve");
+        if(ca>=0){
+            if(sf.Kind(scan,ca)=="string"){if(sf.Text(scan,ca)=="stepped"){cv=1;}else{return MultiFramesFail("unknown timeline curve");}}
+            else if(sf.Kind(scan,ca)=="array_start"){cv=2;ctrl=ParseFloatArrayAt(scan,ca);if(ctrl.Len()!=ch*4){return MultiFramesFail("timeline curve control count mismatch");}}
+            else{return MultiFramesFail("invalid timeline curve");}
+        }
+        times.Push(tv.Value);values.Push(row);frameCurves.Push(cv);frameCtrls.Push(ctrl);
+        i=sf.Next(scan,i);first=false;
+    }
+    var curves:[int32]=[];var ctrls:[[float64]]=[];for f in 0..times.Len()-1{curves.Push(frameCurves[f]);ctrls.Push(frameCtrls[f]);}
+    return new MultiFrames{Ok:true,Error:"",Times:times,Values:values,Curves:curves,Ctrls:ctrls};
+}
+class IkFramesRaw { Ok:bool; Error:string; Times:[float64]; Mix:[float64]; Soft:[float64]; Bend:[bool]; Compress:[bool]; Stretch:[bool]; Curves:[int32]; Ctrls:[[float64]]; }
+fn ParseIkFrames(raw:string)->IkFramesRaw{
+    var bad=new IkFramesRaw{Ok:false,Error:"invalid ik timeline",Times:[],Mix:[],Soft:[],Bend:[],Compress:[],Stretch:[],Curves:[],Ctrls:[]};
+    if(raw==""){bad.Ok=true;return bad;}
+    const data=raw.AsBytes();const scan=jsonwire.scan_window(data,0,data.Len(),65536,64,8192);
+    if(!scan.ok||scan.tokens.Len()==0||sf.Kind(scan,0)!="array_start"){return bad;}
+    const end=sf.Next(scan,0);var i=1;var first=true;
+    var times:[float64]=[];var mixs:[float64]=[];var softs:[float64]=[];var bends:[bool]=[];var comps:[bool]=[];var strs:[bool]=[];var fcurves:[int32]=[];var fctrls:[[float64]]=[];
+    while(i<end-1){
+        if(!first){if(sf.Kind(scan,i)!="comma"){return bad;}i+=1;}
+        if(sf.Kind(scan,i)!="object_start"){return bad;}
+        const fields=sf.Object(scan,i,"*");if(!fields.Ok){return bad;}
+        const ta=sf.FieldAt(fields,"time");if(ta<0){return bad;}const tv=sf.Numeric(scan,ta,0.0);if(!tv.Ok||tv.Value<0.0){return bad;}
+        if(times.Len()>0&&tv.Value<=times[times.Len()-1]){return bad;}
+        var mix=1.0;var soft=0.0;var bend=true;var comp=false;var str=false;
+        const ma=sf.FieldAt(fields,"mix");if(ma>=0){const v=sf.Numeric(scan,ma,1.0);if(!v.Ok){return bad;}mix=v.Value;}
+        const sa=sf.FieldAt(fields,"softness");if(sa>=0){const v=sf.Numeric(scan,sa,0.0);if(!v.Ok){return bad;}soft=v.Value;}
+        const ba=sf.FieldAt(fields,"bendPositive");if(ba>=0){bend=sf.Raw(scan,ba)=="true";}
+        const coa=sf.FieldAt(fields,"compress");if(coa>=0){comp=sf.Raw(scan,coa)=="true";}
+        const sta=sf.FieldAt(fields,"stretch");if(sta>=0){str=sf.Raw(scan,sta)=="true";}
+        var cv=0;var ctrl:[float64]=[];const ca=sf.FieldAt(fields,"curve");
+        if(ca>=0){if(sf.Kind(scan,ca)=="string"){if(sf.Text(scan,ca)=="stepped"){cv=1;}else{return bad;}}else if(sf.Kind(scan,ca)=="array_start"){cv=2;ctrl=ParseFloatArrayAt(scan,ca);if(ctrl.Len()!=8){return bad;}}else{return bad;}}
+        times.Push(tv.Value);mixs.Push(mix);softs.Push(soft);bends.Push(bend);comps.Push(comp);strs.Push(str);fcurves.Push(cv);fctrls.Push(ctrl);
+        i=sf.Next(scan,i);first=false;
+    }
+    var curves:[int32]=[];var ctrls:[[float64]]=[];for f in 0..times.Len()-1{curves.Push(fcurves[f]);ctrls.Push(fctrls[f]);}
+    return new IkFramesRaw{Ok:true,Error:"",Times:times,Mix:mixs,Soft:softs,Bend:bends,Compress:comps,Stretch:strs,Curves:curves,Ctrls:ctrls};
+}
+class ResetFramesRaw { Ok:bool; Times:[float64]; }
+fn ParseResetFrames(raw:string)->ResetFramesRaw{
+    var bad=new ResetFramesRaw{Ok:false,Times:[]};if(raw==""){bad.Ok=true;return bad;}
+    const data=raw.AsBytes();const scan=jsonwire.scan_window(data,0,data.Len(),65536,64,8192);
+    if(!scan.ok||scan.tokens.Len()==0||sf.Kind(scan,0)!="array_start"){return bad;}
+    const end=sf.Next(scan,0);var i=1;var first=true;var times:[float64]=[];
+    while(i<end-1){if(!first){if(sf.Kind(scan,i)!="comma"){return bad;}i+=1;}const fields=sf.Object(scan,i,"*");if(!fields.Ok){return bad;}const ta=sf.FieldAt(fields,"time");if(ta<0){return bad;}const tv=sf.Numeric(scan,ta,0.0);if(!tv.Ok||tv.Value<0.0){return bad;}if(times.Len()>0&&tv.Value<=times[times.Len()-1]){return bad;}times.Push(tv.Value);i=sf.Next(scan,i);first=false;}
+    return new ResetFramesRaw{Ok:true,Times:times};
+}
+fn WriteMultiFramesBin(out:bytes,kind:int32,fr:MultiFrames)->CoreResult{
+    if(!fr.Ok){return new CoreResult{Ok:false,Error:fr.Error,Data:Bytes.New(0)};}
+    if(fr.Times.Len()==0){return new CoreResult{Ok:false,Error:"empty timeline",Data:Bytes.New(0)};}
+    const ch=fr.Values[0].Len();var bez=0;for f in 0..fr.Curves.Len(){if(fr.Curves[f]==2){bez+=ch;}}
+    var o=CopyBytes(out);o=CatBytes(o,B8(kind));o=CatBytes(o,VarInt(fr.Times.Len() as int64));o=CatBytes(o,VarInt(bez as int64));
+    for f in 0..fr.Times.Len(){o=CatBytes(o,F32(fr.Times[f]));for k in 0..ch{o=CatBytes(o,F32(fr.Values[f][k]));}
+        if(f>0){const prev=f-1;o=CatBytes(o,B8(fr.Curves[prev]));if(fr.Curves[prev]==2){if(fr.Ctrls[prev].Len()!=ch*4){return new CoreResult{Ok:false,Error:"missing timeline curve controls",Data:Bytes.New(0)};}for k in 0..ch*4{o=CatBytes(o,F32(fr.Ctrls[prev][k]));}}}
+    }
+    return new CoreResult{Ok:true,Error:"",Data:o};
+}
+fn WriteIkFramesBin(out:bytes,indexVal:int32,fr:IkFramesRaw)->CoreResult{
+    if(!fr.Ok||fr.Times.Len()==0){return new CoreResult{Ok:false,Error:"invalid ik timeline frames",Data:Bytes.New(0)};}
+    var bez=0;for f in 0..fr.Curves.Len(){if(fr.Curves[f]==2){bez+=2;}}
+    var o=CopyBytes(out);o=CatBytes(o,VarInt(indexVal as int64));o=CatBytes(o,VarInt(fr.Times.Len() as int64));o=CatBytes(o,VarInt(bez as int64));
+    for f in 0..fr.Times.Len(){
+        var flags=1;if(fr.Mix[f]!=1.0){flags+=2;}if(fr.Soft[f]!=0.0){flags+=4;}if(fr.Bend[f]){flags+=8;}if(fr.Compress[f]){flags+=16;}if(fr.Stretch[f]){flags+=32;}
+        if(f>0){const pc=fr.Curves[f-1];if(pc==1){flags+=64;}else if(pc==2){flags+=128;}}
+        o=CatBytes(o,B8(flags));o=CatBytes(o,F32(fr.Times[f]));if(fr.Mix[f]!=1.0){o=CatBytes(o,F32(fr.Mix[f]));}if(fr.Soft[f]!=0.0){o=CatBytes(o,F32(fr.Soft[f]));}
+        if(f>0&&fr.Curves[f-1]==2){if(fr.Ctrls[f-1].Len()!=8){return new CoreResult{Ok:false,Error:"missing ik curve controls",Data:Bytes.New(0)};}for k in 0..8{o=CatBytes(o,F32(fr.Ctrls[f-1][k]));}}
+    }
+    return new CoreResult{Ok:true,Error:"",Data:o};
+}
+fn WriteCurve1FramesBin(out:bytes,kind:int32,fr:MultiFrames)->CoreResult{return WriteMultiFramesBin(out,kind,fr);}
+fn ConstraintNameIndex(m:project.Model,kind:string,name:string)->int32{
+    if(kind=="ik"){return project.FindIk(m,name);}
+    const ikN=m.Ik.Len();const trN=m.TransformConstraints.Len();const paN=m.PathConstraints.Len();const phN=m.PhysicsConstraints.Len();
+    if(kind=="transform"){for i in 0..trN{if(m.TransformConstraints[i].Id==name){return ikN+i;}}}
+    if(kind=="path"){for i in 0..paN{if(m.PathConstraints[i].Id==name){return ikN+trN+i;}}}
+    if(kind=="physics"){for i in 0..phN{if(m.PhysicsConstraints[i].Id==name){return ikN+trN+paN+i;}}}
+    if(kind=="slider"){for i in 0..SliderCount(m){if(SliderIdAt(m,i)==name){return ikN+trN+paN+phN+i;}}}
+    return -1;
+}
+fn SliderScan(m:project.Model)->jsonwire.Scan{
+    if(m.ConstraintsRaw==""){return jsonwire.scan_window(Bytes.New(0),0,0,65536,64,8192);}
+    const b=m.ConstraintsRaw.AsBytes();return jsonwire.scan_window(b,0,b.Len(),65536,64,8192);
+}
+fn SliderCount(m:project.Model)->int32{
+    if(m.ConstraintsRaw==""){return 0;}
+    const scan=SliderScan(m);if(!scan.ok||scan.tokens.Len()==0||sf.Kind(scan,0)!="array_start"){return -1;}
+    const end=sf.Next(scan,0);var i=1;var n=0;
+    while(i<end-1){if(sf.Kind(scan,i)!="object_start"){return -1;}const obj=sf.Object(scan,i,"*");if(!obj.Ok||sf.Text(scan,sf.FieldAt(obj,"type"))!="slider"){return -1;}n+=1;i=sf.Next(scan,i);if(sf.Kind(scan,i)=="comma"){i+=1;}}
+    return n;
+}
+fn SliderElemScan(m:project.Model,idx:int32)->int32{
+    if(idx<0){return -1;}const scan=SliderScan(m);if(!scan.ok||scan.tokens.Len()==0||sf.Kind(scan,0)!="array_start"){return -1;}
+    const end=sf.Next(scan,0);var i=1;var n=0;
+    while(i<end-1){if(sf.Kind(scan,i)!="object_start"){return -1;}if(n==idx){return i;}n+=1;i=sf.Next(scan,i);if(sf.Kind(scan,i)=="comma"){i+=1;}}
+    return -1;
+}
+fn SliderIdAt(m:project.Model,idx:int32)->string{
+    const scan=SliderScan(m);const at=SliderElemScan(m,idx);if(at<0){return "";}return sf.Text(scan,sf.FieldAt(sf.Object(scan,at,"*"),"name"));
+}
+fn SourceBoneIndex(m:project.Model,name:string)->int32{for i in 0..m.Bones.Len(){if(m.Bones[i].Name==name){return i;}}return -1;}
+fn SliderPropNumber(name:string)->int32{
+    if(name=="x"){return 1;}if(name=="y"){return 2;}if(name=="scaleX"){return 3;}if(name=="scaleY"){return 4;}if(name=="shearY"){return 5;}return 0;
+}
+fn SliderPropName(n:int32)->string{
+    if(n==1){return "x";}if(n==2){return "y";}if(n==3){return "scaleX";}if(n==4){return "scaleY";}if(n==5){return "shearY";}return "rotate";
+}
+fn WriteSliderConstraint(out:bytes,m:project.Model,idx:int32)->CoreResult{
+    const scan=SliderScan(m);const at=SliderElemScan(m,idx);
+    if(at<0||!scan.ok){return new CoreResult{Ok:false,Error:"invalid raw slider constraint",Data:Bytes.New(0)};}
+    const obj=sf.Object(scan,at,"*");if(!obj.Ok){return new CoreResult{Ok:false,Error:"invalid slider constraint object",Data:Bytes.New(0)};}
+    const id=sf.Text(scan,sf.FieldAt(obj,"name"));if(id==""){return new CoreResult{Ok:false,Error:"slider constraint requires name",Data:Bytes.New(0)};}
+    const boneName=sf.Text(scan,sf.FieldAt(obj,"bone"));var boneIdx=-1;if(boneName!=""){boneIdx=SourceBoneIndex(m,boneName);if(boneIdx<0){return new CoreResult{Ok:false,Error:"slider constraint references unknown bone",Data:Bytes.New(0)};}}
+    const skinA=sf.FieldAt(obj,"skin");const loopA=sf.FieldAt(obj,"loop");const addA=sf.FieldAt(obj,"additive");const locA=sf.FieldAt(obj,"local");
+    var flags=0;if(skinA>=0&&sf.Raw(scan,skinA)=="true"){flags+=1;}if(loopA>=0&&sf.Raw(scan,loopA)=="true"){flags+=2;}if(addA>=0&&sf.Raw(scan,addA)=="true"){flags+=4;}
+    const timeA=sf.FieldAt(obj,"time");const maxA=sf.FieldAt(obj,"max");var hasOpt=false;var opt=0.0;
+    if(boneIdx<0){if(timeA>=0){const v=sf.Numeric(scan,timeA,0.0);if(!v.Ok){return new CoreResult{Ok:false,Error:"invalid slider time",Data:Bytes.New(0)};}hasOpt=true;opt=v.Value;}}
+    else{if(maxA>=0){const v=sf.Numeric(scan,maxA,0.0);if(!v.Ok){return new CoreResult{Ok:false,Error:"invalid slider max",Data:Bytes.New(0)};}hasOpt=true;opt=v.Value;}}
+    if(hasOpt){flags+=8;}
+    const mixA=sf.FieldAt(obj,"mix");var mix=1.0;if(mixA>=0){const v=sf.Numeric(scan,mixA,1.0);if(!v.Ok){return new CoreResult{Ok:false,Error:"invalid slider mix",Data:Bytes.New(0)};}mix=v.Value;}
+    flags+=16;if(mix!=1.0){flags+=32;}
+    if(boneIdx>=0){flags+=64;if(locA>=0&&sf.Raw(scan,locA)=="true"){flags+=128;}}
+    var o=CopyBytes(out);o=CatBytes(o,WStr(id));o=CatBytes(o,B8(4));o=CatBytes(o,B8(flags));
+    if(hasOpt){o=CatBytes(o,F32(opt));}if((flags/32)%2==1){o=CatBytes(o,F32(mix));}
+    if(boneIdx>=0){
+        const from=sf.Numeric(scan,sf.FieldAt(obj,"from"),0.0);const to=sf.Numeric(scan,sf.FieldAt(obj,"to"),0.0);const sc=sf.Numeric(scan,sf.FieldAt(obj,"scale"),1.0);
+        if(!from.Ok||!to.Ok||!sc.Ok){return new CoreResult{Ok:false,Error:"invalid slider driven fields",Data:Bytes.New(0)};}
+        const prop=SliderPropNumber(sf.Text(scan,sf.FieldAt(obj,"property")));
+        o=CatBytes(o,VarInt(boneIdx as int64));o=CatBytes(o,F32(from.Value));o=CatBytes(o,B8(prop));o=CatBytes(o,F32(to.Value));o=CatBytes(o,F32(sc.Value));
+    }
+    return new CoreResult{Ok:true,Error:"",Data:o};
+}
+fn PhysicsFieldName(kind:int32)->string{if(kind==0){return "inertia";}if(kind==1){return "strength";}if(kind==2){return "damping";}if(kind==4){return "mass";}if(kind==5){return "wind";}if(kind==6){return "gravity";}if(kind==7){return "mix";}return "";}
+class RawSectionWrite { Ok:bool; Error:string; Data:bytes; TotalCount:int32; }
+fn RawSectionFail(msg:string)->RawSectionWrite{return new RawSectionWrite{Ok:false,Error:msg,Data:Bytes.New(0),TotalCount:0};}
+fn WriteRawSections(m:project.Model,ci:int32,includeIk:bool)->RawSectionWrite{
+    const raw=RawClipSetFor(m,m.Clips[ci].Name);if(!raw.Ok){return RawSectionFail(raw.Error);}
+    var out=Bytes.New(0);var total=0;
+    // IK section
+    if(includeIk&&raw.HasIk){
+        const data=raw.IkRaw.AsBytes();const scan=jsonwire.scan_window(data,0,data.Len(),65536,64,8192);
+        if(!scan.ok||scan.tokens.Len()==0||sf.Kind(scan,0)!="object_start"){return RawSectionFail("ik timeline must be an object");}
+        const obj=sf.Object(scan,0,"*");if(!obj.Ok){return RawSectionFail("invalid ik timeline object");}
+        out=CatBytes(out,VarInt(obj.Value.Len() as int64));total+=obj.Value.Len();
+        for i in 0..obj.Value.Len(){const idx=project.FindIk(m,obj.Value[i].Name);if(idx<0){return RawSectionFail("ik timeline references unknown constraint");}
+            const fr=ParseIkFrames(sf.RawSubtree(scan,obj.Value[i].Value));const wr=WriteIkFramesBin(out,idx,fr);if(!wr.Ok){return RawSectionFail(wr.Error);}out=wr.Data;}
+    }else if(includeIk){out=CatBytes(out,VarInt(0));}
+    // transform section
+    if(raw.HasTransform){
+        const data=raw.TransformRaw.AsBytes();const scan=jsonwire.scan_window(data,0,data.Len(),65536,64,8192);
+        if(!scan.ok||scan.tokens.Len()==0||sf.Kind(scan,0)!="object_start"){return RawSectionFail("transform timeline must be an object");}
+        const obj=sf.Object(scan,0,"*");if(!obj.Ok){return RawSectionFail("invalid transform timeline object");}
+        out=CatBytes(out,VarInt(obj.Value.Len() as int64));total+=obj.Value.Len();
+        for i in 0..obj.Value.Len(){const idx=ConstraintNameIndex(m,"transform",obj.Value[i].Name);if(idx<0){return RawSectionFail("transform timeline references unknown constraint");}
+            const fr=ParseMultiFrames(sf.RawSubtree(scan,obj.Value[i].Value),"mixRotate,mixX,mixY,mixScaleX,mixScaleY,mixShearY");if(!fr.Ok){return RawSectionFail(fr.Error);}
+            if(fr.Times.Len()==0){return RawSectionFail("empty transform timeline");}
+            const n=fr.Times.Len();const ch=6;var bez=0;for f in 0..fr.Curves.Len(){if(fr.Curves[f]==2){bez+=ch;}}
+            var o=CatBytes(out,VarInt(idx as int64));o=CatBytes(o,VarInt(n as int64));o=CatBytes(o,VarInt(bez as int64));
+            for f in 0..n{o=CatBytes(o,F32(fr.Times[f]));for k in 0..ch{o=CatBytes(o,F32(fr.Values[f][k]));}if(f>0){const prev=f-1;o=CatBytes(o,B8(fr.Curves[prev]));if(fr.Curves[prev]==2){if(fr.Ctrls[prev].Len()!=ch*4){return RawSectionFail("missing transform curve controls");}for k in 0..ch*4{o=CatBytes(o,F32(fr.Ctrls[prev][k]));}}}}
+            out=o;
+        }
+    }else{out=CatBytes(out,VarInt(0));}
+    // path section
+    if(raw.HasPath){
+        const data=raw.PathRaw.AsBytes();const scan=jsonwire.scan_window(data,0,data.Len(),65536,64,8192);
+        if(!scan.ok||scan.tokens.Len()==0||sf.Kind(scan,0)!="object_start"){return RawSectionFail("path timeline must be an object");}
+        const obj=sf.Object(scan,0,"*");if(!obj.Ok){return RawSectionFail("invalid path timeline object");}
+        out=CatBytes(out,VarInt(obj.Value.Len() as int64));total+=obj.Value.Len();
+        for i in 0..obj.Value.Len(){const idx=ConstraintNameIndex(m,"path",obj.Value[i].Name);if(idx<0){return RawSectionFail("path timeline references unknown constraint");}
+            const flds=sf.Object(scan,obj.Value[i].Value,"*");if(!flds.Ok){return RawSectionFail("invalid path constraint timeline");}
+            var subs=0;const pa=sf.FieldAt(flds,"position");const sa=sf.FieldAt(flds,"spacing");const ma=sf.FieldAt(flds,"mix");if(pa>=0){subs+=1;}if(sa>=0){subs+=1;}if(ma>=0){subs+=1;}
+            var body=CatBytes(VarInt(idx as int64),VarInt(subs as int64));
+            if(pa>=0){const fr=ParseMultiFrames(sf.RawSubtree(scan,pa),"value");const wr=WriteCurve1FramesBin(body,0,fr);if(!wr.Ok){return RawSectionFail(wr.Error);}body=wr.Data;}
+            if(sa>=0){const fr=ParseMultiFrames(sf.RawSubtree(scan,sa),"value");const wr=WriteCurve1FramesBin(body,1,fr);if(!wr.Ok){return RawSectionFail(wr.Error);}body=wr.Data;}
+            if(ma>=0){const fr=ParseMultiFrames(sf.RawSubtree(scan,ma),"mixRotate,mixX,mixY");const wr=WriteMultiFramesBin(body,2,fr);if(!wr.Ok){return RawSectionFail(wr.Error);}body=wr.Data;}
+            out=CatBytes(out,body);
+        }
+    }else{out=CatBytes(out,VarInt(0));}
+    // physics section
+    if(raw.HasPhysics){
+        const data=raw.PhysicsRaw.AsBytes();const scan=jsonwire.scan_window(data,0,data.Len(),65536,64,8192);
+        if(!scan.ok||scan.tokens.Len()==0||sf.Kind(scan,0)!="object_start"){return RawSectionFail("physics timeline must be an object");}
+        const obj=sf.Object(scan,0,"*");if(!obj.Ok){return RawSectionFail("invalid physics timeline object");}
+        out=CatBytes(out,VarInt(obj.Value.Len() as int64));total+=obj.Value.Len();
+        for i in 0..obj.Value.Len(){const idx=ConstraintNameIndex(m,"physics",obj.Value[i].Name);if(idx<0){return RawSectionFail("physics timeline references unknown constraint");}
+            const flds=sf.Object(scan,obj.Value[i].Value,"*");if(!flds.Ok){return RawSectionFail("invalid physics constraint timeline");}
+            var subs=0;const ra=sf.FieldAt(flds,"reset");if(ra>=0){subs+=1;}var kinds:[int32]=[0,1,2,4,5,6,7];for ki in 0..kinds.Len(){if(sf.FieldAt(flds,PhysicsFieldName(kinds[ki]))>=0){subs+=1;}}
+            var body=CatBytes(VarInt((idx+1) as int64),VarInt(subs as int64));
+            if(ra>=0){const rf=ParseResetFrames(sf.RawSubtree(scan,ra));if(!rf.Ok||rf.Times.Len()==0){return RawSectionFail("invalid physics reset timeline");}body=CatBytes(body,B8(8));body=CatBytes(body,VarInt(rf.Times.Len() as int64));for f in 0..rf.Times.Len(){body=CatBytes(body,F32(rf.Times[f]));}}
+            for ki in 0..kinds.Len(){const fa=sf.FieldAt(flds,PhysicsFieldName(kinds[ki]));if(fa>=0){const fr=ParseMultiFrames(sf.RawSubtree(scan,fa),"value");const wr=WriteCurve1FramesBin(body,kinds[ki],fr);if(!wr.Ok){return RawSectionFail(wr.Error);}body=wr.Data;}}
+            out=CatBytes(out,body);
+        }
+    }else{out=CatBytes(out,VarInt(0));}
+    // slider section
+    if(raw.HasSlider){
+        const data=raw.SliderRaw.AsBytes();const scan=jsonwire.scan_window(data,0,data.Len(),65536,64,8192);
+        if(!scan.ok||scan.tokens.Len()==0||sf.Kind(scan,0)!="object_start"){return RawSectionFail("slider timeline must be an object");}
+        const obj=sf.Object(scan,0,"*");if(!obj.Ok){return RawSectionFail("invalid slider timeline object");}
+        out=CatBytes(out,VarInt(obj.Value.Len() as int64));total+=obj.Value.Len();
+        for i in 0..obj.Value.Len(){const idx=ConstraintNameIndex(m,"slider",obj.Value[i].Name);if(idx<0){return RawSectionFail("slider timeline references unknown constraint");}
+            const flds=sf.Object(scan,obj.Value[i].Value,"*");if(!flds.Ok){return RawSectionFail("invalid slider timeline entry");}
+            var subs=0;const ta=sf.FieldAt(flds,"time");const ma=sf.FieldAt(flds,"mix");if(ta>=0){subs+=1;}if(ma>=0){subs+=1;}
+            var body=CatBytes(VarInt(idx as int64),VarInt(subs as int64));
+            if(ta>=0){const fr=ParseMultiFrames(sf.RawSubtree(scan,ta),"value");const wr=WriteCurve1FramesBin(body,0,fr);if(!wr.Ok){return RawSectionFail(wr.Error);}body=wr.Data;}
+            if(ma>=0){const fr=ParseMultiFrames(sf.RawSubtree(scan,ma),"value");const wr=WriteCurve1FramesBin(body,1,fr);if(!wr.Ok){return RawSectionFail(wr.Error);}body=wr.Data;}
+            out=CatBytes(out,body);
+        }
+    }else{out=CatBytes(out,VarInt(0));}
+    return new RawSectionWrite{Ok:true,Error:"",Data:out,TotalCount:total};
+}
+pub fn EncodeFull(m:project.Model,version:string)->CoreResult{
+    const bad=project.Validate(m);if(bad!=""){return new CoreResult{Ok:false,Error:bad,Data:Bytes.New(0)};}
+    if(m.Bones.Len()==0||m.Bones.Len()>256){return new CoreResult{Ok:false,Error:"binary bone limit",Data:Bytes.New(0)};}
+    for i in 1..m.Bones.Len(){if(m.Bones[i].Parent<0){return new CoreResult{Ok:false,Error:"binary requires a single root bone",Data:Bytes.New(0)};}}
+    const sliderCount=SliderCount(m);if(sliderCount<0||(m.ConstraintsRaw!=""&&sliderCount==0)){return new CoreResult{Ok:false,Error:"slider constraints are not representable in binary core",Data:Bytes.New(0)};}
+    const slots=BuildSlots(m);if(slots.Len()>256){return new CoreResult{Ok:false,Error:"binary slot limit",Data:Bytes.New(0)};}
+    // strings
+    gStrs=[];
+    for i in 0..m.Bones.Len(){gStrs=AddStr(gStrs,m.Bones[i].Name);}
+    for i in 0..slots.Len(){gStrs=AddStr(gStrs,slots[i].Id);gStrs=AddStr(gStrs,slots[i].Setup);}
+    for i in 0..m.Slots.Len(){gStrs=AddStr(gStrs,m.Slots[i].Name);gStrs=AddStr(gStrs,m.Slots[i].AssetPath);}
+    for i in 0..m.Meshes.Len(){gStrs=AddStr(gStrs,m.Meshes[i].Id);gStrs=AddStr(gStrs,m.Meshes[i].Name);gStrs=AddStr(gStrs,m.Meshes[i].AssetPath);}
+    for i in 0..m.Clippings.Len(){gStrs=AddStr(gStrs,m.Clippings[i].Id);gStrs=AddStr(gStrs,m.Clippings[i].Name);}
+    for i in 0..m.PathAttachments.Len(){gStrs=AddStr(gStrs,m.PathAttachments[i].Slot);gStrs=AddStr(gStrs,m.PathAttachments[i].Name);}
+    for i in 0..m.Skins.Len(){if(i>0){gStrs=AddStr(gStrs,m.Skins[i].Name);}}
+    for i in 0..m.SkinPlaceholders.Len(){gStrs=AddStr(gStrs,m.SkinPlaceholders[i].Name);}
+    for i in 0..m.Ik.Len(){gStrs=AddStr(gStrs,m.Ik[i].Id);}for i in 0..m.TransformConstraints.Len(){gStrs=AddStr(gStrs,m.TransformConstraints[i].Id);}for i in 0..m.PathConstraints.Len(){gStrs=AddStr(gStrs,m.PathConstraints[i].Id);}for i in 0..m.PhysicsConstraints.Len(){gStrs=AddStr(gStrs,m.PhysicsConstraints[i].Id);}for i in 0..sliderCount{gStrs=AddStr(gStrs,SliderIdAt(m,i));}
+    for i in 0..m.EventDefinitions.Len(){gStrs=AddStr(gStrs,m.EventDefinitions[i].Name);}
+    for ci in 0..m.Clips.Len(){gStrs=AddStr(gStrs,m.Clips[ci].Name);}
+    // header
+    var out=Bytes.New(0);out=CatBytes(out,SI32Raw(0));out=CatBytes(out,SI32Raw(0));out=CatBytes(out,WStr(version));
+    out=CatBytes(out,CatBytes(CatBytes(F32(0.0),F32(0.0)),CatBytes(F32(0.0),F32(0.0))));out=CatBytes(out,F32(100.0));
+    out=CatBytes(out,VarInt(1));out=CatBytes(out,F32(30.0));out=CatBytes(out,WStr(""));out=CatBytes(out,WStr(""));
+    out=CatBytes(out,VarInt(gStrs.Len() as int64));for i in 0..gStrs.Len(){out=CatBytes(out,WStr(gStrs[i]));}
+    // bones
+    out=CatBytes(out,VarInt(m.Bones.Len() as int64));
+    for i in 0..m.Bones.Len(){const b=m.Bones[i];out=CatBytes(out,WStr(b.Name));if(i>0){out=CatBytes(out,VarInt(b.Parent as int64));}
+        const sx=project.SetupScale(m,i,0);const sy=project.SetupScale(m,i,1);const shx=project.SetupShear(m,i,0);const shy=project.SetupShear(m,i,1);
+        out=CatBytes(out,CatBytes(F32(b.Rotation),CatBytes(F32(b.X),F32(b.Y))));out=CatBytes(out,F32(sx));out=CatBytes(out,F32(sy));out=CatBytes(out,F32(shx));out=CatBytes(out,F32(shy));
+        out=CatBytes(out,B8(0));out=CatBytes(out,F32(b.Length));out=CatBytes(out,B8(0));
+        out=CatBytes(out,B32(4294967295));out=CatBytes(out,WStr(""));out=CatBytes(out,F32(1.0));out=CatBytes(out,F32(0.0));out=CatBytes(out,B8(1));
+    }
+    // slots
+    out=CatBytes(out,VarInt(slots.Len() as int64));
+    for i in 0..slots.Len(){const s=slots[i];out=CatBytes(out,WStr(s.Id));out=CatBytes(out,VarInt(s.BoneIndex as int64));out=CatBytes(out,B32(4294967295));out=CatBytes(out,B32(4294967295));out=CatBytes(out,StrRef(gStrs,s.Setup));
+        var blend=0;if(s.Kind==2){/* blend normal model only */}out=CatBytes(out,VarInt(blend as int64));out=CatBytes(out,B8(1));
+    }
+    // constraints (interleaved kind bytes)
+    var ccount=m.Ik.Len()+m.TransformConstraints.Len()+m.PathConstraints.Len()+m.PhysicsConstraints.Len()+sliderCount;
+    out=CatBytes(out,VarInt(ccount as int64));
+    for i in 0..m.Ik.Len(){out=WriteIkConstraint(out,m,m.Ik[i],gStrs);}
+    for i in 0..m.TransformConstraints.Len(){out=WriteTransformConstraint(out,m,m.TransformConstraints[i],gStrs);}
+    for i in 0..m.PathConstraints.Len(){const r=WritePathConstraint(out,m,m.PathConstraints[i],gStrs,slots);if(!r.Ok){return r;}out=r.Data;}
+    for i in 0..m.PhysicsConstraints.Len(){out=WritePhysicsConstraint(out,m,m.PhysicsConstraints[i],gStrs);}
+    for i in 0..sliderCount{const sr=WriteSliderConstraint(out,m,i);if(!sr.Ok){return sr;}out=sr.Data;}
+    // default skin
+    if(IsSkinGrouped(m)){
+        var defGroups=0;for si in 0..slots.Len(){if(slots[si].Kind!=1){continue;}var n=0;const defId=DefaultSkinId(m);for vi in 0..m.SkinVariants.Len(){if(m.SkinVariants[vi].SkinId==defId){const pi=PlaceholderById(m,m.SkinVariants[vi].PlaceholderId);if(pi>=0&&m.SkinPlaceholders[pi].GroupId==slots[si].Id){n+=1;}}}if(n+PathCountForSlot(m,slots[si].Id)>0){defGroups+=1;}}
+        out=CatBytes(out,VarInt(defGroups as int64));
+        const defId=DefaultSkinId(m);
+        for si in 0..slots.Len(){if(slots[si].Kind!=1){continue;}
+            var vars:[int32]=[];for vi in 0..m.SkinVariants.Len(){const v=m.SkinVariants[vi];if(v.SkinId==defId){const pi=PlaceholderById(m,v.PlaceholderId);if(pi>=0&&m.SkinPlaceholders[pi].GroupId==slots[si].Id){vars.Push(vi);}}}
+            const pcount=PathCountForSlot(m,slots[si].Id);if(vars.Len()==0&&pcount==0){continue;}
+            out=CatBytes(out,VarInt(si as int64));out=CatBytes(out,VarInt((vars.Len()+pcount) as int64));
+            for q in 0..vars.Len(){const v=m.SkinVariants[vars[q]];const pi=PlaceholderById(m,v.PlaceholderId);const ph=m.SkinPlaceholders[pi].Name;out=CatBytes(out,StrRef(gStrs,ph));
+                const ri=RegionGeomId(m,v.GeometryId);if(ri>=0){out=WriteRegionAttachment(out,ph,m.Slots[ri],gStrs);continue;}
+                const mi=MeshGeomId(m,v.GeometryId);if(mi>=0){const r=WriteMeshAttachment(out,m,ph,m.Meshes[mi],gStrs);if(!r.Ok){return r;}out=r.Data;continue;}
+                const ci0=ClipGeomId(m,v.GeometryId);if(ci0>=0){const r=WriteClippingAttachment(out,m,ph,m.Clippings[ci0],gStrs,slots);if(!r.Ok){return r;}out=r.Data;continue;}
+                return new CoreResult{Ok:false,Error:"unsupported grouped skin attachment geometry",Data:Bytes.New(0)};
+            }
+            for pa in 0..m.PathAttachments.Len(){const a=m.PathAttachments[pa];if(a.Slot!=slots[si].Id){continue;}const ph=a.Name;out=CatBytes(out,StrRef(gStrs,ph));const pr=WritePathAttachment(out,ph,a,gStrs);if(!pr.Ok){return pr;}out=pr.Data;}
+        }
+    }else{
+        out=CatBytes(out,VarInt(slots.Len() as int64));
+        for si in 0..slots.Len(){const s=slots[si];out=CatBytes(out,VarInt(si as int64));out=CatBytes(out,VarInt(1 as int64));out=CatBytes(out,StrRef(gStrs,s.Setup));
+            if(s.Kind==2){const gid=SlotGeomId(m,s);out=WriteRegionAttachment(out,s.Setup,m.Slots[RegionGeomId(m,gid)],gStrs);}
+            else if(s.Kind==3){const me=MeshGeomId(m,SlotGeomId(m,s));const r=WriteMeshAttachment(out,m,s.Setup,m.Meshes[me],gStrs);if(!r.Ok){return r;}out=r.Data;}
+            else if(s.Kind==4){const ci=ClipGeomId(m,SlotGeomId(m,s));const r=WriteClippingAttachment(out,m,s.Setup,m.Clippings[ci],gStrs,slots);if(!r.Ok){return r;}out=r.Data;}
+            else if(s.Kind==5){var pa=-1;for q in 0..m.PathAttachments.Len(){if(m.PathAttachments[q].Slot==s.Id&&m.PathAttachments[q].Name==s.Setup){pa=q;}}if(pa<0){return new CoreResult{Ok:false,Error:"path attachment not found",Data:Bytes.New(0)};}const r=WritePathAttachment(out,s.Setup,m.PathAttachments[pa],gStrs);if(!r.Ok){return r;}out=r.Data;}
+            else{return new CoreResult{Ok:false,Error:"unsupported slot kind",Data:Bytes.New(0)};}
+        }
+    }
+    // extra skins
+    var extra=0;if(m.Skins.Len()>1){extra=m.Skins.Len()-1;}
+    out=CatBytes(out,VarInt(extra as int64));
+    for sk in 1..m.Skins.Len(){const skid=m.Skins[sk].Id;const skname=m.Skins[sk].Name;out=CatBytes(out,WStr(skname));out=CatBytes(out,B32(4294967295));
+        out=CatBytes(out,VarInt(0));out=CatBytes(out,VarInt(0));
+        var groups=0;for si in 0..slots.Len(){if(slots[si].Kind!=1){continue;}var n=0;for vi in 0..m.SkinVariants.Len(){const v=m.SkinVariants[vi];if(v.SkinId==skid){const pi=PlaceholderById(m,v.PlaceholderId);if(pi>=0&&m.SkinPlaceholders[pi].GroupId==slots[si].Id){n+=1;}}}if(n>0){groups+=1;}}
+        out=CatBytes(out,VarInt(groups as int64));
+        for si in 0..slots.Len(){if(slots[si].Kind!=1){continue;}
+            var vars:[int32]=[];for vi in 0..m.SkinVariants.Len(){const v=m.SkinVariants[vi];if(v.SkinId==skid){const pi=PlaceholderById(m,v.PlaceholderId);if(pi>=0&&m.SkinPlaceholders[pi].GroupId==slots[si].Id){vars.Push(vi);}}}
+            if(vars.Len()==0){continue;}
+            out=CatBytes(out,VarInt(si as int64));out=CatBytes(out,VarInt(vars.Len() as int64));
+            for q in 0..vars.Len(){const v=m.SkinVariants[vars[q]];const pi=PlaceholderById(m,v.PlaceholderId);const ph=m.SkinPlaceholders[pi].Name;out=CatBytes(out,StrRef(gStrs,ph));
+                const ri=RegionGeomId(m,v.GeometryId);if(ri>=0){out=WriteRegionAttachment(out,ph,m.Slots[ri],gStrs);continue;}
+                const mi=MeshGeomId(m,v.GeometryId);if(mi>=0){const r=WriteMeshAttachment(out,m,ph,m.Meshes[mi],gStrs);if(!r.Ok){return r;}out=r.Data;continue;}
+                const cix=ClipGeomId(m,v.GeometryId);if(cix>=0){const r=WriteClippingAttachment(out,m,ph,m.Clippings[cix],gStrs,slots);if(!r.Ok){return r;}out=r.Data;continue;}
+            }
+        }
+    }
+    // events
+    out=CatBytes(out,VarInt(m.EventDefinitions.Len() as int64));for i in 0..m.EventDefinitions.Len(){const e=m.EventDefinitions[i];out=CatBytes(out,WStr(e.Name));out=CatBytes(out,VarInt(ZigZag(e.Integer)));out=CatBytes(out,F32(e.Number));out=CatBytes(out,WStrNonNull(e.Text));out=CatBytes(out,VarInt(0));}
+    // animations
+    out=CatBytes(out,VarInt(m.Clips.Len() as int64));
+    for ci in 0..m.Clips.Len(){const clip=m.Clips[ci];out=CatBytes(out,WStr(clip.Name));
+        for k in 0..clip.Keys.Len(){const key=clip.Keys[k];if(key.BoneIndex<0||key.BoneIndex>=m.Bones.Len()){return new CoreResult{Ok:false,Error:"invalid key bone index",Data:Bytes.New(0)};}const tx=(key.StepMask/2)%2;if(key.StepMask%2!=tx){return new CoreResult{Ok:false,Error:"binary cannot store split x/y stepping",Data:Bytes.New(0)};}}
+        var slotGroups=0;var slotTimelines=0;for si in 0..slots.Len(){const n=SlotTimelineCount(m,ci,si,slots);if(n>0){slotGroups+=1;slotTimelines+=n;}}
+        var boneGroups=0;var boneTimelines=0;for b in 0..m.Bones.Len(){const n=BoneTimelineCount2(m,ci,b);if(n>0){boneGroups+=1;boneTimelines+=n;}}
+        var total=slotTimelines+boneTimelines;
+        // IK section: raw timeline data takes precedence and includes all five constraint sections.
+        const rawSet=RawClipSetFor(m,clip.Name);if(!rawSet.Ok){return new CoreResult{Ok:false,Error:rawSet.Error,Data:Bytes.New(0)};}
+        const rawHasIk=rawSet.HasIk;
+        var ikN=0;if(!rawHasIk){for ii in 0..m.Ik.Len(){for k in 0..m.IkKeys.Len(){const ik=m.IkKeys[k];if(ik.ClipIndex==ci&&ik.Id==m.Ik[ii].Id&&ik.Channel==2){ikN+=1;break;}}}}
+        const rawW=WriteRawSections(m,ci,rawHasIk);if(!rawW.Ok){return new CoreResult{Ok:false,Error:rawW.Error,Data:Bytes.New(0)};}
+        total+=ikN+rawW.TotalCount;
+        var attN=0;for k in 0..m.DeformKeys.Len(){if(m.DeformKeys[k].ClipIndex==ci){attN+=1;break;}}
+        if(attN>0){total+=1;}
+        var doN=0;for k in 0..m.DrawKeys.Len(){if(m.DrawKeys[k].ClipIndex==ci){doN+=1;}}if(doN>0){total+=1;}
+        var evN=0;for k in 0..m.EventKeys.Len(){if(m.EventKeys[k].ClipIndex==ci){evN+=1;}}if(evN>0){total+=1;}
+        out=CatBytes(out,VarInt(total as int64));
+        out=CatBytes(out,VarInt(slotGroups as int64));
+        for si in 0..slots.Len(){const n=SlotTimelineCount(m,ci,si,slots);if(n==0){continue;}out=CatBytes(out,VarInt(si as int64));out=CatBytes(out,VarInt(n as int64));
+            // attachment timeline kind 0 if present
+            var hasAtt=false;for k in 0..m.AttachmentKeys.Len(){if(m.AttachmentKeys[k].ClipIndex==ci&&m.AttachmentKeys[k].GroupId==slots[si].Id){hasAtt=true;}}for k in 0..m.SkinKeys.Len(){if(m.SkinKeys[k].ClipIndex==ci&&m.SkinKeys[k].GroupId==slots[si].Id){hasAtt=true;}}
+            if(hasAtt){out=WriteSlotAttachmentTrack(out,m,ci,slots[si]);}
+            for mask in 1..4{const before=out.Len();out=WriteSlotColorTrack(out,m,ci,slots[si],mask);/* noop returns same */}
+            // note: tints are written above only when keys exist; WriteSlotColorTrack returns unchanged otherwise
+        }
+        out=CatBytes(out,VarInt(boneGroups as int64));
+        for b in 0..m.Bones.Len(){if(BoneTimelineCount2(m,ci,b)>0){out=WriteBoneTimelines2(m,out,ci,b);}}
+        // ik section
+        if(!rawHasIk){out=CatBytes(out,VarInt(ikN as int64));for ii in 0..m.Ik.Len(){const before=out.Len();out=WriteIkTimeline(out,m,ci,ii);}}
+        out=CatBytes(out,rawW.Data);
+        // attachment section
+        out=WriteAttachmentTimelineSection(out,m,ci,slots);
+        // draw order
+        out=WriteDrawOrderSection(out,m,ci,slots);
+        out=CatBytes(out,VarInt(0)); // folders
+        const ev=WriteEventSection(out,m,ci);if(!ev.Ok){return ev;}out=ev.Data;
+        out=CatBytes(out,B32(4294967295));
+    }
+    const spx=project.Encode(m);const coreHash=CoreHash(out);
+    out=CatBytes(out,B8(79));out=CatBytes(out,B8(83));out=CatBytes(out,B8(80));out=CatBytes(out,B8(88));out=CatBytes(out,VarInt(spx.AsBytes().Len() as int64));out=CatBytes(out,VarInt(coreHash));out=CatBytes(out,spx.AsBytes());
+    return new CoreResult{Ok:true,Error:"",Data:out};
+}
+fn SI32Raw(v:int32)->bytes{return S32(v);}
+fn StepBin(v:bool)->int32{if(v){return 1;}return 0;}
+// ---------- decoder ----------
+pub class BinCursor2 {
+    Data:bytes; Pos:int32; Ok:bool; Error:string;
+    fn Byte()->int32 {if(!self.Ok){return 0;}if(self.Pos>=self.Data.Len()){self.Ok=false;self.Error="unexpected end of binary data";return 0;}const v=self.Data[self.Pos] as int32;self.Pos+=1;return v;}
+    fn U32()->int64 {var v:int64=0;for i in 0..4{v=v*256+(self.Byte() as int64);}return v;}
+    fn I32()->int32 {const u=self.U32();if(u>=2147483648){return (u-4294967296) as int32;}return u as int32;}
+    fn F64()->float64 {const bits=self.U32() as uint32;return (Math.Float32FromBits(bits)) as float64;}
+    fn Var()->int64 {var result:int64=0;var shift:int32=0;var guard=0;while(guard<5){const b=self.Byte();if(!self.Ok){return 0;}result=result+((b%128) as int64)*Pow2(shift);if(b<128){return result;}shift+=7;guard+=1;}self.Ok=false;self.Error="varint too long";return 0;}
+    fn Signed()->int64 {const z=self.Var();if(z%2==0){return z/2;}return -(z+1)/2;}
+    fn Str()->string {const size=self.Var();if(!self.Ok||size==0){return "";}const n=size-1;if(n<0||self.Pos+n>self.Data.Len() as int64){self.Ok=false;self.Error="string out of bounds";return "";}const end=(self.Pos+n) as int32;var units:[int64]=[];while(self.Pos<end){const b0=self.Byte() as int32;if(b0<128){units.Push(b0 as int64);}else if(b0<224){const b1=self.Byte() as int32;units.Push(((b0-192) as int64)*64+(b1-128) as int64);}else{const b1=self.Byte() as int32;const b2=self.Byte() as int32;units.Push(((b0-224) as int64)*4096+((b1-128) as int64)*64+(b2-128) as int64);}}if(!self.Ok){return "";}self.Pos=end;var out=Bytes.New(0);var i=0;while(i<units.Len()){var cp=units[i];if(cp>=55296&&cp<56320&&i+1<units.Len()){const lo=units[i+1];cp=65536+(cp-55296)*1024+(lo-56320);i+=1;}out=CatBytes(out,Utf8Seq(cp));i+=1;}return out.AsString();}
+    fn StrRef(strs:[string])->string {const ref=self.Var();if(!self.Ok||ref==0){return "";}const idx=ref-1;if(idx<0||idx>=strs.Len() as int64){self.Ok=false;self.Error="string table reference out of bounds";return "";}return strs[idx as int32];}
+}
+class RawV2 {X:float64;Y:float64;B:[int32];Xs:[float64];Ys:[float64];W:[int32];}
+class DecAtt { Slot:int32; Skin:int32; Placeholder:string; Kind:int32; Name:string; Path:string; X:float64; Y:float64; Rot:float64; Width:float64; Height:float64; Mesh:project.MeshSlot; Hull:int32; Edges:[int32]; MW:float64; MH:float64; Points:[float64]; EndSlot:int32; Color:string; Closed:bool; }
+class DecTmp { M:project.Model; Strs:[string]; SlotIds:[string]; SlotBones:[int32]; SlotSetups:[string]; SlotKinds:[int32]; Atts:[DecAtt]; SkinNames:[string]; DefaultSkinIdx:int32; ExtraCount:int32; }
+
+fn RawV2Add(v:RawV2,bone:int32,x:float64,y:float64,w:int32)->RawV2{
+    var at=v.B.Len();for i in 0..v.B.Len(){if(v.B[i]>bone){at=i;break;}}
+    var nb:[int32]=[];var nx:[float64]=[];var ny:[float64]=[];var nw:[int32]=[];
+    for i in 0..at{nb.Push(v.B[i]);nx.Push(v.Xs[i]);ny.Push(v.Ys[i]);nw.Push(v.W[i]);}
+    nb.Push(bone);nx.Push(x);ny.Push(y);nw.Push(w);
+    for i in at..v.B.Len(){nb.Push(v.B[i]);nx.Push(v.Xs[i]);ny.Push(v.Ys[i]);nw.Push(v.W[i]);}
+    return new RawV2{X:v.X,Y:v.Y,B:nb,Xs:nx,Ys:ny,W:nw};
+}
+fn RawV2Vertex(v:RawV2,u:float64,vv:float64)->project.MeshVertex{
+    var infs:[project.MeshInfluence]=[];for i in 0..v.B.Len(){infs.Push(new project.MeshInfluence{BoneIndex:v.B[i],X:v.Xs[i],Y:v.Ys[i],WeightUnits:v.W[i]});}
+    return new project.MeshVertex{U:u,V:vv,Influences:infs};
+}
+fn ReadCurve4(r:BinCursor2)->[float64]{var a:[float64]=[];for i in 0..4{a.Push(r.F64());}return a;}
+fn HexNibble(v:int32)->string{if(v==10){return "A";}if(v==11){return "B";}if(v==12){return "C";}if(v==13){return "D";}if(v==14){return "E";}if(v==15){return "F";}return ToString(v);}
+fn ColorHexFrom32(c:int64)->string{
+    var x=c%4294967296;if(x<0){x+=4294967296;}
+    const r=(x/16777216)%256;const g=(x/65536)%256;const b=(x/256)%256;const a=x%256;
+    var out="";var vals=[r as int32,g as int32,b as int32,a as int32];
+    for k in 0..4{const hi=vals[k]/16;const lo=vals[k]%16;out+=HexNibble(hi);out+=HexNibble(lo);}
+    return out;
+}
+fn DecodeReadOneAtt(r:BinCursor2,t:DecTmp,skin:int32,si:int32){
+    const ph=r.StrRef(t.Strs);if(!r.Ok){return;}const flags=r.Byte() as int32;const kind=flags%8;
+    var aname=ph;if((flags/8)%2==1){aname=r.StrRef(t.Strs);}var path=aname;if(kind!=4&&(flags/16)%2==1){path=r.StrRef(t.Strs);}var attColor="ffffffff";if(kind!=6&&kind!=4&&(flags/32)%2==1){attColor=ColorHexFrom32(r.U32());}if((flags/64)%2==1){for q in 0..4{const sv=r.Var();}}
+    if(kind==0){var rotation:float64=0.0;if((flags/128)%2==1){rotation=r.F64();}const rx=r.F64();const ry=r.F64();const sx=r.F64();const sy=r.F64();const rw=r.F64();const rh=r.F64();if(!r.Ok){return;}
+        t.Atts.Push(new DecAtt{Slot:si,Skin:skin,Placeholder:ph,Kind:0,Name:aname,Path:path,X:rx,Y:ry,Rot:rotation,Width:rw,Height:rh,Mesh:new project.MeshSlot{Id:"",Name:"",AssetPath:"",Vertices:[],Indices:[]},Hull:0,Edges:[],MW:0.0,MH:0.0,Points:[],EndSlot:-1,Color:attColor,Closed:false});
+    }else if(kind==2){const weighted=(flags/128)%2==1;const hull=r.Var() as int32;const vc=r.Var() as int32;if(!r.Ok||vc<3||vc>1024||hull<0||hull>vc){r.Ok=false;r.Error="invalid binary mesh header";return;}
+        var rv:[RawV2]=[];
+        if(weighted){const total=r.Var() as int32;var consumed:int32=0;for v in 0..vc{const cnt=r.Var() as int32;if(!r.Ok||cnt<1||cnt>8){r.Ok=false;r.Error="invalid influence count";return;}consumed+=1;var vert=new RawV2{X:0.0,Y:0.0,B:[],Xs:[],Ys:[],W:[]};var sumW:int32=0;for k in 0..cnt{const bone=r.Var() as int32;if(!r.Ok||bone<0||bone>=t.SlotBones.Len()){r.Ok=false;r.Error="invalid mesh bone";return;}const ix=r.F64();const iy=r.F64();const iw=r.F64();var units=((iw*1000000.0)+0.5) as int32;if(k==cnt-1){units=1000000-sumW;}if(units<0){r.Ok=false;r.Error="invalid weight";return;}sumW+=units;vert=RawV2Add(vert,bone,ix,iy,units);consumed+=1;}rv.Push(vert);}if(consumed!=total){r.Ok=false;r.Error="weighted total mismatch";return;}}
+        else{const bone=t.SlotBones[si];for v in 0..vc{const ix=r.F64();const iy=r.F64();rv.Push(RawV2Add(new RawV2{X:0.0,Y:0.0,B:[],Xs:[],Ys:[],W:[]},bone,ix,iy,1000000));}}
+        const tris=(vc*2-hull-2)*3;if(tris<0){r.Ok=false;r.Error="invalid mesh hull";return;}
+        var uvs:[float64]=[];for v in 0..vc*2{uvs.Push(r.F64());}
+        var verts:[project.MeshVertex]=[];for v in 0..vc{verts.Push(RawV2Vertex(rv[v],uvs[v*2],uvs[v*2+1]));}
+        var indices:[int32]=[];for v in 0..tris{const idx=r.Var() as int32;indices.Push(idx);}
+        const tls=r.Var() as int32;for q in 0..tls{const sidx=r.Var();}
+        var edges:[int32]=[];var mw=0.0;var mh=0.0;
+        const ec=r.Var() as int32;if(!r.Ok||ec<0||ec>6144){r.Ok=false;r.Error="invalid mesh edges";return;}for q in 0..ec{edges.Push(r.Var() as int32);}mw=r.F64();mh=r.F64();
+        if(!r.Ok){return;}
+        t.Atts.Push(new DecAtt{Slot:si,Skin:skin,Placeholder:ph,Kind:2,Name:aname,Path:path,X:0.0,Y:0.0,Rot:0.0,Width:0.0,Height:0.0,Mesh:new project.MeshSlot{Id:"",Name:aname,AssetPath:path,Vertices:verts,Indices:indices},Hull:hull,Edges:edges,MW:mw,MH:mh,Points:[],EndSlot:-1,Color:attColor,Closed:false});
+    }else if(kind==6){
+        const weighted=(flags/16)%2==1;const convex=(flags/32)%2==1;const inverse=(flags/64)%2==1;
+        const endSlot=r.Var() as int32;const vc=r.Var() as int32;var pts:[float64]=[];
+        if(weighted){r.Ok=false;r.Error="weighted clipping not supported";return;}
+        if(vc<3||vc>64){r.Ok=false;r.Error="invalid clipping vertex count";return;}
+        for v in 0..vc*2{pts.Push(r.F64());}
+        const colHex=ColorHexFrom32(r.U32());
+        if(!r.Ok){return;}
+        t.Atts.Push(new DecAtt{Slot:si,Skin:skin,Placeholder:ph,Kind:6,Name:aname,Path:path,X:0.0,Y:0.0,Rot:0.0,Width:0.0,Height:0.0,Mesh:new project.MeshSlot{Id:"",Name:"",AssetPath:"",Vertices:[],Indices:[]},Hull:0,Edges:[],MW:0.0,MH:0.0,Points:pts,EndSlot:endSlot,Color:colHex,Closed:false});
+    }else if(kind==4){
+        const closed=(flags/16)%2==1;
+        const vc=r.Var() as int32;if(!r.Ok||vc<2||vc>128){r.Ok=false;r.Error="invalid path attachment vertex count "+ToString(vc)+" flags="+ToString(flags)+" pos="+ToString(r.Pos);return;}
+        var pp:[float64]=[];for v in 0..vc*2{pp.Push(r.F64());}
+        if(vc%3==0){const lc=r.Var() as int32;if(!r.Ok||lc<0||lc>128){r.Ok=false;r.Error="invalid path attachment length count";return;}for q in 0..lc{r.F64();}}
+        if(!r.Ok){return;}
+        t.Atts.Push(new DecAtt{Slot:si,Skin:skin,Placeholder:ph,Kind:4,Name:aname,Path:path,X:0.0,Y:0.0,Rot:0.0,Width:0.0,Height:0.0,Mesh:new project.MeshSlot{Id:"",Name:"",AssetPath:"",Vertices:[],Indices:[]},Hull:0,Edges:[],MW:0.0,MH:0.0,Points:pp,EndSlot:-1,Color:"ffffffff",Closed:closed});
+    }else{r.Ok=false;r.Error="unsupported binary attachment kind";return;}
+}
+fn DecodeReadSkin(r:BinCursor2,t:DecTmp,skin:int32){
+    if(skin>0){const name=r.Str();const col=r.U32();t.SkinNames.Push(name);const bones=r.Var() as int32;for i in 0..bones{r.Var();}const cons=r.Var() as int32;for i in 0..cons{r.Var();}}
+    const groups=r.Var() as int32;if(!r.Ok||groups<0||groups>256){r.Ok=false;r.Error="invalid skin groups";return;}
+    for g in 0..groups{const si=r.Var() as int32;const items=r.Var() as int32;if(!r.Ok||si<0||si>=t.SlotIds.Len()||items<0||items>64){r.Ok=false;r.Error="invalid skin slot group";return;}
+        for it in 0..items{DecodeReadOneAtt(r,t,skin,si);if(!r.Ok){return;}}
+    }
+}
+fn EdgeScaleOf(a:DecAtt)->int32{if(a.Edges.Len()>0){return 1;}return 0;}
+fn GroupOrSelfId(m:project.Model,id:string)->string{const g=project.AttachmentGroupIndex(m,id);if(g>=0){return m.SlotGroups[g].Id;}return id;}
+fn DecodeReadConstraintName(r:BinCursor2)->string{return r.Str();}
+fn ReadIkConstraint(r:BinCursor2,m:project.Model){
+    const name=DecodeReadConstraintName(r);const cnt=r.Var() as int32;var bones:[int32]=[];for i in 0..cnt{bones.Push(r.Var() as int32);}const target=r.Var() as int32;const flags=r.Byte() as int32;
+    var mix=0.0;if((flags/32)%2==1){mix=1.0;}if((flags/64)%2==1){mix=r.F64();}if((flags/128)%2==1){const sf=r.F64();}
+    if(!r.Ok){return;}var root=-1;var child=-1;if(bones.Len()>0){root=bones[0];}if(bones.Len()>1){child=bones[1];}
+    var bend=1;if((flags/4)%2==1){bend=-1;}
+    m.Ik.Push(new project.IkConstraint{Id:name,Root:root,Child:child,TargetX:0.0,TargetY:0.0,Bend:bend});
+    if(mix!=1.0){m.IkMixes.Push(new project.IkMix{Id:name,Value:mix});}
+}
+fn ReadTransformConstraint(r:BinCursor2,m:project.Model){
+    const name=DecodeReadConstraintName(r);const cnt=r.Var() as int32;var bones:[int32]=[];for i in 0..cnt{bones.Push(r.Var() as int32);}const source=r.Var() as int32;const flags=r.Byte() as int32;
+    const propCount=flags/32;for q in 0..propCount{const prop=r.Byte();const off=r.F64();const toN=r.Var() as int32;for z in 0..toN{r.Byte();r.F64();r.F64();r.F64();}}
+    const offFlags=r.Byte() as int32;var rot=0.0;var ox=0.0;var oy=0.0;var sx=0.0;var sy=0.0;var sh=0.0;
+    if(offFlags%2==1){rot=r.F64();}if((offFlags/2)%2==1){ox=r.F64();}if((offFlags/4)%2==1){oy=r.F64();}if((offFlags/8)%2==1){sx=r.F64();}if((offFlags/16)%2==1){sy=r.F64();}if((offFlags/32)%2==1){sh=r.F64();}
+    const mixFlags=r.Byte() as int32;var mr=0.0;var mx=0.0;var my=0.0;var msx=0.0;var msy=0.0;var msh=0.0;
+    if(mixFlags%2==1){mr=r.F64();}if((mixFlags/2)%2==1){mx=r.F64();}if((mixFlags/4)%2==1){my=r.F64();}if((mixFlags/8)%2==1){msx=r.F64();}if((mixFlags/16)%2==1){msy=r.F64();}if((mixFlags/32)%2==1){msh=r.F64();}
+    if(!r.Ok){return;}const local=(flags%4)>=2;const rel=(flags/8)%2==1;
+    m.TransformConstraints.Push(new project.TransformConstraint{Id:name,SourceBone:source,Bones:bones,MixRotate:mr,MixX:mx,MixY:my,MixScaleX:msx,MixScaleY:msy,MixShearY:msh,OffsetRotation:rot,OffsetX:ox,OffsetY:oy,OffsetScaleX:sx,OffsetScaleY:sy,OffsetShearY:sh,Relative:rel,Local:local});
+}
+fn ReadPathConstraint(r:BinCursor2,m:project.Model){
+    const name=DecodeReadConstraintName(r);const cnt=r.Var() as int32;var bones:[int32]=[];for i in 0..cnt{bones.Push(r.Var() as int32);}const slotIdx=r.Var() as int32;const flags=r.Byte() as int32;
+    var rotation=0.0;if((flags/128)%2==1){rotation=r.F64();}
+    const position=r.F64();const spacing=r.F64();const mixR=r.F64();const mixX=r.F64();const mixY=r.F64();if(!r.Ok){return;}
+    const posBin=(flags/2)%2;const posNative=1-posBin;var sp=(flags/4)%4;if(sp>2){sp=0;}var rot=(flags/16)%4;if(rot>2){rot=0;}
+    m.PathConstraints.Push(new project.PathConstraint{Id:name,Slot:slotIdx,SlotName:"",Bones:bones,TargetOffsetX:0.0,TargetOffsetY:0.0,Position:position,Spacing:spacing,MixRotate:mixR,MixX:mixX,MixY:mixY,PositionMode:posNative,SpacingMode:sp,RotateMode:rot,Points:[],Closed:false});
+}
+fn ReadPhysicsConstraint(r:BinCursor2,m:project.Model){
+    const name=DecodeReadConstraintName(r);const bone=r.Var() as int32;const flags=r.Byte() as int32;
+    var x=0.0;var y=0.0;var rot=0.0;var sx=0.0;var shr=0.0;
+    if((flags/2)%2==1){x=r.F64();}if((flags/4)%2==1){y=r.F64();}if((flags/8)%2==1){rot=r.F64();}if((flags/16)%2==1){sx=r.F64();}if((flags/32)%2==1){shr=r.F64();}
+    const fps=r.Byte();const inertia=r.F64();const strength=r.F64();const damping=r.F64();
+    var mass=1.0;if((flags/128)%2==1){const inv=r.F64();if(inv!=0.0){mass=1.0/inv;}}
+    const wind=r.F64();const gravity=r.F64();const gf=r.Byte() as int32;var mix=1.0;if((gf/128)%2==1){mix=r.F64();}
+    if(!r.Ok){return;}
+    m.PhysicsConstraints.Push(new project.PhysicsConstraint{Id:name,Bone:bone,X:x,Y:y,Rotate:rot,ScaleX:sx,ShearX:shr,Inertia:inertia,Strength:strength,Damping:damping,Mass:mass,Wind:wind,Gravity:gravity,Mix:mix});
+}
+fn ReadConstraints(r:BinCursor2,m:project.Model,slotIds:[string]){
+    const cn=r.Var() as int32;if(!r.Ok||cn<0||cn>128){r.Ok=false;r.Error="invalid constraint count";return;}
+    var sliderDefs:[string]=[];
+    for i in 0..cn{const name=r.Str();const kind=r.Byte();if(!r.Ok){return;}
+        // names were already consumed, push temporary marker? each ReadX reads name again; use kind-specific inline
+        if(kind==0){
+            const cnt=r.Var() as int32;var bones:[int32]=[];for q in 0..cnt{bones.Push(r.Var() as int32);}const target=r.Var() as int32;const flags=r.Byte() as int32;
+            var mix=0.0;if((flags/32)%2==1){mix=1.0;}if((flags/64)%2==1){mix=r.F64();}if((flags/128)%2==1){r.F64();}
+            if(!r.Ok){return;}var root=-1;var child=-1;if(bones.Len()>0){root=bones[0];}if(bones.Len()>1){child=bones[1];}var bend=1;if((flags/4)%2==1){bend=-1;}
+            var tx=0.0;var ty=0.0;if(target>=0&&target<m.Bones.Len()){tx=m.Bones[target].X;ty=m.Bones[target].Y;}
+            m.Ik.Push(new project.IkConstraint{Id:name,Root:root,Child:child,TargetX:tx,TargetY:ty,Bend:bend});
+            if(target>=0&&target<m.Bones.Len()){m.IkBindings.Push(new project.IkBinding{Id:name,BoneIndex:target});}
+            if(mix!=1.0){m.IkMixes.Push(new project.IkMix{Id:name,Value:mix});}
+        }else if(kind==2){
+            const cnt=r.Var() as int32;var bones:[int32]=[];for q in 0..cnt{bones.Push(r.Var() as int32);}const source=r.Var() as int32;const flags=r.Byte() as int32;const pc=flags/32;for q in 0..pc{r.Byte();r.F64();const toN=r.Var() as int32;for z in 0..toN{r.Byte();r.F64();r.F64();r.F64();}}
+            const offFlags=r.Byte() as int32;var rot=0.0;var ox=0.0;var oy=0.0;var sx=0.0;var sy=0.0;var sh=0.0;if(offFlags%2==1){rot=r.F64();}if((offFlags/2)%2==1){ox=r.F64();}if((offFlags/4)%2==1){oy=r.F64();}if((offFlags/8)%2==1){sx=r.F64();}if((offFlags/16)%2==1){sy=r.F64();}if((offFlags/32)%2==1){sh=r.F64();}
+            const mixFlags=r.Byte() as int32;var mr=0.0;var mx=0.0;var my=0.0;var msx=0.0;var msy=0.0;var msh=0.0;if(mixFlags%2==1){mr=r.F64();}if((mixFlags/2)%2==1){mx=r.F64();}if((mixFlags/4)%2==1){my=r.F64();}if((mixFlags/8)%2==1){msx=r.F64();}if((mixFlags/16)%2==1){msy=r.F64();}if((mixFlags/32)%2==1){msh=r.F64();}
+            if(!r.Ok){return;}m.TransformConstraints.Push(new project.TransformConstraint{Id:name,SourceBone:source,Bones:bones,MixRotate:mr,MixX:mx,MixY:my,MixScaleX:msx,MixScaleY:msy,MixShearY:msh,OffsetRotation:rot,OffsetX:ox,OffsetY:oy,OffsetScaleX:sx,OffsetScaleY:sy,OffsetShearY:sh,Relative:(flags/8)%2==1,Local:(flags%4)>=2});
+        }else if(kind==1){
+            const cnt=r.Var() as int32;var bones:[int32]=[];for q in 0..cnt{bones.Push(r.Var() as int32);}const slotIdx=r.Var() as int32;const flags=r.Byte() as int32;if((flags/128)%2==1){r.F64();}const pos=r.F64();const sp=r.F64();const mr=r.F64();const mx=r.F64();const my=r.F64();if(!r.Ok){return;}
+            var spm=((flags/4)%4) as int32;if(spm>2){spm=0;}var rotm=((flags/16)%4) as int32;if(rotm>2){rotm=0;}const posm=1-((flags/2)%2) as int32;
+            var slotName="";if(slotIdx>=0&&slotIdx<slotIds.Len()){slotName=slotIds[slotIdx];}
+            m.PathConstraints.Push(new project.PathConstraint{Id:name,Slot:-1,SlotName:slotName,Bones:bones,TargetOffsetX:0.0,TargetOffsetY:0.0,Position:pos,Spacing:sp,MixRotate:mr,MixX:mx,MixY:my,PositionMode:posm,SpacingMode:spm,RotateMode:rotm,Points:[],Closed:false});
+        }else if(kind==3){
+            const bone=r.Var() as int32;const flags=r.Byte() as int32;var x=0.0;var y=0.0;var rot=0.0;var sx=0.0;var shr=0.0;if((flags/2)%2==1){x=r.F64();}if((flags/4)%2==1){y=r.F64();}if((flags/8)%2==1){rot=r.F64();}if((flags/16)%2==1){sx=r.F64();}if((flags/32)%2==1){shr=r.F64();}
+            r.Byte();const inertia=r.F64();const strength=r.F64();const damping=r.F64();var mass=1.0;if((flags/128)%2==1){const inv=r.F64();if(inv!=0.0){mass=1.0/inv;}}const wind=r.F64();const gravity=r.F64();const gf=r.Byte() as int32;var mix=1.0;if((gf/128)%2==1){mix=r.F64();}
+            if(!r.Ok){return;}m.PhysicsConstraints.Push(new project.PhysicsConstraint{Id:name,Bone:bone,X:x,Y:y,Rotate:rot,ScaleX:sx,ShearX:shr,Inertia:inertia,Strength:strength,Damping:damping,Mass:mass,Wind:wind,Gravity:gravity,Mix:mix});
+        }else if(kind==4){
+            const flags=r.Byte() as int32;const hasOpt=(flags/8)%2==1;var opt=0.0;if(hasOpt){opt=r.F64();}
+            var mix=1.0;if((flags/16)%2==1&&(flags/32)%2==1){mix=r.F64();}
+            var boneIdx=-1;var from=0.0;var prop=0;var to=0.0;var sc=1.0;
+            if((flags/64)%2==1){boneIdx=r.Var() as int32;from=r.F64();prop=r.Byte() as int32;to=r.F64();sc=r.F64();}
+            if(!r.Ok){return;}
+            var s=r#"{"#+JKey("type")+JQuote("slider")+","+JKey("name")+JQuote(name);
+            if(hasOpt){if(boneIdx>=0){s+=","+JKey("max")+FmtNum(opt);}else{s+=","+JKey("time")+FmtNum(opt);}}
+            if((flags/16)%2==1){s+=","+JKey("mix")+FmtNum(mix);}
+            if((flags/1)%2==1){s+=","+JKey("skin")+r#"true"#;}
+            if((flags/2)%2==1){s+=","+JKey("loop")+r#"true"#;}
+            if((flags/4)%2==1){s+=","+JKey("additive")+r#"true"#;}
+            if((flags/64)%2==1){var bname="";if(boneIdx>=0&&boneIdx<m.Bones.Len()){bname=m.Bones[boneIdx].Name;}if(bname==""){r.Ok=false;r.Error="slider constraint bone index invalid";return;}
+                s+=","+JKey("bone")+JQuote(bname)+","+JKey("property")+JQuote(SliderPropName(prop))+","+JKey("from")+FmtNum(from)+","+JKey("to")+FmtNum(to)+","+JKey("scale")+FmtNum(sc);}
+            if((flags/128)%2==1){s+=","+JKey("local")+r#"true"#;}
+            sliderDefs.Push(s+"}");
+        }else{r.Ok=false;r.Error="unsupported constraint kind";return;}
+    }
+    if(sliderDefs.Len()>0){var raw="[";for i in 0..sliderDefs.Len(){if(i>0){raw+=",";}raw+=sliderDefs[i];}m.ConstraintsRaw=raw+"]";}
+}
+fn SlotBoneForGeom(g:DecAtt,slotBone:int32)->int32{if(g.Kind==2&&g.Mesh.Vertices.Len()>0&&g.Mesh.Vertices[0].Influences.Len()>0){return g.Mesh.Vertices[0].Influences[0].BoneIndex;}return slotBone;}
+fn FixDecodedPathConstraints(m:project.Model){
+    for ci in 0..m.PathConstraints.Len(){const pc=m.PathConstraints[ci];if(pc.SlotName!=""){for pa in 0..m.PathAttachments.Len(){const a=m.PathAttachments[pa];if(a.Slot==pc.SlotName){pc.Points=a.Points;pc.Closed=a.Closed;break;}}var idx=-1;for si in 0..m.Slots.Len(){if(m.Slots[si].Name==pc.SlotName||m.Slots[si].Id==pc.SlotName){idx=si;break;}}if(idx>=0){pc.Slot=idx;}}}
+}
+fn BuildModelFromAtts(t:DecTmp)->project.DecodeResult{
+    var m=t.M;const nSlots=t.SlotIds.Len();
+    // decide grouped mode
+    var grouped=false;if(t.ExtraCount>0){grouped=true;}
+    if(!grouped){var counts:[int32]=[];for i in 0..nSlots{counts.Push(0);}for i in 0..t.Atts.Len(){if(t.Atts[i].Skin==0){counts[t.Atts[i].Slot]+=1;}}for i in 0..nSlots{if(counts[i]>1){grouped=true;}}}
+    if(grouped){
+        m.Skins.Push(new project.SkinRecord{Id:"default",Name:"default"});m.ActiveSkin="default";
+        for i in 1..t.SkinNames.Len()+1{m.Skins.Push(new project.SkinRecord{Id:"skin-"+ToString(i),Name:t.SkinNames[i-1]});}
+        for si in 0..nSlots{m.SlotGroups.Push(new project.SlotGroup{Id:t.SlotIds[si],Setup:"",Members:[]});m.SkinSlots.Push(new project.SkinSlot{GroupId:t.SlotIds[si],SetupPlaceholder:""});}
+        var phCount=0;var geomCount=0;
+        for ai in 0..t.Atts.Len(){const a=t.Atts[ai];const groupId=t.SlotIds[a.Slot];
+            if(a.Kind==4){m.PathAttachments.Push(new project.PathAttachment{Slot:groupId,Name:a.Name,Points:a.Points,Closed:a.Closed});continue;}
+            var phId="";for pi in 0..m.SkinPlaceholders.Len(){if(m.SkinPlaceholders[pi].GroupId==groupId&&m.SkinPlaceholders[pi].Name==a.Placeholder){phId=m.SkinPlaceholders[pi].Id;}}
+            if(phId==""){phId="ph-"+ToString(phCount);phCount+=1;m.SkinPlaceholders.Push(new project.SkinPlaceholder{Id:phId,GroupId:groupId,Name:a.Placeholder});}
+            if(m.SkinSlots[a.Slot].SetupPlaceholder==""&&a.Placeholder==t.SlotSetups[a.Slot]){m.SkinSlots[a.Slot].SetupPlaceholder=phId;}
+            const gid="g-"+ToString(geomCount);geomCount+=1;
+            if(a.Kind==0){m.Slots.Push(new project.RegionSlot{Id:gid,Name:a.Name,AssetPath:a.Path,BoneIndex:SlotBoneForGeom(a,t.SlotBones[a.Slot]),X:a.X,Y:a.Y,Rotation:a.Rot,Width:a.Width,Height:a.Height});}
+            else if(a.Kind==2){var mesh=a.Mesh;mesh.Id=gid;mesh.Name=a.Name;mesh.AssetPath=a.Path;m.Meshes.Push(mesh);var dflt=mesh.Vertices.Len()*2-mesh.Indices.Len()/3-2;if(a.Edges.Len()>0||a.MW!=0.0||a.MH!=0.0||a.Hull!=dflt){var mask=0;if(a.Hull>0){mask+=1;}if(a.Edges.Len()>0){mask+=2;}if(a.MW!=0.0){mask+=4;}if(a.MH!=0.0){mask+=8;}if(mask==0){mask=1;}m.MeshMetadata.Push(new project.MeshMetadata{Id:gid,Mask:mask,Hull:a.Hull,EdgeScale:EdgeScaleOf(a),Edges:a.Edges,Width:a.MW,Height:a.MH});}}
+            else if(a.Kind==6){var pts:[float64]=[];for q in 0..a.Points.Len(){pts.Push(a.Points[q]);}var ek=0;var eid="";if(a.EndSlot>=0&&a.EndSlot<nSlots){ek=2;eid=t.SlotIds[a.EndSlot];}m.Clippings.Push(new project.Clipping{Id:gid,Name:a.Name,BoneIndex:t.SlotBones[a.Slot],EndKind:ek,EndId:eid,Color:a.Color,Points:pts});}
+            m.SlotGroups[a.Slot].Members.Push(gid.AsBytes().AsString());
+            var skinRef="default";if(a.Skin>0){skinRef="skin-"+ToString(a.Skin);}
+            m.SkinVariants.Push(new project.SkinVariant{SkinId:skinRef,PlaceholderId:phId,GeometryId:gid});
+        }
+        for si in 0..nSlots{if(m.SkinSlots[si].SetupPlaceholder==""){for pi in 0..m.SkinPlaceholders.Len(){if(m.SkinPlaceholders[pi].GroupId==m.SkinSlots[si].GroupId){m.SkinSlots[si].SetupPlaceholder=m.SkinPlaceholders[pi].Id;break;}}}}
+        for k in 0..nSlots{const sid=t.SlotIds[k];var groupedSlot=false;for gi in 0..m.SlotGroups.Len(){if(m.SlotGroups[gi].Id==sid){for q in 0..m.SlotGroups[gi].Members.Len(){m.DrawOrder.Push(m.SlotGroups[gi].Members[q].AsBytes().AsString());}groupedSlot=true;}}if(!groupedSlot){m.DrawOrder.Push(sid.AsBytes().AsString());}}
+        return new project.DecodeResult{Ok:true,Value:m,Error:""};
+    }
+    // standalone mode: default skin attachments map directly to geometry IDs.
+    for i in 0..nSlots{m.DrawOrder.Push(t.SlotIds[i].AsBytes().AsString());}
+    for ai in 0..t.Atts.Len(){const a=t.Atts[ai];if(a.Skin!=0){continue;}const slotId=t.SlotIds[a.Slot];const bone=t.SlotBones[a.Slot];
+        if(a.Kind==0){m.Slots.Push(new project.RegionSlot{Id:slotId,Name:a.Name,AssetPath:a.Path,BoneIndex:bone,X:a.X,Y:a.Y,Rotation:a.Rot,Width:a.Width,Height:a.Height});}
+        else if(a.Kind==2){var mesh=a.Mesh;mesh.Id=slotId;mesh.Name=a.Name;mesh.AssetPath=a.Path;m.Meshes.Push(mesh);var dflt=mesh.Vertices.Len()*2-mesh.Indices.Len()/3-2;if(a.Edges.Len()>0||a.MW!=0.0||a.MH!=0.0||a.Hull!=dflt){var mask=0;if(a.Hull>0){mask+=1;}if(a.Edges.Len()>0){mask+=2;}if(a.MW!=0.0){mask+=4;}if(a.MH!=0.0){mask+=8;}if(mask==0){mask=1;}m.MeshMetadata.Push(new project.MeshMetadata{Id:slotId,Mask:mask,Hull:a.Hull,EdgeScale:EdgeScaleOf(a),Edges:a.Edges,Width:a.MW,Height:a.MH});}}
+        else if(a.Kind==6){var pts:[float64]=[];for q in 0..a.Points.Len(){pts.Push(a.Points[q]);}var ek=0;var eid="";if(a.EndSlot>=0&&a.EndSlot<nSlots){ek=1;eid=t.SlotIds[a.EndSlot];}m.Clippings.Push(new project.Clipping{Id:slotId,Name:a.Name,BoneIndex:bone,EndKind:ek,EndId:eid,Color:a.Color,Points:pts});}
+        else if(a.Kind==4){m.PathAttachments.Push(new project.PathAttachment{Slot:slotId,Name:a.Name,Points:a.Points,Closed:a.Closed});}
+    }
+    var kept:[string]=[];for i in 0..m.DrawOrder.Len(){const id=m.DrawOrder[i];if(m.Slots.Len()==0&&m.Meshes.Len()==0&&m.Clippings.Len()==0){kept.Push(id);continue;}for q in 0..m.Slots.Len(){if(m.Slots[q].Id==id){kept.Push(id);}}for q in 0..m.Meshes.Len(){if(m.Meshes[q].Id==id){kept.Push(id);}}for q in 0..m.Clippings.Len(){if(m.Clippings[q].Id==id){kept.Push(id);}}}
+    if(m.PathAttachments.Len()>0){m.DrawOrder=kept;}
+    return new project.DecodeResult{Ok:true,Value:m,Error:""};
+}
+fn DecodeReadAttachmentsSection(r:BinCursor2,m:project.Model,t:DecTmp,clipIndex:int32,meshesRaw:[RawDeform]){
+    const skinCount=r.Var() as int32;if(!r.Ok||skinCount<0||skinCount>64){r.Ok=false;r.Error="invalid attachment skin count";return;}
+    for sk in 0..skinCount{const skinIdx=r.Var() as int32;const slotCount=r.Var() as int32;if(!r.Ok||slotCount<0||slotCount>256){r.Ok=false;r.Error="invalid attachment slot count";return;}
+        for q in 0..slotCount{const slotIdx=r.Var() as int32;const entryCount=r.Var() as int32;if(!r.Ok||entryCount<0||entryCount>256){r.Ok=false;r.Error="invalid attachment entry count";return;}
+            for e in 0..entryCount{const name=r.StrRef(t.Strs);const sub=r.Byte() as int32;if(!r.Ok){return;}
+                if(sub==1){const frames=r.Var() as int32;for z in 0..frames{r.F64();r.I32();r.F64();}continue;}
+                if(sub!=0){r.Ok=false;r.Error="unknown attachment timeline subtype";return;}
+                const frames=r.Var() as int32;const bez=r.Var() as int64;const firstTime=r.F64();if(!r.Ok||frames<1||frames>10000){r.Ok=false;r.Error="invalid deform frames";return;}
+                var times:[float64]=[];var vals:[[float64]]=[];var steps:[bool]=[];var curves:[[float64]]=[];
+                var curTime=firstTime;var bezSeen:int64=0;
+                for f in 0..frames{times.Push(curTime);const cnt=r.Var() as int32;const start=r.Var() as int32;var v:[float64]=[];for z in 0..cnt{v.Push(r.F64());}vals.Push(v);steps.Push(false);
+                    if(f<frames-1){const nextT=r.F64();const cv=r.Byte();if(cv==1){steps[steps.Len()-1]=true;curves.Push([]);}else if(cv==2){var ctl:[float64]=[];for z in 0..4{ctl.Push(r.F64());}curves.Push(ctl);bezSeen+=1;}else if(cv==0){curves.Push([]);}else{r.Ok=false;r.Error="unknown deform curve";return;}curTime=nextT;}
+                }
+                if(bezSeen!=bez){r.Ok=false;r.Error="deform bezier count mismatch";return;}
+                meshesRaw.Push(new RawDeform{ClipIndex:clipIndex,SkinIndex:skinIdx,SlotIndex:slotIdx,Name:name,Times:times,Values:vals,Steps:steps,Curves:curves,StepMasks:[]});
+            }
+        }
+    }
+}
+fn RebuildDrawOrder(base:[int32],offsets:[int32],offs:[int32])->[int32]{
+    const n=base.Len();var order:[int32]=[];for i in 0..n{order.Push(-1);}var unchanged:[int32]=[];var orig=0;var ui=0;
+    for q in 0..offsets.Len(){const idx=offsets[q];while(orig<idx){unchanged.Push(orig);ui+=1;orig+=1;}const pos=orig+offs[q];if(pos>=0&&pos<n){order[pos]=orig;}orig+=1;}
+    while(orig<n){unchanged.Push(orig);orig+=1;}
+    var back=unchanged.Len()-1;for i in n-1..-1{if(order[i]<0){if(back>=0){order[i]=unchanged[back];back-=1;}}}
+    return order;
+}
+fn LookupConstraintIndex(m:project.Model,typeName:string,id:string)->int32{
+    if(typeName=="ik"){return project.FindIk(m,id);}
+    if(typeName=="transform"){for i in 0..m.TransformConstraints.Len(){if(m.TransformConstraints[i].Id==id){return i;}}}
+    if(typeName=="path"){for i in 0..m.PathConstraints.Len(){if(m.PathConstraints[i].Id==id){return i;}}}
+    if(typeName=="physics"){for i in 0..m.PhysicsConstraints.Len(){if(m.PhysicsConstraints[i].Id==id){return i;}}}
+    return -1;
+}
+fn JQuote(s:string)->string{
+    var out=r#"""#;const raw=s.AsBytes();for i in 0..raw.Len(){const c=raw[i];if(c==34){out+=r#"\"#+r#"""#;}else if(c==92){out+=r#"\\"#;}else if(c==10){out+=r#"\n"#;}else if(c==13){out+=r#"\r"#;}else if(c==9){out+=r#"\t"#;}else if(c<32){out+="?";}else{out+=s.Substr(i,1);}}
+    return out+r#"""#;
+}
+fn JColon(key:string)->string { return ","+JQuote(key)+":"; }
+fn JKey(key:string)->string { return JQuote(key)+":"; }
+fn FmtNum(v:float64)->string {if(v!=v||v>1000000.0||v<-1000000.0){return "0";}return ToString(Math.Round(v*1000000.0)/1000000.0);}
+fn EmitBoolField(key:string,v:bool)->string { if(v){return JColon(key)+"true";}return JColon(key)+"false"; }
+fn ReadMultiFramesBin(r:BinCursor2,frames:int32,ch:int32)->MultiFrames{
+    var bad=new MultiFrames{Ok:false,Error:r.Error,Times:[],Values:[],Curves:[],Ctrls:[]};
+    if(frames<1||frames>10000){r.Ok=false;r.Error="invalid timeline frame count";return bad;}
+    const declaredBez=r.Var();var actualBez:int64=0;
+    var times:[float64]=[];var values:[[float64]]=[];var curves:[int32]=[];var ctrls:[[float64]]=[];
+    for f in 0..frames{times.Push(r.F64());var row:[float64]=[];for k in 0..ch{row.Push(r.F64());}values.Push(row);
+        if(f>0){const cv=r.Byte() as int32;if(cv==0||cv==1){curves.Push(cv);ctrls.Push([]);}else if(cv==2){var ctrl:[float64]=[];for k in 0..ch*4{ctrl.Push(r.F64());}curves.Push(2);ctrls.Push(ctrl);actualBez+=ch as int64;}else{r.Ok=false;r.Error="unknown timeline curve";return bad;}}
+    }
+    if(!r.Ok){return bad;}
+    if(actualBez!=declaredBez){r.Ok=false;r.Error="timeline bezier count mismatch";return bad;}
+    return new MultiFrames{Ok:true,Error:"",Times:times,Values:values,Curves:curves,Ctrls:ctrls};
+}
+fn EmitMultiFramesJson(fr:MultiFrames,namesCsv:string)->string{
+    const names=namesCsv.Split(",");var out="[";
+    for f in 0..fr.Times.Len(){if(f>0){out+=",";}out+=r#"{"time":"#+FmtNum(fr.Times[f]);for k in 0..names.Len(){out+=JColon(names[k])+FmtNum(fr.Values[f][k]);}
+        if(f<fr.Curves.Len()&&fr.Curves[f]==1){out+=JColon("curve")+r#""stepped""#;}else if(f<fr.Curves.Len()&&fr.Curves[f]==2){out+=JColon("curve")+"[";for k in 0..fr.Ctrls[f].Len(){if(k>0){out+=",";}out+=FmtNum(fr.Ctrls[f][k]);}out+="]";}
+        out+="}";}
+    return out+"]";
+}
+fn EmitIkFramesJson(fr:IkFramesRaw)->string{
+    var out="[";for f in 0..fr.Times.Len(){if(f>0){out+=",";}out+=r#"{"time":"#+FmtNum(fr.Times[f]);
+        if(fr.Mix[f]!=1.0){out+=JColon("mix")+FmtNum(fr.Mix[f]);}
+        if(fr.Soft[f]!=0.0){out+=JColon("softness")+FmtNum(fr.Soft[f]);}
+        out+=EmitBoolField("bendPositive",fr.Bend[f]);
+        if(fr.Compress[f]){out+=JColon("compress")+"true";}
+        if(fr.Stretch[f]){out+=JColon("stretch")+"true";}
+        if(f<fr.Curves.Len()&&fr.Curves[f]==1){out+=JColon("curve")+r#""stepped""#;}else if(f<fr.Curves.Len()&&fr.Curves[f]==2){out+=JColon("curve")+"[";for k in 0..fr.Ctrls[f].Len(){if(k>0){out+=",";}out+=FmtNum(fr.Ctrls[f][k]);}out+="]";}
+        out+="}";}
+    return out+"]";
+}
+class RawSectionsRead { Ok:bool; Error:string; TransformJson:string; HasTransform:bool; PathJson:string; HasPath:bool; PhysicsJson:string; HasPhysics:bool; SliderJson:string; HasSlider:bool; }
+fn RawTintComp(rt:RawTint,f:int32,ch:int32)->float64{if(rt.Mask==2||ch==3){return rt.A[f];}if(ch==0){return rt.R[f];}if(ch==1){return rt.G[f];}return rt.B[f];}
+fn ReadRawSectionsAfterIk(r:BinCursor2,m:project.Model)->RawSectionsRead{
+    var res=new RawSectionsRead{Ok:false,Error:r.Error,TransformJson:"",HasTransform:false,PathJson:"",HasPath:false,PhysicsJson:"",HasPhysics:false,SliderJson:"",HasSlider:false};
+    const ikBase=0;const trBase=m.Ik.Len();const paBase=trBase+m.TransformConstraints.Len();const phBase=paBase+m.PathConstraints.Len();const slBase=phBase+m.PhysicsConstraints.Len();
+    const trCount=r.Var() as int32;if(!r.Ok||trCount<0||trCount>128){r.Ok=false;r.Error="invalid transform timeline count";return res;}
+    var trOut=r#"{"#;
+    for q in 0..trCount{const rawIdx=r.Var() as int32;const idx=rawIdx-trBase;const frames=r.Var() as int32;if(!r.Ok||idx<0||idx>=m.TransformConstraints.Len()){r.Ok=false;r.Error="invalid transform timeline index";return res;}
+        const fr=ReadMultiFramesBin(r,frames,6);if(!fr.Ok){r.Ok=false;r.Error=fr.Error;return res;}
+        if(q>0){trOut+=",";}trOut+=JQuote(m.TransformConstraints[idx].Id)+":"+EmitMultiFramesJson(fr,"mixRotate,mixX,mixY,mixScaleX,mixScaleY,mixShearY");res.HasTransform=true;}
+    res.TransformJson=trOut+"}";
+    const paCount=r.Var() as int32;if(!r.Ok||paCount<0||paCount>128){r.Ok=false;r.Error="invalid path timeline count";return res;}
+    var paOut=r#"{"#;
+    for q in 0..paCount{const rawIdx=r.Var() as int32;const idx=rawIdx-paBase;const subs=r.Var() as int32;if(!r.Ok||idx<0||idx>=m.PathConstraints.Len()||subs<0||subs>8){r.Ok=false;r.Error="invalid path timeline group rawIdx="+ToString(rawIdx)+" base="+ToString(paBase)+" subs="+ToString(subs)+" pos="+ToString(r.Pos);return res;}
+        var entry=r#"{"#;
+        for z in 0..subs{const kind=r.Byte() as int32;if(kind==0||kind==1){const frames=r.Var() as int32;const fr=ReadMultiFramesBin(r,frames,1);if(!fr.Ok){r.Ok=false;r.Error=fr.Error;return res;}if(z>0){entry+=",";}if(kind==0){entry+=JKey("position")+EmitMultiFramesJson(fr,"value");}else{entry+=JKey("spacing")+EmitMultiFramesJson(fr,"value");}}
+            else if(kind==2){const frames=r.Var() as int32;const fr=ReadMultiFramesBin(r,frames,3);if(!fr.Ok){r.Ok=false;r.Error=fr.Error;return res;}if(z>0){entry+=",";}entry+=JKey("mix")+EmitMultiFramesJson(fr,"mixRotate,mixX,mixY");}
+            else{r.Ok=false;r.Error="unknown path sub timeline";return res;}}
+        if(q>0){paOut+=",";}paOut+=JQuote(m.PathConstraints[idx].Id)+":"+entry+"}";res.HasPath=true;}
+    res.PathJson=paOut+"}";
+    const phCount=r.Var() as int32;if(!r.Ok||phCount<0||phCount>128){r.Ok=false;r.Error="invalid physics timeline count";return res;}
+    var phOut=r#"{"#;
+    for q in 0..phCount{const rawIdx=r.Var() as int32;const idx=rawIdx-1-phBase;const subs=r.Var() as int32;if(!r.Ok||idx<0||idx>=m.PhysicsConstraints.Len()||subs<0||subs>16){r.Ok=false;r.Error="invalid physics timeline group";return res;}
+        var entry=r#"{"#;
+        for z in 0..subs{const kind=r.Byte() as int32;if(z>0){entry+=",";}
+            if(kind==8){const frames=r.Var() as int32;if(!r.Ok||frames<1||frames>10000){r.Ok=false;r.Error="invalid physics reset frames";return res;}entry+=JKey("reset")+"[";for f in 0..frames{if(f>0){entry+=",";}entry+=r#"{"time":"#+FmtNum(r.F64())+"}";}entry+="]";}
+            else{const prop=PhysicsFieldName(kind);if(prop==""){r.Ok=false;r.Error="unknown physics timeline kind";return res;}const frames=r.Var() as int32;const fr=ReadMultiFramesBin(r,frames,1);if(!fr.Ok){r.Ok=false;r.Error=fr.Error;return res;}entry+=JKey(prop)+EmitMultiFramesJson(fr,"value");}
+        }
+        if(q>0){phOut+=",";}phOut+=JQuote(m.PhysicsConstraints[idx].Id)+":"+entry+"}";res.HasPhysics=true;}
+    res.PhysicsJson=phOut+"}";
+    const slCount=r.Var() as int32;if(!r.Ok||slCount<0||slCount>128){r.Ok=false;r.Error="invalid slider timeline count";return res;}
+    var slOut=r#"{"#;
+    for q in 0..slCount{const rawIdx=r.Var() as int32;const idx=rawIdx-slBase;const subs=r.Var() as int32;if(!r.Ok||idx<0||idx>=SliderCount(m)||subs<0||subs>8){r.Ok=false;r.Error="invalid slider timeline group rawIdx="+ToString(rawIdx)+" base="+ToString(slBase)+" subs="+ToString(subs)+" count="+ToString(SliderCount(m))+" pos="+ToString(r.Pos);return res;}
+        var entry=r#"{"#;
+        for z in 0..subs{const kind=r.Byte() as int32;if(kind<0||kind>1){r.Ok=false;r.Error="unknown slider timeline kind";return res;}const frames=r.Var() as int32;const fr=ReadMultiFramesBin(r,frames,1);if(!fr.Ok){r.Ok=false;r.Error=fr.Error;return res;}if(z>0){entry+=",";}if(kind==0){entry+=JKey("time")+EmitMultiFramesJson(fr,"value");}else{entry+=JKey("mix")+EmitMultiFramesJson(fr,"value");}}
+        const sid=SliderIdAt(m,idx);if(sid==""){r.Ok=false;r.Error="unknown slider timeline constraint";return res;}
+        if(q>0){slOut+=",";}slOut+=JQuote(sid)+":"+entry+"}";res.HasSlider=true;}
+    res.SliderJson=slOut+"}";
+    res.Ok=r.Ok;if(!r.Ok){res.Error=r.Error;}
+    return res;
+}pub fn DecodeFull(data:bytes,name:string)->project.DecodeResult{
+    var r=new BinCursor2{Data:CopyBytes(data),Pos:0,Ok:true,Error:""};
+    const h1=r.U32();const h2=r.U32();const version=r.Str();if(!r.Ok){return new project.DecodeResult{Ok:false,Value:project.NewEmpty(name),Error:r.Error};}
+    if(!version.StartsWith("4.3")){return new project.DecodeResult{Ok:false,Value:project.NewEmpty(name),Error:"binary version must be 4.3.x"};}
+    const hx=r.F64();const hy=r.F64();const hw=r.F64();const hh=r.F64();const href=r.F64();const nonessential=r.Byte();
+    if(nonessential!=0){r.F64();r.Str();r.Str();}
+    const sc=r.Var() as int32;if(!r.Ok||sc<0||sc>4096){return new project.DecodeResult{Ok:false,Value:project.NewEmpty(name),Error:"invalid string table"};}
+    var strs:[string]=[];for i in 0..sc{strs.Push(r.Str());}
+    var m=project.NewEmpty(name);
+    var t=new DecTmp{M:m,Strs:strs,SlotIds:[],SlotBones:[],SlotSetups:[],SlotKinds:[],Atts:[],SkinNames:[],DefaultSkinIdx:0,ExtraCount:0};
+    const bn=r.Var() as int32;if(!r.Ok||bn<1||bn>256){return new project.DecodeResult{Ok:false,Value:m,Error:"invalid bone count"};}
+    for i in 0..bn{const bname=r.Str();var parent:int32=-1;if(i>0){parent=r.Var() as int32;}const rot=r.F64();const x=r.F64();const y=r.F64();const sx=r.F64();const sy=r.F64();const shx=r.F64();const shy=r.F64();const inherit=r.Byte();const length=r.F64();const skin=r.Byte();
+        if(nonessential!=0){r.U32();r.Str();r.F64();r.F64();r.Byte();}
+        if(!r.Ok){return new project.DecodeResult{Ok:false,Value:m,Error:r.Error};}
+        if(inherit!=0||skin!=0){return new project.DecodeResult{Ok:false,Value:m,Error:"binary bone inherit/skin mode is not supported"};}
+        if(sx!=1.0||sy!=1.0){m.BoneScales.Push(new project.BoneScale{BoneIndex:i,X:sx,Y:sy});}
+        if(shx!=0.0||shy!=0.0){m.BoneShears.Push(new project.BoneShear{BoneIndex:i,X:shx,Y:shy});}
+        m.Bones.Push(new project.Bone{Name:bname,Parent:parent,X:x,Y:y,Rotation:rot,Length:length});
+    }
+    const sn=r.Var() as int32;if(!r.Ok||sn<0||sn>256){return new project.DecodeResult{Ok:false,Value:m,Error:"invalid slot count"};}
+    for i in 0..sn{const sname=r.Str();const bi=r.Var() as int32;const col=r.I32();const dark=r.I32();const att=r.StrRef(strs);const blend=r.Var();if(nonessential!=0){r.Byte();}if(!r.Ok){return new project.DecodeResult{Ok:false,Value:m,Error:r.Error};}if(bi<0||bi>=bn||blend!=0){return new project.DecodeResult{Ok:false,Value:m,Error:"invalid slot bone/blend"};}
+        t.SlotIds.Push(sname);t.SlotBones.Push(bi);t.SlotSetups.Push(att);t.SlotKinds.Push(0);
+    }
+    ReadConstraints(r,m,t.SlotIds);if(!r.Ok){return new project.DecodeResult{Ok:false,Value:m,Error:r.Error};}
+    // default skin
+    DecodeReadSkin(r,t,0);if(!r.Ok){return new project.DecodeResult{Ok:false,Value:m,Error:r.Error};}
+    const extra=r.Var() as int32;if(!r.Ok||extra<0||extra>128){return new project.DecodeResult{Ok:false,Value:m,Error:"invalid extra skin count"};}
+    t.ExtraCount=extra;
+    for sk in 1..extra+1{DecodeReadSkin(r,t,sk);if(!r.Ok){return new project.DecodeResult{Ok:false,Value:m,Error:r.Error};}}
+    const built=BuildModelFromAtts(t);if(!built.Ok){return built;}m=built.Value;t.M=m;
+    // events
+    const evn=r.Var() as int32;if(!r.Ok||evn<0||evn>1024){return new project.DecodeResult{Ok:false,Value:m,Error:"invalid event defs"};}
+    for i in 0..evn{const en=r.Str();const ei=r.Signed() as int32;const ef=r.F64();const et=r.Str();const au=r.Str();if(au!=""){r.F64();r.F64();}if(!r.Ok){return new project.DecodeResult{Ok:false,Value:m,Error:r.Error};}m.EventDefinitions.Push(new project.EventDefinition{Name:en,Integer:ei,Number:ef,Text:et});}
+    // animations
+    const an=r.Var() as int32;if(!r.Ok||an<0||an>128){return new project.DecodeResult{Ok:false,Value:m,Error:"invalid animation count"};}
+    var rawTracks:[RawTrack2]=[];var rawAtts:[RawSlotAtt]=[];var rawTints:[RawTint]=[];var rawDefs:[RawDeform]=[];var rawDraws:[RawDraw]=[];var rawIks:[RawIk]=[];var rawClipTimelines:[string]=[];var eventSerial:int32=0;var deformSerial:int32=0;
+    for a in 0..an{const aname=r.Str();const declared=r.Var();const clipIndex=m.Clips.Len();m.Clips.Push(new project.Clip{Name:aname,Duration:0.0,Keys:[]});
+        const slotGroups=r.Var() as int32;if(!r.Ok||slotGroups<0||slotGroups>256){return new project.DecodeResult{Ok:false,Value:m,Error:"invalid slot timeline groups"};}
+        for g in 0..slotGroups{const slotIdx=r.Var() as int32;const tc=r.Var() as int32;if(!r.Ok||slotIdx<0||slotIdx>=t.SlotIds.Len()||tc<0||tc>16){return new project.DecodeResult{Ok:false,Value:m,Error:"invalid slot timeline group"};}
+            for q in 0..tc{const kind=r.Byte() as int32;if(kind==0){const frames=r.Var() as int32;if(!r.Ok||frames<1||frames>10000){return new project.DecodeResult{Ok:false,Value:m,Error:"invalid attachment frames"};}var times:[float64]=[];var names:[string]=[];for f in 0..frames{times.Push(r.F64());names.Push(r.StrRef(t.Strs));}if(!r.Ok){return new project.DecodeResult{Ok:false,Value:m,Error:r.Error};}rawAtts.Push(new RawSlotAtt{ClipIndex:clipIndex,SlotIndex:slotIdx,Times:times,Names:names});}
+                else if(kind==1||kind==2||kind==5){const frames=r.Var() as int32;const bez=r.Var() as int64;if(!r.Ok||frames<1||frames>10000){return new project.DecodeResult{Ok:false,Value:m,Error:"invalid tint frames"};}
+                    var ch=4;var mask=3;if(kind==2){ch=3;mask=1;}else if(kind==5){ch=1;mask=2;}
+                    var times:[float64]=[];var rr:[float64]=[];var gg:[float64]=[];var bb:[float64]=[];var aa:[float64]=[];var steps:[bool]=[];var bezes:[[float64]]=[];var bezSeen:int64=0;
+                    for f in 0..frames{times.Push(r.F64());if(ch==1){const av=(((r.Byte() as float64)/255.0) as float32) as float64;rr.Push(0.0);gg.Push(0.0);bb.Push(0.0);aa.Push(av);}else{const rv=(((r.Byte() as float64)/255.0) as float32) as float64;const gv=(((r.Byte() as float64)/255.0) as float32) as float64;const bv=(((r.Byte() as float64)/255.0) as float32) as float64;rr.Push(rv);gg.Push(gv);bb.Push(bv);if(ch==4){aa.Push(((((r.Byte() as float64)/255.0) as float32) as float64));}else{aa.Push(0.0);}}
+                        steps.Push(false);
+                        if(f>0){const cv=r.Byte();if(cv==1){steps[f-1]=true;bezes.Push([]);}else if(cv==2){var bc:[float64]=[];for z in 0..ch*4{bc.Push(r.F64());}bezes.Push(bc);bezSeen+=ch as int64;}else if(cv==0){bezes.Push([]);}else{return new project.DecodeResult{Ok:false,Value:m,Error:"unknown tint curve"};}}
+                    }
+                    if(bezSeen!=bez){return new project.DecodeResult{Ok:false,Value:m,Error:"tint bezier count mismatch"};}
+                    var tt=new RawTint{ClipIndex:clipIndex,SlotIndex:slotIdx,Kind:kind,Mask:mask,Times:times,R:rr,G:gg,B:bb,A:aa,Steps:steps,Bez:bezes};rawTints.Push(tt);
+                }else{return new project.DecodeResult{Ok:false,Value:m,Error:"unsupported slot timeline kind"};}
+            }
+        }
+        const boneGroups=r.Var() as int32;if(!r.Ok||boneGroups<0||boneGroups>256){return new project.DecodeResult{Ok:false,Value:m,Error:"invalid bone timeline groups"};}
+        for g in 0..boneGroups{const bi=r.Var() as int32;const tc=r.Var() as int32;if(!r.Ok||bi<0||bi>=bn||tc<0||tc>16){return new project.DecodeResult{Ok:false,Value:m,Error:"invalid bone timeline"};}
+            for tq in 0..tc{const kind=r.Byte() as int32;const frames=r.Var() as int32;const bezierCount=r.Var();if(!r.Ok||frames<1||frames>10000){return new project.DecodeResult{Ok:false,Value:m,Error:"invalid bone timeline frames"};}
+                var entries=2;if(kind==1||kind==4||kind==7){entries=3;}else if(kind>=0&&kind<=9){entries=2;}else{return new project.DecodeResult{Ok:false,Value:m,Error:"invalid bone timeline kind"};}
+                var times:[float64]=[];var va:[float64]=[];var vb:[float64]=[];var steps:[bool]=[];var bez:int64=0;
+                for f in 0..frames{times.Push(r.F64());va.Push(r.F64());if(entries==3){vb.Push(r.F64());}else{vb.Push(0.0);}steps.Push(false);
+                    if(f>0){const cv=r.Byte();if(cv==1){steps[f-1]=true;}else if(cv==2){const ch=entries-1;var vals:[float64]=[];for z in 0..ch*4{vals.Push(r.F64());}bez+=ch as int64;
+                        if(kind==0){m.Curves.Push(new project.Curve{ClipIndex:clipIndex,BoneIndex:bi,Start:times[f-1],End:times[f],Channel:2,X1:vals[0],Y1:vals[1],X2:vals[2],Y2:vals[3],Source:[]});}
+                        else if(kind==1){m.Curves.Push(new project.Curve{ClipIndex:clipIndex,BoneIndex:bi,Start:times[f-1],End:times[f],Channel:0,X1:vals[0],Y1:vals[1],X2:vals[2],Y2:vals[3],Source:[]});m.Curves.Push(new project.Curve{ClipIndex:clipIndex,BoneIndex:bi,Start:times[f-1],End:times[f],Channel:1,X1:vals[4],Y1:vals[5],X2:vals[6],Y2:vals[7],Source:[]});}
+                        else if(kind==4){m.ScaleCurves.Push(new project.ScaleCurve{ClipIndex:clipIndex,BoneIndex:bi,Axis:0,Start:times[f-1],End:times[f],X1:vals[0],Y1:vals[1],X2:vals[2],Y2:vals[3]});m.ScaleCurves.Push(new project.ScaleCurve{ClipIndex:clipIndex,BoneIndex:bi,Axis:1,Start:times[f-1],End:times[f],X1:vals[4],Y1:vals[5],X2:vals[6],Y2:vals[7]});}
+                        else if(kind==7){m.ShearCurves.Push(new project.ShearCurve{ClipIndex:clipIndex,BoneIndex:bi,Axis:0,Start:times[f-1],End:times[f],X1:vals[0],Y1:vals[1],X2:vals[2],Y2:vals[3]});m.ShearCurves.Push(new project.ShearCurve{ClipIndex:clipIndex,BoneIndex:bi,Axis:1,Start:times[f-1],End:times[f],X1:vals[4],Y1:vals[5],X2:vals[6],Y2:vals[7]});}
+                        else if(kind==5||kind==6){m.ScaleCurves.Push(new project.ScaleCurve{ClipIndex:clipIndex,BoneIndex:bi,Axis:kind-5,Start:times[f-1],End:times[f],X1:vals[0],Y1:vals[1],X2:vals[2],Y2:vals[3]});}
+                        else if(kind==8||kind==9){m.ShearCurves.Push(new project.ShearCurve{ClipIndex:clipIndex,BoneIndex:bi,Axis:kind-8,Start:times[f-1],End:times[f],X1:vals[0],Y1:vals[1],X2:vals[2],Y2:vals[3]});}
+                    }}}
+                if(bez!=bezierCount){return new project.DecodeResult{Ok:false,Value:m,Error:"bone bezier count mismatch"};}
+                rawTracks.Push(new RawTrack2{ClipIndex:clipIndex,BoneIndex:bi,Kind:kind,Times:times,VA:va,VB:vb,Steps:steps});
+            }
+        }
+        // IK
+        const ikCount=r.Var() as int32;if(!r.Ok||ikCount<0||ikCount>128){return new project.DecodeResult{Ok:false,Value:m,Error:"invalid ik timeline count"};}
+        var ikMapJson="";
+        for q in 0..ikCount{const ci=r.Var() as int32;const frames=r.Var() as int32;const bez=r.Var() as int64;if(!r.Ok||ci<0||ci>=m.Ik.Len()||frames<1||frames>10000){return new project.DecodeResult{Ok:false,Value:m,Error:"invalid ik timeline"};}
+            var times:[float64]=[];var mixs:[float64]=[];var softs:[float64]=[];var bends:[bool]=[];var comps:[bool]=[];var strs2:[bool]=[];var steps:[bool]=[];var ikCurves:[int32]=[];var ikCtrls:[[float64]]=[];var bezSeen:int64=0;
+            var ikBezDeclared:int32=bez as int32;
+            for f in 0..frames{
+                const flags=r.Byte() as int32;if(!r.Ok){return new project.DecodeResult{Ok:false,Value:m,Error:r.Error};}
+                var mix=0.0;if(flags%2==1){if((flags/2)%2==1){mix=r.F64();}else{mix=1.0;}}
+                var soft=0.0;if((flags/4)%2==1){soft=r.F64();}
+                steps.Push(false);times.Push(r.F64());mixs.Push(mix);softs.Push(soft);bends.Push((flags/8)%2==1);comps.Push((flags/16)%2==1);strs2.Push((flags/32)%2==1);
+                if((flags/64)%2==1&&(flags/128)%2==1){return new project.DecodeResult{Ok:false,Value:m,Error:"conflicting ik curve flags"};}
+                var cv=0;var ctrl:[float64]=[];
+                if(f>0){if((flags/64)%2==1){cv=1;}if((flags/128)%2==1){cv=2;for z in 0..8{ctrl.Push(r.F64());}bezSeen+=2;}ikCurves.Push(cv);ikCtrls.Push(ctrl);steps[f-1]=cv==1;}
+            }
+            if(!r.Ok||bezSeen!=bez){return new project.DecodeResult{Ok:false,Value:m,Error:"ik bezier mismatch"};}
+            const ifr=new IkFramesRaw{Ok:true,Error:"",Times:times,Mix:mixs,Soft:softs,Bend:bends,Compress:comps,Stretch:strs2,Curves:ikCurves,Ctrls:ikCtrls};
+            if(q>0){ikMapJson+=",";}ikMapJson+=JQuote(m.Ik[ci].Id)+":"+EmitIkFramesJson(ifr);
+            rawIks.Push(new RawIk{ClipIndex:clipIndex,ConstraintIndex:ci,Times:times,Mix:mixs,Bend:bends,Compress:comps,Stretch:strs2,Steps:steps});
+        }
+        const rawRes=ReadRawSectionsAfterIk(r,m);if(!rawRes.Ok){return new project.DecodeResult{Ok:false,Value:m,Error:r.Error};}
+        var rawFields="";
+        if(ikCount>0){rawFields+=JKey("ik")+r#"{"#+ikMapJson+"}";}
+        if(rawRes.HasTransform){if(rawFields!=""){rawFields+=",";}rawFields+=JKey("transform")+rawRes.TransformJson;}
+        if(rawRes.HasPath){if(rawFields!=""){rawFields+=",";}rawFields+=JKey("path")+rawRes.PathJson;}
+        if(rawRes.HasPhysics){if(rawFields!=""){rawFields+=",";}rawFields+=JKey("physics")+rawRes.PhysicsJson;}
+        if(rawRes.HasSlider){if(rawFields!=""){rawFields+=",";}rawFields+=JKey("slider")+rawRes.SliderJson;}
+        rawClipTimelines.Push(rawFields);
+        // attachments
+        DecodeReadAttachmentsSection(r,m,t,clipIndex,rawDefs);if(!r.Ok){return new project.DecodeResult{Ok:false,Value:m,Error:r.Error};}
+        // draw order
+        const doFrames=r.Var() as int32;if(!r.Ok||doFrames<0||doFrames>4096){return new project.DecodeResult{Ok:false,Value:m,Error:"invalid draw order frames"};}
+        var prevOrder:[int32]=[];for i in 0..t.SlotIds.Len(){prevOrder.Push(i);}
+        for f in 0..doFrames{const tm=r.F64();const oc=r.Var() as int32;var offIdx:[int32]=[];var offVal:[int32]=[];for q in 0..oc{offIdx.Push(r.Var() as int32);const raw=r.Var();var sv=raw;if(raw>=2147483648){sv=(raw-4294967296) as int32;}offVal.Push(sv as int32);}
+            if(!r.Ok){return new project.DecodeResult{Ok:false,Value:m,Error:r.Error};}var ord=RebuildDrawOrder(prevOrder,offIdx,offVal);rawDraws.Push(new RawDraw{ClipIndex:clipIndex,Time:tm,Offsets:offIdx,Order:ord});prevOrder=ord;}
+        const folders=r.Var() as int32;if(!r.Ok||folders!=0){return new project.DecodeResult{Ok:false,Value:m,Error:"draw order folders unsupported"};}
+        // events
+        const evFrames=r.Var() as int32;if(!r.Ok||evFrames<0||evFrames>4096){return new project.DecodeResult{Ok:false,Value:m,Error:"invalid event frames"};}
+        for q in 0..evFrames{const ft=r.F64();const ei=r.Var() as int32;const iv=r.Signed() as int32;const fv=r.F64();const tv=r.Str();if(!r.Ok||ei<0||ei>=m.EventDefinitions.Len()){return new project.DecodeResult{Ok:false,Value:m,Error:"invalid binary event key"};}eventSerial+=1;m.EventKeys.Push(new project.EventKey{Id:"evb-"+ToString(clipIndex)+"-"+ToString(eventSerial),ClipIndex:clipIndex,Time:ft,Name:m.EventDefinitions[ei].Name,OverrideMask:7,Integer:iv,Number:fv,Text:tv});}
+        if(nonessential!=0){r.I32();}
+    }
+    // apply raw tracks/animations into model
+    for ci in 0..m.Clips.Len(){
+        // merge bone rotate/translate pairs
+        for b in 0..m.Bones.Len(){var rt:int32=-1;var tt:int32=-1;for q in 0..rawTracks.Len(){const tr=rawTracks[q];if(tr.ClipIndex==ci&&tr.BoneIndex==b){if(tr.Kind==0){rt=q;}else if(tr.Kind==1){tt=q;}}}
+            if(rt<0&&tt<0){continue;}if(rt<0||tt<0){return new project.DecodeResult{Ok:false,Value:m,Error:"separate-only bone timelines not representable"};}
+            const rk=rawTracks[rt];const tk=rawTracks[tt];if(rk.Times.Len()!=tk.Times.Len()){return new project.DecodeResult{Ok:false,Value:m,Error:"mismatched rotate/translate times"};}
+            for f in 0..rk.Times.Len(){if(rk.Times[f]!=tk.Times[f]){return new project.DecodeResult{Ok:false,Value:m,Error:"mismatched rotate/translate times"};}var mask=0;if(rk.Steps[f]){mask+=4;}if(tk.Steps[f]){mask+=3;}m.Clips[ci].Keys.Push(new project.Key{BoneIndex:b,StepMask:mask,Time:rk.Times[f],X:tk.VA[f],Y:tk.VB[f],Rotation:rk.VA[f]});}
+        }
+        // affine tracks and translateX/Y/scale/shear
+        for q in 0..rawTracks.Len(){const tr=rawTracks[q];if(tr.ClipIndex!=ci||tr.Kind<4){continue;}for f in 0..tr.Times.Len(){const step=tr.Steps[f];
+            if(tr.Kind==4){m.ScaleKeys.Push(new project.ScaleKey{ClipIndex:ci,BoneIndex:tr.BoneIndex,Axis:0,Time:tr.Times[f],Value:tr.VA[f],Source:false,Step:step});m.ScaleKeys.Push(new project.ScaleKey{ClipIndex:ci,BoneIndex:tr.BoneIndex,Axis:1,Time:tr.Times[f],Value:tr.VB[f],Source:false,Step:step});}
+            else if(tr.Kind==5||tr.Kind==6){m.ScaleKeys.Push(new project.ScaleKey{ClipIndex:ci,BoneIndex:tr.BoneIndex,Axis:tr.Kind-5,Time:tr.Times[f],Value:tr.VA[f],Source:false,Step:step});}
+            else if(tr.Kind==7){m.ShearKeys.Push(new project.ShearKey{ClipIndex:ci,BoneIndex:tr.BoneIndex,Axis:0,Time:tr.Times[f],Value:tr.VA[f],Source:false,Step:step});m.ShearKeys.Push(new project.ShearKey{ClipIndex:ci,BoneIndex:tr.BoneIndex,Axis:1,Time:tr.Times[f],Value:tr.VB[f],Source:false,Step:step});}
+            else if(tr.Kind==8||tr.Kind==9){m.ShearKeys.Push(new project.ShearKey{ClipIndex:ci,BoneIndex:tr.BoneIndex,Axis:tr.Kind-8,Time:tr.Times[f],Value:tr.VA[f],Source:false,Step:step});}
+        }}
+        // slot attachment timelines -> SkinKeys (grouped) or AttachmentKeys (standalone)
+        for q in 0..rawAtts.Len(){const ra=rawAtts[q];if(ra.ClipIndex!=ci){continue;}const slotId=t.SlotIds[ra.SlotIndex];
+            for f in 0..ra.Times.Len(){const nm=ra.Names[f];if(m.SlotGroups.Len()>0){var phId="";if(nm!=""){for pi in 0..m.SkinPlaceholders.Len(){if(m.SkinPlaceholders[pi].GroupId==slotId&&m.SkinPlaceholders[pi].Name==nm){phId=m.SkinPlaceholders[pi].Id;}}if(phId==""){return new project.DecodeResult{Ok:false,Value:m,Error:"unknown attachment placeholder"};}}m.SkinKeys.Push(new project.SkinKey{ClipIndex:ci,Time:ra.Times[f],GroupId:slotId,PlaceholderId:phId});}
+                else{var active="";if(nm!=""){active=slotId;}m.AttachmentKeys.Push(new project.AttachmentKey{ClipIndex:ci,Time:ra.Times[f],GroupId:slotId,Active:active});}
+            }
+        }
+        // tints
+        for q in 0..rawTints.Len(){const rt=rawTints[q];if(rt.ClipIndex!=ci){continue;}const slotId=t.SlotIds[rt.SlotIndex];var tintKind=0;if(project.FindSlotGroup(m,slotId)>=0){tintKind=1;}
+            for f in 0..rt.Times.Len(){const v=new project.TintColor{R:rt.R[f],G:rt.G[f],B:rt.B[f],A:rt.A[f]};m.TintKeys.Push(new project.TintKey{ClipIndex:ci,Kind:tintKind,TargetId:slotId,Mask:rt.Mask,Source:true,Time:rt.Times[f],Value:v,Step:rt.Steps[f]});}
+            for f in 0..rt.Bez.Len(){const bc=rt.Bez[f];const ch=project.TintChannels(rt.Mask);if(bc.Len()!=ch*4||f+1>=rt.Times.Len()){continue;}var channels:[float64]=[];
+                for c in 0..ch{channels.Push(RawTintComp(rt,f,c));channels.Push(RawTintComp(rt,f+1,c));for z in 0..4{channels.Push(bc[c*4+z]);}}
+                m.TintCurves.Push(new project.TintCurve{ClipIndex:ci,Kind:tintKind,TargetId:slotId,Mask:rt.Mask,Start:rt.Times[f],End:rt.Times[f+1],RawStart:rt.Times[f],RawEnd:rt.Times[f+1],Channels:channels});}
+        }
+        // IK timelines
+        for q in 0..rawIks.Len(){const ri=rawIks[q];if(ri.ClipIndex!=ci){continue;}const c=m.Ik[ri.ConstraintIndex];for f in 0..ri.Times.Len(){m.IkKeys.Push(new project.IkKey{ClipIndex:ci,Id:c.Id,Channel:2,Time:ri.Times[f],Value:ri.Mix[f],Step:ri.Steps[f]});}}
+        // deform
+        for q in 0..rawDefs.Len(){const rd=rawDefs[q];if(rd.ClipIndex!=ci){continue;}
+            var meshIdx=-1;var skinId="default";if(rd.SkinIndex>0&&rd.SkinIndex<=t.SkinNames.Len()){skinId="skin-"+ToString(rd.SkinIndex);}
+            if(m.SlotGroups.Len()>0){var phId="";for pi in 0..m.SkinPlaceholders.Len(){if(m.SkinPlaceholders[pi].GroupId==t.SlotIds[rd.SlotIndex]&&m.SkinPlaceholders[pi].Name==rd.Name){phId=m.SkinPlaceholders[pi].Id;}}for vi in 0..m.SkinVariants.Len(){if(m.SkinVariants[vi].SkinId==skinId&&m.SkinVariants[vi].PlaceholderId==phId){meshIdx=MeshGeomId(m,m.SkinVariants[vi].GeometryId);}}}
+            else{meshIdx=MeshGeomId(m,t.SlotIds[rd.SlotIndex]);}
+            if(meshIdx<0){continue;}const mesh=m.Meshes[meshIdx];const size=project.DeformSize(mesh);
+            for f in 0..rd.Times.Len(){var vals:[float64]=[];for z in 0..size{vals.Push(0.0);}const sparse=rd.Values[f];for z in 0..sparse.Len(){if(z<vals.Len()){vals[z]=sparse[z];}}
+                var step=false;if(f<rd.Steps.Len()){step=rd.Steps[f];}
+                m.DeformKeys.Push(new project.DeformKey{ClipIndex:ci,MeshId:mesh.Id,Time:rd.Times[f],Mode:0,Step:step,Values:vals});}
+            for f in 0..rd.Curves.Len(){const ctl=rd.Curves[f];if(ctl.Len()!=4||f+1>=rd.Times.Len()){continue;}
+                m.DeformCurves.Push(new project.DeformCurve{ClipIndex:ci,MeshId:mesh.Id,Start:rd.Times[f],End:rd.Times[f+1],RawStart:rd.Times[f],RawEnd:rd.Times[f+1],X1:ctl[0],Y1:ctl[1],X2:ctl[2],Y2:ctl[3]});}
+        }
+        // draw order keys -> full permutation
+        for q in 0..rawDraws.Len(){const rr=rawDraws[q];if(rr.ClipIndex!=ci){continue;}
+            var ids:[string]=[];
+            if(m.SlotGroups.Len()>0){const base=project.AttachmentOrder(m);for bi in 0..base.Len(){ids.Push(base[bi].Id.AsBytes().AsString());}
+                // stable sort by logical rank
+                for i in 1..ids.Len(){const id=ids[i];const g=project.AttachmentGroupIndex(m,ids[i]);var rank=0;for si in 0..t.SlotIds.Len(){const gidName=GroupOrSelfId(m,ids[i]);if(t.SlotIds[si]==gidName){rank=rr.Order[si];}}var j=i;while(j>0){const pid=ids[j-1];const pg=project.AttachmentGroupIndex(m,pid);var pr=0;for si in 0..t.SlotIds.Len(){const pgName=GroupOrSelfId(m,pid);if(t.SlotIds[si]==pgName){pr=rr.Order[si];}}if(pr>rank){ids[j]=pid;j-=1;}else{break;}}ids[j]=id;}
+            }else{for oi in 0..rr.Order.Len(){const ord=rr.Order[oi];if(ord>=0&&ord<t.SlotIds.Len()){ids.Push(t.SlotIds[ord].AsBytes().AsString());}}}
+            if(m.DrawOrder.Len()>0&&m.DrawOrder[0].AsBytes().AsString()=="Mask"){/* noop */}
+            m.DrawKeys.Push(new project.DrawKey{ClipIndex:ci,Time:rr.Time,Ids:ids});
+        }
+    }
+    // durations from keys
+    for ci in 0..m.Clips.Len(){var mt:float64=0.0;for k in 0..m.Clips[ci].Keys.Len(){if(m.Clips[ci].Keys[k].Time>mt){mt=m.Clips[ci].Keys[k].Time;}}for k in 0..m.ScaleKeys.Len(){if(m.ScaleKeys[k].ClipIndex==ci&&m.ScaleKeys[k].Time>mt){mt=m.ScaleKeys[k].Time;}}for k in 0..m.ShearKeys.Len(){if(m.ShearKeys[k].ClipIndex==ci&&m.ShearKeys[k].Time>mt){mt=m.ShearKeys[k].Time;}}for k in 0..m.EventKeys.Len(){if(m.EventKeys[k].ClipIndex==ci&&m.EventKeys[k].Time>mt){mt=m.EventKeys[k].Time;}}for k in 0..m.TintKeys.Len(){if(m.TintKeys[k].ClipIndex==ci&&m.TintKeys[k].Time>mt){mt=m.TintKeys[k].Time;}}for k in 0..m.DeformKeys.Len(){if(m.DeformKeys[k].ClipIndex==ci&&m.DeformKeys[k].Time>mt){mt=m.DeformKeys[k].Time;}}for k in 0..m.DrawKeys.Len(){if(m.DrawKeys[k].ClipIndex==ci&&m.DrawKeys[k].Time>mt){mt=m.DrawKeys[k].Time;}}for k in 0..m.IkKeys.Len(){if(m.IkKeys[k].ClipIndex==ci&&m.IkKeys[k].Time>mt){mt=m.IkKeys[k].Time;}}for k in 0..m.SkinKeys.Len(){if(m.SkinKeys[k].ClipIndex==ci&&m.SkinKeys[k].Time>mt){mt=m.SkinKeys[k].Time;}}m.Clips[ci].Duration=mt;}
+    if(rawClipTimelines.Len()>0){
+        var rawAll=r#"{"#;var rawAny=false;for ci in 0..rawClipTimelines.Len(){if(rawClipTimelines[ci]==""){continue;}if(rawAny){rawAll+=",";}rawAll+=JQuote(m.Clips[ci].Name)+":"+r#"{"#+rawClipTimelines[ci]+"}";rawAny=true;}
+        rawAll+="}";if(rawAny){m.ExtraAnimationsRaw=rawAll;}
+    }
+    FixDecodedPathConstraints(m);
+    const err=project.Validate(m);if(err!=""){return new project.DecodeResult{Ok:false,Value:m,Error:err};}
+    return new project.DecodeResult{Ok:true,Value:m,Error:""};
+}
+
+
+

@@ -230,7 +230,7 @@ fn ImportCore(text:string,name:string)->project.DecodeResult {
         while(strictjson.Kind(scan,ci)!="object_end"&&ci<scan.tokens.Len()){
             const clipName=strictjson.Text(scan,ci);ci+=2;
             const cf=strictjson.Object(scan,ci,"*");if(!cf.Ok){return Fail(name,"invalid animation entry");}
-            if(HasField(scan,cf,"slots")||HasField(scan,cf,"ik")||HasField(scan,cf,"transform")||HasField(scan,cf,"path")||HasField(scan,cf,"physics")||HasField(scan,cf,"drawOrder")){return Fail(name,"Spine JSON import does not support this animation section");}
+            if(HasField(scan,cf,"ik")||HasField(scan,cf,"transform")||HasField(scan,cf,"path")||HasField(scan,cf,"physics")||HasField(scan,cf,"drawOrder")){return Fail(name,"Spine JSON import does not support this animation section");}
             const clipIndex=m.Clips.Len();var clip=new project.Clip{Name:clipName,Duration:0.0,Keys:[]};
             var hasAny=false;var dur:float64=0.0;
             // bone timelines
@@ -324,6 +324,42 @@ fn ImportCore(text:string,name:string)->project.DecodeResult {
                     eventSerial+=1;if(eventSerial>4096){return Fail(name,"too many event keys");}
                     if(t>dur){dur=t;}hasAny=true;
                     vi=strictjson.Next(scan,vi);if(strictjson.Kind(scan,vi)=="comma"){vi+=1;}
+                }
+            }
+            // official 4.3 slot animation section: slots -> slot -> attachment[]
+            const slAt=strictjson.FieldAt(cf,"slots");
+            if(slAt>=0){
+                if(strictjson.Kind(scan,slAt)!="object_start"){return Fail(name,"slots timeline must be an object");}
+                var spi=slAt+1;
+                while(strictjson.Kind(scan,spi)!="object_end"&&spi<scan.tokens.Len()){
+                    const slotName=strictjson.Text(scan,spi);spi+=2;
+                    const slotIndex=FindJSlot(jslots,slotName);if(slotIndex<0){return Fail(name,"attachment timeline references unknown slot");}
+                    const slot=jslots[slotIndex];
+                    if(strictjson.Kind(scan,spi)!="object_start"){return Fail(name,"slot timeline value must be an object");}
+                    var ti=spi+1;
+                    while(strictjson.Kind(scan,ti)!="object_end"&&ti<scan.tokens.Len()){
+                        const trackName=strictjson.Text(scan,ti);ti+=2;
+                        if(trackName!="attachment"){return Fail(name,"unsupported slot timeline track");}
+                        if(strictjson.Kind(scan,ti)!="array_start"){return Fail(name,"attachment timeline track must be an array");}
+                        var qi=ti+1;while(strictjson.Kind(scan,qi)!="array_end"&&qi<scan.tokens.Len()){
+                            const kf=strictjson.Object(scan,qi,"*");if(!kf.Ok){return Fail(name,"invalid attachment timeline key");}
+                            const t=Num(scan,kf,"time",0.0);if(t<0.0||t>=1000000.0){return Fail(name,"invalid attachment key time");}
+                            var active="";
+                            const na=strictjson.FieldAt(kf,"name");
+                            if(na>=0){
+                                const nk=strictjson.Kind(scan,na);
+                                if(nk=="string"){active=strictjson.Text(scan,na);}
+                                else if(nk=="null"){active="";}
+                                else{return Fail(name,"attachment key name must be string or null");}
+                            }
+                            if(active!=""&&MemberIndex(slot,active)<0){return Fail(name,"attachment key names unknown attachment");}
+                            m.AttachmentKeys.Push(new project.AttachmentKey{ClipIndex:clipIndex,Time:t,GroupId:slot.Name.AsBytes().AsString(),Active:active.AsBytes().AsString()});
+                            if(t>dur){dur=t;}hasAny=true;
+                            qi=strictjson.Next(scan,qi);if(strictjson.Kind(scan,qi)=="comma"){qi+=1;}
+                        }
+                        ti=strictjson.Next(scan,ti);if(strictjson.Kind(scan,ti)=="comma"){ti+=1;}
+                    }
+                    spi=strictjson.Next(scan,spi);if(strictjson.Kind(scan,spi)=="comma"){spi+=1;}
                 }
             }
             // attachment switch timeline (slot -> attachment track -> keys)

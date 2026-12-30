@@ -1,5 +1,8 @@
 import "../src/SpineBinary.wang" as bin;
+import "../src/Interchange.wang" as interchange;
+import "../src/SpineJson.wang" as spinejson;
 import "../runtime/src/Project.wang" as project;
+import "../src/EditorImport.wang" as legacy;
 
 @Test
 fn SpineBinaryCoreRoundTripAndFallbacks(){
@@ -47,7 +50,7 @@ fn SpineBinaryMeshAffineAndEventRoundTrip(){
     m.EventDefinitions.Push(new project.EventDefinition{Name:"hit",Integer:3,Number:1.5,Text:"x"});
     m.EventKeys.Push(new project.EventKey{Id:"e1",ClipIndex:0,Time:0.5,Name:"hit",OverrideMask:7,Integer:4,Number:2.5,Text:"boom"});
     const enc=bin.Encode(m,"4.3.00");Assert(enc.Ok);Assert(enc.Error=="");
-    const dec=bin.Decode(enc.Data,"BinaryMesh");Assert(dec.Ok);Assert(dec.Error=="");
+    const dec=bin.DecodeCore(enc.Data,"BinaryMesh");Assert(dec.Ok);Assert(dec.Error=="");
     const out=dec.Value;
     AssertEq(out.Slots.Len(),1);AssertEq(out.Meshes.Len(),1);AssertEq(out.Meshes[0].Vertices.Len(),4);AssertEq(out.Meshes[0].Indices.Len(),6);
     AssertEq(out.Meshes[0].Id,"quad");AssertEq(out.Meshes[0].Name,"quad");AssertEq(out.Meshes[0].AssetPath,"quad.png");
@@ -68,8 +71,65 @@ fn SpineBinaryBezierCurveRoundTrip(){
     m.Curves.Push(new project.Curve{ClipIndex:0,BoneIndex:0,Start:0.0,End:1.0,Channel:0,X1:0.2,Y1:0.0,X2:0.8,Y2:1.0,Source:[]});
     m.Curves.Push(new project.Curve{ClipIndex:0,BoneIndex:0,Start:0.0,End:1.0,Channel:1,X1:0.3,Y1:0.0,X2:0.7,Y2:1.0,Source:[]});
     const enc=bin.Encode(m,"4.3.00");Assert(enc.Ok);Assert(enc.Error=="");
-    const dec=bin.Decode(enc.Data,"Bezier");Assert(dec.Ok);Assert(dec.Error=="");
+    const dec=bin.DecodeCore(enc.Data,"Bezier");Assert(dec.Ok);Assert(dec.Error=="");
     AssertEq(dec.Value.Curves.Len(),3);
     Assert(Math.Abs(dec.Value.Curves[0].X1-0.25)<0.0001);Assert(Math.Abs(dec.Value.Curves[0].Y2-0.9)<0.0001);
     AssertEq(dec.Value.Curves[0].Channel,2);AssertEq(dec.Value.Curves[0].BoneIndex,0);
+}
+
+@Test
+fn SpineBinaryMultiSkinRichDataRoundTrip(){
+    const parsed=legacy.ConvertLegacy(r#"{"format":"spine-editor-x-project","version":1,"skeletons":[{"name":"Skins","document":{"skeleton":{"spine":"4.3"},"bones":[{"name":"Root","length":60}],"slots":[{"name":"Body","bone":"Root","attachment":"Idle"},{"name":"Overlay","bone":"Root","attachment":"Overlay"}],"skins":[{"name":"default","attachments":{"Body":{"Idle":{"type":"region","path":"Art/Idle.png","width":160,"height":160},"Attack":{"type":"region","path":"Art/Attack.png","width":100,"height":100}},"Overlay":{"Overlay":{"type":"region","path":"Art/Overlay.png","x":155,"width":20,"height":20}}}},{"name":"Alternate","attachments":{"Body":{"Idle":{"type":"mesh","path":"Art/Alt.png","uvs":[0,0,1,0,0,1],"triangles":[0,1,2],"vertices":[-80,-80,80,-80,0,80]},"Exclusive":{"type":"region","path":"Art/Exclusive.png","width":60,"height":60}}}}],"animations":{"Move":{"slots":{"Body":{"attachment":[{"time":0.25,"name":"Attack"},{"time":0.5,"name":"Exclusive"},{"time":0.75,"name":null},{"time":1,"name":"Idle"}]}},"drawOrder":[{"time":0.5,"offsets":[{"slot":"Body","offset":1}]},{"time":1}],"attachments":{"Alternate":{"Body":{"Idle":{"deform":[{"time":0.25},{"time":1,"vertices":[20,0]}]}}}}}}}}]}"#);Assert(parsed.Ok);const m=parsed.Value;
+    AssertEq(m.Skins.Len(),2);AssertEq(m.SkinVariants.Len(),5);AssertEq(m.DeformKeys.Len(),2);AssertEq(m.DrawKeys.Len(),2);
+    const enc=bin.Encode(m,"4.3.00");Assert(enc.Ok);Assert(enc.Error=="");
+    const dec=bin.DecodeCore(enc.Data,"RichSkin");Assert(dec.Ok);Assert(dec.Error=="");
+    const out=dec.Value;AssertEq(out.Skins.Len(),2);AssertEq(out.SkinSlots.Len(),2);AssertEq(out.SkinVariants.Len(),5);AssertEq(out.SkinKeys.Len(),4);AssertEq(out.DeformKeys.Len(),2);AssertEq(out.DrawKeys.Len(),2);AssertEq(out.AttachmentKeys.Len(),0);AssertEq(out.Slots.Len(),4);AssertEq(out.Meshes.Len(),1);AssertEq(out.SlotGroups.Len(),2);AssertEq(out.DrawOrder.Len(),5);
+    const re=bin.Encode(out,"4.3.00");Assert(re.Ok);const dec2=bin.DecodeCore(re.Data,"RichSkin");Assert(dec2.Ok);AssertEq(dec2.Value.SkinVariants.Len(),5);AssertEq(dec2.Value.DeformKeys.Len(),2);
+}
+@Test
+fn SpineBinaryConstraintsClippingAndTintRoundTrip(){
+    const src=r#"{"format":"spine-editor-x-project","version":1,"skeletons":[{"name":"Rich","document":{"skeleton":{"spine":"4.3"},"bones":[{"name":"Base"},{"name":"Root","parent":"Base","length":30},{"name":"Child","parent":"Root","x":30,"length":30},{"name":"Target","parent":"Base","x":20,"y":10}],"slots":[{"name":"Mask","bone":"Root","attachment":"Mask"},{"name":"Body","bone":"Root","attachment":"Idle","color":"ffffffff"},{"name":"End","bone":"Root","attachment":null},{"name":"After","bone":"Root","attachment":"After"}],"skins":[{"name":"default","attachments":{"Mask":{"Mask":{"type":"clipping","vertexCount":3,"vertices":[-10,-10,10,-10,0,10],"end":"End","color":"FF00FFFF","convex":true,"inverse":false}},"Body":{"Idle":{"type":"region","path":"Art/Idle.png","width":10,"height":10}},"End":{"End":{"type":"region","path":"Art/End.png","width":10,"height":10}},"After":{"After":{"type":"region","path":"Art/After.png","width":10,"height":10}}}}],"constraints":[{"type":"ik","name":"Aim","bones":["Root","Child"],"target":"Target"},{"type":"transform","name":"Follow","bones":["Child"],"target":"Target","mixX":0.5}],"animations":{"Move":{"bones":{"Root":{"rotate":[{"time":0,"angle":0},{"time":1,"angle":10}]}},"slots":{"Body":{"rgba":[{"time":0,"color":"ffffffff"},{"time":1,"color":"ff000080"}]}},"drawOrder":[{"time":0.5,"offsets":[{"slot":"Body","offset":1}]}]}}}}]}"#;
+    const parsed=legacy.ConvertLegacy(src);Assert(parsed.Ok);const m=parsed.Value;
+    AssertEq(m.Ik.Len(),1);AssertEq(m.TransformConstraints.Len(),1);AssertEq(m.Clippings.Len(),1);AssertEq(m.TintKeys.Len(),2);m.IkKeys.Push(new project.IkKey{ClipIndex:0,Id:"Aim",Channel:2,Time:0.0,Value:1.0,Step:false});m.IkKeys.Push(new project.IkKey{ClipIndex:0,Id:"Aim",Channel:2,Time:1.0,Value:0.5,Step:false});
+    const enc=bin.Encode(m,"4.3.00");Assert(enc.Ok);Assert(enc.Error=="");
+    const dec=bin.DecodeCore(enc.Data,"RichConstraints");Assert(dec.Ok);Assert(dec.Error=="");
+    const out=dec.Value;AssertEq(out.Ik.Len(),1);AssertEq(out.TransformConstraints.Len(),1);AssertEq(out.Clippings.Len(),1);AssertEq(out.IkKeys.Len(),2);AssertEq(out.TintKeys.Len(),2);AssertEq(out.DrawKeys.Len(),1);AssertEq(out.Slots.Len(),3);AssertEq(out.Clippings[0].Points.Len(),6);AssertEq(out.Clippings[0].Color,"FF00FFFF");AssertEq(out.DrawKeys[0].Ids.Len(),4);
+    const re=bin.Encode(out,"4.3.00");Assert(re.Ok);const dec2=bin.DecodeCore(re.Data,"RichConstraints");Assert(dec2.Ok);AssertEq(dec2.Value.TintKeys.Len(),2);AssertEq(dec2.Value.Clippings.Len(),1);
+}
+
+@Test
+fn SpineBinaryNativeConstraintsPathAndRawTimelinesRoundTrip(){
+    const src=r#"{"format":"spine-editor-x-project","version":1,"skeletons":[{"name":"Native","document":{"skeleton":{"spine":"4.3"},"bones":[{"name":"Root","length":30},{"name":"Child","parent":"Root","x":30,"length":30},{"name":"Target","parent":"Root","x":20,"y":10}],"slots":[{"name":"PathSlot","bone":"Root","attachment":"Guide"},{"name":"Body","bone":"Root","attachment":"Idle"}],"skins":[{"name":"default","attachments":{"PathSlot":{"Guide":{"type":"path","vertexCount":6,"vertices":[0,0,10,0,20,10,30,0,40,10,50,0],"lengths":[10,10,10,10],"closed":true}},"Body":{"Idle":{"type":"region","path":"Art/Idle.png","width":10,"height":10}}}}],"constraints":[{"type":"transform","name":"Follow","source":"Target","bones":["Child"],"local":true,"mixRotate":0.5,"mixX":0.25,"mixY":0.75,"mixScaleX":0.5,"mixScaleY":0.5,"mixShearY":0.5,"offsetRotation":15,"offsetX":3,"offsetY":4,"offsetScaleX":0.1,"offsetScaleY":0.2,"offsetShearY":0.3},{"type":"path","name":"Guide","bones":["Child"],"slot":"PathSlot","positionMode":"fixed","spacingMode":"percent","rotateMode":"chain","mixRotate":0.5,"mixX":0.25,"mixY":0.75,"targetOffsetX":2,"targetOffsetY":3,"position":0.25,"spacing":10,"closed":true},{"type":"physics","name":"Spring","bone":"Child","inertia":0.5,"strength":100,"damping":0.85,"mass":2,"wind":1,"gravity":3,"x":0.1,"y":0.2,"rotate":0.3,"scaleX":1.2,"shearX":0.4,"mix":0.75},{"type":"slider","name":"Slide","loop":true,"time":1.5,"mix":0.5},{"type":"slider","name":"Drive","bone":"Child","property":"scaleX","from":0.5,"to":2,"scale":0.25,"max":5,"mix":0.5,"additive":true,"local":true}],"animations":{"Move":{"bones":{"Root":{"rotate":[{"time":0,"angle":0},{"time":2,"angle":20}]}},"transform":{"Follow":[{"time":0,"mixRotate":1,"mixX":1,"mixY":1,"mixScaleX":1,"mixScaleY":1,"mixShearY":1,"curve":[0.25,0,0.75,1,0.25,0,0.75,1,0.25,0,0.75,1,0.25,0,0.75,1,0.25,0,0.75,1,0.25,0,0.75,1]},{"time":1,"mixRotate":0.5,"mixX":0.25,"mixY":0.75,"mixScaleX":0.5,"mixScaleY":0.5,"mixShearY":0.5}]},"path":{"Guide":{"position":[{"time":0,"value":0,"curve":[0.25,0,0.75,1]},{"time":1,"value":0.5}],"spacing":[{"time":0,"value":0,"curve":"stepped"},{"time":1,"value":10}],"mix":[{"time":0,"mixRotate":1,"mixX":1,"mixY":1,"curve":[0.25,0,0.75,1,0.25,0,0.75,1,0.25,0,0.75,1]},{"time":1,"mixRotate":0.5,"mixX":0.25,"mixY":0.75}]}},"physics":{"Spring":{"reset":[{"time":0},{"time":1}],"inertia":[{"time":0,"value":0.5,"curve":[0.25,0,0.75,1]},{"time":1,"value":0.8}],"mass":[{"time":0,"value":1},{"time":1,"value":2}],"mix":[{"time":0,"value":0.5,"curve":"stepped"},{"time":1,"value":0.75}]}},"slider":{"Slide":{"time":[{"time":0,"value":0,"curve":[0.25,0,0.75,1]},{"time":1,"value":1}],"mix":[{"time":0,"value":0.25},{"time":1,"value":0.5}]}}}}}}]}"#;
+    const parsed=legacy.ConvertLegacy(src);Assert(parsed.Ok);const m=parsed.Value;
+    AssertEq(m.TransformConstraints.Len(),1);AssertEq(m.PathConstraints.Len(),1);AssertEq(m.PhysicsConstraints.Len(),1);AssertEq(m.PathAttachments.Len(),1);Assert(m.ConstraintsRaw.Contains("Drive"));
+    const enc=bin.Encode(m,"4.3.00");Assert(enc.Ok);Assert(enc.Error=="");
+    const dec=bin.DecodeCore(enc.Data,"Native");Assert(dec.Ok);Assert(dec.Error=="");
+    const out=dec.Value;
+    AssertEq(out.TransformConstraints.Len(),1);const tc=out.TransformConstraints[0];Assert(tc.Local);Assert(!tc.Relative);AssertEq(tc.SourceBone,2);AssertEq(tc.Bones.Len(),1);Assert(Math.Abs(tc.MixRotate-0.5)<0.0001);Assert(Math.Abs(tc.MixX-0.25)<0.0001);Assert(Math.Abs(tc.OffsetX-3.0)<0.0001);Assert(Math.Abs(tc.OffsetShearY-0.3)<0.0001);
+    AssertEq(out.PathConstraints.Len(),1);const pc=out.PathConstraints[0];AssertEq(pc.PositionMode,1);AssertEq(pc.SpacingMode,2);AssertEq(pc.RotateMode,1);Assert(pc.Closed);AssertEq(pc.Points.Len(),12);Assert(Math.Abs(pc.Points[4]-20.0)<0.0001);Assert(Math.Abs(pc.MixY-0.75)<0.0001);
+    AssertEq(out.PhysicsConstraints.Len(),1);const ph=out.PhysicsConstraints[0];AssertEq(ph.Bone,1);Assert(Math.Abs(ph.Inertia-0.5)<0.0001);Assert(Math.Abs(ph.Mass-2.0)<0.0001);Assert(Math.Abs(ph.Wind-1.0)<0.0001);Assert(Math.Abs(ph.Gravity-3.0)<0.0001);Assert(Math.Abs(ph.Mix-0.75)<0.0001);
+    Assert(out.ConstraintsRaw.Contains("Slide"));Assert(out.ConstraintsRaw.Contains("Drive"));Assert(out.ConstraintsRaw.Contains("scaleX"));Assert(out.ConstraintsRaw.Contains("\"time\":1.5"));Assert(out.ConstraintsRaw.Contains("\"max\":5"));
+    AssertEq(out.PathAttachments.Len(),1);Assert(out.PathAttachments[0].Closed);AssertEq(out.PathAttachments[0].Points.Len(),12);
+    Assert(out.ExtraAnimationsRaw.Contains("Follow"));Assert(out.ExtraAnimationsRaw.Contains("Guide"));Assert(out.ExtraAnimationsRaw.Contains("Spring"));Assert(out.ExtraAnimationsRaw.Contains("Slide"));
+    Assert(out.ExtraAnimationsRaw.Contains("stepped"));Assert(out.ExtraAnimationsRaw.Contains("0.25"));Assert(out.ExtraAnimationsRaw.Contains("\"reset\""));
+    const re=bin.Encode(out,"4.3.00");Assert(re.Ok);const dec2=bin.DecodeCore(re.Data,"Native");Assert(dec2.Ok);AssertEq(dec2.Value.TransformConstraints.Len(),1);AssertEq(dec2.Value.PathConstraints.Len(),1);AssertEq(dec2.Value.PhysicsConstraints.Len(),1);Assert(dec2.Value.ConstraintsRaw.Contains("Drive"));
+    const json=interchange.ExportSpineJson(out);Assert(json.Contains(r#""type":"path""#));Assert(json.Contains(r#""type":"physics""#));Assert(json.Contains(r#""type":"slider""#));Assert(json.Contains(r#""transform":{"#));Assert(json.Contains(r#""physics":{"#));Assert(json.Contains(r#""slider":{"#));
+    const jr=spinejson.Import(json,"NativeJson");Assert(jr.Ok);AssertEq(jr.Value.TransformConstraints.Len(),1);AssertEq(jr.Value.PathConstraints.Len(),1);AssertEq(jr.Value.PhysicsConstraints.Len(),1);Assert(jr.Value.ConstraintsRaw.Contains("Drive"));Assert(jr.Value.ExtraAnimationsRaw.Contains("Follow"));
+}
+@Test
+fn SpineBinaryDeformAndTintCurvesRoundTrip(){
+    const src=r#"{"format":"spine-editor-x-project","version":1,"skeletons":[{"name":"Curves","document":{"skeleton":{"spine":"4.3"},"bones":[{"name":"Root","length":60},{"name":"Other","parent":"Root","x":10}],"slots":[{"name":"Body","bone":"Root","attachment":"Idle"},{"name":"Overlay","bone":"Root","attachment":"Overlay"}],"skins":[{"name":"default","attachments":{"Body":{"Idle":{"type":"region","path":"Art/Idle.png","width":160,"height":160}},"Overlay":{"Overlay":{"type":"region","path":"Art/Overlay.png","x":155,"width":20,"height":20}}}},{"name":"Alternate","attachments":{"Body":{"Idle":{"type":"mesh","path":"Art/Alt.png","uvs":[0,0,1,0,0,1],"triangles":[0,1,2],"vertices":[-80,-80,80,-80,0,80]}}}}],"animations":{"Move":{"bones":{"Root":{"rotate":[{"time":0,"angle":0},{"time":1,"angle":20}]}},"attachments":{"Alternate":{"Body":{"Idle":{"deform":[{"time":0.25},{"time":1,"vertices":[20,0]}]}}}}}}}}]}"#;
+    const parsed=legacy.ConvertLegacy(src);Assert(parsed.Ok);const m=parsed.Value;Assert(m.Skins.Len()==2);AssertEq(m.DeformKeys.Len(),2);
+    m.DeformCurves.Push(new project.DeformCurve{ClipIndex:0,MeshId:m.DeformKeys[0].MeshId,Start:0.25,End:1.0,RawStart:0.25,RawEnd:1.0,X1:0.3,Y1:0.1,X2:0.8,Y2:0.9});
+    m.TintKeys.Push(new project.TintKey{ClipIndex:0,Kind:1,TargetId:"Body",Mask:3,Source:true,Time:0.0,Value:new project.TintColor{R:1.0,G:1.0,B:1.0,A:1.0},Step:false});
+    m.TintKeys.Push(new project.TintKey{ClipIndex:0,Kind:1,TargetId:"Body",Mask:3,Source:true,Time:0.5,Value:new project.TintColor{R:0.5,G:0.5,B:0.5,A:0.5},Step:false});
+    m.TintKeys.Push(new project.TintKey{ClipIndex:0,Kind:1,TargetId:"Body",Mask:3,Source:true,Time:1.0,Value:new project.TintColor{R:0.0,G:0.0,B:0.0,A:1.0},Step:false});
+    var channels:[float64]=[];for q in 0..4{channels.Push(1.0);channels.Push(0.5);channels.Push(0.1);channels.Push(0.75);channels.Push(0.4);channels.Push(0.25);}
+    m.TintCurves.Push(new project.TintCurve{ClipIndex:0,Kind:1,TargetId:"Body",Mask:3,Start:0.0,End:0.5,RawStart:0.0,RawEnd:0.5,Channels:channels});
+    const enc=bin.Encode(m,"4.3.00");Assert(enc.Ok);Assert(enc.Error=="");
+    const dec=bin.DecodeCore(enc.Data,"Curves");Assert(dec.Ok);Assert(dec.Error=="");
+    const out=dec.Value;AssertEq(out.DeformKeys.Len(),2);AssertEq(out.DeformCurves.Len(),1);Assert(Math.Abs(out.DeformCurves[0].X2-0.8)<0.0001);Assert(Math.Abs(out.DeformCurves[0].Y1-0.1)<0.0001);
+    AssertEq(out.TintKeys.Len(),3);AssertEq(out.TintCurves.Len(),1);AssertEq(out.TintCurves[0].Channels.Len(),24);Assert(Math.Abs(out.TintCurves[0].Channels[2]-0.1)<0.0001);Assert(Math.Abs(out.TintKeys[1].Value.A-0.5)<0.003);
+
+    const re=bin.Encode(out,"4.3.00");Assert(re.Ok);const dec2=bin.DecodeCore(re.Data,"Curves");Assert(dec2.Ok);AssertEq(dec2.Value.DeformCurves.Len(),1);AssertEq(dec2.Value.TintCurves.Len(),1);
 }

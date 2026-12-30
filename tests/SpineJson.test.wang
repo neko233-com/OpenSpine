@@ -1,6 +1,7 @@
 import "../src/SpineJson.wang" as spinejson;
 import "../src/Interchange.wang" as interchange;
 import "../runtime/src/Project.wang" as project;
+import "../src/EditorImport.wang" as legacy;
 
 @Test
 fn SpineJsonCoreImportRoundTrip(){
@@ -51,4 +52,23 @@ fn SpineJsonRichSlotsMeshesEventsAndAffineRoundTrip(){
 fn RichOfficialJsonNonDefaultSkinFallback(){
     const text=r#"{"skeleton":{"spine":"4.3"},"bones":[{"name":"root"}],"slots":[{"name":"s","bone":"root","attachment":"a"}],"skins":[{"name":"default","attachments":{"s":{"a":{"type":"region","path":"a.png","width":10,"height":10}}}},{"name":"alt","attachments":{"s":{"a":{"type":"region","path":"b.png","width":20,"height":20}}}}]}"#;
     const r=spinejson.Import(text,"Rich");Assert(r.Ok);AssertEq(r.Value.Skins.Len(),2);AssertEq(r.Value.SkinVariants.Len(),2);
+}
+
+@Test
+fn SpineJsonRichMultiSkinExportRoundTrip(){
+    const imp=legacy.ConvertLegacy(r#"{"format":"spine-editor-x-project","version":1,"skeletons":[{"name":"Skins","document":{"skeleton":{"spine":"4.3"},"bones":[{"name":"Root","length":60}],"slots":[{"name":"Body","bone":"Root","attachment":"Idle"},{"name":"Overlay","bone":"Root","attachment":"Overlay"}],"skins":[{"name":"default","attachments":{"Body":{"Idle":{"type":"region","path":"Art/Idle.png","width":160,"height":160},"Attack":{"type":"region","path":"Art/Attack.png","width":100,"height":100}},"Overlay":{"Overlay":{"type":"region","path":"Art/Overlay.png","x":155,"width":20,"height":20}}}},{"name":"Alternate","attachments":{"Body":{"Idle":{"type":"mesh","path":"Art/Alt.png","uvs":[0,0,1,0,0,1],"triangles":[0,1,2],"vertices":[-80,-80,80,-80,0,80]},"Exclusive":{"type":"region","path":"Art/Exclusive.png","width":60,"height":60}}}}],"animations":{"Move":{"slots":{"Body":{"attachment":[{"time":0.25,"name":"Attack"},{"time":0.5,"name":"Exclusive"},{"time":0.75,"name":null},{"time":1,"name":"Idle"}]}},"drawOrder":[{"time":0.5,"offsets":[{"slot":"Body","offset":1}]},{"time":1}],"attachments":{"Alternate":{"Body":{"Idle":{"deform":[{"time":0.25},{"time":1,"vertices":[20,0]}]}}}}}}}}]}"#);Assert(imp.Ok);const m=imp.Value;
+    const json=interchange.ExportSpineJson(m);
+    Assert(json.Contains(r#""name":"Alternate""#));Assert(json.Contains(r#""type":"deform""#)||json.Contains(r#""deform":["#));Assert(json.Contains(r#""attachment":["#));
+    Assert(json.Contains(r#""skins":[{"name":"default""#));
+    const again=spinejson.Import(json,"AgainSkin");Assert(again.Ok);
+    AssertEq(again.Value.Skins.Len(),2);AssertEq(again.Value.SkinVariants.Len(),5);AssertEq(again.Value.SkinKeys.Len(),4);AssertEq(again.Value.DeformKeys.Len(),2);AssertEq(again.Value.DrawKeys.Len(),2);
+}
+@Test
+fn SpineJsonConstraintsClippingTintAndDrawOrderExportRoundTrip(){
+    const src=r#"{"format":"spine-editor-x-project","version":1,"skeletons":[{"name":"Rich","document":{"skeleton":{"spine":"4.3"},"bones":[{"name":"Base"},{"name":"Root","parent":"Base","length":30},{"name":"Child","parent":"Root","x":30,"length":30},{"name":"Target","parent":"Base","x":20,"y":10}],"slots":[{"name":"Mask","bone":"Root","attachment":"Mask"},{"name":"Body","bone":"Root","attachment":"Idle","color":"ffffffff"},{"name":"End","bone":"Root","attachment":null},{"name":"After","bone":"Root","attachment":"After"}],"skins":[{"name":"default","attachments":{"Mask":{"Mask":{"type":"clipping","vertexCount":3,"vertices":[-10,-10,10,-10,0,10],"end":"End","color":"FF00FFFF","convex":true,"inverse":false}},"Body":{"Idle":{"type":"region","path":"Art/Idle.png","width":10,"height":10}},"End":{"End":{"type":"region","path":"Art/End.png","width":10,"height":10}},"After":{"After":{"type":"region","path":"Art/After.png","width":10,"height":10}}}}],"constraints":[{"type":"ik","name":"Aim","bones":["Root","Child"],"target":"Target"},{"type":"transform","name":"Follow","bones":["Child"],"target":"Target","mixX":0.5}],"animations":{"Move":{"bones":{"Root":{"rotate":[{"time":0,"angle":0},{"time":1,"angle":10}]}},"slots":{"Body":{"rgba":[{"time":0,"color":"ffffffff"},{"time":1,"color":"ff000080"}]}},"drawOrder":[{"time":0.5,"offsets":[{"slot":"Body","offset":1}]}]}}}}]}"#;
+    const imp=legacy.ConvertLegacy(src);Assert(imp.Ok);const m=imp.Value;
+    const json=interchange.ExportSpineJson(m);
+    Assert(json.Contains(r#""constraints":["#));Assert(json.Contains(r#""type":"ik""#));Assert(json.Contains(r#""type":"transform""#));Assert(json.Contains(r#""type":"clipping""#));Assert(json.Contains(r#""drawOrder":["#));Assert(json.Contains(r#""rgba":["#));
+    const again=spinejson.Import(json,"AgainRich");Assert(again.Ok);
+    AssertEq(again.Value.Ik.Len(),1);AssertEq(again.Value.TransformConstraints.Len(),1);AssertEq(again.Value.Clippings.Len(),1);AssertEq(again.Value.TintKeys.Len(),2);AssertEq(again.Value.DrawKeys.Len(),1);
 }
