@@ -1,10 +1,10 @@
-import fs;
-import utf8;
-import baseenc;
-import jsonwire;
-import "./IkSolver.wang" as ik;
-import "./TextureLimits.wang" as limits;
-import "./ClipGeometry.wang" as clipgeom;
+import FileSystem;
+import Utf8;
+import BaseEnc;
+import JsonWire;
+import "./IkSolver.wang" as IkSolverModule;
+import "./TextureLimits.wang" as TextureLimitsModule;
+import "./ClipGeometry.wang" as ProjectClipGeometry;
 
 pub class Model {
     Name: string;
@@ -241,7 +241,7 @@ pub fn NewSample() -> Model {
 }
 fn ValidName(name: string) -> bool {
     var b = name.AsBytes();
-    if (b.Len() == 0 || b.Len() > 128 || utf8.first_error(b) >= 0) { return false; }
+    if (b.Len() == 0 || b.Len() > 128 || Utf8.first_error(b) >= 0) { return false; }
     for i in 0..b.Len() {
         if (b[i] < 32 || b[i] == 127) { return false; }
     }
@@ -265,9 +265,9 @@ fn ValidId(id: string) -> bool {
 }
 fn ValidAsset(path: string) -> bool {
     var b = path.AsBytes();
-    if (b.Len() == 0 || b.Len() > 512 || utf8.first_error(b) >= 0) { return false; }
+    if (b.Len() == 0 || b.Len() > 512 || Utf8.first_error(b) >= 0) { return false; }
     for i in 0..b.Len() { if (b[i] < 32 || b[i] == 127 || b[i] == 92 || b[i] == 58) { return false; } }
-    var normalized = fs.virtual_path(path);
+    var normalized = FileSystem.virtual_path(path);
     return normalized.ok && normalized.value == path;
 }
 // Back to front, independent of the region/mesh storage index.
@@ -424,7 +424,7 @@ fn ClippingOrderValid(m:Model,mask:Clipping,order:[AttachmentRef])->bool{
 }
 fn ValidateClipping(m:Model)->string{
     if(m.Clippings.Len()==0){return "";}if(m.Clippings.Len()>1){return "only one convex clipping attachment supported";}
-    const c=m.Clippings[0];if(!ValidId(c.Id)||!ValidName(c.Name)||c.BoneIndex<0||c.BoneIndex>=m.Bones.Len()||!clipgeom.ConvexLocal(c.Points)||(c.Color!=""&&!ParseTintHex(c.Color).Ok)){return "invalid convex clipping identity, bone, color or polygon";}
+    const c=m.Clippings[0];if(!ValidId(c.Id)||!ValidName(c.Name)||c.BoneIndex<0||c.BoneIndex>=m.Bones.Len()||!ProjectClipGeometry.ConvexLocal(c.Points)||(c.Color!=""&&!ParseTintHex(c.Color).Ok)){return "invalid convex clipping identity, bone, color or polygon";}
     for i in 0..m.Slots.Len(){if(m.Slots[i].Id==c.Id){return "clipping ID collides with region";}}
     for i in 0..m.Meshes.Len(){if(m.Meshes[i].Id==c.Id){return "clipping ID collides with mesh";}}
     if(FindSlotGroup(m,c.Id)>=0||AttachmentGroupIndex(m,c.Id)>=0){return "clipping must be an independent slot";}
@@ -460,7 +460,7 @@ pub fn AtlasIndex(m:Model,id:string)->int32 {
     for i in 0..m.Atlas.Len(){if(m.Atlas[i].Id==id){return i;}}return -1;
 }
 pub fn ValidAtlasDimensions(x:int32,y:int32,w:int32,h:int32)->bool{
-    const cap=limits.MaxDimension() as int32;
+    const cap=TextureLimitsModule.MaxDimension() as int32;
     return x>=0 && y>=0 && w>0 && h>0 && x<=cap && y<=cap && w<=cap && h<=cap && x+w<=cap && y+h<=cap;
 }
 pub fn CurveIndex(m:Model,clip:int32,bone:int32,start:float64,channel:int32)->int32{
@@ -549,7 +549,7 @@ pub fn ParseEventInteger(text:string)->EventInteger{
     n*=sign;if(n< -2147483648 || n>2147483647){return result;}result.Ok=true;result.Value=n as int32;return result;
 }
 fn ValidEventText(text:string)->bool{
-    const raw=text.AsBytes();if(raw.Len()>1024 || utf8.first_error(raw)>=0){return false;}
+    const raw=text.AsBytes();if(raw.Len()>1024 || Utf8.first_error(raw)>=0){return false;}
     for i in 0..raw.Len(){if(raw[i]==0){return false;}}return true;
 }
 pub fn FindEventDefinition(m:Model,name:string)->int32{
@@ -739,7 +739,7 @@ fn ValidateAssets(m:Model)->string{
         const a=m.Assets[i];if(!CanonicalGuid(a.Guid) || !ValidAsset(a.Path)){return "invalid canonical asset GUID/path";}
         paths.Push(a.Path);ids.Push(a.Guid);byGuid.Set(a.Guid,a.Path);
     }
-    const index=fs.index_virtual_assets(".",paths,ids,4096,2097152,2097152);if(!index.ok){return "invalid asset catalog: "+index.code;}
+    const index=FileSystem.index_virtual_assets(".",paths,ids,4096,2097152,2097152);if(!index.ok){return "invalid asset catalog: "+index.code;}
     var expected:Map<string,string> = Map.New();for i in 0..m.Slots.Len(){const s=m.Slots[i];expected.Set(s.Id,s.AssetPath);}for i in 0..m.Meshes.Len(){const s=m.Meshes[i];expected.Set(s.Id,s.AssetPath);}
     var seen:Map<string,bool> = Map.New();
     for i in 0..m.AssetBindings.Len(){const b=m.AssetBindings[i];if(seen.Has(b.AttachmentId) || !expected.Has(b.AttachmentId) || !byGuid.Has(b.Guid) || expected.Get(b.AttachmentId)!=byGuid.Get(b.Guid)){return "invalid attachment asset binding";}seen.Set(b.AttachmentId,true);}
@@ -1055,15 +1055,15 @@ pub fn Validate(m: Model) -> string {
     }
     if(m.SourceRoot!="" || m.SourceRootLexeme!="" || m.SourceMetadata!=""){
         if(m.SourceRoot=="" || m.SourceRoot.AsBytes().Len()>512 || m.SourceMetadata.AsBytes().Len()>8192 || m.SourceMetadata==""){return "invalid source profile size";}
-        if(m.SourceRoot!="."){const root=fs.virtual_path(m.SourceRoot);if(!root.ok || root.value!=m.SourceRoot){return "invalid source profile root";}}
+        if(m.SourceRoot!="."){const root=FileSystem.virtual_path(m.SourceRoot);if(!root.ok || root.value!=m.SourceRoot){return "invalid source profile root";}}
         if(m.SourceRootLexeme=="" && m.SourceRoot!="."){return "missing explicit source root lexeme";}
         if(m.SourceRootLexeme!=""){
-            const token=m.SourceRootLexeme.AsBytes();const parsed=jsonwire.scan_window(token,0,token.Len(),2048,2,4);
+            const token=m.SourceRootLexeme.AsBytes();const parsed=JsonWire.scan_window(token,0,token.Len(),2048,2,4);
             if(!parsed.ok || parsed.tokens.Len()!=1 || parsed.tokens.Get(0).kind!="string"){return "invalid source root lexeme";}
-            const decoded=jsonwire.decode_string_window(token,0,token.Len(),2048,512);
+            const decoded=JsonWire.decode_string_window(token,0,token.Len(),2048,512);
             if(!decoded.ok || decoded.data.AsString()!=m.SourceRoot){return "source root lexeme mismatch";}
         }
-        const raw=m.SourceMetadata.AsBytes();const scan=jsonwire.scan_window(raw,0,raw.Len(),8192,16,1024);
+        const raw=m.SourceMetadata.AsBytes();const scan=JsonWire.scan_window(raw,0,raw.Len(),8192,16,1024);
         if(!scan.ok || scan.tokens.Len()==0 || scan.tokens.Get(0).kind!="object_start"){return "invalid opaque source metadata object";}
     }
     if(m.Ik.Len()>32){return "native IK constraint count limit";}
@@ -1273,7 +1273,7 @@ fn EvaluateWithTarget(m:Model,clipIndex:int32,time:float64,otherClip:int32,other
                 if(otherIkValues.Len()>0){x+=(otherIkValues[index*3]-x)*weight;y+=(otherIkValues[index*3+1]-y)*weight;mix+=(otherIkValues[index*3+2]-mix)*weight;}
             }
             if(targetBones.Len()>0&&targetBones[index]>=0){const p=fk[targetBones[index]];x=p.X;y=p.Y;}else if(targetId==chain.Id){x=targetX;y=targetY;}ikMix[index]=mix;
-            if(mix>0.0){const solved=ik.Solve(p.X,p.Y,p.Rotation,p.Length,child.Length,x,y,chain.Bend);if(!solved.Ok){return [];}
+            if(mix>0.0){const solved=IkSolverModule.Solve(p.X,p.Y,p.Rotation,p.Length,child.Length,x,y,chain.Bend);if(!solved.Ok){return [];}
                 if(mix==1.0){p.Rotation=solved.RootRotation;jointX[index]=solved.JointX;jointY[index]=solved.JointY;childRotation[index]=solved.ChildWorldRotation;}
                 else{p.Rotation=MixAngle(p.Rotation,solved.RootRotation,mix);const rad=p.Rotation*0.017453292519943295;jointX[index]=p.X+Math.Cos(rad)*p.Length;jointY[index]=p.Y+Math.Sin(rad)*p.Length;childRotation[index]=solved.ChildWorldRotation-solved.RootRotation;}
             }
@@ -1381,7 +1381,7 @@ pub fn Encode(m: Model) -> string {
         }
     }
     for i in 0..m.Ik.Len(){const chain=m.Ik[i];lines.Push("ik\t"+chain.Id+"\t"+ToString(chain.Root)+"\t"+ToString(chain.Child)+"\t"+FloatHex(chain.TargetX)+"\t"+FloatHex(chain.TargetY)+"\t"+ToString(chain.Bend));}
-    if(m.SourceRoot!=""){const codec=baseenc.base64(true);lines.Push("source-profile\t"+codec.encode(m.SourceRoot.AsBytes())+"\t"+codec.encode(m.SourceRootLexeme.AsBytes())+"\t"+codec.encode(m.SourceMetadata.AsBytes()));}
+    if(m.SourceRoot!=""){const codec=BaseEnc.base64(true);lines.Push("source-profile\t"+codec.encode(m.SourceRoot.AsBytes())+"\t"+codec.encode(m.SourceRootLexeme.AsBytes())+"\t"+codec.encode(m.SourceMetadata.AsBytes()));}
     for i in 0..m.DrawOrder.Len(){lines.Push("draw-order\t"+m.DrawOrder[i]);}
     for i in 0..m.Atlas.Len(){const rect=m.Atlas[i];var row="atlas-rect";if(AtlasFrame(rect)){row="atlas-frame";}row+="\t"+rect.Id+"\t"+ToString(rect.X)+"\t"+ToString(rect.Y)+"\t"+ToString(rect.Width)+"\t"+ToString(rect.Height);if(AtlasFrame(rect)){row+="\t"+ToString(rect.OriginalWidth)+"\t"+ToString(rect.OriginalHeight)+"\t"+ToString(rect.OffsetX)+"\t"+ToString(rect.OffsetY)+"\t"+ToString(rect.Rotation);}lines.Push(row);}
     for i in 0..m.Curves.Len(){
@@ -1389,7 +1389,7 @@ pub fn Encode(m: Model) -> string {
         if(c.Source.Len()==9){var row="sampled-curve\t"+identity;for j in 0..9{row+="\t"+FloatHex(c.Source[j]);}lines.Push(row);}
         else{lines.Push("curve\t"+identity+"\t"+FloatHex(c.X1)+"\t"+FloatHex(c.Y1)+"\t"+FloatHex(c.X2)+"\t"+FloatHex(c.Y2));}
     }
-    const codec=baseenc.base64(true);
+    const codec=BaseEnc.base64(true);
     for i in 0..m.EventDefinitions.Len(){const d=m.EventDefinitions[i];lines.Push("event-def\t"+d.Name+"\t"+ToString(d.Integer)+"\t"+FloatHex(d.Number)+"\t"+codec.encode(d.Text.AsBytes()));}
     for i in 0..m.EventKeys.Len(){const k=m.EventKeys[i];lines.Push("event-key\t"+k.Id+"\t"+ToString(k.ClipIndex)+"\t"+FloatHex(k.Time)+"\t"+k.Name+"\t"+ToString(k.OverrideMask)+"\t"+ToString(k.Integer)+"\t"+FloatHex(k.Number)+"\t"+codec.encode(k.Text.AsBytes()));}
     for i in 0..m.DrawKeys.Len(){const k=m.DrawKeys[i];var row="draw-key\t"+ToString(k.ClipIndex)+"\t"+FloatHex(k.Time);for j in 0..k.Ids.Len(){row+="\t"+k.Ids[j];}lines.Push(row);}
@@ -1433,7 +1433,7 @@ fn Failure(error: string) -> DecodeResult {
 }
 pub fn Decode(text: string) -> DecodeResult {
     var raw = text.AsBytes();
-    if (raw.Len() == 0 || raw.Len() > 1048576 || utf8.first_error(raw) >= 0) { return Failure("invalid file size or UTF-8"); }
+    if (raw.Len() == 0 || raw.Len() > 1048576 || Utf8.first_error(raw) >= 0) { return Failure("invalid file size or UTF-8"); }
     var at: int32 = 0;
     while (at < raw.Len() && (raw[at] == 32 || raw[at] == 9 || raw[at] == 10 || raw[at] == 13)) { at += 1; }
     if (at < raw.Len() && raw[at] == 123) { return Failure("JSON editor project is not native SPX; use inspect-editor-project or explicit import-editor-project"); }
@@ -1543,14 +1543,14 @@ pub fn Decode(text: string) -> DecodeResult {
         }
         if(m.DrawKeys.Len()>0){return Failure("draw-key records must be last");}
         if(fields.Get(0)=="event-def" && fields.Len()==5 && (wireVersion>=11) && m.EventKeys.Len()==0 && m.EventDefinitions.Len()<256){
-            const integer=ParseEventInteger(fields.Get(2));const codec=baseenc.base64(true);const text=codec.decode_limited(fields.Get(4),1024);
-            if(!integer.Ok || !text.ok || utf8.first_error(text.data)>=0 || !ValidEventText(text.data.AsString())){return Failure("invalid event definition payload");}
+            const integer=ParseEventInteger(fields.Get(2));const codec=BaseEnc.base64(true);const text=codec.decode_limited(fields.Get(4),1024);
+            if(!integer.Ok || !text.ok || Utf8.first_error(text.data)>=0 || !ValidEventText(text.data.AsString())){return Failure("invalid event definition payload");}
             m.EventDefinitions.Push(new EventDefinition{Name:fields.Get(1),Integer:integer.Value,Number:ParseFloatHex(fields.Get(3)),Text:text.data.AsString()});continue;
         }
         if(fields.Get(0)=="event-key" && fields.Len()==9 && (wireVersion>=11) && m.EventKeys.Len()<4096){
             const integer=ParseEventInteger(fields.Get(6));const clip=ParseIndex(fields.Get(2));const mask=ParseIndex(fields.Get(5));
-            const codec=baseenc.base64(true);const text=codec.decode_limited(fields.Get(8),1024);
-            if(!integer.Ok || !text.ok || utf8.first_error(text.data)>=0 || !ValidEventText(text.data.AsString()) || ToString(clip)!=fields.Get(2) || ToString(mask)!=fields.Get(5)){return Failure("invalid event key payload");}
+            const codec=BaseEnc.base64(true);const text=codec.decode_limited(fields.Get(8),1024);
+            if(!integer.Ok || !text.ok || Utf8.first_error(text.data)>=0 || !ValidEventText(text.data.AsString()) || ToString(clip)!=fields.Get(2) || ToString(mask)!=fields.Get(5)){return Failure("invalid event key payload");}
             m.EventKeys.Push(new EventKey{Id:fields.Get(1),ClipIndex:clip,Time:ParseFloatHex(fields.Get(3)),Name:fields.Get(4),OverrideMask:mask,Integer:integer.Value,Number:ParseFloatHex(fields.Get(7)),Text:text.data.AsString()});continue;
         }
         if(m.EventDefinitions.Len()>0 || m.EventKeys.Len()>0){return Failure("event records must be last");}
@@ -1613,8 +1613,8 @@ pub fn Decode(text: string) -> DecodeResult {
             m.Ik.Push(new IkConstraint{Id:fields.Get(1),Root:ParseIndex(fields.Get(2)),Child:ParseIndex(fields.Get(3)),TargetX:ParseFloatHex(fields.Get(4)),TargetY:ParseFloatHex(fields.Get(5)),Bend:ParseIndex(fields.Get(6))});
         } else if(fields.Get(0)=="source-profile" && fields.Len()==4 && (wireVersion>=5) && !profileStarted){
             profileStarted=true;constraintsStarted=true;slotsStarted=true;
-            const codec=baseenc.base64(true);const root=codec.decode_limited(fields.Get(1),512);const lexeme=codec.decode_limited(fields.Get(2),2048);const metadata=codec.decode_limited(fields.Get(3),8192);
-            if(!root.ok || !lexeme.ok || !metadata.ok || utf8.first_error(root.data)>=0 || utf8.first_error(lexeme.data)>=0 || utf8.first_error(metadata.data)>=0){return Failure("invalid encoded source profile");}
+            const codec=BaseEnc.base64(true);const root=codec.decode_limited(fields.Get(1),512);const lexeme=codec.decode_limited(fields.Get(2),2048);const metadata=codec.decode_limited(fields.Get(3),8192);
+            if(!root.ok || !lexeme.ok || !metadata.ok || Utf8.first_error(root.data)>=0 || Utf8.first_error(lexeme.data)>=0 || Utf8.first_error(metadata.data)>=0){return Failure("invalid encoded source profile");}
             m.SourceRoot=root.data.AsString();m.SourceRootLexeme=lexeme.data.AsString();m.SourceMetadata=metadata.data.AsString();
         } else { return Failure("invalid record at line "+ToString(i+1)); }
     }
@@ -1654,9 +1654,9 @@ fn ProjectPath(path: string) -> bool {
 }
 pub fn Load(path: string) -> DecodeResult {
     if (!ProjectPath(path)) { return Failure("expected .spx path"); }
-    var read = fs.read_byte_buf_limited(path, 1048576);
+    var read = FileSystem.read_byte_buf_limited(path, 1048576);
     if (!read.ok) { return Failure("read failed: "+read.kind); }
-    if (utf8.first_error(read.data) >= 0) { return Failure("invalid UTF-8"); }
+    if (Utf8.first_error(read.data) >= 0) { return Failure("invalid UTF-8"); }
     return Decode(read.data.AsString());
 }
 pub fn Save(m: Model, path: string) -> string {

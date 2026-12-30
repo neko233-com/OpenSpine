@@ -3,8 +3,11 @@
 `openspine_runtime` is an independently consumable Wang package under this
 repository's `runtime/` subdirectory. It uses the same checked model codec,
 affine pose, skinning, event collection and clipping geometry as the editor,
-without a GUI dependency. No file loading, image decoding, network access or
-renderer is performed by the public runtime API. The host owns these services.
+without a GUI dependency. Required compiler: exact Wang 1.0.11 (`v1.0.11`),
+see `wang-toolchain.toml`; the code-visible dependency/import key is
+`OpenSpineRuntime`, while the distribution name remains `openspine_runtime`.
+No file loading, image decoding, network access or renderer is performed by
+the public runtime API. The host owns these services.
 
 ## Reproduce a pinned dependency
 
@@ -12,19 +15,19 @@ In your game's own ordinary `wang.toml`:
 
 ```toml
 [dependencies]
-openspine_runtime = { git_package = { origin = "https://github.com/neko233-com/OpenSpine", branch = "main", subdir = "runtime" } }
+OpenSpineRuntime = { git_package = { origin = "https://github.com/neko233-com/OpenSpine", branch = "main", subdir = "runtime" } }
 ```
 
 Install a reviewed full commit ID explicitly with a Wang compiler supporting
-typed Git packages: `wang get . --install openspine_runtime --commit <full-commit>`.
+typed Git packages: `wang get . --install OpenSpineRuntime --commit <full-commit>`.
 Keep the generated `wang.lock`; do not silently refresh it. A development
 checkout can use a local `path` dependency targeting the `runtime` directory.
 
 ```wang
-import openspine_runtime as runtime;
+import OpenSpineRuntime;
 
 fn DrawOne(binary: bytes) {
-    const rig=runtime.Parse(binary);
+    const rig=OpenSpineRuntime.Parse(binary);
     if (!rig.Ok) { Io.Println(rig.Error); return; }
     const frame=rig.Sample("", 0.0, "");
     if (!frame.Ok) { Io.Println(frame.Error); return; }
@@ -240,3 +243,21 @@ both passed. Native SHA
 Exact root step X/linear rotation, child local vs transformed world,
 setup/endpoint mask, invalid GUID/clip/time, owned result mutation leaves
 rig unchanged. No image or user project I/O in the runtime API.
+
+
+### Official Wang 1.0.11 canonical runtime checkpoint
+
+Exact Apple ARM64 stock `CWANG=0` compiler SHA256
+`da1e03b7ec26f5a51114ba8cb23aaad987791f16a361fcdc2c4cd2a0422f9f9b` from the
+public target-scoped v1.0.11 release: strict runtime ownership check passed
+(11 modules, 475 functions) after sixteen reviewed semantic import plans.
+All three named local-path consumer examples passed strict ownership checking.
+The original exact synthetic `LocalTransformProbe` fixture passed Source and
+Native with identical output, including the independent returned transform,
+invalid time/clip/GUID and setup/key-boundary controls. Native SHA256
+`f10ecd8ff9228a773372f2cc62721ae1aaa6caa5094e82d3abd6c883180b473b`;
+raw Source/Native output SHA256
+`4bc5efd23b1ffe2a157b5aeb11fd549a6a96f5a348f5ef0393f040455f50fd6f`.
+The full editor-driven export/consumer test remains a separate gate; its
+canonical consumer key and sidecar are updated here, not claimed executed on
+1.0.11. No installed Git consumer, whole-editor, GPU or other-platform claim.

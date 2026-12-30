@@ -63,14 +63,15 @@ def main():
 
         consumer=d/"Consumer";(consumer/"src").mkdir(parents=True)
         (consumer/"src/Main.wang").write_bytes((ROOT/"runtime/examples/Consumer.wang").read_bytes())
-        dependency=("openspine_runtime = { git_package = { origin = \"https://github.com/neko233-com/OpenSpine\", branch = \"main\", subdir = \"runtime\" } }"
-                    if a.runtime_commit else "openspine_runtime = { path = "+json.dumps((ROOT/"runtime").as_posix())+" }")
+        dependency=("OpenSpineRuntime = { git_package = { origin = \"https://github.com/neko233-com/OpenSpine\", branch = \"main\", subdir = \"runtime\" } }"
+                    if a.runtime_commit else "OpenSpineRuntime = { path = "+json.dumps((ROOT/"runtime").as_posix())+" }")
         (consumer/"wang.toml").write_text('[package]\nname="runtime_consumer"\nversion="1.0.0"\nentry="src/Main.wang"\n[dependencies]\n'+dependency+'\n')
+        (consumer/"wang-toolchain.toml").write_bytes((ROOT/"runtime/wang-toolchain.toml").read_bytes())
         if a.runtime_commit:
-            run([wang,"get",consumer,"--install","openspine_runtime","--commit",a.runtime_commit])
+            run([wang,"get",consumer,"--install","OpenSpineRuntime","--commit",a.runtime_commit])
             lock=(consumer/"wang.lock").read_text()
             assert a.runtime_commit in lock
-        run([wang,"check",consumer])
+        run([wang,"check",consumer,"--ownership"])
         args=[native,wire,manifest]
         print(run([wang,"run",consumer,"--",*args]).strip())
         out=d/"OwnedNative";run([wang,"build",consumer,"-o",out])
@@ -82,7 +83,7 @@ def main():
         run([core,"import-editor-project",blend_source,blend_native])
         run([core,"export-runtime",blend_native,blend_wire])
         (consumer/"src/Main.wang").write_bytes((ROOT/"runtime/examples/BlendConsumer.wang").read_bytes())
-        run([wang,"check",consumer])
+        run([wang,"check",consumer,"--ownership"])
         print(run([wang,"run",consumer,"--",blend_wire]).strip())
         blend_out=d/"OwnedBlend";run([wang,"build",consumer,"-o",blend_out])
         blend_binary=blend_out/("runtime_consumer.exe" if os.name=="nt" else "runtime_consumer")

@@ -3,7 +3,10 @@ name: openspine-runtime
 description: Consume or verify OpenSpine's bounded, headless Wang CPU runtime, runtime export and matching resource manifest.
 ---
 Use the exact `runtime/wang.toml` package and a lock-pinned typed Git subpackage
-dependency; consult `runtime/README.md` and `runtime/src/Runtime.wang` for exact APIs.
+dependency with canonical key `OpenSpineRuntime`; retain the distribution name
+`openspine_runtime`. Require exact Wang 1.0.11 (`v1.0.11`) per the adjacent
+`wang-toolchain.toml` and verify the compiler target receipt before running.
+Consult `runtime/README.md` and `runtime/src/Runtime.wang` for exact APIs.
 Load only an SPXRBIN1 byte envelope (76-byte header, <=1 MiB canonical payload)
 via the host's bounded binary read. Call `Parse`, check `Ok/Error`, compare
 `PayloadSha256` to a matching resource manifest, then use `Sample` and
