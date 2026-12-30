@@ -121,7 +121,7 @@ feature inventory. It is not an unconditional production guarantee.
 - **Open platform gate (unified GUI native exe)**: `wang build-bin src/EditorMain.wang --mode server --no-plugins -o build` under `CWANG=0` fails with `Ptr.CallVoid external C FFI requires CWANG=1` in wang-gui legacy `Windows.wang`/`Dx12Host.wang`. Wang 1.0.11 stock0 currently has no typed visible-window/present/input provider (only offscreen `Sys.GuiSurface*`), and hybrid/VM `build-bin` is rejected/incomplete. Per AGENTS no `CWANG=1` fallback; unified exe rebuild, installer packaging and idempotent silent-install verification are **NOT claimed for this batch**. previous 4.24 MB exe and 1.76 MB verification setup remain historical Wang 1.0.10 artifacts (stale, not rebuilt/published). No GitHub Release, tag, or new installer was created.
 - Known open limits: bounded pure-Wang WebP lossless and VP8 intra WebM (fixed 25/1 fps); AVI/MOV verified with ffprobe/ffmpeg, not a desktop media player; grouped multi-skin clipping/path validation limitation; unified stock0 visible Windows GUI provider blocked in Wang 1.0.11.
 
-## 0.2.0 stock Windows, portable workspace and MCP evidence
+## 0.2.0 initial stock Windows, portable workspace and MCP evidence
 
 - Windows x64 unified PE 4.00 MB, SHA-256
   `ae34917b22d5d526fbfb4effb767f8ff40d23312bbd0d1eedddd6b37a5a0f58a`.
@@ -161,7 +161,7 @@ feature inventory. It is not an unconditional production guarantee.
   Only the Windows x64 package has a visible editor. A 100% production
   or universal interchange sign-off remains open.
 
-### Final checks on the portable candidate
+### Desktop checks before the final media dependency refresh
 
 The package matched the isolated Windows x64 rebuild with PATH limited to
 the existing Git directory, Git transport disabled, compiler and SDK
@@ -178,3 +178,21 @@ events did not produce a confirmed on-screen change. Native
 pause and Ctrl+1 dispatch with explicit resize refusal on a memory surface.
 `WindowControls.wang` verified the actual Win64 resize call and epoch.
 These checks do not establish physical keyboard or IME acceptance.
+
+### Final media refresh and local packages
+
+The last dependency review advanced Av to `7c20fc72` and Image to
+`090e12ac`. Both root and isolated Dev locks were updated. All five
+artifacts were rebuilt with compiler `cbc0c2f8`. The final Windows x64 PE
+is 4.00 MB with SHA-256
+`16f75f24cf57eba7349de5a437d870e737d3f381b07855de4acb872b7d417374`.
+Its 7.06 MB portable ZIP has SHA-256
+`d23bc98908c162a8ab1b9e04f263062ac57b2ea948d5767764573e9368a13895`.
+
+The frozen 248-test runs precede this change. On the updated graph the
+media test passed in VM and native, six native formats exported, 38/38
+CLI scripts passed, the extracted Windows release passed its boundary and
+runtime consumer checks, and both isolated Dev sessions passed. Stdio MCP
+workspace PNG still matches the Linux x64 CLI exactly. The CPU, template
+and cross-link boundaries above still apply. Local archives and their
+checksum list are ignored build products. No global release was promoted.
