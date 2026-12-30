@@ -79,7 +79,7 @@ fn UnsupportedReason(m:project.Model)->string {
     if(m.Skins.Len()>0||m.SkinSlots.Len()>0||m.SkinPlaceholders.Len()>0||m.SkinVariants.Len()>0||m.SkinKeys.Len()>0||m.SlotGroups.Len()>0||m.AttachmentKeys.Len()>0){return "binary codec does not yet support multi-skin data";}
     if(m.DeformKeys.Len()>0||m.DeformCurves.Len()>0){return "binary codec does not yet support deform timelines";}
     if(m.Tints.Len()>0||m.TintKeys.Len()>0||m.TintCurves.Len()>0){return "binary codec does not yet support tint timelines";}
-    if(m.Curves.Len()>0){return "binary codec does not yet support bezier curves";}
+
     if(m.DrawKeys.Len()>0||m.DrawOrder.Len()>0){return "binary codec does not yet support draw-order timelines";}
     if(m.Assets.Len()>0||m.AssetBindings.Len()>0||m.AssetRevision>0||m.Atlas.Len()>0){return "binary codec does not yet support asset/atlas catalogs";}
     if(m.SourceRoot!=""||m.SourceMetadata!=""){return "binary codec does not yet support source metadata";}
@@ -158,18 +158,24 @@ fn WriteOneAxisTimeline(m:project.Model,prefix:bytes,ci:int32,b:int32,axis:int32
     }
     return out;
 }
+fn HasCurve(m:project.Model,ci:int32,b:int32,start:float64,end:float64,ch:int32)->bool {for i in 0..m.Curves.Len(){const c=m.Curves[i];if(c.ClipIndex==ci&&c.BoneIndex==b&&c.Channel==ch&&Math.Abs(c.Start-start)<0.000001&&Math.Abs(c.End-end)<0.000001){return true;}}return false;}
+fn CurveAt(m:project.Model,ci:int32,b:int32,start:float64,end:float64,ch:int32)->project.Curve {for i in 0..m.Curves.Len(){const c=m.Curves[i];if(c.ClipIndex==ci&&c.BoneIndex==b&&c.Channel==ch&&Math.Abs(c.Start-start)<0.000001&&Math.Abs(c.End-end)<0.000001){return new project.Curve{ClipIndex:c.ClipIndex,BoneIndex:c.BoneIndex,Start:c.Start,End:c.End,Channel:c.Channel,X1:c.X1,Y1:c.Y1,X2:c.X2,Y2:c.Y2,Source:[]};}}return new project.Curve{ClipIndex:-1,BoneIndex:-1,Start:0.0,End:0.0,Channel:-1,X1:0.0,Y1:0.0,X2:0.0,Y2:0.0,Source:[]};}
+fn WriteCurveFloats(out:bytes,c:project.Curve)->bytes {var r=CopyBytes(out);return CatBytes(r,CatBytes(F32(c.X1),CatBytes(F32(c.Y1),CatBytes(F32(c.X2),F32(c.Y2)))));}
 fn WriteBoneTimelines(m:project.Model,prefix:bytes,ci:int32,b:int32)->bytes {var out=CopyBytes(prefix);
     const clip=m.Clips[ci];
     var keyCount=0;for k in 0..clip.Keys.Len(){if(clip.Keys[k].BoneIndex==b){keyCount+=1;}}
     const tl=BoneTimelineCount(m,ci,b);if(tl==0){return out;}
     out=CatBytes(out,VarInt(b as int64));out=CatBytes(out,VarInt(tl as int64));
     if(keyCount>0){
-        out=CatBytes(out,VarInt(0));out=CatBytes(out,VarInt(keyCount as int64));out=CatBytes(out,VarInt(0));
-        var first=true;var prevStep=false;
-        for k in 0..clip.Keys.Len(){const key=clip.Keys[k];if(key.BoneIndex!=b){continue;}out=CatBytes(out,CatBytes(F32(key.Time),F32(key.Rotation)));if(!first){if(prevStep){out=CatBytes(out,VarInt(1));}else{out=CatBytes(out,VarInt(0));}}first=false;prevStep=(key.StepMask/4)%2==1;}
-        out=CatBytes(out,VarInt(1));out=CatBytes(out,VarInt(keyCount as int64));out=CatBytes(out,VarInt(0));
-        first=true;prevStep=false;
-        for k in 0..clip.Keys.Len(){const key=clip.Keys[k];if(key.BoneIndex!=b){continue;}out=CatBytes(out,F32(key.Time));out=CatBytes(out,F32(key.X));out=CatBytes(out,F32(key.Y));if(!first){if(prevStep){out=CatBytes(out,VarInt(1));}else{out=CatBytes(out,VarInt(0));}}first=false;prevStep=(key.StepMask/2)%2==1;}
+        var rotBez=0;var trBez=0;var prevT:float64=0.0;var havePrev=false;
+        for k in 0..clip.Keys.Len(){const key=clip.Keys[k];if(key.BoneIndex!=b){continue;}if(havePrev){var ps=false;for q in 0..k{const pk=clip.Keys[q];if(pk.BoneIndex==b&&pk.Time==prevT){ps=(pk.StepMask/4)%2==1;}}if(!ps&&HasCurve(m,ci,b,prevT,key.Time,2)){rotBez+=1;}}havePrev=true;prevT=key.Time;}
+        havePrev=false;for k in 0..clip.Keys.Len(){const key=clip.Keys[k];if(key.BoneIndex!=b){continue;}if(havePrev){var prevStepHere=false;for q in 0..k{const pk=clip.Keys[q];if(pk.BoneIndex==b&&pk.Time==prevT){prevStepHere=(pk.StepMask/2)%2==1;}}if(!prevStepHere&&HasCurve(m,ci,b,prevT,key.Time,0)&&HasCurve(m,ci,b,prevT,key.Time,1)){trBez+=2;}}havePrev=true;prevT=key.Time;}
+        out=CatBytes(out,VarInt(0));out=CatBytes(out,VarInt(keyCount as int64));out=CatBytes(out,VarInt(rotBez as int64));
+        var first=true;var prevStep=false;var pT:float64=0.0;
+        for k in 0..clip.Keys.Len(){const key=clip.Keys[k];if(key.BoneIndex!=b){continue;}out=CatBytes(out,CatBytes(F32(key.Time),F32(key.Rotation)));if(!first){if(prevStep){out=CatBytes(out,VarInt(1));}else if(HasCurve(m,ci,b,pT,key.Time,2)){out=CatBytes(out,VarInt(2));out=WriteCurveFloats(out,CurveAt(m,ci,b,pT,key.Time,2));}else{out=CatBytes(out,VarInt(0));}}first=false;prevStep=(key.StepMask/4)%2==1;pT=key.Time;}
+        out=CatBytes(out,VarInt(1));out=CatBytes(out,VarInt(keyCount as int64));out=CatBytes(out,VarInt(trBez as int64));
+        first=true;prevStep=false;pT=0.0;
+        for k in 0..clip.Keys.Len(){const key=clip.Keys[k];if(key.BoneIndex!=b){continue;}out=CatBytes(out,F32(key.Time));out=CatBytes(out,F32(key.X));out=CatBytes(out,F32(key.Y));if(!first){if(prevStep){out=CatBytes(out,VarInt(1));}else if(HasCurve(m,ci,b,pT,key.Time,0)&&HasCurve(m,ci,b,pT,key.Time,1)){out=CatBytes(out,VarInt(2));out=WriteCurveFloats(out,CurveAt(m,ci,b,pT,key.Time,0));out=WriteCurveFloats(out,CurveAt(m,ci,b,pT,key.Time,1));}else{out=CatBytes(out,VarInt(0));}}first=false;prevStep=(key.StepMask/2)%2==1;pT=key.Time;}
     }
     for axis in 0..2{out=WriteOneAxisTimeline(m,out,ci,b,axis,true);}
     for axis in 0..2{out=WriteOneAxisTimeline(m,out,ci,b,axis,false);}
@@ -334,9 +340,8 @@ pub fn Decode(data:bytes,name:string)->project.DecodeResult {
                 var entries=2;
                 if(kind==1||kind==4||kind==7){entries=3;}else if(kind==0||kind==5||kind==6||kind==8||kind==9){entries=2;}else{return new project.DecodeResult{Ok:false,Value:m,Error:"unsupported bone timeline kind"};}
                 var times:[float64]=[];var va:[float64]=[];var vb:[float64]=[];var steps:[bool]=[];var bez:int64=0;
-                for f in 0..frames{const ft=r.F64();const fa=r.F64();var fb:float64=0.0;if(entries==3){fb=r.F64();}if(!r.Ok){return new project.DecodeResult{Ok:false,Value:m,Error:r.Error};}times.Push(ft);va.Push(fa);vb.Push(fb);steps.Push(false);if(f>0){const cv=r.Byte();if(cv==1){steps[f-1]=true;}else if(cv==2){const pts=(entries-1)*4;for q in 0..pts{const cf=r.F64();}bez+=entries-1;}else if(cv!=0){return new project.DecodeResult{Ok:false,Value:m,Error:"unknown curve type"};}}}
+                for f in 0..frames{const ft=r.F64();const fa=r.F64();var fb:float64=0.0;if(entries==3){fb=r.F64();}if(!r.Ok){return new project.DecodeResult{Ok:false,Value:m,Error:r.Error};}times.Push(ft);va.Push(fa);vb.Push(fb);steps.Push(false);if(f>0){const cv=r.Byte();if(cv==1){steps[f-1]=true;}else if(cv==2){const pts=(entries-1)*4;var vals:[float64]=[];for q in 0..pts{const cf=r.F64();vals.Push(cf);}if(!r.Ok){return new project.DecodeResult{Ok:false,Value:m,Error:r.Error};}bez+=entries-1;if(entries==2){m.Curves.Push(new project.Curve{ClipIndex:clipIndex,BoneIndex:bi,Start:times[f-1],End:ft,Channel:2,X1:vals[0],Y1:vals[1],X2:vals[2],Y2:vals[3],Source:[]});}else if(entries==3){m.Curves.Push(new project.Curve{ClipIndex:clipIndex,BoneIndex:bi,Start:times[f-1],End:ft,Channel:0,X1:vals[0],Y1:vals[1],X2:vals[2],Y2:vals[3],Source:[]});m.Curves.Push(new project.Curve{ClipIndex:clipIndex,BoneIndex:bi,Start:times[f-1],End:ft,Channel:1,X1:vals[4],Y1:vals[5],X2:vals[6],Y2:vals[7],Source:[]});}}else if(cv!=0){return new project.DecodeResult{Ok:false,Value:m,Error:"unknown curve type"};}}}
                 if(bez!=bezierCount){return new project.DecodeResult{Ok:false,Value:m,Error:"bezier count mismatch"};}
-                if(bez>0){return new project.DecodeResult{Ok:false,Value:m,Error:"bezier curves are not yet supported in binary import"};}
                 rawTracks.Push(new RawTrack{ClipIndex:clipIndex,BoneIndex:bi,Kind:kind,Times:times,VA:va,VB:vb,Steps:steps});
             }
         }
