@@ -5,7 +5,7 @@ $version=(& $Compiler version | Out-String).Trim()
 if ($LASTEXITCODE -ne 0 -or $version -cne 'wang 1.0.11') { throw 'Required Wang 1.0.11 compiler' }
 $root=(Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../..')).Path
 $original=(Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $PSScriptRoot 'wang.lock')).Hash
-$expected='d1464e1d919936f79973574e846384ed3e6bfbd5553822a85a96ef56b7c68722'
+$expected='54ff9d0c81d19a1fe1ff465534983e273ad1ac6651e076bd4fb3a748eed933d7'
 if ($original.ToLowerInvariant() -ne $expected) { throw 'Reviewed exact lock changed' }
 $work=[System.IO.Directory]::CreateTempSubdirectory('openspine-typed-gpu-').FullName
 $prior=$env:CWANG

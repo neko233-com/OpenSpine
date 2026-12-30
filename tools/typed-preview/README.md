@@ -19,8 +19,8 @@ Required exact Wang 1.0.11 (`v1.0.11`), declared in `wang-toolchain.toml`.
 The ordinary root package canonical aliases are `Rig` and `Paint`.
 Official resolver-generated `wang.lock` exact v3 runtime
 `b12ef3f39dd8daf4f10fd8ca93f21090a64367aa` and GUI drawlist
-`9f1891461a73ce5d61e8717f1ee14c688910896c`, SHA256
-`d1464e1d919936f79973574e846384ed3e6bfbd5553822a85a96ef56b7c68722`.
+`7f4a92ae244e644515f46a5d27bddaf282774dac`, SHA256
+`54ff9d0c81d19a1fe1ff465534983e273ad1ac6651e076bd4fb3a748eed933d7`.
 Do not update the lock or interpret historical lowercase names as current
 runtime policy.
 From this directory `pwsh -NoProfile -File PrepareFixtures.ps1` copies only
@@ -48,15 +48,24 @@ and manifests matched the previously tested runtime/DrawList source bytes,
 and both had the exact toolchain sidecar. Validation used a private Git-only
 metadata PATH with all transports disabled, `CWANG=0`, no external C tools.
 Compiler SHA256 `da1e03b7ec26f5a51114ba8cb23aaad987791f16a361fcdc2c4cd2a0422f9f9b`.
-Root CPU Main strict ownership passed (15 modules, 697 functions); Source and
+Root CPU Main strict ownership passed (15 modules, 721 functions); Source and
 Native output matched byte-for-byte SHA256
 `a0fa762857396b2b0a243cca9ec24f972f778fc0d51d243c36dc9423735b32f3`.
 Actual ARM64 native SHA256
-`4d7c3f4b197ef6f9de0132d01cad76522d21f44bc18e9fee9c5740f74ae45682`.
+`96895bf64b2e598b90b1d0130e3194604d88619891943cf55371b8f645c5b992`.
 Existing crop/GUID/animation packet digests and rejection controls below
 remained exact. `GpuMain` separately passed strict ownership (15 modules,
-700 functions) as a copied filesystem package entry; no GPU invocation or
+724 functions) as a copied filesystem package entry; no GPU invocation or
 current physical provider claim was performed.
+
+The exact DrawList pin now groups the RGB24/alpha8 tint into `Paint.TextureTint`
+before `TextureTriangle`. This was the sole affected caller; no geometry,
+wire-record or fixture changes. The prior official lock `d1464e1d919936f79973574e846384ed3e6bfbd5553822a85a96ef56b7c68722`
+(paint `9f1891461a73ce5d61e8717f1ee14c688910896c`) remains historical: Main and Scene
+current Source/Native stdout are byte-identical to those previously qualified
+streams. Current strict raw SHA256 Main `b533d0973eb9d062aa62df5802c92b598c05d561e639a25dd67c17a75de1badc`,
+Scene `6bc9c2991610ce7414457d0cbdc953c67cdbe1f3e0e31b8fb61e698d7c337168`,
+and GpuMain `9b7e5645bc5d80502d9c9bc72b55134b1b559b4d83b66bc64c3be61e5d045173`.
 
 ### Scene-only opaque matte frame export
 
@@ -85,11 +94,11 @@ frames, not captured user pixels. Compare each printed Frame row to its
 140-byte expected array. `fixture/Oracle.json` states exact hashes, 7×5 stride28,
 30000/1001 FPS, and numerator timestamps0/1001/2002.
 
-Actual official Apple ARM64 strict ownership passed (21 modules, 781 functions),
+Actual official Apple ARM64 strict ownership passed (21 modules, 805 functions),
 Source and Native output both matched all three independent golden byte arrays,
 SHA256 `5bdbdd77269d4c17bebd41866a507b8eb7fc9296f0262798b14b9ccfd27d2dfd`,
 actual ARM64 native SHA256
-`94f1c89cae2b76f14875e464bb7e72360c80fd934312c6a70fff44d715f111bc`.
+`e3a49b4e3c56c742342cf3198713bfc764ee6ee6419bdf854ed653a077b72b66`.
 The exact same installed lock was retained; bad digest/clip/range/transparency,
 EOF and close controls also passed. No WBC/other-platform, codec, full editor or
 actual physical-device claim. Future JPEG/WebP/MOV integration must consume
@@ -118,7 +127,7 @@ The script creates a private temporary package from exact checked-in source,
 lock and existing public fixtures, verifies the lock remains exact, builds the
 native entry and executes it, then deletes its own scratch directory. It does
 not update dependencies; install the exact locked packages first with
-`wang get . --install Rig --commit b12ef3f39dd8daf4f10fd8ca93f21090a64367aa --install Paint --commit 9f1891461a73ce5d61e8717f1ee14c688910896c --reachable`
+`wang get . --install Rig --commit b12ef3f39dd8daf4f10fd8ca93f21090a64367aa --install Paint --commit 7f4a92ae244e644515f46a5d27bddaf282774dac --reachable`
 (explicit `CWANG=0`). No system modal, user project, GUI root or hosted fallback.
 
 Historical compiler core `2687a4bb978ebe3caae5696e5c030978fbe8f467`, executable
