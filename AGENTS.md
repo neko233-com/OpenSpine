@@ -34,3 +34,12 @@ coherent feature wave. No private source or assets in public commits.
   files. Favor checked indexed/page-based transactions and bounded asset
   streaming over repeated complete source/asset enumeration or copies;
   distinguish finite preview acceptance from production-scale evidence.
+
+## Windows local install and unified executable (owner workflow)
+
+- `build\appstage\build\openspine.exe` is the single unified executable: no arguments / `.spx` / `--new FILE.spx` opens the wang-gui editor; any other arguments dispatch to the CLI; `mcp` runs the stdio JSON-RPC MCP server. There is no separate shipped CLI executable.
+- Build from `build\appstage` with `$env:CWANG='0'` and `wang build-bin src\EditorMain.wang --mode server --no-plugins -o build`; use the staged copy after syncing `src/`, `runtime/`, `tests/`, `examples/`, `storage/`.
+- Package with `wang run tools\PackageWindows.wang -- --setup-engine <wang-pc-installer setup.exe> --output dist\OpenSpine-<version>-setup.exe`. The setup bundles `openspine.exe`, `icons\openspine.ico`, LICENSE, README and examples.
+- Idempotent local install: `powershell -ExecutionPolicy Bypass -File tools\InstallOpenSpine.ps1` (optional `-Setup <setup.exe>` / `-Dir <dir>`). It inspects the newest `dist\OpenSpine-*-setup.exe`, runs `install --silent --no-launch`, then verifies the icon, bundled example validation, and `production-check`. Re-running with the same or newer setup is safe.
+- Window icon is loaded from `icons/openspine.ico` (installed), falling back to `assets/openspine.ico` (repo) or `openspine.ico`.
+- Report binary sizes in MB with 2 decimals; increment patch versions only for small releases.

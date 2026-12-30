@@ -84,3 +84,9 @@ description: Develop or automate the OpenSpine Wang-native 2D skeleton editor an
 - export-offline-html INPUT.spx NEW.html [CLIP]: standalone offline HTML canvas viewer.
 - Tests: tests/Interchange.test.wang; suite 212/212; setup dist/OpenSpine-0.1.1-setup.exe 1.85 MB.
 
+
+## 0.1.2 Unified exe and MCP
+- Single exe: no args or .spx or --new opens editor; other args run CLI; 'mcp' runs stdio JSON-RPC (newline-delimited).
+- Idempotent install: powershell -File tools/InstallOpenSpine.ps1. Window/installer icon assets/openspine.ico.
+- Tests 214/214; setup dist/OpenSpine-0.1.2-setup.exe 1.45 MB; unified exe 3.30 MB.
+

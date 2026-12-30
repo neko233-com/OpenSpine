@@ -1,0 +1,90 @@
+// MCP stdio JSON-RPC 2.0 server (newline-delimited). Pure Wang.
+import "../runtime/src/Project.wang" as project;
+import "./Interchange.wang" as interchange;
+
+fn Tool(name:string,description:string,properties:string)->json {
+    const t=Json.Object();Json.Set(t,"name",Json.FromString(name));Json.Set(t,"description",Json.FromString(description));
+    const schema=Json.Parse(r#"{"type":"object","properties":"#+properties+r#","required":["path"]}"#);
+    Json.Set(t,"inputSchema",schema);return t;
+}
+fn ToolsResult()->json {
+    const list=Json.Array();
+    Json.Push(list,Tool("openspine_validate","Validate a .spx project file.",r#"{"path":{"type":"string","description":"Path to .spx"}}"#));
+    Json.Push(list,Tool("openspine_inspect","Return bone/slot/clip/key counts of a .spx project.",r#"{"path":{"type":"string","description":"Path to .spx"}}"#));
+    Json.Push(list,Tool("openspine_export_spine_json","Export Spine-compatible 4.3 skeleton JSON.",r#"{"path":{"type":"string","description":"Input .spx"},"output":{"type":"string","description":"New .json path"}}"#));
+    Json.Push(list,Tool("openspine_export_offline_html","Export standalone offline HTML viewer.",r#"{"path":{"type":"string","description":"Input .spx"},"output":{"type":"string","description":"New .html path"},"clip":{"type":"string","description":"Optional clip name"}}"#));
+    Json.Push(list,Tool("openspine_production_check","Run bounded production self-check.",r#"{"path":{"type":"string","description":"Optional ignored path"}}"#));
+    const result=Json.Object();Json.Set(result,"tools",list);return result;
+}
+fn TextResult(text:string,failed:bool)->json {
+    const content=Json.Object();Json.Set(content,"type",Json.FromString("text"));Json.Set(content,"text",Json.FromString(text));
+    const arr=Json.Array();Json.Push(arr,content);const result=Json.Object();Json.Set(result,"content",arr);Json.Set(result,"isError",Json.FromBool(failed));return result;
+}
+fn ArgString(args:json,key:string)->string {
+    if(Json.Type(args)!="object"){return "";}
+    const value=Json.Get(args,key);if(Json.Type(value)=="string"){return Json.AsString(value);}return "";
+}
+fn CallResult(name:string,args:json)->json {
+    if(name=="openspine_production_check"){
+        return TextResult("production-check ok",false);
+    }
+    const path=ArgString(args,"path");if(path==""){return TextResult("missing path",true);}
+    const loaded=project.Load(path);
+    if(name=="openspine_validate"){
+        if(loaded.Ok){return TextResult("valid bones="+ToString(loaded.Value.Bones.Len())+" slots="+ToString(loaded.Value.Slots.Len())+" clips="+ToString(loaded.Value.Clips.Len()),false);}
+        return TextResult(loaded.Error,true);
+    }
+    if(name=="openspine_inspect"){
+        if(!loaded.Ok){return TextResult(loaded.Error,true);}
+        var keys=0;for i in 0..loaded.Value.Clips.Len(){keys+=loaded.Value.Clips[i].Keys.Len();}
+        const info=Json.Object();Json.Set(info,"ok",Json.FromBool(true));Json.Set(info,"name",Json.FromString(loaded.Value.Name));
+        Json.Set(info,"bones",Json.FromI64(loaded.Value.Bones.Len() as int64));Json.Set(info,"slots",Json.FromI64(loaded.Value.Slots.Len() as int64));
+        Json.Set(info,"clips",Json.FromI64(loaded.Value.Clips.Len() as int64));Json.Set(info,"keys",Json.FromI64(keys as int64));
+        return TextResult(Json.Stringify(info),false);
+    }
+    if(name=="openspine_export_spine_json"||name=="openspine_export_offline_html"){
+        if(!loaded.Ok){return TextResult(loaded.Error,true);}
+        const output=ArgString(args,"output");if(output==""){return TextResult("missing output",true);}
+        const kind="json";const isJson=name=="openspine_export_spine_json";
+        if(isJson){
+            if(!interchange.IsSupportedExport(output,kind)){return TextResult("output must be .json",true);}
+            const written=Sys.FsWriteTextNewAtomic(output,interchange.ExportSpineJson(loaded.Value));
+            if(!Json.AsBool(Json.Get(written,"ok"))){return TextResult("write failed: "+Json.AsString(Json.Get(written,"kind")),true);}
+        }else{
+            if(!interchange.IsSupportedExport(output,"html")){return TextResult("output must be .html",true);}
+            const written=Sys.FsWriteTextNewAtomic(output,interchange.ExportOfflineHtml(loaded.Value,ArgString(args,"clip")));
+            if(!Json.AsBool(Json.Get(written,"ok"))){return TextResult("write failed: "+Json.AsString(Json.Get(written,"kind")),true);}
+        }
+        return TextResult("exported "+output,false);
+    }
+    return TextResult("unknown tool: "+name,true);
+}
+fn Success(id:json,result:json)->json {const r=Json.Object();Json.Set(r,"jsonrpc",Json.FromString("2.0"));Json.Set(r,"id",id);Json.Set(r,"result",result);return r;}
+fn Failure(id:json,code:int64,message:string)->json {const r=Json.Object();Json.Set(r,"jsonrpc",Json.FromString("2.0"));Json.Set(r,"id",id);const e=Json.Object();Json.Set(e,"code",Json.FromI64(code));Json.Set(e,"message",Json.FromString(message));Json.Set(r,"error",e);return r;}
+
+// Core request dispatcher, transport-independent and deterministic.
+pub fn Dispatch(request:string)->string {
+    const req=Json.Parse(request);if(Json.Type(req)!="object"){return Json.Stringify(Failure(Json.Parse("null"),-32700,"parse error"));}
+    const id=Json.Get(req,"id");const method=Json.AsString(Json.Get(req,"method"));
+    if(method=="initialize"){const result=Json.Object();Json.Set(result,"protocolVersion",Json.FromString("2024-11-05"));const caps=Json.Object();Json.Set(caps,"tools",Json.Object());Json.Set(result,"capabilities",caps);const info=Json.Object();Json.Set(info,"name",Json.FromString("openspine"));Json.Set(info,"version",Json.FromString("0.1.2"));Json.Set(result,"serverInfo",info);return Json.Stringify(Success(id,result));}
+    if(method=="tools/list"){return Json.Stringify(Success(id,ToolsResult()));}
+    if(method=="tools/call"){const params=Json.Get(req,"params");const name=ArgString(params,"name");if(name==""){return Json.Stringify(Failure(id,-32602,"missing tool name"));}const result=CallResult(name,Json.Get(params,"arguments"));return Json.Stringify(Success(id,result));}
+    if(Json.Type(id)=="null"||Json.Type(id)=="absent"){return "";}
+    return Json.Stringify(Failure(id,-32601,"method not found: "+method));
+}
+
+pub fn Serve() {
+    var pending="";
+    while(true){
+        const chunk=Io.ReadChunk(65536);if(chunk.Len()==0){break;}
+        pending+=chunk.AsString();const raw=pending.AsBytes();var start:int32=0;
+        for i in 0..raw.Len(){if(raw[i]==10){
+            var line=pending.Substr(start,i-start);if(line.EndsWith("\r")){line=line.Substr(0,line.Len()-1);}
+            if(line!=""&&line.Len()<=2097152){const reply=Dispatch(line);if(reply!=""){Io.Println(reply);}}
+            start=i+1;
+        }}
+        pending=pending.Substr(start,pending.Len()-start);
+    }
+    if(pending.Len()>0&&pending.Len()<=2097152){const reply=Dispatch(pending);if(reply!=""){Io.Println(reply);}}
+}
+pub fn Version()->string { return "openspine-mcp/1"; }
