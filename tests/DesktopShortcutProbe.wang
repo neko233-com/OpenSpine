@@ -1,0 +1,31 @@
+// In-process WGIE observation replay is restricted to an explicit memory
+// surface. Verify dispatch without sending input to any real OS window.
+import Input;
+import "../src/Desktop.wang" as Desktop;
+import "../src/Editor.wang" as Editor;
+import "../src/EditorState.wang" as State;
+
+fn Key(sequence:int64,usage:int32,modifiers:int32)->Input.InputEvent{
+    return new Input.InputEvent{Kind:5,Flags:0,Modifiers:modifiers,Sequence:sequence,
+        TimeMicros:sequence,XQ8:0,YQ8:0,A:usage,B:0,C:0,D:0,Text:""};
+}
+
+fn main(){
+    const view=Desktop.Memory(960,640);Assert(!view.close);
+    const state=State.Create();const preview=Editor.NewPreview();
+    const events:List<Input.InputEvent> = [Key(1,44,0),Key(2,44,0),Key(3,30,2)];
+    const packet=Input.Encode(1,0,0,events);
+    Assert(packet.Ok&&view.host.Replay(packet.Data));
+    Desktop.Poll(view);Assert(view.key==32);
+    Assert(Editor.HandleInput(view,state,"",preview)==1);
+    Assert(state.Animation&&state.Playing);
+    state.Tick(0.125);Assert(state.Time==0.125);
+    Desktop.Poll(view);Assert(Editor.HandleInput(view,state,"",preview)==1);
+    Assert(!state.Playing&&state.Time==0.125);
+    Desktop.Poll(view);Assert(view.ctrl&&view.key==49);
+    Assert(Editor.HandleInput(view,state,"",preview)==1);
+    Assert(state.Status.Contains("Window size unavailable"));
+    Assert(view.width==960&&view.height==640&&!state.Dirty);
+    preview.Clear(view);view.CloseMemory();
+    Io.Println("WGIE replay: playback, pause and explicit memory-surface resize refusal passed");
+}

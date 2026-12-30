@@ -160,3 +160,21 @@ feature inventory. It is not an unconditional production guarantee.
 - Windows ARM64, Linux ARM64 and macOS ARM64 artifacts are cross-links.
   Only the Windows x64 package has a visible editor. A 100% production
   or universal interchange sign-off remains open.
+
+### Final checks on the portable candidate
+
+The package matched the isolated Windows x64 rebuild with PATH limited to
+the existing Git directory, Git transport disabled, compiler and SDK
+environment variables removed, and explicit CWANG=0. The extracted app
+validated the mesh sample and production self-check. The Windows MCP and
+Linux CLI exported identical PNGs. The private Windows Dev binding was
+checked after aligning its exact GuiDev pin with the GUI source.
+
+A final desktop automation pass used a byte-identical, uniquely named
+copy to distinguish it from a preexisting system installation. Clicking
+Animation and Play advanced the playhead. The automated Space and Ctrl+1
+events did not produce a confirmed on-screen change. Native
+`tests/DesktopShortcutProbe.wang` separately passed WGIE replay for play,
+pause and Ctrl+1 dispatch with explicit resize refusal on a memory surface.
+`WindowControls.wang` verified the actual Win64 resize call and epoch.
+These checks do not establish physical keyboard or IME acceptance.
