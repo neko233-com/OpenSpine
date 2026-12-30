@@ -1,41 +1,41 @@
-import "../runtime/src/Project.wang" as project;
-import "../runtime/src/Skinning.wang" as skin;
+import "../runtime/src/Project.wang" as Project;
+import "../runtime/src/Skinning.wang" as Skin;
 
 pub class EditResult {
     Ok: bool;
-    Value: project.Model;
+    Value: Project.Model;
     Error: string;
 }
 fn Failure(message: string) -> EditResult {
-    return new EditResult { Ok: false, Value: project.NewEmpty("Invalid"), Error: message };
+    return new EditResult { Ok: false, Value: Project.NewEmpty("Invalid"), Error: message };
 }
-fn Copy(model: project.Model) -> EditResult {
-    var serialized = project.Encode(model);
-    if (serialized == "") { var error = project.Validate(model); if (error != "") { return Failure(error); } return Failure("encoded project exceeds size limit"); }
-    var copy = project.Decode(serialized);
+fn Copy(model: Project.Model) -> EditResult {
+    var serialized = Project.Encode(model);
+    if (serialized == "") { var error = Project.Validate(model); if (error != "") { return Failure(error); } return Failure("encoded project exceeds size limit"); }
+    var copy = Project.Decode(serialized);
     if (!copy.Ok) { return Failure(copy.Error); }
     return new EditResult { Ok: true, Value: copy.Value, Error: "" };
 }
-fn Checked(model: project.Model) -> EditResult {
+fn Checked(model: Project.Model) -> EditResult {
     return Copy(model);
 }
-pub fn FindBone(model: project.Model, name: string) -> int32 {
+pub fn FindBone(model: Project.Model, name: string) -> int32 {
     for i in 0..model.Bones.Len() { if (model.Bones[i].Name == name) { return i; } }
     return -1;
 }
-pub fn FindClip(model: project.Model, name: string) -> int32 {
+pub fn FindClip(model: Project.Model, name: string) -> int32 {
     for i in 0..model.Clips.Len() { if (model.Clips[i].Name == name) { return i; } }
     return -1;
 }
-pub fn AddBone(model: project.Model, name: string, parent: int32, x: float64, y: float64, rotation: float64, length: float64) -> EditResult {
+pub fn AddBone(model: Project.Model, name: string, parent: int32, x: float64, y: float64, rotation: float64, length: float64) -> EditResult {
     var copy = Copy(model);
     if (!copy.Ok) { return copy; }
     var m = copy.Value;
-    if(m.BoneGuidSeed!=""){const guid=project.GenerateBoneGuid(m.BoneGuidSeed,m.BoneGuidNext,name);if(!project.CanonicalGuid(guid)||project.FindBoneGuid(m,guid)>=0){return Failure("bone GUID creation exhausted or collision");}m.BoneGuids.Push(guid);m.BoneGuidNext+=1;}
-    m.Bones.Push(new project.Bone { Name: name, Parent: parent, X: x, Y: y, Rotation: rotation, Length: length });
+    if(m.BoneGuidSeed!=""){const guid=Project.GenerateBoneGuid(m.BoneGuidSeed,m.BoneGuidNext,name);if(!Project.CanonicalGuid(guid)||Project.FindBoneGuid(m,guid)>=0){return Failure("bone GUID creation exhausted or collision");}m.BoneGuids.Push(guid);m.BoneGuidNext+=1;}
+    m.Bones.Push(new Project.Bone { Name: name, Parent: parent, X: x, Y: y, Rotation: rotation, Length: length });
     return Checked(m);
 }
-pub fn SetBone(model: project.Model, index: int32, name: string, parent: int32, x: float64, y: float64, rotation: float64, length: float64) -> EditResult {
+pub fn SetBone(model: Project.Model, index: int32, name: string, parent: int32, x: float64, y: float64, rotation: float64, length: float64) -> EditResult {
     var copy = Copy(model);
     if (!copy.Ok) { return copy; }
     var m = copy.Value;
@@ -44,23 +44,23 @@ pub fn SetBone(model: project.Model, index: int32, name: string, parent: int32, 
     b.Name = name; b.Parent = parent; b.X = x; b.Y = y; b.Rotation = rotation; b.Length = length;
     return Checked(m);
 }
-pub fn EnableBoneGuids(model:project.Model)->EditResult{
+pub fn EnableBoneGuids(model:Project.Model)->EditResult{
     if(model.BoneGuidSeed!=""){return Failure("bone GUID catalog already enabled");}var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
-    const canonical=project.Encode(m);m.BoneGuidSeed=Crypto.Sha256("openspine-bone-lineage/v1:"+canonical).AsBytes().Slice(0,32).AsString();m.BoneGuidNext=1;
-    for i in 0..m.Bones.Len(){const guid=project.GenerateBoneGuid(m.BoneGuidSeed,m.BoneGuidNext,m.Bones[i].Name);if(!project.CanonicalGuid(guid)||project.FindBoneGuid(m,guid)>=0){return Failure("bone GUID migration collision");}m.BoneGuids.Push(guid);m.BoneGuidNext+=1;}return Checked(m);
+    const canonical=Project.Encode(m);m.BoneGuidSeed=Crypto.Sha256("openspine-bone-lineage/v1:"+canonical).AsBytes().Slice(0,32).AsString();m.BoneGuidNext=1;
+    for i in 0..m.Bones.Len(){const guid=Project.GenerateBoneGuid(m.BoneGuidSeed,m.BoneGuidNext,m.Bones[i].Name);if(!Project.CanonicalGuid(guid)||Project.FindBoneGuid(m,guid)>=0){return Failure("bone GUID migration collision");}m.BoneGuids.Push(guid);m.BoneGuidNext+=1;}return Checked(m);
 }
-pub fn RenameBoneGuid(model:project.Model,guid:string,expected:string,name:string)->EditResult{
-    const at=project.FindBoneGuid(model,guid);if(at<0||model.Bones[at].Name!=expected||expected==name){return Failure("stale bone GUID/name or unchanged rename");}
+pub fn RenameBoneGuid(model:Project.Model,guid:string,expected:string,name:string)->EditResult{
+    const at=Project.FindBoneGuid(model,guid);if(at<0||model.Bones[at].Name!=expected||expected==name){return Failure("stale bone GUID/name or unchanged rename");}
     const b=model.Bones[at];return SetBone(model,at,name,b.Parent,b.X,b.Y,b.Rotation,b.Length);
 }
-pub fn ReorderBones(model:project.Model,guids:[string])->EditResult{
+pub fn ReorderBones(model:Project.Model,guids:[string])->EditResult{
     if(model.BoneGuidSeed==""||guids.Len()!=model.Bones.Len()||guids.Len()>256){return Failure("expected full bone GUID permutation");}
     var oldToNew:[int32]=[];var newToOld:[int32]=[];for i in 0..guids.Len(){oldToNew.Push(-1);}
-    var changed=false;for i in 0..guids.Len(){const old=project.FindBoneGuid(model,guids[i]);if(old<0||oldToNew[old]>=0){return Failure("unknown or duplicate bone GUID");}oldToNew[old]=i;newToOld.Push(old);if(old!=i){changed=true;}}
+    var changed=false;for i in 0..guids.Len(){const old=Project.FindBoneGuid(model,guids[i]);if(old<0||oldToNew[old]>=0){return Failure("unknown or duplicate bone GUID");}oldToNew[old]=i;newToOld.Push(old);if(old!=i){changed=true;}}
     if(!changed){return Failure("unchanged bone order");}
     for i in 0..newToOld.Len(){const bone=model.Bones[newToOld[i]];if(bone.Parent>=0&&oldToNew[bone.Parent]>=i){return Failure("bone permutation violates parent-first order");}}
-    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;var bones:[project.Bone]=[];var ownedGuids:[string]=[];
-    for i in 0..newToOld.Len(){const b=m.Bones[newToOld[i]];var parent:int32=-1;if(b.Parent>=0){parent=oldToNew[b.Parent];}bones.Push(new project.Bone{Name:b.Name,Parent:parent,X:b.X,Y:b.Y,Rotation:b.Rotation,Length:b.Length});ownedGuids.Push(guids[i].AsBytes().AsString());}
+    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;var bones:[Project.Bone]=[];var ownedGuids:[string]=[];
+    for i in 0..newToOld.Len(){const b=m.Bones[newToOld[i]];var parent:int32=-1;if(b.Parent>=0){parent=oldToNew[b.Parent];}bones.Push(new Project.Bone{Name:b.Name,Parent:parent,X:b.X,Y:b.Y,Rotation:b.Rotation,Length:b.Length});ownedGuids.Push(guids[i].AsBytes().AsString());}
     m.Bones=bones;m.BoneGuids=ownedGuids;
     for i in 0..m.Clips.Len(){for j in 0..m.Clips[i].Keys.Len(){m.Clips[i].Keys[j].BoneIndex=oldToNew[m.Clips[i].Keys[j].BoneIndex];}}
     for i in 0..m.Slots.Len(){m.Slots[i].BoneIndex=oldToNew[m.Slots[i].BoneIndex];}
@@ -74,9 +74,9 @@ pub fn ReorderBones(model:project.Model,guids:[string])->EditResult{
         var mesh=m.Meshes[i];var pairMap:[int32]=[];var pairStart:int32=0;
         // Re-sort influences by remapped index. Deform offsets are stored in
         // flattened influence order, so copy each exact pair using this same permutation.
-        for j in 0..mesh.Vertices.Len(){var vertex=mesh.Vertices[j];var weights:[project.MeshInfluence]=[];var previous:int32=-1;
+        for j in 0..mesh.Vertices.Len(){var vertex=mesh.Vertices[j];var weights:[Project.MeshInfluence]=[];var previous:int32=-1;
             for k in 0..vertex.Influences.Len(){var best:int32=-1;for l in 0..vertex.Influences.Len(){const idx=oldToNew[vertex.Influences[l].BoneIndex];if(idx>previous&&(best<0||idx<oldToNew[vertex.Influences[best].BoneIndex])){best=l;}}
-                if(best<0){return Failure("invalid mesh influence permutation");}const v=vertex.Influences[best];const idx=oldToNew[v.BoneIndex];previous=idx;weights.Push(new project.MeshInfluence{BoneIndex:idx,X:v.X,Y:v.Y,WeightUnits:v.WeightUnits});pairMap.Push(pairStart+best);}
+                if(best<0){return Failure("invalid mesh influence permutation");}const v=vertex.Influences[best];const idx=oldToNew[v.BoneIndex];previous=idx;weights.Push(new Project.MeshInfluence{BoneIndex:idx,X:v.X,Y:v.Y,WeightUnits:v.WeightUnits});pairMap.Push(pairStart+best);}
             pairStart+=vertex.Influences.Len();vertex.Influences=weights;
         }
         for j in 0..m.DeformKeys.Len(){var key=m.DeformKeys[j];if(key.MeshId!=mesh.Id||key.Mode==1){continue;}if(key.Values.Len()!=pairMap.Len()*2){return Failure("deform influence permutation mismatch");}
@@ -85,21 +85,21 @@ pub fn ReorderBones(model:project.Model,guids:[string])->EditResult{
     return Checked(m);
 }
 // Stable parent-first depth-first sibling move; deterministic bounded stack.
-pub fn MoveBoneSibling(model:project.Model,guid:string,direction:int32)->EditResult{
-    const at=project.FindBoneGuid(model,guid);if(at<0||(direction!=-1&&direction!=1)){return Failure("invalid sibling move");}
+pub fn MoveBoneSibling(model:Project.Model,guid:string,direction:int32)->EditResult{
+    const at=Project.FindBoneGuid(model,guid);if(at<0||(direction!=-1&&direction!=1)){return Failure("invalid sibling move");}
     const parent=model.Bones[at].Parent;var other=at+direction;while(other>=0&&other<model.Bones.Len()&&model.Bones[other].Parent!=parent){other+=direction;}if(other<0||other>=model.Bones.Len()){return Failure("no adjacent sibling");}
     var stack:[int32]=[];var order:[string]=[];for i in 0..model.Bones.Len(){var n=model.Bones.Len()-1-i;if(n==at){n=other;}else if(n==other){n=at;}if(model.Bones[n].Parent<0){stack.Push(n);}}
-    while(stack.Len()>0){const bone=stack[stack.Len()-1];stack.Pop();order.Push(project.BoneGuid(model,bone));for j in 0..model.Bones.Len(){var n=model.Bones.Len()-1-j;if(n==at){n=other;}else if(n==other){n=at;}if(model.Bones[n].Parent==bone){stack.Push(n);}}}
+    while(stack.Len()>0){const bone=stack[stack.Len()-1];stack.Pop();order.Push(Project.BoneGuid(model,bone));for j in 0..model.Bones.Len(){var n=model.Bones.Len()-1-j;if(n==at){n=other;}else if(n==other){n=at;}if(model.Bones[n].Parent==bone){stack.Push(n);}}}
     return ReorderBones(model,order);
 }
-pub fn AddClip(model: project.Model, name: string, duration: float64) -> EditResult {
+pub fn AddClip(model: Project.Model, name: string, duration: float64) -> EditResult {
     var copy = Copy(model);
     if (!copy.Ok) { return copy; }
     var m = copy.Value;
-    m.Clips.Push(new project.Clip { Name: name, Duration: duration, Keys: [] });
+    m.Clips.Push(new Project.Clip { Name: name, Duration: duration, Keys: [] });
     return Checked(m);
 }
-pub fn SetKey(model: project.Model, clip: int32, bone: int32, time: float64, x: float64, y: float64, rotation: float64) -> EditResult {
+pub fn SetKey(model: Project.Model, clip: int32, bone: int32, time: float64, x: float64, y: float64, rotation: float64) -> EditResult {
     var copy = Copy(model);
     if (!copy.Ok) { return copy; }
     var m = copy.Value;
@@ -112,10 +112,10 @@ pub fn SetKey(model: project.Model, clip: int32, bone: int32, time: float64, x: 
             return Checked(m);
         }
     }
-    c.Keys.Push(new project.Key { BoneIndex: bone, Time: time, X: x, Y: y, Rotation: rotation, StepMask:0 });
+    c.Keys.Push(new Project.Key { BoneIndex: bone, Time: time, X: x, Y: y, Rotation: rotation, StepMask:0 });
     return Checked(m);
 }
-pub fn SetStepMask(model:project.Model,clip:int32,bone:int32,time:float64,mask:int32)->EditResult {
+pub fn SetStepMask(model:Project.Model,clip:int32,bone:int32,time:float64,mask:int32)->EditResult {
     if(mask<0 || mask>7){return Failure("invalid step mask (0..7)");}
     var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
     if(clip<0 || clip>=m.Clips.Len()){return Failure("unknown clip");}
@@ -124,21 +124,21 @@ pub fn SetStepMask(model:project.Model,clip:int32,bone:int32,time:float64,mask:i
     }
     return Failure("unknown key");
 }
-pub fn SetCurve(model:project.Model,clip:int32,bone:int32,start:float64,channel:int32,x1:float64,y1:float64,x2:float64,y2:float64)->EditResult{
+pub fn SetCurve(model:Project.Model,clip:int32,bone:int32,start:float64,channel:int32,x1:float64,y1:float64,x2:float64,y2:float64)->EditResult{
     var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
-    const end=project.NextKeyTime(m,clip,bone,start);if(end<0.0){return Failure("curve requires next selected-bone key");}
-    const curve=new project.Curve{ClipIndex:clip,BoneIndex:bone,Start:start,End:end,Channel:channel,X1:x1,Y1:y1,X2:x2,Y2:y2,Source:[]};
-    const index=project.CurveIndex(m,clip,bone,start,channel);
+    const end=Project.NextKeyTime(m,clip,bone,start);if(end<0.0){return Failure("curve requires next selected-bone key");}
+    const curve=new Project.Curve{ClipIndex:clip,BoneIndex:bone,Start:start,End:end,Channel:channel,X1:x1,Y1:y1,X2:x2,Y2:y2,Source:[]};
+    const index=Project.CurveIndex(m,clip,bone,start,channel);
     if(index<0){m.Curves.Push(curve);}else{m.Curves[index]=curve;}return Checked(m);
 }
-pub fn RemoveCurve(model:project.Model,clip:int32,bone:int32,start:float64,channel:int32)->EditResult{
+pub fn RemoveCurve(model:Project.Model,clip:int32,bone:int32,start:float64,channel:int32)->EditResult{
     var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
-    const index=project.CurveIndex(m,clip,bone,start,channel);if(index<0){return Failure("unknown cubic curve");}
-    var curves:[project.Curve]=[];for i in 0..m.Curves.Len(){if(i!=index){curves.Push(m.Curves[i]);}}m.Curves=curves;
+    const index=Project.CurveIndex(m,clip,bone,start,channel);if(index<0){return Failure("unknown cubic curve");}
+    var curves:[Project.Curve]=[];for i in 0..m.Curves.Len(){if(i!=index){curves.Push(m.Curves[i]);}}m.Curves=curves;
     return Checked(m);
 }
 // Move one exact key without losing any channel or outgoing interpolation.
-pub fn MoveKey(model:project.Model,clip:int32,bone:int32,from:float64,to:float64)->EditResult {
+pub fn MoveKey(model:Project.Model,clip:int32,bone:int32,from:float64,to:float64)->EditResult {
     var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
     if(clip<0 || clip>=m.Clips.Len() || to!=to || to<0.0 || to>m.Clips[clip].Duration){return Failure("invalid key destination");}
     var found:int32=-1;const c=m.Clips[clip];
@@ -149,13 +149,13 @@ pub fn MoveKey(model:project.Model,clip:int32,bone:int32,from:float64,to:float64
     for i in 0..m.Curves.Len(){var curve=m.Curves[i];if(curve.ClipIndex==clip && curve.BoneIndex==bone){if(curve.Start==from){curve.Start=to;}else if(curve.End==from){curve.End=to;}}}
     return Checked(m);
 }
-pub fn RemoveKey(model: project.Model, clip: int32, bone: int32, time: float64) -> EditResult {
+pub fn RemoveKey(model: Project.Model, clip: int32, bone: int32, time: float64) -> EditResult {
     var copy = Copy(model);
     if (!copy.Ok) { return copy; }
     var m = copy.Value;
     if (clip < 0 || clip >= m.Clips.Len()) { return Failure("unknown clip"); }
     var c = m.Clips[clip];
-    var keys: [project.Key] = [];
+    var keys: [Project.Key] = [];
     var found = false;
     for i in 0..c.Keys.Len() {
         var k = c.Keys[i];
@@ -171,9 +171,9 @@ pub fn RemoveKey(model: project.Model, clip: int32, bone: int32, time: float64) 
 pub class History {
     Snapshots: [string];
     Cursor: int32;
-    pub fn Record(model: project.Model) -> string {
-        var snapshot = project.Encode(model);
-        if (snapshot == "") { return project.Validate(model); }
+    pub fn Record(model: Project.Model) -> string {
+        var snapshot = Project.Encode(model);
+        if (snapshot == "") { return Project.Validate(model); }
         if (self.Cursor < -1 || self.Cursor >= self.Snapshots.Len()) { return "invalid history"; }
         if (self.Cursor >= 0 && self.Snapshots[self.Cursor] == snapshot) { return ""; }
         var keep = self.Cursor+1;
@@ -196,7 +196,7 @@ pub class History {
     pub fn CanRedo() -> bool { return self.Cursor >= 0 && self.Cursor+1 < self.Snapshots.Len(); }
     fn Move(target: int32) -> EditResult {
         if (target < 0 || target >= self.Snapshots.Len()) { return Failure("history boundary"); }
-        var read = project.Decode(self.Snapshots[target]);
+        var read = Project.Decode(self.Snapshots[target]);
         if (!read.Ok) { return Failure(read.Error); }
         self.Cursor = target;
         return new EditResult { Ok: true, Value: read.Value, Error: "" };
@@ -210,12 +210,12 @@ pub class History {
         return self.Move(self.Cursor+1);
     }
 }
-pub fn BeginHistory(model: project.Model) -> History {
-    var snapshot = project.Encode(model);
+pub fn BeginHistory(model: Project.Model) -> History {
+    var snapshot = Project.Encode(model);
     if (snapshot == "") { return new History { Snapshots: [], Cursor: -1 }; }
     return new History { Snapshots: [snapshot], Cursor: 0 };
 }
-pub fn Record(history: History, model: project.Model) -> string { return history.Record(model); }
+pub fn Record(history: History, model: Project.Model) -> string { return history.Record(model); }
 pub fn CanUndo(history: History) -> bool { return history.CanUndo(); }
 pub fn CanRedo(history: History) -> bool { return history.CanRedo(); }
 pub fn Undo(history: History) -> EditResult { return history.Undo(); }
@@ -224,15 +224,15 @@ pub fn Redo(history: History) -> EditResult { return history.Redo(); }
 // Deliberately non-cascading: remove a leaf only after the caller explicitly
 // removes its animation keys and reparents dependents. Remap every retained
 // index atomically in the returned, independently owned model.
-pub fn RemoveBone(model: project.Model, index: int32) -> EditResult {
+pub fn RemoveBone(model: Project.Model, index: int32) -> EditResult {
     var copy = Copy(model);
     if (!copy.Ok) { return copy; }
     var m = copy.Value;
     if (index < 0 || index >= m.Bones.Len() || m.Bones.Len() <= 1) { return Failure("unknown or last bone"); }
     for i in 0..m.Clippings.Len(){if(m.Clippings[i].BoneIndex==index){return Failure("remove clipping attachment first");}}
-    if(project.ShearIndex(m,index)>=0){return Failure("clear setup bone shear first");}
+    if(Project.ShearIndex(m,index)>=0){return Failure("clear setup bone shear first");}
     for i in 0..m.ShearKeys.Len(){if(m.ShearKeys[i].BoneIndex==index){return Failure("remove shear keys first");}}
-    if(project.ScaleIndex(m,index)>=0){return Failure("clear setup bone scale first");}
+    if(Project.ScaleIndex(m,index)>=0){return Failure("clear setup bone scale first");}
     for i in 0..m.ScaleKeys.Len(){if(m.ScaleKeys[i].BoneIndex==index){return Failure("remove scale keys first");}}
     for i in 0..m.Ik.Len(){if(m.Ik[i].Root==index || m.Ik[i].Child==index){return Failure("bone has IK constraint; remove it first");}}
     for i in 0..m.IkBindings.Len(){if(m.IkBindings[i].BoneIndex==index){return Failure("bone is IK target; unbind first");}}
@@ -255,7 +255,7 @@ pub fn RemoveBone(model: project.Model, index: int32) -> EditResult {
             for k in 0..vertex.Influences.Len() { if (vertex.Influences[k].BoneIndex == index) { return Failure("bone has mesh influences; remove mesh first"); } }
         }
     }
-    var bones: [project.Bone] = [];
+    var bones: [Project.Bone] = [];
     for i in 0..m.Bones.Len() {
         if (i != index) {
             var b = m.Bones[i];
@@ -289,7 +289,7 @@ pub fn RemoveBone(model: project.Model, index: int32) -> EditResult {
     }
     return Checked(m);
 }
-pub fn SetClip(model: project.Model, index: int32, name: string, duration: float64) -> EditResult {
+pub fn SetClip(model: Project.Model, index: int32, name: string, duration: float64) -> EditResult {
     var copy = Copy(model);
     if (!copy.Ok) { return copy; }
     var m = copy.Value;
@@ -298,39 +298,39 @@ pub fn SetClip(model: project.Model, index: int32, name: string, duration: float
     m.Clips[index].Duration = duration;
     return Checked(m);
 }
-pub fn RemoveClip(model: project.Model, index: int32) -> EditResult {
+pub fn RemoveClip(model: Project.Model, index: int32) -> EditResult {
     var copy = Copy(model);
     if (!copy.Ok) { return copy; }
     var m = copy.Value;
     if (index < 0 || index >= m.Clips.Len()) { return Failure("unknown clip"); }
-    var clips: [project.Clip] = [];
+    var clips: [Project.Clip] = [];
     for i in 0..m.Clips.Len() { if (i != index) { clips.Push(m.Clips[i]); } }
     m.Clips = clips;
-    var ikKeys:[project.IkKey]=[];for i in 0..m.IkKeys.Len(){var k=m.IkKeys[i];if(k.ClipIndex!=index){if(k.ClipIndex>index){k.ClipIndex-=1;}ikKeys.Push(k);}}m.IkKeys=ikKeys;
-    var shearKeys:[project.ShearKey]=[];for i in 0..m.ShearKeys.Len(){var k=m.ShearKeys[i];if(k.ClipIndex!=index){if(k.ClipIndex>index){k.ClipIndex-=1;}shearKeys.Push(k);}}m.ShearKeys=shearKeys;
-    var scaleKeys:[project.ScaleKey]=[];for i in 0..m.ScaleKeys.Len(){var k=m.ScaleKeys[i];if(k.ClipIndex!=index){if(k.ClipIndex>index){k.ClipIndex-=1;}scaleKeys.Push(k);}}m.ScaleKeys=scaleKeys;
-    var tintKeys:[project.TintKey]=[];for i in 0..m.TintKeys.Len(){var k=m.TintKeys[i];if(k.ClipIndex!=index){if(k.ClipIndex>index){k.ClipIndex-=1;}tintKeys.Push(k);}}m.TintKeys=tintKeys;
-    var tintCurves:[project.TintCurve]=[];for i in 0..m.TintCurves.Len(){var c=m.TintCurves[i];if(c.ClipIndex!=index){if(c.ClipIndex>index){c.ClipIndex-=1;}tintCurves.Push(c);}}m.TintCurves=tintCurves;
-    var skinKeys:[project.SkinKey]=[];for i in 0..m.SkinKeys.Len(){var k=m.SkinKeys[i];if(k.ClipIndex!=index){if(k.ClipIndex>index){k.ClipIndex-=1;}skinKeys.Push(k);}}m.SkinKeys=skinKeys;
-    var deform:[project.DeformKey]=[];for i in 0..m.DeformKeys.Len(){var k=m.DeformKeys[i];if(k.ClipIndex!=index){if(k.ClipIndex>index){k.ClipIndex-=1;}deform.Push(k);}}m.DeformKeys=deform;
-    var deformCurves:[project.DeformCurve]=[];for i in 0..m.DeformCurves.Len(){var c=m.DeformCurves[i];if(c.ClipIndex!=index){if(c.ClipIndex>index){c.ClipIndex-=1;}deformCurves.Push(c);}}m.DeformCurves=deformCurves;
-    var curves:[project.Curve]=[];for i in 0..m.Curves.Len(){var c=m.Curves[i];if(c.ClipIndex!=index){if(c.ClipIndex>index){c.ClipIndex-=1;}curves.Push(c);}}m.Curves=curves;
-    var eventKeys:[project.EventKey]=[];for i in 0..m.EventKeys.Len(){var k=m.EventKeys[i];if(k.ClipIndex!=index){if(k.ClipIndex>index){k.ClipIndex-=1;}eventKeys.Push(k);}}m.EventKeys=eventKeys;
-    var drawKeys:[project.DrawKey]=[];for i in 0..m.DrawKeys.Len(){var k=m.DrawKeys[i];if(k.ClipIndex!=index){if(k.ClipIndex>index){k.ClipIndex-=1;}drawKeys.Push(k);}}m.DrawKeys=drawKeys;
-    var attachmentKeys:[project.AttachmentKey]=[];for i in 0..m.AttachmentKeys.Len(){var key=m.AttachmentKeys[i];if(key.ClipIndex!=index){if(key.ClipIndex>index){key.ClipIndex-=1;}attachmentKeys.Push(key);}}m.AttachmentKeys=attachmentKeys;
+    var ikKeys:[Project.IkKey]=[];for i in 0..m.IkKeys.Len(){var k=m.IkKeys[i];if(k.ClipIndex!=index){if(k.ClipIndex>index){k.ClipIndex-=1;}ikKeys.Push(k);}}m.IkKeys=ikKeys;
+    var shearKeys:[Project.ShearKey]=[];for i in 0..m.ShearKeys.Len(){var k=m.ShearKeys[i];if(k.ClipIndex!=index){if(k.ClipIndex>index){k.ClipIndex-=1;}shearKeys.Push(k);}}m.ShearKeys=shearKeys;
+    var scaleKeys:[Project.ScaleKey]=[];for i in 0..m.ScaleKeys.Len(){var k=m.ScaleKeys[i];if(k.ClipIndex!=index){if(k.ClipIndex>index){k.ClipIndex-=1;}scaleKeys.Push(k);}}m.ScaleKeys=scaleKeys;
+    var tintKeys:[Project.TintKey]=[];for i in 0..m.TintKeys.Len(){var k=m.TintKeys[i];if(k.ClipIndex!=index){if(k.ClipIndex>index){k.ClipIndex-=1;}tintKeys.Push(k);}}m.TintKeys=tintKeys;
+    var tintCurves:[Project.TintCurve]=[];for i in 0..m.TintCurves.Len(){var c=m.TintCurves[i];if(c.ClipIndex!=index){if(c.ClipIndex>index){c.ClipIndex-=1;}tintCurves.Push(c);}}m.TintCurves=tintCurves;
+    var skinKeys:[Project.SkinKey]=[];for i in 0..m.SkinKeys.Len(){var k=m.SkinKeys[i];if(k.ClipIndex!=index){if(k.ClipIndex>index){k.ClipIndex-=1;}skinKeys.Push(k);}}m.SkinKeys=skinKeys;
+    var deform:[Project.DeformKey]=[];for i in 0..m.DeformKeys.Len(){var k=m.DeformKeys[i];if(k.ClipIndex!=index){if(k.ClipIndex>index){k.ClipIndex-=1;}deform.Push(k);}}m.DeformKeys=deform;
+    var deformCurves:[Project.DeformCurve]=[];for i in 0..m.DeformCurves.Len(){var c=m.DeformCurves[i];if(c.ClipIndex!=index){if(c.ClipIndex>index){c.ClipIndex-=1;}deformCurves.Push(c);}}m.DeformCurves=deformCurves;
+    var curves:[Project.Curve]=[];for i in 0..m.Curves.Len(){var c=m.Curves[i];if(c.ClipIndex!=index){if(c.ClipIndex>index){c.ClipIndex-=1;}curves.Push(c);}}m.Curves=curves;
+    var eventKeys:[Project.EventKey]=[];for i in 0..m.EventKeys.Len(){var k=m.EventKeys[i];if(k.ClipIndex!=index){if(k.ClipIndex>index){k.ClipIndex-=1;}eventKeys.Push(k);}}m.EventKeys=eventKeys;
+    var drawKeys:[Project.DrawKey]=[];for i in 0..m.DrawKeys.Len(){var k=m.DrawKeys[i];if(k.ClipIndex!=index){if(k.ClipIndex>index){k.ClipIndex-=1;}drawKeys.Push(k);}}m.DrawKeys=drawKeys;
+    var attachmentKeys:[Project.AttachmentKey]=[];for i in 0..m.AttachmentKeys.Len(){var key=m.AttachmentKeys[i];if(key.ClipIndex!=index){if(key.ClipIndex>index){key.ClipIndex-=1;}attachmentKeys.Push(key);}}m.AttachmentKeys=attachmentKeys;
     return Checked(m);
 }
 
 fn NativePlaceholderId(group:string,id:string)->string{return "P"+Crypto.Sha256(ToString(group.AsBytes().Len())+":"+group+":"+id).AsBytes().Slice(0,63).AsString();}
 fn NativeVariantId(skin:string,placeholder:string)->string{return "V"+Crypto.Sha256(ToString(skin.AsBytes().Len())+":"+skin+":"+placeholder).AsBytes().Slice(0,63).AsString();}
-pub fn EnableNativeSkins(model:project.Model)->EditResult{
+pub fn EnableNativeSkins(model:Project.Model)->EditResult{
     var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
     if(m.Skins.Len()>0 || m.Slots.Len()+m.Meshes.Len()==0){return Failure("native skins already enabled or no attachments");}
-    m.Skins=[new project.SkinRecord{Id:"default",Name:"default"}];m.ActiveSkin="default";
-    const order=project.AttachmentOrder(m);for i in 0..order.Len(){if(order[i].Mask){continue;}const id=order[i].Id;
-        if(project.AttachmentGroupIndex(m,id)<0){var group=id.AsBytes().AsString();if(project.FindSlotGroup(m,group)>=0){group="G"+Crypto.Sha256(id).AsBytes().Slice(0,63).AsString();}
-            if(project.FindSlotGroup(m,group)>=0){return Failure("native skin group ID collision");}
-            m.SlotGroups.Push(new project.SlotGroup{Id:group,Setup:id.AsBytes().AsString(),Members:[id.AsBytes().AsString()]});
+    m.Skins=[new Project.SkinRecord{Id:"default",Name:"default"}];m.ActiveSkin="default";
+    const order=Project.AttachmentOrder(m);for i in 0..order.Len(){if(order[i].Mask){continue;}const id=order[i].Id;
+        if(Project.AttachmentGroupIndex(m,id)<0){var group=id.AsBytes().AsString();if(Project.FindSlotGroup(m,group)>=0){group="G"+Crypto.Sha256(id).AsBytes().Slice(0,63).AsString();}
+            if(Project.FindSlotGroup(m,group)>=0){return Failure("native skin group ID collision");}
+            m.SlotGroups.Push(new Project.SlotGroup{Id:group,Setup:id.AsBytes().AsString(),Members:[id.AsBytes().AsString()]});
             for j in 0..m.Clippings.Len(){if(m.Clippings[j].EndKind==1&&m.Clippings[j].EndId==id){m.Clippings[j].EndKind=2;m.Clippings[j].EndId=group.AsBytes().AsString();}}
             for j in 0..m.Tints.Len(){if(m.Tints[j].Kind==0&&m.Tints[j].TargetId==id){m.Tints[j].Kind=1;m.Tints[j].TargetId=group.AsBytes().AsString();}}
             for j in 0..m.TintKeys.Len(){if(m.TintKeys[j].Kind==0&&m.TintKeys[j].TargetId==id){m.TintKeys[j].Kind=1;m.TintKeys[j].TargetId=group.AsBytes().AsString();}}
@@ -341,247 +341,247 @@ pub fn EnableNativeSkins(model:project.Model)->EditResult{
         for j in 0..g.Members.Len(){const id=g.Members[j];const region=FindSlot(m,id);const mesh=FindMesh(m,id);var name="";
             if(region>=0){name=m.Slots[region].Name.AsBytes().AsString();}else if(mesh>=0){name=m.Meshes[mesh].Name.AsBytes().AsString();}else{return Failure("missing geometry");}
             const placeholder=NativePlaceholderId(g.Id,id);
-            m.SkinPlaceholders.Push(new project.SkinPlaceholder{Id:placeholder,GroupId:g.Id.AsBytes().AsString(),Name:name});
-            m.SkinVariants.Push(new project.SkinVariant{SkinId:"default",PlaceholderId:placeholder.AsBytes().AsString(),GeometryId:id.AsBytes().AsString()});
+            m.SkinPlaceholders.Push(new Project.SkinPlaceholder{Id:placeholder,GroupId:g.Id.AsBytes().AsString(),Name:name});
+            m.SkinVariants.Push(new Project.SkinVariant{SkinId:"default",PlaceholderId:placeholder.AsBytes().AsString(),GeometryId:id.AsBytes().AsString()});
             if(g.Setup==id){setup=placeholder.AsBytes().AsString();}
         }
-        m.SkinSlots.Push(new project.SkinSlot{GroupId:g.Id.AsBytes().AsString(),SetupPlaceholder:setup});m.SlotGroups[i].Setup="";
+        m.SkinSlots.Push(new Project.SkinSlot{GroupId:g.Id.AsBytes().AsString(),SetupPlaceholder:setup});m.SlotGroups[i].Setup="";
     }
-    for i in 0..m.AttachmentKeys.Len(){const k=m.AttachmentKeys[i];var placeholder="";if(k.Active!=""){placeholder=project.SkinPlaceholderForGeometry(m,k.Active);if(placeholder==""){return Failure("missing legacy active geometry");}}
-        m.SkinKeys.Push(new project.SkinKey{ClipIndex:k.ClipIndex,Time:k.Time,GroupId:k.GroupId.AsBytes().AsString(),PlaceholderId:placeholder});}
+    for i in 0..m.AttachmentKeys.Len(){const k=m.AttachmentKeys[i];var placeholder="";if(k.Active!=""){placeholder=Project.SkinPlaceholderForGeometry(m,k.Active);if(placeholder==""){return Failure("missing legacy active geometry");}}
+        m.SkinKeys.Push(new Project.SkinKey{ClipIndex:k.ClipIndex,Time:k.Time,GroupId:k.GroupId.AsBytes().AsString(),PlaceholderId:placeholder});}
     m.AttachmentKeys=[];return Checked(m);
 }
-pub fn AddSkin(model:project.Model,id:string,name:string)->EditResult{
+pub fn AddSkin(model:Project.Model,id:string,name:string)->EditResult{
     var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
-    if(m.Skins.Len()==0 || m.Skins.Len()>=32 || project.FindSkin(m,id)>=0){return Failure("enable skin model or choose new skin ID");}
-    m.Skins.Push(new project.SkinRecord{Id:id.AsBytes().AsString(),Name:name.AsBytes().AsString()});return Checked(m);
+    if(m.Skins.Len()==0 || m.Skins.Len()>=32 || Project.FindSkin(m,id)>=0){return Failure("enable skin model or choose new skin ID");}
+    m.Skins.Push(new Project.SkinRecord{Id:id.AsBytes().AsString(),Name:name.AsBytes().AsString()});return Checked(m);
 }
-pub fn RenameSkin(model:project.Model,id:string,name:string)->EditResult{
-    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;const i=project.FindSkin(m,id);if(i<0 || id=="default"){return Failure("unknown or permanent default skin");}
+pub fn RenameSkin(model:Project.Model,id:string,name:string)->EditResult{
+    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;const i=Project.FindSkin(m,id);if(i<0 || id=="default"){return Failure("unknown or permanent default skin");}
     m.Skins[i].Name=name.AsBytes().AsString();return Checked(m);
 }
-pub fn RenameSkinPlaceholder(model:project.Model,id:string,name:string)->EditResult{
-    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;const i=project.PlaceholderIndex(m,id);if(i<0){return Failure("unknown skin placeholder");}
+pub fn RenameSkinPlaceholder(model:Project.Model,id:string,name:string)->EditResult{
+    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;const i=Project.PlaceholderIndex(m,id);if(i<0){return Failure("unknown skin placeholder");}
     m.SkinPlaceholders[i].Name=name.AsBytes().AsString();return Checked(m);
 }
-pub fn AddSkinSlot(model:project.Model,skin:string,group:string,placeholder:string,name:string,geometry:string)->EditResult{
+pub fn AddSkinSlot(model:Project.Model,skin:string,group:string,placeholder:string,name:string,geometry:string)->EditResult{
     var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
-    if(project.FindSkin(m,skin)<0 || project.FindSlotGroup(m,group)>=0 || project.PlaceholderIndex(m,placeholder)>=0 || project.AttachmentGroupIndex(m,geometry)>=0 || (FindSlot(m,geometry)<0 && FindMesh(m,geometry)<0)){return Failure("invalid new skin slot/geometry");}
-    m.SlotGroups.Push(new project.SlotGroup{Id:group.AsBytes().AsString(),Setup:"",Members:[geometry.AsBytes().AsString()]});
-    m.SkinSlots.Push(new project.SkinSlot{GroupId:group.AsBytes().AsString(),SetupPlaceholder:placeholder.AsBytes().AsString()});
-    m.SkinPlaceholders.Push(new project.SkinPlaceholder{Id:placeholder.AsBytes().AsString(),GroupId:group.AsBytes().AsString(),Name:name.AsBytes().AsString()});
-    m.SkinVariants.Push(new project.SkinVariant{SkinId:skin.AsBytes().AsString(),PlaceholderId:placeholder.AsBytes().AsString(),GeometryId:geometry.AsBytes().AsString()});return Checked(m);
+    if(Project.FindSkin(m,skin)<0 || Project.FindSlotGroup(m,group)>=0 || Project.PlaceholderIndex(m,placeholder)>=0 || Project.AttachmentGroupIndex(m,geometry)>=0 || (FindSlot(m,geometry)<0 && FindMesh(m,geometry)<0)){return Failure("invalid new skin slot/geometry");}
+    m.SlotGroups.Push(new Project.SlotGroup{Id:group.AsBytes().AsString(),Setup:"",Members:[geometry.AsBytes().AsString()]});
+    m.SkinSlots.Push(new Project.SkinSlot{GroupId:group.AsBytes().AsString(),SetupPlaceholder:placeholder.AsBytes().AsString()});
+    m.SkinPlaceholders.Push(new Project.SkinPlaceholder{Id:placeholder.AsBytes().AsString(),GroupId:group.AsBytes().AsString(),Name:name.AsBytes().AsString()});
+    m.SkinVariants.Push(new Project.SkinVariant{SkinId:skin.AsBytes().AsString(),PlaceholderId:placeholder.AsBytes().AsString(),GeometryId:geometry.AsBytes().AsString()});return Checked(m);
 }
-pub fn AddSkinPlaceholder(model:project.Model,skin:string,group:string,placeholder:string,name:string,geometry:string)->EditResult{
+pub fn AddSkinPlaceholder(model:Project.Model,skin:string,group:string,placeholder:string,name:string,geometry:string)->EditResult{
     var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
-    if(project.FindSkin(m,skin)<0 || project.PlaceholderIndex(m,placeholder)>=0 || !m.InsertSkinMember(group,geometry)){return Failure("invalid new skin placeholder/geometry");}
-    m.SkinPlaceholders.Push(new project.SkinPlaceholder{Id:placeholder.AsBytes().AsString(),GroupId:group.AsBytes().AsString(),Name:name.AsBytes().AsString()});
-    m.SkinVariants.Push(new project.SkinVariant{SkinId:skin.AsBytes().AsString(),PlaceholderId:placeholder.AsBytes().AsString(),GeometryId:geometry.AsBytes().AsString()});return Checked(m);
+    if(Project.FindSkin(m,skin)<0 || Project.PlaceholderIndex(m,placeholder)>=0 || !m.InsertSkinMember(group,geometry)){return Failure("invalid new skin placeholder/geometry");}
+    m.SkinPlaceholders.Push(new Project.SkinPlaceholder{Id:placeholder.AsBytes().AsString(),GroupId:group.AsBytes().AsString(),Name:name.AsBytes().AsString()});
+    m.SkinVariants.Push(new Project.SkinVariant{SkinId:skin.AsBytes().AsString(),PlaceholderId:placeholder.AsBytes().AsString(),GeometryId:geometry.AsBytes().AsString()});return Checked(m);
 }
-fn SkinVariantIndex(m:project.Model,skin:string,placeholder:string)->int32{
+fn SkinVariantIndex(m:Project.Model,skin:string,placeholder:string)->int32{
     for i in 0..m.SkinVariants.Len(){const v=m.SkinVariants[i];if(v.SkinId==skin && v.PlaceholderId==placeholder){return i;}}return -1;
 }
-pub fn BindSkinVariant(model:project.Model,skin:string,placeholder:string,geometry:string)->EditResult{
+pub fn BindSkinVariant(model:Project.Model,skin:string,placeholder:string,geometry:string)->EditResult{
     var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
-    const p=project.PlaceholderIndex(m,placeholder);if(project.FindSkin(m,skin)<0 || p<0 || SkinVariantIndex(m,skin,placeholder)>=0 || !m.InsertSkinMember(m.SkinPlaceholders[p].GroupId,geometry)){return Failure("invalid or existing skin variant");}
-    m.SkinVariants.Push(new project.SkinVariant{SkinId:skin.AsBytes().AsString(),PlaceholderId:placeholder.AsBytes().AsString(),GeometryId:geometry.AsBytes().AsString()});return Checked(m);
+    const p=Project.PlaceholderIndex(m,placeholder);if(Project.FindSkin(m,skin)<0 || p<0 || SkinVariantIndex(m,skin,placeholder)>=0 || !m.InsertSkinMember(m.SkinPlaceholders[p].GroupId,geometry)){return Failure("invalid or existing skin variant");}
+    m.SkinVariants.Push(new Project.SkinVariant{SkinId:skin.AsBytes().AsString(),PlaceholderId:placeholder.AsBytes().AsString(),GeometryId:geometry.AsBytes().AsString()});return Checked(m);
 }
-pub fn CloneSkinVariant(model:project.Model,target:string,placeholder:string,source:string)->EditResult{
-    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;const p=project.PlaceholderIndex(m,placeholder);
-    if(p<0 || project.FindSkin(m,target)<0 || SkinVariantIndex(m,target,placeholder)>=0){return Failure("unknown or existing target override");}
-    const original=project.ResolveSkinPlaceholder(m,source,placeholder);const id=NativeVariantId(target,placeholder);
+pub fn CloneSkinVariant(model:Project.Model,target:string,placeholder:string,source:string)->EditResult{
+    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;const p=Project.PlaceholderIndex(m,placeholder);
+    if(p<0 || Project.FindSkin(m,target)<0 || SkinVariantIndex(m,target,placeholder)>=0){return Failure("unknown or existing target override");}
+    const original=Project.ResolveSkinPlaceholder(m,source,placeholder);const id=NativeVariantId(target,placeholder);
     if(original=="" || !m.CloneSkinGeometry(original,id,m.SkinPlaceholders[p].GroupId.AsBytes().AsString())){return Failure("skin override source or geometry bounds");}
-    m.SkinVariants.Push(new project.SkinVariant{SkinId:target.AsBytes().AsString(),PlaceholderId:placeholder.AsBytes().AsString(),GeometryId:id});return Checked(m);
+    m.SkinVariants.Push(new Project.SkinVariant{SkinId:target.AsBytes().AsString(),PlaceholderId:placeholder.AsBytes().AsString(),GeometryId:id});return Checked(m);
 }
-pub fn CloneSkin(model:project.Model,source:string,target:string,name:string)->EditResult{
+pub fn CloneSkin(model:Project.Model,source:string,target:string,name:string)->EditResult{
     var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
-    if(project.FindSkin(m,source)<0 || project.FindSkin(m,target)>=0 || m.Skins.Len()>=32){return Failure("invalid skin clone identity");}
-    m.Skins.Push(new project.SkinRecord{Id:target.AsBytes().AsString(),Name:name.AsBytes().AsString()});const count=m.SkinVariants.Len();
+    if(Project.FindSkin(m,source)<0 || Project.FindSkin(m,target)>=0 || m.Skins.Len()>=32){return Failure("invalid skin clone identity");}
+    m.Skins.Push(new Project.SkinRecord{Id:target.AsBytes().AsString(),Name:name.AsBytes().AsString()});const count=m.SkinVariants.Len();
     for i in 0..count{const v=m.SkinVariants[i];if(v.SkinId!=source){continue;}
-        const placeholder=v.PlaceholderId.AsBytes().AsString();const geometry=v.GeometryId.AsBytes().AsString();const p=project.PlaceholderIndex(m,placeholder);if(p<0){return Failure("missing clone placeholder");}
+        const placeholder=v.PlaceholderId.AsBytes().AsString();const geometry=v.GeometryId.AsBytes().AsString();const p=Project.PlaceholderIndex(m,placeholder);if(p<0){return Failure("missing clone placeholder");}
         const id=NativeVariantId(target,placeholder);
         if(!m.CloneSkinGeometry(geometry,id,m.SkinPlaceholders[p].GroupId.AsBytes().AsString())){return Failure("skin clone geometry or resource bounds");}
-        m.SkinVariants.Push(new project.SkinVariant{SkinId:target.AsBytes().AsString(),PlaceholderId:placeholder,GeometryId:id});
+        m.SkinVariants.Push(new Project.SkinVariant{SkinId:target.AsBytes().AsString(),PlaceholderId:placeholder,GeometryId:id});
     }return Checked(m);
 }
-fn PlaceholderReferenced(m:project.Model,id:string)->bool{
+fn PlaceholderReferenced(m:Project.Model,id:string)->bool{
     for i in 0..m.SkinSlots.Len(){if(m.SkinSlots[i].SetupPlaceholder==id){return true;}}
     for i in 0..m.SkinKeys.Len(){if(m.SkinKeys[i].PlaceholderId==id){return true;}}return false;
 }
-fn RemoveVariants(model:project.Model,skin:string,placeholder:string,removeSkin:bool,removePlaceholder:bool)->EditResult{
+fn RemoveVariants(model:Project.Model,skin:string,placeholder:string,removeSkin:bool,removePlaceholder:bool)->EditResult{
     var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
-    if(removeSkin && (skin=="default" || m.ActiveSkin==skin || project.FindSkin(m,skin)<0)){return Failure("default/active/unknown skin cannot be removed");}
-    if(removePlaceholder && (project.PlaceholderIndex(m,placeholder)<0 || PlaceholderReferenced(m,placeholder))){return Failure("unknown or referenced placeholder");}
+    if(removeSkin && (skin=="default" || m.ActiveSkin==skin || Project.FindSkin(m,skin)<0)){return Failure("default/active/unknown skin cannot be removed");}
+    if(removePlaceholder && (Project.PlaceholderIndex(m,placeholder)<0 || PlaceholderReferenced(m,placeholder))){return Failure("unknown or referenced placeholder");}
     var removed:Map<string,bool> = Map.New();var removedCount:int32=0;
     for i in 0..m.SkinVariants.Len(){const v=m.SkinVariants[i];if((removeSkin || v.PlaceholderId==placeholder) && (removePlaceholder || v.SkinId==skin)){
-        if(project.HasDeform(m,v.GeometryId)){return Failure("remove referenced deform track before deleting variant");}
+        if(Project.HasDeform(m,v.GeometryId)){return Failure("remove referenced deform track before deleting variant");}
         if(!removePlaceholder){var others:int32=0;for j in 0..m.SkinVariants.Len(){const r=m.SkinVariants[j];if(r.PlaceholderId==v.PlaceholderId && r.GeometryId!=v.GeometryId){others+=1;}}
             if(others==0 || (v.SkinId=="default" && PlaceholderReferenced(m,v.PlaceholderId))){return Failure("last or referenced default variant cannot be deleted");}}
         removed.Set(v.GeometryId,true);removedCount+=1;
     }}
     if(removedCount==0 && !removeSkin){return Failure("unknown variant");}
-    var variants:[project.SkinVariant]=[];
+    var variants:[Project.SkinVariant]=[];
     for i in 0..m.SkinVariants.Len(){const v=m.SkinVariants[i];if(removed.Has(v.GeometryId)){
         if(!m.DetachSkinGeometry(v.GeometryId.AsBytes().AsString())){return Failure("cannot remove last skin slot member");}
     }else{variants.Push(v);}}
     m.SkinVariants=variants;
-    var regions:[project.RegionSlot]=[];for i in 0..m.Slots.Len(){if(!removed.Has(m.Slots[i].Id)){regions.Push(m.Slots[i]);}}m.Slots=regions;
-    var meshes:[project.MeshSlot]=[];for i in 0..m.Meshes.Len(){if(!removed.Has(m.Meshes[i].Id)){meshes.Push(m.Meshes[i]);}}m.Meshes=meshes;
-    var atlas:[project.AtlasRect]=[];for i in 0..m.Atlas.Len(){if(!removed.Has(m.Atlas[i].Id)){atlas.Push(m.Atlas[i]);}}m.Atlas=atlas;
-    var metadata:[project.MeshMetadata]=[];for i in 0..m.MeshMetadata.Len(){if(!removed.Has(m.MeshMetadata[i].Id)){metadata.Push(m.MeshMetadata[i]);}}m.MeshMetadata=metadata;
-    var tints:[project.TintRecord]=[];for i in 0..m.Tints.Len(){const t=m.Tints[i];if(t.Kind!=2||!removed.Has(t.TargetId)){tints.Push(t);}}m.Tints=tints;
-    if(removeSkin){var skins:[project.SkinRecord]=[];for i in 0..m.Skins.Len(){if(m.Skins[i].Id!=skin){skins.Push(m.Skins[i]);}}m.Skins=skins;}
-    if(removePlaceholder){var placeholders:[project.SkinPlaceholder]=[];for i in 0..m.SkinPlaceholders.Len(){if(m.SkinPlaceholders[i].Id!=placeholder){placeholders.Push(m.SkinPlaceholders[i]);}}m.SkinPlaceholders=placeholders;}
+    var regions:[Project.RegionSlot]=[];for i in 0..m.Slots.Len(){if(!removed.Has(m.Slots[i].Id)){regions.Push(m.Slots[i]);}}m.Slots=regions;
+    var meshes:[Project.MeshSlot]=[];for i in 0..m.Meshes.Len(){if(!removed.Has(m.Meshes[i].Id)){meshes.Push(m.Meshes[i]);}}m.Meshes=meshes;
+    var atlas:[Project.AtlasRect]=[];for i in 0..m.Atlas.Len(){if(!removed.Has(m.Atlas[i].Id)){atlas.Push(m.Atlas[i]);}}m.Atlas=atlas;
+    var metadata:[Project.MeshMetadata]=[];for i in 0..m.MeshMetadata.Len(){if(!removed.Has(m.MeshMetadata[i].Id)){metadata.Push(m.MeshMetadata[i]);}}m.MeshMetadata=metadata;
+    var tints:[Project.TintRecord]=[];for i in 0..m.Tints.Len(){const t=m.Tints[i];if(t.Kind!=2||!removed.Has(t.TargetId)){tints.Push(t);}}m.Tints=tints;
+    if(removeSkin){var skins:[Project.SkinRecord]=[];for i in 0..m.Skins.Len(){if(m.Skins[i].Id!=skin){skins.Push(m.Skins[i]);}}m.Skins=skins;}
+    if(removePlaceholder){var placeholders:[Project.SkinPlaceholder]=[];for i in 0..m.SkinPlaceholders.Len(){if(m.SkinPlaceholders[i].Id!=placeholder){placeholders.Push(m.SkinPlaceholders[i]);}}m.SkinPlaceholders=placeholders;}
     return Checked(m);
 }
-pub fn RemoveSkinVariant(model:project.Model,skin:string,placeholder:string)->EditResult{return RemoveVariants(model,skin,placeholder,false,false);}
-pub fn RemoveSkin(model:project.Model,id:string)->EditResult{return RemoveVariants(model,id,"",true,false);}
-pub fn RemoveSkinPlaceholder(model:project.Model,id:string)->EditResult{return RemoveVariants(model,"",id,false,true);}
-pub fn SetBoneScale(model:project.Model,bone:int32,x:float64,y:float64)->EditResult{
+pub fn RemoveSkinVariant(model:Project.Model,skin:string,placeholder:string)->EditResult{return RemoveVariants(model,skin,placeholder,false,false);}
+pub fn RemoveSkin(model:Project.Model,id:string)->EditResult{return RemoveVariants(model,id,"",true,false);}
+pub fn RemoveSkinPlaceholder(model:Project.Model,id:string)->EditResult{return RemoveVariants(model,"",id,false,true);}
+pub fn SetBoneScale(model:Project.Model,bone:int32,x:float64,y:float64)->EditResult{
     var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
-    if(bone<0||bone>=m.Bones.Len()||!project.ValidScale(x)||!project.ValidScale(y)){return Failure("invalid bone setup scale");}
-    var out:[project.BoneScale]=[];var found=false;for i in 0..m.BoneScales.Len(){const s=m.BoneScales[i];if(s.BoneIndex==bone){found=true;if(x!=1.0||y!=1.0){out.Push(new project.BoneScale{BoneIndex:bone,X:x,Y:y});}}else{out.Push(s);}}
-    if(!found&&(x!=1.0||y!=1.0)){out.Push(new project.BoneScale{BoneIndex:bone,X:x,Y:y});}m.BoneScales=out;return Checked(m);
+    if(bone<0||bone>=m.Bones.Len()||!Project.ValidScale(x)||!Project.ValidScale(y)){return Failure("invalid bone setup scale");}
+    var out:[Project.BoneScale]=[];var found=false;for i in 0..m.BoneScales.Len(){const s=m.BoneScales[i];if(s.BoneIndex==bone){found=true;if(x!=1.0||y!=1.0){out.Push(new Project.BoneScale{BoneIndex:bone,X:x,Y:y});}}else{out.Push(s);}}
+    if(!found&&(x!=1.0||y!=1.0)){out.Push(new Project.BoneScale{BoneIndex:bone,X:x,Y:y});}m.BoneScales=out;return Checked(m);
 }
-pub fn SetScaleKey(model:project.Model,clip:int32,bone:int32,axis:int32,time:float64,value:float64,source:bool,step:bool)->EditResult{
-    if((Math.Float64ToBits(time)/4503599627370496)%2048==2047||!project.ValidScale(value)||clip<0||clip>=model.Clips.Len()||bone<0||bone>=model.Bones.Len()||axis<0||axis>1||time<0.0||time>model.Clips[clip].Duration){return Failure("invalid scale key");}
-    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;var out:[project.ScaleKey]=[];var inserted=false;
-    for i in 0..m.ScaleKeys.Len(){const k=m.ScaleKeys[i];if(k.ClipIndex==clip&&k.BoneIndex==bone&&k.Axis==axis){if(k.Time>=time&&!inserted){out.Push(new project.ScaleKey{ClipIndex:clip,BoneIndex:bone,Axis:axis,Time:time,Value:value,Source:source,Step:step});inserted=true;}if(k.Time==time){continue;}}out.Push(k);}
-    if(!inserted){out.Push(new project.ScaleKey{ClipIndex:clip,BoneIndex:bone,Axis:axis,Time:time,Value:value,Source:source,Step:step});}m.ScaleKeys=out;return Checked(m);
+pub fn SetScaleKey(model:Project.Model,clip:int32,bone:int32,axis:int32,time:float64,value:float64,source:bool,step:bool)->EditResult{
+    if((Math.Float64ToBits(time)/4503599627370496)%2048==2047||!Project.ValidScale(value)||clip<0||clip>=model.Clips.Len()||bone<0||bone>=model.Bones.Len()||axis<0||axis>1||time<0.0||time>model.Clips[clip].Duration){return Failure("invalid scale key");}
+    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;var out:[Project.ScaleKey]=[];var inserted=false;
+    for i in 0..m.ScaleKeys.Len(){const k=m.ScaleKeys[i];if(k.ClipIndex==clip&&k.BoneIndex==bone&&k.Axis==axis){if(k.Time>=time&&!inserted){out.Push(new Project.ScaleKey{ClipIndex:clip,BoneIndex:bone,Axis:axis,Time:time,Value:value,Source:source,Step:step});inserted=true;}if(k.Time==time){continue;}}out.Push(k);}
+    if(!inserted){out.Push(new Project.ScaleKey{ClipIndex:clip,BoneIndex:bone,Axis:axis,Time:time,Value:value,Source:source,Step:step});}m.ScaleKeys=out;return Checked(m);
 }
-pub fn RemoveScaleKey(model:project.Model,clip:int32,bone:int32,axis:int32,time:float64)->EditResult{
-    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;if(project.ScaleKeyIndex(m,clip,bone,axis,time)<0){return Failure("unknown scale key");}
-    var out:[project.ScaleKey]=[];for i in 0..m.ScaleKeys.Len(){const k=m.ScaleKeys[i];if(k.ClipIndex!=clip||k.BoneIndex!=bone||k.Axis!=axis||k.Time!=time){out.Push(k);}}m.ScaleKeys=out;return Checked(m);
+pub fn RemoveScaleKey(model:Project.Model,clip:int32,bone:int32,axis:int32,time:float64)->EditResult{
+    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;if(Project.ScaleKeyIndex(m,clip,bone,axis,time)<0){return Failure("unknown scale key");}
+    var out:[Project.ScaleKey]=[];for i in 0..m.ScaleKeys.Len(){const k=m.ScaleKeys[i];if(k.ClipIndex!=clip||k.BoneIndex!=bone||k.Axis!=axis||k.Time!=time){out.Push(k);}}m.ScaleKeys=out;return Checked(m);
 }
-pub fn SetBoneShear(model:project.Model,bone:int32,x:float64,y:float64)->EditResult{
+pub fn SetBoneShear(model:Project.Model,bone:int32,x:float64,y:float64)->EditResult{
     var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
-    if(bone<0||bone>=m.Bones.Len()||!project.ValidShear(x)||!project.ValidShear(y)){return Failure("invalid bone setup shear");}
-    var out:[project.BoneShear]=[];var found=false;for i in 0..m.BoneShears.Len(){const s=m.BoneShears[i];if(s.BoneIndex==bone){found=true;if(x!=0.0||y!=0.0){out.Push(new project.BoneShear{BoneIndex:bone,X:x,Y:y});}}else{out.Push(s);}}
-    if(!found&&(x!=0.0||y!=0.0)){out.Push(new project.BoneShear{BoneIndex:bone,X:x,Y:y});}m.BoneShears=out;return Checked(m);
+    if(bone<0||bone>=m.Bones.Len()||!Project.ValidShear(x)||!Project.ValidShear(y)){return Failure("invalid bone setup shear");}
+    var out:[Project.BoneShear]=[];var found=false;for i in 0..m.BoneShears.Len(){const s=m.BoneShears[i];if(s.BoneIndex==bone){found=true;if(x!=0.0||y!=0.0){out.Push(new Project.BoneShear{BoneIndex:bone,X:x,Y:y});}}else{out.Push(s);}}
+    if(!found&&(x!=0.0||y!=0.0)){out.Push(new Project.BoneShear{BoneIndex:bone,X:x,Y:y});}m.BoneShears=out;return Checked(m);
 }
-pub fn SetShearKey(model:project.Model,clip:int32,bone:int32,axis:int32,time:float64,value:float64,source:bool,step:bool)->EditResult{
-    if((Math.Float64ToBits(time)/4503599627370496)%2048==2047||!project.ValidShear(value)||clip<0||clip>=model.Clips.Len()||bone<0||bone>=model.Bones.Len()||axis<0||axis>1||time<0.0||time>model.Clips[clip].Duration){return Failure("invalid shear key");}
-    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;var out:[project.ShearKey]=[];var inserted=false;
-    for i in 0..m.ShearKeys.Len(){const k=m.ShearKeys[i];if(k.ClipIndex==clip&&k.BoneIndex==bone&&k.Axis==axis){if(k.Time>=time&&!inserted){out.Push(new project.ShearKey{ClipIndex:clip,BoneIndex:bone,Axis:axis,Time:time,Value:value,Source:source,Step:step});inserted=true;}if(k.Time==time){continue;}}out.Push(k);}
-    if(!inserted){out.Push(new project.ShearKey{ClipIndex:clip,BoneIndex:bone,Axis:axis,Time:time,Value:value,Source:source,Step:step});}m.ShearKeys=out;return Checked(m);
+pub fn SetShearKey(model:Project.Model,clip:int32,bone:int32,axis:int32,time:float64,value:float64,source:bool,step:bool)->EditResult{
+    if((Math.Float64ToBits(time)/4503599627370496)%2048==2047||!Project.ValidShear(value)||clip<0||clip>=model.Clips.Len()||bone<0||bone>=model.Bones.Len()||axis<0||axis>1||time<0.0||time>model.Clips[clip].Duration){return Failure("invalid shear key");}
+    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;var out:[Project.ShearKey]=[];var inserted=false;
+    for i in 0..m.ShearKeys.Len(){const k=m.ShearKeys[i];if(k.ClipIndex==clip&&k.BoneIndex==bone&&k.Axis==axis){if(k.Time>=time&&!inserted){out.Push(new Project.ShearKey{ClipIndex:clip,BoneIndex:bone,Axis:axis,Time:time,Value:value,Source:source,Step:step});inserted=true;}if(k.Time==time){continue;}}out.Push(k);}
+    if(!inserted){out.Push(new Project.ShearKey{ClipIndex:clip,BoneIndex:bone,Axis:axis,Time:time,Value:value,Source:source,Step:step});}m.ShearKeys=out;return Checked(m);
 }
-pub fn RemoveShearKey(model:project.Model,clip:int32,bone:int32,axis:int32,time:float64)->EditResult{
-    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;if(project.ShearKeyIndex(m,clip,bone,axis,time)<0){return Failure("unknown shear key");}
-    var out:[project.ShearKey]=[];for i in 0..m.ShearKeys.Len(){const k=m.ShearKeys[i];if(k.ClipIndex!=clip||k.BoneIndex!=bone||k.Axis!=axis||k.Time!=time){out.Push(k);}}m.ShearKeys=out;return Checked(m);
+pub fn RemoveShearKey(model:Project.Model,clip:int32,bone:int32,axis:int32,time:float64)->EditResult{
+    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;if(Project.ShearKeyIndex(m,clip,bone,axis,time)<0){return Failure("unknown shear key");}
+    var out:[Project.ShearKey]=[];for i in 0..m.ShearKeys.Len(){const k=m.ShearKeys[i];if(k.ClipIndex!=clip||k.BoneIndex!=bone||k.Axis!=axis||k.Time!=time){out.Push(k);}}m.ShearKeys=out;return Checked(m);
 }
-pub fn SetTint(model:project.Model,kind:int32,id:string,color:project.TintColor)->EditResult{
+pub fn SetTint(model:Project.Model,kind:int32,id:string,color:Project.TintColor)->EditResult{
     var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
-    const t=new project.TintRecord{Kind:kind,TargetId:id.AsBytes().AsString(),Value:new project.TintColor{R:color.R,G:color.G,B:color.B,A:color.A}};
-    const index=project.TintIndex(m,kind,id);if(index<0){m.Tints.Push(t);}else{m.Tints[index]=t;}return Checked(m);
+    const t=new Project.TintRecord{Kind:kind,TargetId:id.AsBytes().AsString(),Value:new Project.TintColor{R:color.R,G:color.G,B:color.B,A:color.A}};
+    const index=Project.TintIndex(m,kind,id);if(index<0){m.Tints.Push(t);}else{m.Tints[index]=t;}return Checked(m);
 }
-pub fn ClearTint(model:project.Model,kind:int32,id:string)->EditResult{
-    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;const index=project.TintIndex(m,kind,id);if(index<0){return Failure("unknown setup tint");}
-    var out:[project.TintRecord]=[];for i in 0..m.Tints.Len(){if(i!=index){out.Push(m.Tints[i]);}}m.Tints=out;return Checked(m);
+pub fn ClearTint(model:Project.Model,kind:int32,id:string)->EditResult{
+    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;const index=Project.TintIndex(m,kind,id);if(index<0){return Failure("unknown setup tint");}
+    var out:[Project.TintRecord]=[];for i in 0..m.Tints.Len(){if(i!=index){out.Push(m.Tints[i]);}}m.Tints=out;return Checked(m);
 }
-pub fn RemoveTintCurve(model:project.Model,clip:int32,kind:int32,id:string,time:float64,mask:int32)->EditResult{
-    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;const index=project.TintCurveIndex(m,clip,kind,id,time,mask);if(index<0){return Failure("unknown sampled tint curve");}
-    var rows:[project.TintCurve]=[];for i in 0..m.TintCurves.Len(){if(i!=index){rows.Push(m.TintCurves[i]);}}m.TintCurves=rows;return Checked(m);
+pub fn RemoveTintCurve(model:Project.Model,clip:int32,kind:int32,id:string,time:float64,mask:int32)->EditResult{
+    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;const index=Project.TintCurveIndex(m,clip,kind,id,time,mask);if(index<0){return Failure("unknown sampled tint curve");}
+    var rows:[Project.TintCurve]=[];for i in 0..m.TintCurves.Len(){if(i!=index){rows.Push(m.TintCurves[i]);}}m.TintCurves=rows;return Checked(m);
 }
-pub fn SetTintKey(model:project.Model,clip:int32,kind:int32,id:string,time:float64,mask:int32,source:bool,step:bool,color:project.TintColor)->EditResult{
+pub fn SetTintKey(model:Project.Model,clip:int32,kind:int32,id:string,time:float64,mask:int32,source:bool,step:bool,color:Project.TintColor)->EditResult{
     var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
-    const key=new project.TintKey{ClipIndex:clip,Kind:kind,TargetId:id.AsBytes().AsString(),Time:time,Mask:mask,Source:source,Step:step,Value:new project.TintColor{R:color.R,G:color.G,B:color.B,A:color.A}};
-    const index=project.TintKeyIndex(m,clip,kind,id,time,mask);if(index>=0){m.TintKeys[index]=key;return Checked(m);}
-    var out:[project.TintKey]=[];var inserted=false;for i in 0..m.TintKeys.Len(){const k=m.TintKeys[i];
+    const key=new Project.TintKey{ClipIndex:clip,Kind:kind,TargetId:id.AsBytes().AsString(),Time:time,Mask:mask,Source:source,Step:step,Value:new Project.TintColor{R:color.R,G:color.G,B:color.B,A:color.A}};
+    const index=Project.TintKeyIndex(m,clip,kind,id,time,mask);if(index>=0){m.TintKeys[index]=key;return Checked(m);}
+    var out:[Project.TintKey]=[];var inserted=false;for i in 0..m.TintKeys.Len(){const k=m.TintKeys[i];
         if(!inserted && (k.ClipIndex>clip||(k.ClipIndex==clip&&k.Kind==kind&&k.TargetId==id&&k.Mask==mask&&k.Time>time))){out.Push(key);inserted=true;}out.Push(k);}
     if(!inserted){out.Push(key);}m.TintKeys=out;return Checked(m);
 }
-pub fn RemoveTintKey(model:project.Model,clip:int32,kind:int32,id:string,time:float64,mask:int32)->EditResult{
-    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;const index=project.TintKeyIndex(m,clip,kind,id,time,mask);if(index<0){return Failure("unknown tint key");}
-    var out:[project.TintKey]=[];for i in 0..m.TintKeys.Len(){if(i!=index){out.Push(m.TintKeys[i]);}}m.TintKeys=out;return Checked(m);
+pub fn RemoveTintKey(model:Project.Model,clip:int32,kind:int32,id:string,time:float64,mask:int32)->EditResult{
+    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;const index=Project.TintKeyIndex(m,clip,kind,id,time,mask);if(index<0){return Failure("unknown tint key");}
+    var out:[Project.TintKey]=[];for i in 0..m.TintKeys.Len(){if(i!=index){out.Push(m.TintKeys[i]);}}m.TintKeys=out;return Checked(m);
 }
-pub fn SetActiveSkin(model:project.Model,id:string)->EditResult{
-    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;if(project.FindSkin(m,id)<0){return Failure("unknown skin ID");}
+pub fn SetActiveSkin(model:Project.Model,id:string)->EditResult{
+    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;if(Project.FindSkin(m,id)<0){return Failure("unknown skin ID");}
     m.ActiveSkin=id.AsBytes().AsString();return Checked(m);
 }
-pub fn SetSkinSetup(model:project.Model,group:string,placeholder:string)->EditResult{
-    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;const i=project.SkinSlotIndex(m,group);if(i<0){return Failure("unknown skin-managed slot");}
+pub fn SetSkinSetup(model:Project.Model,group:string,placeholder:string)->EditResult{
+    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;const i=Project.SkinSlotIndex(m,group);if(i<0){return Failure("unknown skin-managed slot");}
     m.SkinSlots[i].SetupPlaceholder=placeholder.AsBytes().AsString();return Checked(m);
 }
-pub fn SetSkinKey(model:project.Model,clip:int32,time:float64,group:string,placeholder:string)->EditResult{
+pub fn SetSkinKey(model:Project.Model,clip:int32,time:float64,group:string,placeholder:string)->EditResult{
     var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
-    if(project.SkinSlotIndex(m,group)<0){return Failure("unknown skin-managed slot");}
-    const key=new project.SkinKey{ClipIndex:clip,Time:time,GroupId:group.AsBytes().AsString(),PlaceholderId:placeholder.AsBytes().AsString()};
-    const index=project.SkinKeyIndex(m,clip,time,group);
+    if(Project.SkinSlotIndex(m,group)<0){return Failure("unknown skin-managed slot");}
+    const key=new Project.SkinKey{ClipIndex:clip,Time:time,GroupId:group.AsBytes().AsString(),PlaceholderId:placeholder.AsBytes().AsString()};
+    const index=Project.SkinKeyIndex(m,clip,time,group);
     if(index>=0){m.SkinKeys[index]=key;return Checked(m);}
-    var out:[project.SkinKey]=[];var inserted=false;
+    var out:[Project.SkinKey]=[];var inserted=false;
     for i in 0..m.SkinKeys.Len(){const k=m.SkinKeys[i];if(!inserted && (k.ClipIndex>clip || (k.ClipIndex==clip && k.GroupId==group && k.Time>time))){out.Push(key);inserted=true;}out.Push(k);}
     if(!inserted){out.Push(key);}m.SkinKeys=out;return Checked(m);
 }
-pub fn RemoveSkinKey(model:project.Model,clip:int32,time:float64,group:string)->EditResult{
+pub fn RemoveSkinKey(model:Project.Model,clip:int32,time:float64,group:string)->EditResult{
     var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
-    const index=project.SkinKeyIndex(m,clip,time,group);if(index<0){return Failure("unknown skin attachment key");}
-    var out:[project.SkinKey]=[];for i in 0..m.SkinKeys.Len(){if(i!=index){out.Push(m.SkinKeys[i]);}}m.SkinKeys=out;return Checked(m);
+    const index=Project.SkinKeyIndex(m,clip,time,group);if(index<0){return Failure("unknown skin attachment key");}
+    var out:[Project.SkinKey]=[];for i in 0..m.SkinKeys.Len(){if(i!=index){out.Push(m.SkinKeys[i]);}}m.SkinKeys=out;return Checked(m);
 }
-pub fn SetDeformKey(model:project.Model,clip:int32,id:string,time:float64,mode:int32,step:bool,values:[float64])->EditResult{
+pub fn SetDeformKey(model:Project.Model,clip:int32,id:string,time:float64,mode:int32,step:bool,values:[float64])->EditResult{
     var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
-    const mesh=FindMesh(m,id);if(mesh<0 || clip<0 || clip>=m.Clips.Len() || values.Len()!=project.DeformSize(m.Meshes[mesh])){return Failure("invalid mesh deform target/shape");}
-    const oldMode=project.DeformMode(m,clip,id);if(oldMode>=0 && oldMode!=mode){return Failure("explicitly remove prior deform track before changing mode");}
+    const mesh=FindMesh(m,id);if(mesh<0 || clip<0 || clip>=m.Clips.Len() || values.Len()!=Project.DeformSize(m.Meshes[mesh])){return Failure("invalid mesh deform target/shape");}
+    const oldMode=Project.DeformMode(m,clip,id);if(oldMode>=0 && oldMode!=mode){return Failure("explicitly remove prior deform track before changing mode");}
     var owned:[float64]=[];for i in 0..values.Len(){owned.Push(values[i]);}
-    const key=new project.DeformKey{ClipIndex:clip,MeshId:id,Time:time,Mode:mode,Step:step,Values:owned};
-    const index=project.DeformKeyIndex(m,clip,id,time);
+    const key=new Project.DeformKey{ClipIndex:clip,MeshId:id,Time:time,Mode:mode,Step:step,Values:owned};
+    const index=Project.DeformKeyIndex(m,clip,id,time);
     if(index>=0){m.DeformKeys[index]=key;return Checked(m);}
-    var out:[project.DeformKey]=[];var inserted=false;
+    var out:[Project.DeformKey]=[];var inserted=false;
     for i in 0..m.DeformKeys.Len(){const k=m.DeformKeys[i];if(!inserted && (k.ClipIndex>clip || (k.ClipIndex==clip && k.MeshId==id && k.Time>time))){out.Push(key);inserted=true;}out.Push(k);}
     if(!inserted){out.Push(key);}m.DeformKeys=out;return Checked(m);
 }
-pub fn SetDeformCurve(model:project.Model,clip:int32,id:string,rawStart:float64,rawEnd:float64,x1:float64,y1:float64,x2:float64,y2:float64)->EditResult{
+pub fn SetDeformCurve(model:Project.Model,clip:int32,id:string,rawStart:float64,rawEnd:float64,x1:float64,y1:float64,x2:float64,y2:float64)->EditResult{
     var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
     const start=(rawStart as float32) as float64;const end=(rawEnd as float32) as float64;
-    const curve=new project.DeformCurve{ClipIndex:clip,MeshId:id,Start:start,End:end,RawStart:rawStart,RawEnd:rawEnd,X1:x1,Y1:y1,X2:x2,Y2:y2};
-    const index=project.DeformCurveIndex(m,clip,id,start);if(index>=0){m.DeformCurves[index]=curve;}else{m.DeformCurves.Push(curve);}return Checked(m);
+    const curve=new Project.DeformCurve{ClipIndex:clip,MeshId:id,Start:start,End:end,RawStart:rawStart,RawEnd:rawEnd,X1:x1,Y1:y1,X2:x2,Y2:y2};
+    const index=Project.DeformCurveIndex(m,clip,id,start);if(index>=0){m.DeformCurves[index]=curve;}else{m.DeformCurves.Push(curve);}return Checked(m);
 }
-pub fn RemoveDeformCurve(model:project.Model,clip:int32,id:string,start:float64)->EditResult{
-    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;const index=project.DeformCurveIndex(m,clip,id,start);if(index<0){return Failure("unknown sampled deform curve");}
-    var out:[project.DeformCurve]=[];for i in 0..m.DeformCurves.Len(){if(i!=index){out.Push(m.DeformCurves[i]);}}m.DeformCurves=out;return Checked(m);
+pub fn RemoveDeformCurve(model:Project.Model,clip:int32,id:string,start:float64)->EditResult{
+    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;const index=Project.DeformCurveIndex(m,clip,id,start);if(index<0){return Failure("unknown sampled deform curve");}
+    var out:[Project.DeformCurve]=[];for i in 0..m.DeformCurves.Len(){if(i!=index){out.Push(m.DeformCurves[i]);}}m.DeformCurves=out;return Checked(m);
 }
-pub fn RemoveDeformKey(model:project.Model,clip:int32,id:string,time:float64)->EditResult{
+pub fn RemoveDeformKey(model:Project.Model,clip:int32,id:string,time:float64)->EditResult{
     var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
-    const index=project.DeformKeyIndex(m,clip,id,time);if(index<0){return Failure("unknown deform key");}
-    var out:[project.DeformKey]=[];for i in 0..m.DeformKeys.Len(){if(i!=index){out.Push(m.DeformKeys[i]);}}m.DeformKeys=out;return Checked(m);
+    const index=Project.DeformKeyIndex(m,clip,id,time);if(index<0){return Failure("unknown deform key");}
+    var out:[Project.DeformKey]=[];for i in 0..m.DeformKeys.Len(){if(i!=index){out.Push(m.DeformKeys[i]);}}m.DeformKeys=out;return Checked(m);
 }
-pub fn SetEventDefinition(model:project.Model,name:string,integer:int32,number:float64,text:string)->EditResult{
+pub fn SetEventDefinition(model:Project.Model,name:string,integer:int32,number:float64,text:string)->EditResult{
     var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
-    const index=project.FindEventDefinition(m,name);const d=new project.EventDefinition{Name:name,Integer:integer,Number:number,Text:text};
+    const index=Project.FindEventDefinition(m,name);const d=new Project.EventDefinition{Name:name,Integer:integer,Number:number,Text:text};
     if(index<0){m.EventDefinitions.Push(d);}else{m.EventDefinitions[index]=d;}return Checked(m);
 }
-pub fn RemoveEventDefinition(model:project.Model,name:string)->EditResult{
+pub fn RemoveEventDefinition(model:Project.Model,name:string)->EditResult{
     var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
-    const index=project.FindEventDefinition(m,name);if(index<0){return Failure("unknown event definition");}
+    const index=Project.FindEventDefinition(m,name);if(index<0){return Failure("unknown event definition");}
     for i in 0..m.EventKeys.Len(){if(m.EventKeys[i].Name==name){return Failure("event definition is in use");}}
-    var definitions:[project.EventDefinition]=[];for i in 0..m.EventDefinitions.Len(){if(i!=index){definitions.Push(m.EventDefinitions[i]);}}m.EventDefinitions=definitions;return Checked(m);
+    var definitions:[Project.EventDefinition]=[];for i in 0..m.EventDefinitions.Len(){if(i!=index){definitions.Push(m.EventDefinitions[i]);}}m.EventDefinitions=definitions;return Checked(m);
 }
-pub fn SetEventKey(model:project.Model,id:string,clip:int32,time:float64,name:string,mask:int32,integer:int32,number:float64,text:string)->EditResult{
+pub fn SetEventKey(model:Project.Model,id:string,clip:int32,time:float64,name:string,mask:int32,integer:int32,number:float64,text:string)->EditResult{
     var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
-    const index=project.FindEventKey(m,id);const key=new project.EventKey{Id:id,ClipIndex:clip,Time:time,Name:name,OverrideMask:mask,Integer:integer,Number:number,Text:text};
+    const index=Project.FindEventKey(m,id);const key=new Project.EventKey{Id:id,ClipIndex:clip,Time:time,Name:name,OverrideMask:mask,Integer:integer,Number:number,Text:text};
     if(index>=0 && m.EventKeys[index].ClipIndex==clip && m.EventKeys[index].Time==time){m.EventKeys[index]=key;return Checked(m);}
-    var keys:[project.EventKey]=[];var inserted=false;
+    var keys:[Project.EventKey]=[];var inserted=false;
     for i in 0..m.EventKeys.Len(){if(i==index){continue;}const other=m.EventKeys[i];if(!inserted && (other.ClipIndex>clip || (other.ClipIndex==clip && other.Time>time))){keys.Push(key);inserted=true;}keys.Push(other);}
     if(!inserted){keys.Push(key);}m.EventKeys=keys;return Checked(m);
 }
-pub fn RemoveEventKey(model:project.Model,id:string)->EditResult{
+pub fn RemoveEventKey(model:Project.Model,id:string)->EditResult{
     var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
-    const index=project.FindEventKey(m,id);if(index<0){return Failure("unknown event key");}
-    var keys:[project.EventKey]=[];for i in 0..m.EventKeys.Len(){if(i!=index){keys.Push(m.EventKeys[i]);}}m.EventKeys=keys;return Checked(m);
+    const index=Project.FindEventKey(m,id);if(index<0){return Failure("unknown event key");}
+    var keys:[Project.EventKey]=[];for i in 0..m.EventKeys.Len(){if(i!=index){keys.Push(m.EventKeys[i]);}}m.EventKeys=keys;return Checked(m);
 }
-pub fn EnableAssetCatalog(model:project.Model)->EditResult{
+pub fn EnableAssetCatalog(model:Project.Model)->EditResult{
     var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
     if(m.AssetRevision!=0){return Failure("asset catalog already enabled");}m.AssetRevision=1;
     for i in 0..m.Slots.Len(){const s=m.Slots[i];if(!m.BindAssetPath(s.Id,s.AssetPath)){return Failure("asset catalog migration refused");}}
     for i in 0..m.Meshes.Len(){const s=m.Meshes[i];if(!m.BindAssetPath(s.Id,s.AssetPath)){return Failure("asset catalog migration refused");}}
     return Checked(m);
 }
-pub fn RegisterAsset(model:project.Model,guid:string,path:string,revision:int32)->EditResult{
+pub fn RegisterAsset(model:Project.Model,guid:string,path:string,revision:int32)->EditResult{
     var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
-    if(m.AssetRevision<=0 || m.AssetRevision!=revision || revision>=2147483646 || m.Assets.Len()>=4096 || !project.CanonicalGuid(guid) || project.AssetIndex(m,guid)>=0){return Failure("stale/disabled asset catalog or invalid GUID");}
-    m.Assets.Push(new project.AssetRecord{Guid:guid,Path:path});m.AssetRevision+=1;return Checked(m);
+    if(m.AssetRevision<=0 || m.AssetRevision!=revision || revision>=2147483646 || m.Assets.Len()>=4096 || !Project.CanonicalGuid(guid) || Project.AssetIndex(m,guid)>=0){return Failure("stale/disabled asset catalog or invalid GUID");}
+    m.Assets.Push(new Project.AssetRecord{Guid:guid,Path:path});m.AssetRevision+=1;return Checked(m);
 }
-pub fn MoveAssetReference(model:project.Model,guid:string,revision:int32,expected:string,target:string)->EditResult{
-    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;const index=project.AssetIndex(m,guid);
+pub fn MoveAssetReference(model:Project.Model,guid:string,revision:int32,expected:string,target:string)->EditResult{
+    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;const index=Project.AssetIndex(m,guid);
     if(m.AssetRevision<=0 || m.AssetRevision!=revision || revision>=2147483646 || index<0 || m.Assets[index].Path!=expected || target==expected){return Failure("stale asset catalog or expected path mismatch");}
     m.Assets[index].Path=target;
     for i in 0..m.AssetBindings.Len(){const b=m.AssetBindings[i];if(b.Guid!=guid){continue;}
@@ -590,33 +590,33 @@ pub fn MoveAssetReference(model:project.Model,guid:string,revision:int32,expecte
     }
     m.AssetRevision+=1;return Checked(m);
 }
-pub fn FindSlot(model: project.Model, id: string) -> int32 {
+pub fn FindSlot(model: Project.Model, id: string) -> int32 {
     for i in 0..model.Slots.Len() { if (model.Slots[i].Id == id) { return i; } }
     return -1;
 }
 // ID is immutable for update and independent of display name or bone rename.
-pub fn SetRegion(model: project.Model, id: string, name: string, bone: int32, asset: string, x: float64, y: float64, rotation: float64, width: float64, height: float64) -> EditResult {
+pub fn SetRegion(model: Project.Model, id: string, name: string, bone: int32, asset: string, x: float64, y: float64, rotation: float64, width: float64, height: float64) -> EditResult {
     var copy = Copy(model);
     if (!copy.Ok) { return copy; }
     var m = copy.Value;
     var index = FindSlot(m,id);
-    var region = new project.RegionSlot { Id: id, Name: name, BoneIndex: bone, AssetPath: asset, X: x, Y: y, Rotation: rotation, Width: width, Height: height };
+    var region = new Project.RegionSlot { Id: id, Name: name, BoneIndex: bone, AssetPath: asset, X: x, Y: y, Rotation: rotation, Width: width, Height: height };
     if (index < 0) {
-        if(m.DrawOrder.Len()==0 && m.SlotGroups.Len()>0){const order=project.AttachmentOrder(m);for j in 0..order.Len(){m.DrawOrder.Push(order[j].Id.AsBytes().AsString());}}
+        if(m.DrawOrder.Len()==0 && m.SlotGroups.Len()>0){const order=Project.AttachmentOrder(m);for j in 0..order.Len(){m.DrawOrder.Push(order[j].Id.AsBytes().AsString());}}
         m.Slots.Push(region); if(m.DrawOrder.Len()>0){m.DrawOrder.Push(id);}for i in 0..m.DrawKeys.Len(){m.DrawKeys[i].Ids.Push(id);} }
-    else { if(project.AtlasIndex(m,id)>=0 && m.Slots[index].AssetPath!=asset){return Failure("remove atlas rectangle before changing PNG path");} m.Slots[index] = region; }
+    else { if(Project.AtlasIndex(m,id)>=0 && m.Slots[index].AssetPath!=asset){return Failure("remove atlas rectangle before changing PNG path");} m.Slots[index] = region; }
     if(!m.BindAssetPath(id,asset)){return Failure("asset catalog binding refused");}
     return Checked(m);
 }
-pub fn RemoveRegion(model: project.Model, id: string) -> EditResult {
+pub fn RemoveRegion(model: Project.Model, id: string) -> EditResult {
     var copy = Copy(model);
     if (!copy.Ok) { return copy; }
     var m = copy.Value;
     var index = FindSlot(m,id);
     if (index < 0) { return Failure("unknown slot ID"); }
-    if(project.HasGeometryTint(m,id)){return Failure("clear geometry tint and keys before deletion");}
-    if(project.AttachmentGroupIndex(m,id)>=0){return Failure("remove attachment from logical slot group before deleting");}
-    var slots: [project.RegionSlot] = [];
+    if(Project.HasGeometryTint(m,id)){return Failure("clear geometry tint and keys before deletion");}
+    if(Project.AttachmentGroupIndex(m,id)>=0){return Failure("remove attachment from logical slot group before deleting");}
+    var slots: [Project.RegionSlot] = [];
     for i in 0..m.Slots.Len() { if (i != index) { slots.Push(m.Slots[i]); } }
     m.Slots = slots;
     if(!m.UnbindAsset(id)){return Failure("asset catalog unbind refused");}
@@ -626,32 +626,32 @@ pub fn RemoveRegion(model: project.Model, id: string) -> EditResult {
     return Checked(m);
 }
 
-pub fn FindMesh(model: project.Model, id: string) -> int32 {
+pub fn FindMesh(model: Project.Model, id: string) -> int32 {
     for i in 0..model.Meshes.Len() { if (model.Meshes[i].Id == id) { return i; } }
     return -1;
 }
-pub fn SetMesh(model: project.Model, mesh: project.MeshSlot) -> EditResult {
+pub fn SetMesh(model: Project.Model, mesh: Project.MeshSlot) -> EditResult {
     var copy = Copy(model);
     if (!copy.Ok) { return copy; }
     var m = copy.Value;
     // Copy caller-owned data before attaching it to the trial model.
-    var vertices: [project.MeshVertex] = [];
+    var vertices: [Project.MeshVertex] = [];
     if (mesh.Vertices.Len() > 1024 || mesh.Indices.Len() > 6144) { return Failure("mesh geometry limit"); }
     for i in 0..mesh.Vertices.Len() {
         var v = mesh.Vertices[i];
         if (v.Influences.Len() > 4) { return Failure("mesh influence limit"); }
-        var influences: [project.MeshInfluence] = [];
+        var influences: [Project.MeshInfluence] = [];
         for j in 0..v.Influences.Len() {
             var k = v.Influences[j];
-            influences.Push(new project.MeshInfluence { BoneIndex: k.BoneIndex, X: k.X, Y: k.Y, WeightUnits: k.WeightUnits });
+            influences.Push(new Project.MeshInfluence { BoneIndex: k.BoneIndex, X: k.X, Y: k.Y, WeightUnits: k.WeightUnits });
         }
-        vertices.Push(new project.MeshVertex { U: v.U, V: v.V, Influences: influences });
+        vertices.Push(new Project.MeshVertex { U: v.U, V: v.V, Influences: influences });
     }
     var indices: [int32] = [];
     for i in 0..mesh.Indices.Len() { indices.Push(mesh.Indices[i]); }
-    var owned = new project.MeshSlot { Id: mesh.Id, Name: mesh.Name, AssetPath: mesh.AssetPath, Vertices: vertices, Indices: indices };
+    var owned = new Project.MeshSlot { Id: mesh.Id, Name: mesh.Name, AssetPath: mesh.AssetPath, Vertices: vertices, Indices: indices };
     var index = FindMesh(m,mesh.Id);
-    if(index>=0 && project.HasDeform(m,mesh.Id)){
+    if(index>=0 && Project.HasDeform(m,mesh.Id)){
         const prior=m.Meshes[index];
         if(prior.Vertices.Len()!=owned.Vertices.Len() || prior.Indices.Len()!=owned.Indices.Len()){return Failure("remove deform keys before replacing geometry");}
         for j in 0..prior.Indices.Len(){if(prior.Indices[j]!=owned.Indices[j]){return Failure("remove deform keys before replacing geometry");}}
@@ -661,26 +661,26 @@ pub fn SetMesh(model: project.Model, mesh: project.MeshSlot) -> EditResult {
         }
     }
     if (index < 0) {
-        if(m.DrawOrder.Len()==0 && m.SlotGroups.Len()>0){const order=project.AttachmentOrder(m);for j in 0..order.Len(){m.DrawOrder.Push(order[j].Id.AsBytes().AsString());}}
+        if(m.DrawOrder.Len()==0 && m.SlotGroups.Len()>0){const order=Project.AttachmentOrder(m);for j in 0..order.Len(){m.DrawOrder.Push(order[j].Id.AsBytes().AsString());}}
         m.Meshes.Push(owned); if(m.DrawOrder.Len()>0){m.DrawOrder.Push(mesh.Id);}for i in 0..m.DrawKeys.Len(){m.DrawKeys[i].Ids.Push(mesh.Id);} } else {
-        if(project.MeshMetadataIndex(m,mesh.Id)>=0){
+        if(Project.MeshMetadataIndex(m,mesh.Id)>=0){
             const prior=m.Meshes[index];if(prior.Vertices.Len()!=owned.Vertices.Len() || prior.Indices.Len()!=owned.Indices.Len()){return Failure("clear mesh topology metadata before changing topology");}
             for j in 0..prior.Indices.Len(){if(prior.Indices[j]!=owned.Indices[j]){return Failure("clear mesh topology metadata before changing topology");}}
         }
-        if(project.AtlasIndex(m,mesh.Id)>=0 && m.Meshes[index].AssetPath!=mesh.AssetPath){return Failure("remove atlas rectangle before changing PNG path");} m.Meshes[index] = owned; }
+        if(Project.AtlasIndex(m,mesh.Id)>=0 && m.Meshes[index].AssetPath!=mesh.AssetPath){return Failure("remove atlas rectangle before changing PNG path");} m.Meshes[index] = owned; }
     if(!m.BindAssetPath(mesh.Id,mesh.AssetPath)){return Failure("asset catalog binding refused");}
     return Checked(m);
 }
-pub fn RemoveMesh(model: project.Model, id: string) -> EditResult {
+pub fn RemoveMesh(model: Project.Model, id: string) -> EditResult {
     var copy = Copy(model);
     if (!copy.Ok) { return copy; }
     var m = copy.Value;
     var index = FindMesh(m,id);
     if (index < 0) { return Failure("unknown mesh ID"); }
-    if(project.HasGeometryTint(m,id)){return Failure("clear geometry tint and keys before deletion");}
-    if(project.HasDeform(m,id)){return Failure("remove deform keys before deleting mesh");}
-    if(project.AttachmentGroupIndex(m,id)>=0){return Failure("remove attachment from logical slot group before deleting");}
-    var meshes: [project.MeshSlot] = [];
+    if(Project.HasGeometryTint(m,id)){return Failure("clear geometry tint and keys before deletion");}
+    if(Project.HasDeform(m,id)){return Failure("remove deform keys before deleting mesh");}
+    if(Project.AttachmentGroupIndex(m,id)>=0){return Failure("remove attachment from logical slot group before deleting");}
+    var meshes: [Project.MeshSlot] = [];
     for i in 0..m.Meshes.Len() { if (i != index) { meshes.Push(m.Meshes[i]); } }
     m.Meshes = meshes;
     if(!m.UnbindAsset(id)){return Failure("asset catalog unbind refused");}
@@ -690,101 +690,101 @@ pub fn RemoveMesh(model: project.Model, id: string) -> EditResult {
     m.DrawKeys=WithoutDrawAttachment(m,id);
     return Checked(m);
 }
-fn WithoutMeshMetadata(m:project.Model,id:string)->[project.MeshMetadata]{
-    var rows:[project.MeshMetadata]=[];for i in 0..m.MeshMetadata.Len(){const r=m.MeshMetadata[i];if(r.Id!=id){
+fn WithoutMeshMetadata(m:Project.Model,id:string)->[Project.MeshMetadata]{
+    var rows:[Project.MeshMetadata]=[];for i in 0..m.MeshMetadata.Len(){const r=m.MeshMetadata[i];if(r.Id!=id){
         var edges:[int32]=[];for j in 0..r.Edges.Len(){edges.Push(r.Edges[j]);}
-        rows.Push(new project.MeshMetadata{Id:r.Id,Mask:r.Mask,Hull:r.Hull,EdgeScale:r.EdgeScale,Width:r.Width,Height:r.Height,Edges:edges});
+        rows.Push(new Project.MeshMetadata{Id:r.Id,Mask:r.Mask,Hull:r.Hull,EdgeScale:r.EdgeScale,Width:r.Width,Height:r.Height,Edges:edges});
     }}return rows;
 }
-pub fn SetMeshMetadata(model:project.Model,id:string,mask:int32,hull:int32,scale:int32,width:float64,height:float64,edges:[int32])->EditResult{
+pub fn SetMeshMetadata(model:Project.Model,id:string,mask:int32,hull:int32,scale:int32,width:float64,height:float64,edges:[int32])->EditResult{
     var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
     if(FindMesh(m,id)<0 || edges.Len()>6144){return Failure("unknown mesh or edge budget");}
     var owned:[int32]=[];for i in 0..edges.Len(){owned.Push(edges[i]);}
-    const row=new project.MeshMetadata{Id:id,Mask:mask,Hull:hull,EdgeScale:scale,Width:width,Height:height,Edges:owned};
-    const index=project.MeshMetadataIndex(m,id);if(index<0){m.MeshMetadata.Push(row);}else{m.MeshMetadata[index]=row;}
+    const row=new Project.MeshMetadata{Id:id,Mask:mask,Hull:hull,EdgeScale:scale,Width:width,Height:height,Edges:owned};
+    const index=Project.MeshMetadataIndex(m,id);if(index<0){m.MeshMetadata.Push(row);}else{m.MeshMetadata[index]=row;}
     return Checked(m);
 }
-pub fn ClearMeshMetadata(model:project.Model,id:string)->EditResult{
-    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;if(project.MeshMetadataIndex(m,id)<0){return Failure("mesh has no author metadata");}
+pub fn ClearMeshMetadata(model:Project.Model,id:string)->EditResult{
+    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;if(Project.MeshMetadataIndex(m,id)<0){return Failure("mesh has no author metadata");}
     m.MeshMetadata=WithoutMeshMetadata(m,id);return Checked(m);
 }
-fn WithoutAtlas(m:project.Model,id:string)->[project.AtlasRect]{
-    var rows:[project.AtlasRect]=[];
-    for i in 0..m.Atlas.Len(){const r=m.Atlas[i];if(r.Id!=id){rows.Push(new project.AtlasRect{Id:r.Id,X:r.X,Y:r.Y,Width:r.Width,Height:r.Height,OriginalWidth:r.OriginalWidth,OriginalHeight:r.OriginalHeight,OffsetX:r.OffsetX,OffsetY:r.OffsetY,Rotation:r.Rotation});}}
+fn WithoutAtlas(m:Project.Model,id:string)->[Project.AtlasRect]{
+    var rows:[Project.AtlasRect]=[];
+    for i in 0..m.Atlas.Len(){const r=m.Atlas[i];if(r.Id!=id){rows.Push(new Project.AtlasRect{Id:r.Id,X:r.X,Y:r.Y,Width:r.Width,Height:r.Height,OriginalWidth:r.OriginalWidth,OriginalHeight:r.OriginalHeight,OffsetX:r.OffsetX,OffsetY:r.OffsetY,Rotation:r.Rotation});}}
     return rows;
 }
-pub fn SetAtlasRect(model:project.Model,id:string,x:int32,y:int32,w:int32,h:int32)->EditResult{
-    if(!project.ValidAtlasDimensions(x,y,w,h)){return Failure("invalid atlas rectangle dimensions");}
+pub fn SetAtlasRect(model:Project.Model,id:string,x:int32,y:int32,w:int32,h:int32)->EditResult{
+    if(!Project.ValidAtlasDimensions(x,y,w,h)){return Failure("invalid atlas rectangle dimensions");}
     var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
-    const rect=new project.AtlasRect{Id:id,X:x,Y:y,Width:w,Height:h,OriginalWidth:0,OriginalHeight:0,OffsetX:0,OffsetY:0,Rotation:0};
-    const index=project.AtlasIndex(m,id);
+    const rect=new Project.AtlasRect{Id:id,X:x,Y:y,Width:w,Height:h,OriginalWidth:0,OriginalHeight:0,OffsetX:0,OffsetY:0,Rotation:0};
+    const index=Project.AtlasIndex(m,id);
     if(index<0){m.Atlas.Push(rect);}else{m.Atlas[index]=rect;}
     return Checked(m);
 }
-pub fn BindAtlasRect(model:project.Model,id:string,asset:string,x:int32,y:int32,w:int32,h:int32)->EditResult{
+pub fn BindAtlasRect(model:Project.Model,id:string,asset:string,x:int32,y:int32,w:int32,h:int32)->EditResult{
     return BindAtlasFrame(model,id,asset,x,y,w,h,0,0,0,0,0);
 }
-pub fn BindAtlasFrame(model:project.Model,id:string,asset:string,x:int32,y:int32,w:int32,h:int32,ow:int32,oh:int32,ox:int32,oy:int32,rotation:int32)->EditResult{
-    const r=new project.AtlasRect{Id:id,X:x,Y:y,Width:w,Height:h,OriginalWidth:ow,OriginalHeight:oh,OffsetX:ox,OffsetY:oy,Rotation:rotation};
-    if(!project.ValidAtlasFrame(r)){return Failure("invalid atlas frame");}
+pub fn BindAtlasFrame(model:Project.Model,id:string,asset:string,x:int32,y:int32,w:int32,h:int32,ow:int32,oh:int32,ox:int32,oy:int32,rotation:int32)->EditResult{
+    const r=new Project.AtlasRect{Id:id,X:x,Y:y,Width:w,Height:h,OriginalWidth:ow,OriginalHeight:oh,OffsetX:ox,OffsetY:oy,Rotation:rotation};
+    if(!Project.ValidAtlasFrame(r)){return Failure("invalid atlas frame");}
     var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
     const region=FindSlot(m,id);const mesh=FindMesh(m,id);
     if(region>=0){m.Slots[region].AssetPath=asset;}
     else if(mesh>=0){m.Meshes[mesh].AssetPath=asset;}else{return Failure("unknown atlas attachment");}
     if(!m.BindAssetPath(id,asset)){return Failure("asset catalog binding refused");}
-    const i=project.AtlasIndex(m,id);if(i>=0){m.Atlas[i]=r;}else{m.Atlas.Push(r);}
+    const i=Project.AtlasIndex(m,id);if(i>=0){m.Atlas[i]=r;}else{m.Atlas.Push(r);}
     return Checked(m);
 }
-pub fn RemoveAtlasRect(model:project.Model,id:string)->EditResult{
+pub fn RemoveAtlasRect(model:Project.Model,id:string)->EditResult{
     var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
-    if(project.AtlasIndex(m,id)<0){return Failure("unknown atlas rectangle");}
+    if(Project.AtlasIndex(m,id)<0){return Failure("unknown atlas rectangle");}
     m.Atlas=WithoutAtlas(m,id);return Checked(m);
 }
-fn CopySlotGroups(model:project.Model)->[project.SlotGroup]{
-    var groups:[project.SlotGroup]=[];for i in 0..model.SlotGroups.Len(){const g=model.SlotGroups[i];var members:[string]=[];for j in 0..g.Members.Len(){members.Push(g.Members[j]);}groups.Push(new project.SlotGroup{Id:g.Id,Setup:g.Setup,Members:members});}return groups;
+fn CopySlotGroups(model:Project.Model)->[Project.SlotGroup]{
+    var groups:[Project.SlotGroup]=[];for i in 0..model.SlotGroups.Len(){const g=model.SlotGroups[i];var members:[string]=[];for j in 0..g.Members.Len(){members.Push(g.Members[j]);}groups.Push(new Project.SlotGroup{Id:g.Id,Setup:g.Setup,Members:members});}return groups;
 }
-fn CopyAttachmentKeys(model:project.Model)->[project.AttachmentKey]{
-    var keys:[project.AttachmentKey]=[];for i in 0..model.AttachmentKeys.Len(){const k=model.AttachmentKeys[i];keys.Push(new project.AttachmentKey{ClipIndex:k.ClipIndex,Time:k.Time,GroupId:k.GroupId,Active:k.Active});}return keys;
+fn CopyAttachmentKeys(model:Project.Model)->[Project.AttachmentKey]{
+    var keys:[Project.AttachmentKey]=[];for i in 0..model.AttachmentKeys.Len(){const k=model.AttachmentKeys[i];keys.Push(new Project.AttachmentKey{ClipIndex:k.ClipIndex,Time:k.Time,GroupId:k.GroupId,Active:k.Active});}return keys;
 }
-pub fn SetSlotGroup(model:project.Model,id:string,setup:string,members:[string])->EditResult{
-    if(project.SkinSlotIndex(model,id)>=0){return Failure("use skin placeholder edits for managed slot");}
+pub fn SetSlotGroup(model:Project.Model,id:string,setup:string,members:[string])->EditResult{
+    if(Project.SkinSlotIndex(model,id)>=0){return Failure("use skin placeholder edits for managed slot");}
     if(members.Len()==0 || members.Len()>288){return Failure("slot group membership limit");}
     var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
     var owned:[string]=[];for i in 0..members.Len(){owned.Push(members[i]);}
-    const g=new project.SlotGroup{Id:id,Setup:setup,Members:owned};const index=project.FindSlotGroup(m,id);
+    const g=new Project.SlotGroup{Id:id,Setup:setup,Members:owned};const index=Project.FindSlotGroup(m,id);
     if(index<0){m.SlotGroups.Push(g);}else{m.SlotGroups[index]=g;}return Checked(m);
 }
-pub fn RemoveSlotGroup(model:project.Model,id:string)->EditResult{
-    if(project.SkinSlotIndex(model,id)>=0){return Failure("use skin placeholder edits for managed slot");}
+pub fn RemoveSlotGroup(model:Project.Model,id:string)->EditResult{
+    if(Project.SkinSlotIndex(model,id)>=0){return Failure("use skin placeholder edits for managed slot");}
     var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
-    const index=project.FindSlotGroup(m,id);if(index<0){return Failure("unknown slot group");}
+    const index=Project.FindSlotGroup(m,id);if(index<0){return Failure("unknown slot group");}
     for i in 0..m.AttachmentKeys.Len(){if(m.AttachmentKeys[i].GroupId==id){return Failure("remove attachment switch keys before ungrouping");}}
-    var groups:[project.SlotGroup]=[];for i in 0..m.SlotGroups.Len(){if(i!=index){groups.Push(m.SlotGroups[i]);}}m.SlotGroups=groups;return Checked(m);
+    var groups:[Project.SlotGroup]=[];for i in 0..m.SlotGroups.Len(){if(i!=index){groups.Push(m.SlotGroups[i]);}}m.SlotGroups=groups;return Checked(m);
 }
-pub fn SetAttachmentKey(model:project.Model,clip:int32,time:float64,group:string,active:string)->EditResult{
-    if(project.SkinSlotIndex(model,group)>=0){return Failure("use skin placeholder edits for managed slot");}
+pub fn SetAttachmentKey(model:Project.Model,clip:int32,time:float64,group:string,active:string)->EditResult{
+    if(Project.SkinSlotIndex(model,group)>=0){return Failure("use skin placeholder edits for managed slot");}
     var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
-    const key=new project.AttachmentKey{ClipIndex:clip,Time:time,GroupId:group,Active:active};const index=project.AttachmentKeyIndex(m,clip,time,group);
+    const key=new Project.AttachmentKey{ClipIndex:clip,Time:time,GroupId:group,Active:active};const index=Project.AttachmentKeyIndex(m,clip,time,group);
     if(index>=0){m.AttachmentKeys[index]=key;return Checked(m);}
-    var keys:[project.AttachmentKey]=[];var inserted=false;
+    var keys:[Project.AttachmentKey]=[];var inserted=false;
     for i in 0..m.AttachmentKeys.Len(){const k=m.AttachmentKeys[i];if(!inserted && (k.ClipIndex>clip || (k.ClipIndex==clip && k.Time>time))){keys.Push(key);inserted=true;}keys.Push(k);}
     if(!inserted){keys.Push(key);}m.AttachmentKeys=keys;return Checked(m);
 }
-pub fn RemoveAttachmentKey(model:project.Model,clip:int32,time:float64,group:string)->EditResult{
-    if(project.SkinSlotIndex(model,group)>=0){return Failure("use skin placeholder edits for managed slot");}
+pub fn RemoveAttachmentKey(model:Project.Model,clip:int32,time:float64,group:string)->EditResult{
+    if(Project.SkinSlotIndex(model,group)>=0){return Failure("use skin placeholder edits for managed slot");}
     var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
-    const index=project.AttachmentKeyIndex(m,clip,time,group);if(index<0){return Failure("unknown attachment switch key");}
-    var keys:[project.AttachmentKey]=[];for i in 0..m.AttachmentKeys.Len(){if(i!=index){keys.Push(m.AttachmentKeys[i]);}}m.AttachmentKeys=keys;return Checked(m);
+    const index=Project.AttachmentKeyIndex(m,clip,time,group);if(index<0){return Failure("unknown attachment switch key");}
+    var keys:[Project.AttachmentKey]=[];for i in 0..m.AttachmentKeys.Len(){if(i!=index){keys.Push(m.AttachmentKeys[i]);}}m.AttachmentKeys=keys;return Checked(m);
 }
-fn BlockStart(model:project.Model,ids:[string],index:int32)->int32{
-    const group=project.AttachmentGroupIndex(model,ids[index]);var first=index;
-    if(group>=0){while(first>0 && project.AttachmentGroupIndex(model,ids[first-1])==group){first-=1;}}return first;
+fn BlockStart(model:Project.Model,ids:[string],index:int32)->int32{
+    const group=Project.AttachmentGroupIndex(model,ids[index]);var first=index;
+    if(group>=0){while(first>0 && Project.AttachmentGroupIndex(model,ids[first-1])==group){first-=1;}}return first;
 }
-fn BlockEnd(model:project.Model,ids:[string],index:int32)->int32{
-    const group=project.AttachmentGroupIndex(model,ids[index]);var end=index+1;
-    if(group>=0){while(end<ids.Len() && project.AttachmentGroupIndex(model,ids[end])==group){end+=1;}}return end;
+fn BlockEnd(model:Project.Model,ids:[string],index:int32)->int32{
+    const group=Project.AttachmentGroupIndex(model,ids[index]);var end=index+1;
+    if(group>=0){while(end<ids.Len() && Project.AttachmentGroupIndex(model,ids[end])==group){end+=1;}}return end;
 }
-fn MoveLayer(model:project.Model,ids:[string],id:string,direction:int32)->[string]{
+fn MoveLayer(model:Project.Model,ids:[string],id:string,direction:int32)->[string]{
     var at:int32=-1;for i in 0..ids.Len(){if(ids[i]==id){at=i;}}if(at<0){return [];}
     const first=BlockStart(model,ids,at);const end=BlockEnd(model,ids,at);var result:[string]=[];
     if(direction==-1){
@@ -796,71 +796,71 @@ fn MoveLayer(model:project.Model,ids:[string],id:string,direction:int32)->[strin
     }
     return result;
 }
-fn CopyDrawKeys(model:project.Model)->[project.DrawKey]{
-    var keys:[project.DrawKey]=[];
-    for i in 0..model.DrawKeys.Len(){const k=model.DrawKeys[i];var ids:[string]=[];for j in 0..k.Ids.Len(){ids.Push(k.Ids[j]);}keys.Push(new project.DrawKey{ClipIndex:k.ClipIndex,Time:k.Time,Ids:ids});}return keys;
+fn CopyDrawKeys(model:Project.Model)->[Project.DrawKey]{
+    var keys:[Project.DrawKey]=[];
+    for i in 0..model.DrawKeys.Len(){const k=model.DrawKeys[i];var ids:[string]=[];for j in 0..k.Ids.Len(){ids.Push(k.Ids[j]);}keys.Push(new Project.DrawKey{ClipIndex:k.ClipIndex,Time:k.Time,Ids:ids});}return keys;
 }
-fn WithoutDrawAttachment(model:project.Model,id:string)->[project.DrawKey]{
-    var keys:[project.DrawKey]=[];
-    for i in 0..model.DrawKeys.Len(){const k=model.DrawKeys[i];var ids:[string]=[];for j in 0..k.Ids.Len(){if(k.Ids[j]!=id){ids.Push(k.Ids[j]);}}if(ids.Len()>0){keys.Push(new project.DrawKey{ClipIndex:k.ClipIndex,Time:k.Time,Ids:ids});}}return keys;
+fn WithoutDrawAttachment(model:Project.Model,id:string)->[Project.DrawKey]{
+    var keys:[Project.DrawKey]=[];
+    for i in 0..model.DrawKeys.Len(){const k=model.DrawKeys[i];var ids:[string]=[];for j in 0..k.Ids.Len(){if(k.Ids[j]!=id){ids.Push(k.Ids[j]);}}if(ids.Len()>0){keys.Push(new Project.DrawKey{ClipIndex:k.ClipIndex,Time:k.Time,Ids:ids});}}return keys;
 }
-pub fn SetDrawKey(model:project.Model,clip:int32,time:float64,ids:[string])->EditResult{
+pub fn SetDrawKey(model:Project.Model,clip:int32,time:float64,ids:[string])->EditResult{
     var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
     if(ids.Len()>289){return Failure("draw key ID limit");}
     var owned:[string]=[];for i in 0..ids.Len(){owned.Push(ids[i]);}
-    const candidate=new project.DrawKey{ClipIndex:clip,Time:time,Ids:owned};
-    const index=project.DrawKeyIndex(m,clip,time);if(index>=0){m.DrawKeys[index]=candidate;return Checked(m);}
-    var keys:[project.DrawKey]=[];var inserted=false;
+    const candidate=new Project.DrawKey{ClipIndex:clip,Time:time,Ids:owned};
+    const index=Project.DrawKeyIndex(m,clip,time);if(index>=0){m.DrawKeys[index]=candidate;return Checked(m);}
+    var keys:[Project.DrawKey]=[];var inserted=false;
     for i in 0..m.DrawKeys.Len(){const k=m.DrawKeys[i];if(!inserted && (k.ClipIndex>clip || (k.ClipIndex==clip && k.Time>time))){keys.Push(candidate);inserted=true;}keys.Push(k);}
     if(!inserted){keys.Push(candidate);}m.DrawKeys=keys;return Checked(m);
 }
-pub fn RemoveDrawKey(model:project.Model,clip:int32,time:float64)->EditResult{
+pub fn RemoveDrawKey(model:Project.Model,clip:int32,time:float64)->EditResult{
     var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
-    const index=project.DrawKeyIndex(m,clip,time);if(index<0){return Failure("unknown animated draw order key");}
-    var keys:[project.DrawKey]=[];for i in 0..m.DrawKeys.Len(){if(i!=index){keys.Push(m.DrawKeys[i]);}}m.DrawKeys=keys;return Checked(m);
+    const index=Project.DrawKeyIndex(m,clip,time);if(index<0){return Failure("unknown animated draw order key");}
+    var keys:[Project.DrawKey]=[];for i in 0..m.DrawKeys.Len(){if(i!=index){keys.Push(m.DrawKeys[i]);}}m.DrawKeys=keys;return Checked(m);
 }
-pub fn MoveDrawKeyOrder(model:project.Model,clip:int32,time:float64,id:string,direction:int32)->EditResult{
+pub fn MoveDrawKeyOrder(model:Project.Model,clip:int32,time:float64,id:string,direction:int32)->EditResult{
     if(direction!=1 && direction!=-1){return Failure("expected draw neighbor direction");}
-    const order=project.AttachmentOrderAt(model,clip,time);var ids:[string]=[];
+    const order=Project.AttachmentOrderAt(model,clip,time);var ids:[string]=[];
     for i in 0..order.Len(){ids.Push(order[i].Id);}
     const moved=MoveLayer(model,ids,id,direction);if(moved.Len()==0){return Failure("draw layer boundary");}return SetDrawKey(model,clip,time,moved);
 }
-fn WithoutAttachment(m:project.Model,id:string)->[string]{
+fn WithoutAttachment(m:Project.Model,id:string)->[string]{
     var ids:[string]=[];for i in 0..m.DrawOrder.Len(){if(m.DrawOrder[i]!=id){ids.Push(m.DrawOrder[i]);}}return ids;
 }
 fn InsertMask(ids:[string],id:string,before:string)->[string]{
     var out:[string]=[];var inserted=false;for i in 0..ids.Len(){const current=ids[i];if(current==before){out.Push(id.AsBytes().AsString());inserted=true;}out.Push(current.AsBytes().AsString());}
     if(before==""){out.Push(id.AsBytes().AsString());inserted=true;}if(!inserted){return [];}return out;
 }
-pub fn SetClipping(model:project.Model,id:string,name:string,bone:int32,endKind:int32,endId:string,color:string,before:string,points:[float64])->EditResult{
+pub fn SetClipping(model:Project.Model,id:string,name:string,bone:int32,endKind:int32,endId:string,color:string,before:string,points:[float64])->EditResult{
     var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
     if(m.Clippings.Len()>0&&m.Clippings[0].Id!=id){return Failure("only one clipping attachment; remove it first");}
-    var owned:[float64]=[];for i in 0..points.Len(){owned.Push(points[i]);}const mask=new project.Clipping{Id:id.AsBytes().AsString(),Name:name.AsBytes().AsString(),BoneIndex:bone,EndKind:endKind,EndId:endId.AsBytes().AsString(),Color:color.AsBytes().AsString(),Points:owned};
+    var owned:[float64]=[];for i in 0..points.Len(){owned.Push(points[i]);}const mask=new Project.Clipping{Id:id.AsBytes().AsString(),Name:name.AsBytes().AsString(),BoneIndex:bone,EndKind:endKind,EndId:endId.AsBytes().AsString(),Color:color.AsBytes().AsString(),Points:owned};
     if(m.Clippings.Len()==1){if(before!=""){return Failure("use draw-order edit to move existing clipping");}m.Clippings[0]=mask;return Checked(m);}
-    const order=project.AttachmentOrder(m);var ids:[string]=[];for i in 0..order.Len(){ids.Push(order[i].Id.AsBytes().AsString());}const setup=InsertMask(ids,id,before);if(setup.Len()==0){return Failure("unknown clipping insert position");}
+    const order=Project.AttachmentOrder(m);var ids:[string]=[];for i in 0..order.Len(){ids.Push(order[i].Id.AsBytes().AsString());}const setup=InsertMask(ids,id,before);if(setup.Len()==0){return Failure("unknown clipping insert position");}
     m.Clippings.Push(mask);m.DrawOrder=setup;for i in 0..m.DrawKeys.Len(){const next=InsertMask(m.DrawKeys[i].Ids,id,before);if(next.Len()==0){return Failure("clipping insertion conflicts with held order");}m.DrawKeys[i].Ids=next;}return Checked(m);
 }
-pub fn RemoveClipping(model:project.Model,id:string)->EditResult{
-    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;if(project.ClippingIndex(m,id)<0){return Failure("unknown clipping attachment");}m.Clippings=[];
+pub fn RemoveClipping(model:Project.Model,id:string)->EditResult{
+    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;if(Project.ClippingIndex(m,id)<0){return Failure("unknown clipping attachment");}m.Clippings=[];
     m.DrawOrder=WithoutAttachment(m,id);for i in 0..m.DrawKeys.Len(){var ids:[string]=[];for j in 0..m.DrawKeys[i].Ids.Len(){const item=m.DrawKeys[i].Ids[j];if(item!=id){ids.Push(item.AsBytes().AsString());}}m.DrawKeys[i].Ids=ids;}return Checked(m);
 }
-pub fn SetDrawOrder(model:project.Model,ids:[string])->EditResult{
+pub fn SetDrawOrder(model:Project.Model,ids:[string])->EditResult{
     if(ids.Len()>289){return Failure("draw order count limit");}
     var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
     var owned:[string]=[];for i in 0..ids.Len(){owned.Push(ids[i]);}
     m.DrawOrder=owned;return Checked(m);
 }
-pub fn MoveDrawOrder(model:project.Model,id:string,direction:int32)->EditResult{
+pub fn MoveDrawOrder(model:Project.Model,id:string,direction:int32)->EditResult{
     if(direction!=1 && direction!=-1){return Failure("expected earlier or later");}
-    const order=project.AttachmentOrder(model);var ids:[string]=[];
+    const order=Project.AttachmentOrder(model);var ids:[string]=[];
     for i in 0..order.Len(){ids.Push(order[i].Id);}
     const moved=MoveLayer(model,ids,id,direction);if(moved.Len()==0){return Failure("draw layer boundary or unknown ID");}return SetDrawOrder(model,moved);
 }
 // Explicit conversion of a rigid region into a two-triangle rigid-weight mesh.
 // Preserve ID/name/path, binding bone and exact local shape; retain explicit
 // draw position, or follow the legacy implicit region-then-mesh convention.
-pub fn ConvertRegionToMesh(model:project.Model,id:string)->EditResult {
-    const managed=project.AttachmentGroupIndex(model,id);if(managed>=0 && project.SkinSlotIndex(model,model.SlotGroups[managed].Id)>=0){return Failure("skin-managed region conversion requires explicit variant migration");}
+pub fn ConvertRegionToMesh(model:Project.Model,id:string)->EditResult {
+    const managed=Project.AttachmentGroupIndex(model,id);if(managed>=0 && Project.SkinSlotIndex(model,model.SlotGroups[managed].Id)>=0){return Failure("skin-managed region conversion requires explicit variant migration");}
     const index=FindSlot(model,id);if(index<0){return Failure("unknown region");}
     const region=model.Slots[index];
     const radians=region.Rotation*0.017453292519943295;
@@ -869,110 +869,110 @@ pub fn ConvertRegionToMesh(model:project.Model,id:string)->EditResult {
     const xs:[float64]=[-halfW,halfW,halfW,-halfW];
     const ys:[float64]=[halfH,halfH,-halfH,-halfH];
     const us:[float64]=[0.0,1.0,1.0,0.0];const vs:[float64]=[0.0,0.0,1.0,1.0];
-    var vertices:[project.MeshVertex]=[];
+    var vertices:[Project.MeshVertex]=[];
     for i in 0..4 {
         const x=region.X+xs[i]*c-ys[i]*s;const y=region.Y+xs[i]*s+ys[i]*c;
-        vertices.Push(new project.MeshVertex{U:us[i],V:vs[i],Influences:[new project.MeshInfluence{BoneIndex:region.BoneIndex,X:x,Y:y,WeightUnits:1000000}]});
+        vertices.Push(new Project.MeshVertex{U:us[i],V:vs[i],Influences:[new Project.MeshInfluence{BoneIndex:region.BoneIndex,X:x,Y:y,WeightUnits:1000000}]});
     }
-    const grouped=project.AttachmentGroupIndex(model,id)>=0;
-    var removed=new EditResult{Ok:false,Value:project.NewEmpty("Invalid"),Error:"conversion failed"};
+    const grouped=Project.AttachmentGroupIndex(model,id)>=0;
+    var removed=new EditResult{Ok:false,Value:Project.NewEmpty("Invalid"),Error:"conversion failed"};
     if(grouped){const copy=Copy(model);if(!copy.Ok){return copy;}var working=copy.Value;working.SlotGroups=[];working.AttachmentKeys=[];removed=RemoveRegion(working,id);}
     else{removed=RemoveRegion(model,id);}if(!removed.Ok){return removed;}
-    const converted=SetMesh(removed.Value,new project.MeshSlot{Id:id,Name:region.Name,AssetPath:region.AssetPath,Vertices:vertices,Indices:[0,1,2,0,2,3]});
+    const converted=SetMesh(removed.Value,new Project.MeshSlot{Id:id,Name:region.Name,AssetPath:region.AssetPath,Vertices:vertices,Indices:[0,1,2,0,2,3]});
     if(!converted.Ok){return converted;}
     var result=converted;
-    if(model.DrawOrder.Len()>0 || grouped){const order=project.AttachmentOrder(model);var ids:[string]=[];for i in 0..order.Len(){ids.Push(order[i].Id);}result=SetDrawOrder(result.Value,ids);if(!result.Ok){return result;}}
-    const at=project.AtlasIndex(model,id);
+    if(model.DrawOrder.Len()>0 || grouped){const order=Project.AttachmentOrder(model);var ids:[string]=[];for i in 0..order.Len(){ids.Push(order[i].Id);}result=SetDrawOrder(result.Value,ids);if(!result.Ok){return result;}}
+    const at=Project.AtlasIndex(model,id);
     if(at>=0){const rect=model.Atlas[at];result=BindAtlasFrame(result.Value,id,region.AssetPath,rect.X,rect.Y,rect.Width,rect.Height,rect.OriginalWidth,rect.OriginalHeight,rect.OffsetX,rect.OffsetY,rect.Rotation);if(!result.Ok){return result;}}
     if(model.DrawKeys.Len()>0 || grouped){var convertedModel=result.Value;convertedModel.DrawKeys=CopyDrawKeys(model);if(grouped){convertedModel.SlotGroups=CopySlotGroups(model);convertedModel.AttachmentKeys=CopyAttachmentKeys(model);}return Checked(convertedModel);}
     return result;
 }
-pub fn SetIk(model:project.Model,id:string,root:int32,child:int32,targetX:float64,targetY:float64,bend:int32)->EditResult {
+pub fn SetIk(model:Project.Model,id:string,root:int32,child:int32,targetX:float64,targetY:float64,bend:int32)->EditResult {
     var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
-    const index=project.FindIk(m,id);if(index>=0&&project.IkTargetBone(m,id)>=0&&(m.Ik[index].TargetX!=targetX||m.Ik[index].TargetY!=targetY)){return Failure("unbind IK target bone before editing static world target");}const row=new project.IkConstraint{Id:id,Root:root,Child:child,TargetX:targetX,TargetY:targetY,Bend:bend};
+    const index=Project.FindIk(m,id);if(index>=0&&Project.IkTargetBone(m,id)>=0&&(m.Ik[index].TargetX!=targetX||m.Ik[index].TargetY!=targetY)){return Failure("unbind IK target bone before editing static world target");}const row=new Project.IkConstraint{Id:id,Root:root,Child:child,TargetX:targetX,TargetY:targetY,Bend:bend};
     if(index>=0){m.Ik[index]=row;}else{if(m.Ik.Len()>=32){return Failure("IK count limit");}m.Ik.Push(row);}
     return Checked(m);
 }
-pub fn RemoveIk(model:project.Model,id:string)->EditResult {
+pub fn RemoveIk(model:Project.Model,id:string)->EditResult {
     var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
-    if(project.FindIk(m,id)<0){return Failure("unknown IK constraint");}
-    var remaining:[project.IkConstraint]=[];for i in 0..m.Ik.Len(){const c=m.Ik[i];if(c.Id!=id){remaining.Push(new project.IkConstraint{Id:c.Id,Root:c.Root,Child:c.Child,TargetX:c.TargetX,TargetY:c.TargetY,Bend:c.Bend});}}m.Ik=remaining;var bindings:[project.IkBinding]=[];for i in 0..m.IkBindings.Len(){if(m.IkBindings[i].Id!=id){bindings.Push(m.IkBindings[i]);}}m.IkBindings=bindings;var mixes:[project.IkMix]=[];for i in 0..m.IkMixes.Len(){if(m.IkMixes[i].Id!=id){mixes.Push(m.IkMixes[i]);}}m.IkMixes=mixes;
-    var keys:[project.IkKey]=[];for i in 0..m.IkKeys.Len(){if(m.IkKeys[i].Id!=id){keys.Push(m.IkKeys[i]);}}m.IkKeys=keys;return Checked(m);
+    if(Project.FindIk(m,id)<0){return Failure("unknown IK constraint");}
+    var remaining:[Project.IkConstraint]=[];for i in 0..m.Ik.Len(){const c=m.Ik[i];if(c.Id!=id){remaining.Push(new Project.IkConstraint{Id:c.Id,Root:c.Root,Child:c.Child,TargetX:c.TargetX,TargetY:c.TargetY,Bend:c.Bend});}}m.Ik=remaining;var bindings:[Project.IkBinding]=[];for i in 0..m.IkBindings.Len(){if(m.IkBindings[i].Id!=id){bindings.Push(m.IkBindings[i]);}}m.IkBindings=bindings;var mixes:[Project.IkMix]=[];for i in 0..m.IkMixes.Len(){if(m.IkMixes[i].Id!=id){mixes.Push(m.IkMixes[i]);}}m.IkMixes=mixes;
+    var keys:[Project.IkKey]=[];for i in 0..m.IkKeys.Len(){if(m.IkKeys[i].Id!=id){keys.Push(m.IkKeys[i]);}}m.IkKeys=keys;return Checked(m);
 }
-pub fn BindIkTarget(model:project.Model,id:string,bone:int32)->EditResult{
-    if(!project.CanBindIkTarget(model,id,bone)){return Failure("invalid or coupled IK target bone, or world keys still exist");}var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
-    const at=project.IkBindingIndex(m,id);const binding=new project.IkBinding{Id:id,BoneIndex:bone};if(at>=0){m.IkBindings[at]=binding;}else{m.IkBindings.Push(binding);}return Checked(m);
+pub fn BindIkTarget(model:Project.Model,id:string,bone:int32)->EditResult{
+    if(!Project.CanBindIkTarget(model,id,bone)){return Failure("invalid or coupled IK target bone, or world keys still exist");}var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
+    const at=Project.IkBindingIndex(m,id);const binding=new Project.IkBinding{Id:id,BoneIndex:bone};if(at>=0){m.IkBindings[at]=binding;}else{m.IkBindings.Push(binding);}return Checked(m);
 }
-pub fn UnbindIkTarget(model:project.Model,id:string)->EditResult{
-    if(project.IkBindingIndex(model,id)<0){return Failure("IK constraint has no target bone");}const target=project.IkWorldTarget(model,id,-1,0.0);if(target.Len()!=2||!project.ValidIkValue(0,target[0])||!project.ValidIkValue(1,target[1])){return Failure("target setup world position cannot be represented");}
-    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;const index=project.FindIk(m,id);m.Ik[index].TargetX=target[0];m.Ik[index].TargetY=target[1];var bindings:[project.IkBinding]=[];
+pub fn UnbindIkTarget(model:Project.Model,id:string)->EditResult{
+    if(Project.IkBindingIndex(model,id)<0){return Failure("IK constraint has no target bone");}const target=Project.IkWorldTarget(model,id,-1,0.0);if(target.Len()!=2||!Project.ValidIkValue(0,target[0])||!Project.ValidIkValue(1,target[1])){return Failure("target setup world position cannot be represented");}
+    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;const index=Project.FindIk(m,id);m.Ik[index].TargetX=target[0];m.Ik[index].TargetY=target[1];var bindings:[Project.IkBinding]=[];
     for i in 0..m.IkBindings.Len(){if(m.IkBindings[i].Id!=id){bindings.Push(m.IkBindings[i]);}}m.IkBindings=bindings;return Checked(m);
 }
-pub fn SetIkMix(model:project.Model,id:string,value:float64)->EditResult{
-    if(project.FindIk(model,id)<0||!project.ValidIkValue(2,value)){return Failure("invalid IK setup mix");}var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
-    var out:[project.IkMix]=[];var found=false;for i in 0..m.IkMixes.Len(){const c=m.IkMixes[i];if(c.Id==id){found=true;if(value!=1.0){out.Push(new project.IkMix{Id:id,Value:value});}}else{out.Push(c);}}
-    if(!found&&value!=1.0){out.Push(new project.IkMix{Id:id,Value:value});}m.IkMixes=out;return Checked(m);
+pub fn SetIkMix(model:Project.Model,id:string,value:float64)->EditResult{
+    if(Project.FindIk(model,id)<0||!Project.ValidIkValue(2,value)){return Failure("invalid IK setup mix");}var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
+    var out:[Project.IkMix]=[];var found=false;for i in 0..m.IkMixes.Len(){const c=m.IkMixes[i];if(c.Id==id){found=true;if(value!=1.0){out.Push(new Project.IkMix{Id:id,Value:value});}}else{out.Push(c);}}
+    if(!found&&value!=1.0){out.Push(new Project.IkMix{Id:id,Value:value});}m.IkMixes=out;return Checked(m);
 }
-pub fn SetIkKey(model:project.Model,clip:int32,id:string,channel:int32,time:float64,value:float64,step:bool)->EditResult{
-    if(clip<0||clip>=model.Clips.Len()||project.FindIk(model,id)<0||(channel<2&&project.IkTargetBone(model,id)>=0)||!project.ValidIkValue(channel,value)||(Math.Float64ToBits(time)/4503599627370496)%2048==2047||time<0.0||time>model.Clips[clip].Duration){return Failure("invalid IK key");}
-    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;var out:[project.IkKey]=[];var inserted=false;
-    for i in 0..m.IkKeys.Len(){const k=m.IkKeys[i];if(k.ClipIndex==clip&&k.Id==id&&k.Channel==channel){if(k.Time>=time&&!inserted){out.Push(new project.IkKey{ClipIndex:clip,Id:id,Channel:channel,Time:time,Value:value,Step:step});inserted=true;}if(k.Time==time){continue;}}out.Push(k);}
-    if(!inserted){out.Push(new project.IkKey{ClipIndex:clip,Id:id,Channel:channel,Time:time,Value:value,Step:step});}m.IkKeys=out;return Checked(m);
+pub fn SetIkKey(model:Project.Model,clip:int32,id:string,channel:int32,time:float64,value:float64,step:bool)->EditResult{
+    if(clip<0||clip>=model.Clips.Len()||Project.FindIk(model,id)<0||(channel<2&&Project.IkTargetBone(model,id)>=0)||!Project.ValidIkValue(channel,value)||(Math.Float64ToBits(time)/4503599627370496)%2048==2047||time<0.0||time>model.Clips[clip].Duration){return Failure("invalid IK key");}
+    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;var out:[Project.IkKey]=[];var inserted=false;
+    for i in 0..m.IkKeys.Len(){const k=m.IkKeys[i];if(k.ClipIndex==clip&&k.Id==id&&k.Channel==channel){if(k.Time>=time&&!inserted){out.Push(new Project.IkKey{ClipIndex:clip,Id:id,Channel:channel,Time:time,Value:value,Step:step});inserted=true;}if(k.Time==time){continue;}}out.Push(k);}
+    if(!inserted){out.Push(new Project.IkKey{ClipIndex:clip,Id:id,Channel:channel,Time:time,Value:value,Step:step});}m.IkKeys=out;return Checked(m);
 }
-pub fn RemoveIkKey(model:project.Model,clip:int32,id:string,channel:int32,time:float64)->EditResult{
-    if(project.IkKeyIndex(model,clip,id,channel,time)<0){return Failure("unknown IK key");}var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;var out:[project.IkKey]=[];for i in 0..m.IkKeys.Len(){const k=m.IkKeys[i];if(k.ClipIndex!=clip||k.Id!=id||k.Channel!=channel||k.Time!=time){out.Push(k);}}m.IkKeys=out;return Checked(m);
+pub fn RemoveIkKey(model:Project.Model,clip:int32,id:string,channel:int32,time:float64)->EditResult{
+    if(Project.IkKeyIndex(model,clip,id,channel,time)<0){return Failure("unknown IK key");}var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;var out:[Project.IkKey]=[];for i in 0..m.IkKeys.Len(){const k=m.IkKeys[i];if(k.ClipIndex!=clip||k.Id!=id||k.Channel!=channel||k.Time!=time){out.Push(k);}}m.IkKeys=out;return Checked(m);
 }
 fn FiniteWorld(value:float64)->bool{
     if((Math.Float64ToBits(value)/4503599627370496)%2048==2047){return false;}return value>=-1000000000.0 && value<=1000000000.0;
 }
 // Build independently owned canonical local points using the current setup
 // world transforms; each authored influence contributes the same bind point.
-fn BindWeights(poses:[project.Pose],bones:[int32],units:[int32],x:float64,y:float64)->[project.MeshInfluence]{
+fn BindWeights(poses:[Project.Pose],bones:[int32],units:[int32],x:float64,y:float64)->[Project.MeshInfluence]{
     if(poses.Len()==0 || bones.Len()==0 || bones.Len()>4 || units.Len()!=bones.Len() || !FiniteWorld(x) || !FiniteWorld(y)){return [];}
     var sum:int32=0;
     for i in 0..bones.Len(){if(bones[i]<0 || bones[i]>=poses.Len() || units[i]<=0 || units[i]>1000000){return [];}
         for j in 0..i{if(bones[i]==bones[j]){return [];}}sum+=units[i];
     }
     if(sum!=1000000){return [];}
-    var influences:[project.MeshInfluence]=[];
+    var influences:[Project.MeshInfluence]=[];
     for b in 0..poses.Len(){
         for j in 0..bones.Len(){if(bones[j]==b){
-            const point=skin.InversePoint(poses[b],x,y);if(!point.Ok){return [];}
-            influences.Push(new project.MeshInfluence{BoneIndex:b,X:point.Points[0].X,Y:point.Points[0].Y,WeightUnits:units[j]});
+            const point=Skin.InversePoint(poses[b],x,y);if(!point.Ok){return [];}
+            influences.Push(new Project.MeshInfluence{BoneIndex:b,X:point.Points[0].X,Y:point.Points[0].Y,WeightUnits:units[j]});
         }}
     }
     return influences;
 }
-pub fn SetVertexWeights(model:project.Model,id:string,vertex:int32,bones:[int32],units:[int32])->EditResult{
-    if(project.HasDeform(model,id)){return Failure("remove deform keys before changing mesh geometry or influences");}
+pub fn SetVertexWeights(model:Project.Model,id:string,vertex:int32,bones:[int32],units:[int32])->EditResult{
+    if(Project.HasDeform(model,id)){return Failure("remove deform keys before changing mesh geometry or influences");}
     var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
     const index=FindMesh(m,id);if(index<0 || vertex<0 || vertex>=m.Meshes[index].Vertices.Len()){return Failure("unknown mesh vertex");}
-    var mesh=m.Meshes[index];const setup=project.Evaluate(m,-1,0.0);
-    const point=skin.TransformMeshVertex(setup,mesh.Vertices[vertex]);if(!point.Ok){return Failure(point.Error);}
+    var mesh=m.Meshes[index];const setup=Project.Evaluate(m,-1,0.0);
+    const point=Skin.TransformMeshVertex(setup,mesh.Vertices[vertex]);if(!point.Ok){return Failure(point.Error);}
     const influences=BindWeights(setup,bones,units,point.Points[0].X,point.Points[0].Y);
     if(influences.Len()==0){return Failure("invalid distinct 1–4 bones or exact weight total");}
     mesh.Vertices[vertex].Influences=influences;return Checked(m);
 }
-pub fn SetVertexPosition(model:project.Model,id:string,vertex:int32,x:float64,y:float64,u:float64,v:float64)->EditResult{
-    if(project.HasDeform(model,id)){return Failure("remove deform keys before changing mesh geometry or influences");}
+pub fn SetVertexPosition(model:Project.Model,id:string,vertex:int32,x:float64,y:float64,u:float64,v:float64)->EditResult{
+    if(Project.HasDeform(model,id)){return Failure("remove deform keys before changing mesh geometry or influences");}
     var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
     const index=FindMesh(m,id);if(index<0 || vertex<0 || vertex>=m.Meshes[index].Vertices.Len()){return Failure("unknown mesh vertex");}
     var mesh=m.Meshes[index];const old=mesh.Vertices[vertex];var bones:[int32]=[];var units:[int32]=[];
     for i in 0..old.Influences.Len(){bones.Push(old.Influences[i].BoneIndex);units.Push(old.Influences[i].WeightUnits);}
-    const influences=BindWeights(project.Evaluate(m,-1,0.0),bones,units,x,y);if(influences.Len()==0){return Failure("invalid setup point");}
-    mesh.Vertices[vertex]=new project.MeshVertex{U:u,V:v,Influences:influences};return Checked(m);
+    const influences=BindWeights(Project.Evaluate(m,-1,0.0),bones,units,x,y);if(influences.Len()==0){return Failure("invalid setup point");}
+    mesh.Vertices[vertex]=new Project.MeshVertex{U:u,V:v,Influences:influences};return Checked(m);
 }
-pub fn AppendMeshVertex(model:project.Model,id:string,x:float64,y:float64,u:float64,v:float64,bone:int32)->EditResult{
-    if(project.HasDeform(model,id)){return Failure("remove deform keys before changing mesh geometry or influences");}
-    if(project.MeshMetadataIndex(model,id)>=0){return Failure("clear mesh topology metadata before changing topology");}
+pub fn AppendMeshVertex(model:Project.Model,id:string,x:float64,y:float64,u:float64,v:float64,bone:int32)->EditResult{
+    if(Project.HasDeform(model,id)){return Failure("remove deform keys before changing mesh geometry or influences");}
+    if(Project.MeshMetadataIndex(model,id)>=0){return Failure("clear mesh topology metadata before changing topology");}
     var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
     const index=FindMesh(m,id);if(index<0 || m.Meshes[index].Vertices.Len()>=1024){return Failure("unknown or bounded mesh");}
-    const influences=BindWeights(project.Evaluate(m,-1,0.0),[bone],[1000000],x,y);if(influences.Len()==0){return Failure("invalid setup point/bone");}
-    m.Meshes[index].Vertices.Push(new project.MeshVertex{U:u,V:v,Influences:influences});return Checked(m);
+    const influences=BindWeights(Project.Evaluate(m,-1,0.0),[bone],[1000000],x,y);if(influences.Len()==0){return Failure("invalid setup point/bone");}
+    m.Meshes[index].Vertices.Push(new Project.MeshVertex{U:u,V:v,Influences:influences});return Checked(m);
 }
-pub fn SetMeshTriangle(model:project.Model,id:string,triangle:int32,a:int32,b:int32,c:int32)->EditResult{
-    if(project.HasDeform(model,id)){return Failure("remove deform keys before changing mesh geometry or influences");}
-    if(project.MeshMetadataIndex(model,id)>=0){return Failure("clear mesh topology metadata before changing topology");}
+pub fn SetMeshTriangle(model:Project.Model,id:string,triangle:int32,a:int32,b:int32,c:int32)->EditResult{
+    if(Project.HasDeform(model,id)){return Failure("remove deform keys before changing mesh geometry or influences");}
+    if(Project.MeshMetadataIndex(model,id)>=0){return Failure("clear mesh topology metadata before changing topology");}
     var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
     const index=FindMesh(m,id);if(index<0){return Failure("unknown mesh");}
     var mesh=m.Meshes[index];const count=mesh.Indices.Len()/3;
@@ -981,36 +981,36 @@ pub fn SetMeshTriangle(model:project.Model,id:string,triangle:int32,a:int32,b:in
     else{mesh.Indices[triangle*3]=a;mesh.Indices[triangle*3+1]=b;mesh.Indices[triangle*3+2]=c;}
     return Checked(m);
 }
-pub fn RemoveMeshTriangle(model:project.Model,id:string,triangle:int32)->EditResult{
-    if(project.HasDeform(model,id)){return Failure("remove deform keys before changing mesh geometry or influences");}
-    if(project.MeshMetadataIndex(model,id)>=0){return Failure("clear mesh topology metadata before changing topology");}
+pub fn RemoveMeshTriangle(model:Project.Model,id:string,triangle:int32)->EditResult{
+    if(Project.HasDeform(model,id)){return Failure("remove deform keys before changing mesh geometry or influences");}
+    if(Project.MeshMetadataIndex(model,id)>=0){return Failure("clear mesh topology metadata before changing topology");}
     var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;const index=FindMesh(m,id);if(index<0){return Failure("unknown mesh");}
     var mesh=m.Meshes[index];if(triangle<0 || triangle>=mesh.Indices.Len()/3 || mesh.Indices.Len()==3){return Failure("unknown or final triangle");}
     var indices:[int32]=[];for i in 0..mesh.Indices.Len(){if(i/3!=triangle){indices.Push(mesh.Indices[i]);}}
     mesh.Indices=indices;return Checked(m);
 }
-pub fn RemoveMeshVertex(model:project.Model,id:string,vertex:int32)->EditResult{
-    if(project.HasDeform(model,id)){return Failure("remove deform keys before changing mesh geometry or influences");}
-    if(project.MeshMetadataIndex(model,id)>=0){return Failure("clear mesh topology metadata before changing topology");}
+pub fn RemoveMeshVertex(model:Project.Model,id:string,vertex:int32)->EditResult{
+    if(Project.HasDeform(model,id)){return Failure("remove deform keys before changing mesh geometry or influences");}
+    if(Project.MeshMetadataIndex(model,id)>=0){return Failure("clear mesh topology metadata before changing topology");}
     var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;const index=FindMesh(m,id);if(index<0){return Failure("unknown mesh");}
     var mesh=m.Meshes[index];if(vertex<0 || vertex>=mesh.Vertices.Len() || mesh.Vertices.Len()<=3){return Failure("unknown or minimum vertex count");}
     for i in 0..mesh.Indices.Len(){if(mesh.Indices[i]==vertex){return Failure("remove referencing triangles before deleting vertex");}}
-    var vertices:[project.MeshVertex]=[];for i in 0..mesh.Vertices.Len(){if(i!=vertex){vertices.Push(mesh.Vertices[i]);}}
+    var vertices:[Project.MeshVertex]=[];for i in 0..mesh.Vertices.Len(){if(i!=vertex){vertices.Push(mesh.Vertices[i]);}}
     var indices:[int32]=[];for i in 0..mesh.Indices.Len(){var n=mesh.Indices[i];if(n>vertex){n-=1;}indices.Push(n);}
     mesh.Vertices=vertices;mesh.Indices=indices;return Checked(m);
 }
-pub fn NewMeshTriangle(model:project.Model,id:string,name:string,asset:string,bone:int32,points:[float64])->EditResult{
+pub fn NewMeshTriangle(model:Project.Model,id:string,name:string,asset:string,bone:int32,points:[float64])->EditResult{
     if(points.Len()!=6 || FindMesh(model,id)>=0 || FindSlot(model,id)>=0){return Failure("invalid or existing mesh triangle");}
-    const setup=project.Evaluate(model,-1,0.0);var vertices:[project.MeshVertex]=[];
+    const setup=Project.Evaluate(model,-1,0.0);var vertices:[Project.MeshVertex]=[];
     const us:[float64]=[0.0,1.0,0.5];const vs:[float64]=[0.0,0.0,1.0];
     for i in 0..3{const weights=BindWeights(setup,[bone],[1000000],points[i*2],points[i*2+1]);if(weights.Len()==0){return Failure("invalid triangle point/bone");}
-        vertices.Push(new project.MeshVertex{U:us[i],V:vs[i],Influences:weights});}
-    return SetMesh(model,new project.MeshSlot{Id:id,Name:name,AssetPath:asset,Vertices:vertices,Indices:[0,1,2]});
+        vertices.Push(new Project.MeshVertex{U:us[i],V:vs[i],Influences:weights});}
+    return SetMesh(model,new Project.MeshSlot{Id:id,Name:name,AssetPath:asset,Vertices:vertices,Indices:[0,1,2]});
 }
 // Rebind one rigid/two-influence vertex at its existing setup-world point.
 // Distinct bones, exact integer weights; never discard 3/4 influences.
-pub fn SetVertexBlend(model:project.Model,id:string,vertex:int32,primary:int32,secondary:int32,secondaryWeight:int32)->EditResult {
-    if(project.HasDeform(model,id)){return Failure("remove deform keys before changing mesh geometry or influences");}
+pub fn SetVertexBlend(model:Project.Model,id:string,vertex:int32,primary:int32,secondary:int32,secondaryWeight:int32)->EditResult {
+    if(Project.HasDeform(model,id)){return Failure("remove deform keys before changing mesh geometry or influences");}
     if(primary<0 || secondary<0 || primary==secondary || primary>=model.Bones.Len() || secondary>=model.Bones.Len() || secondaryWeight<0 || secondaryWeight>1000000){return Failure("invalid blend weights or bones");}
     const copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
     const index=FindMesh(m,id);if(index<0){return Failure("unknown mesh");}
@@ -1020,36 +1020,36 @@ pub fn SetVertexBlend(model:project.Model,id:string,vertex:int32,primary:int32,s
         const bone=mesh.Vertices[vertex].Influences[j].BoneIndex;
         if(bone!=primary && bone!=secondary){return Failure("existing influence outside selected blend pair");}
     }
-    const setup=project.Evaluate(m,-1,0.0);const points=skin.TransformMesh(setup,mesh);
+    const setup=Project.Evaluate(m,-1,0.0);const points=Skin.TransformMesh(setup,mesh);
     if(!points.Ok || vertex>=points.Points.Len()){return Failure("cannot evaluate setup mesh");}
     const world=points.Points[vertex];
-    var influences:[project.MeshInfluence]=[];
+    var influences:[Project.MeshInfluence]=[];
     for bone in 0..setup.Len(){
         var units:int32=0;
         if(bone==primary){units=1000000-secondaryWeight;}else if(bone==secondary){units=secondaryWeight;}
         if(units==0){continue;}
-        const point=skin.InversePoint(setup[bone],world.X,world.Y);if(!point.Ok){return Failure(point.Error);}
-        influences.Push(new project.MeshInfluence{BoneIndex:bone,X:point.Points[0].X,Y:point.Points[0].Y,WeightUnits:units});
+        const point=Skin.InversePoint(setup[bone],world.X,world.Y);if(!point.Ok){return Failure(point.Error);}
+        influences.Push(new Project.MeshInfluence{BoneIndex:bone,X:point.Points[0].X,Y:point.Points[0].Y,WeightUnits:units});
     }
     mesh.Vertices[vertex].Influences=influences;
     return Checked(m);
 }
 // A tiny original triangle with two selected distinct bones in ascending
 // order. It is an example fixture, not an automatic mesh generator.
-pub fn SampleMesh(id: string, name: string, asset: string, firstBone: int32, secondBone: int32) -> project.MeshSlot {
+pub fn SampleMesh(id: string, name: string, asset: string, firstBone: int32, secondBone: int32) -> Project.MeshSlot {
     var a = firstBone;
     var b = secondBone;
     if (a > b) { a = secondBone; b = firstBone; }
-    var v0 = new project.MeshVertex { U: 0.0, V: 0.0, Influences: [new project.MeshInfluence { BoneIndex: a, X: 2.0, Y: 0.0, WeightUnits: 1000000 }] };
-    var v1 = new project.MeshVertex { U: 1.0, V: 0.0, Influences: [new project.MeshInfluence { BoneIndex: a, X: 0.0, Y: 2.0, WeightUnits: 250000 }, new project.MeshInfluence { BoneIndex: b, X: 2.0, Y: 0.0, WeightUnits: 750000 }] };
-    var v2 = new project.MeshVertex { U: 0.0, V: 1.0, Influences: [new project.MeshInfluence { BoneIndex: b, X: 0.0, Y: 0.0, WeightUnits: 1000000 }] };
-    return new project.MeshSlot { Id: id, Name: name, AssetPath: asset, Vertices: [v0,v1,v2], Indices: [0,1,2] };
+    var v0 = new Project.MeshVertex { U: 0.0, V: 0.0, Influences: [new Project.MeshInfluence { BoneIndex: a, X: 2.0, Y: 0.0, WeightUnits: 1000000 }] };
+    var v1 = new Project.MeshVertex { U: 1.0, V: 0.0, Influences: [new Project.MeshInfluence { BoneIndex: a, X: 0.0, Y: 2.0, WeightUnits: 250000 }, new Project.MeshInfluence { BoneIndex: b, X: 2.0, Y: 0.0, WeightUnits: 750000 }] };
+    var v2 = new Project.MeshVertex { U: 0.0, V: 1.0, Influences: [new Project.MeshInfluence { BoneIndex: b, X: 0.0, Y: 0.0, WeightUnits: 1000000 }] };
+    return new Project.MeshSlot { Id: id, Name: name, AssetPath: asset, Vertices: [v0,v1,v2], Indices: [0,1,2] };
 }
 
 // Deterministic setup weight brush. Positive integer millionths are exact;
 // never silently replace a fifth influence or remove the final influence.
 pub class PaintedWeights {Ok:bool;Changed:bool;Bones:[int32];Units:[int32];Target:int32;}
-pub fn PaintInfluenceWeights(vertex:project.MeshVertex,bone:int32,amount:int32,erase:bool)->PaintedWeights{
+pub fn PaintInfluenceWeights(vertex:Project.MeshVertex,bone:int32,amount:int32,erase:bool)->PaintedWeights{
     if(bone<0||amount<0||amount>1000000||vertex.Influences.Len()==0||vertex.Influences.Len()>4){return new PaintedWeights{Ok:false,Changed:false,Bones:[],Units:[],Target:0};}
     var bones:[int32]=[];var units:[int32]=[];var target:int32=-1;var total:int32=0;var previous:int32=-1;
     for i in 0..vertex.Influences.Len(){const v=vertex.Influences[i];if(v.BoneIndex<=previous||v.WeightUnits<=0||v.WeightUnits>1000000){return new PaintedWeights{Ok:false,Changed:false,Bones:[],Units:[],Target:0};}
@@ -1075,20 +1075,20 @@ pub fn PaintInfluenceWeights(vertex:project.MeshVertex,bone:int32,amount:int32,e
 }
 // The heat-map uses the exact scalar rule without constructing a model or
 // weight arrays on each frame; a fifth/last influence is explicitly skipped.
-pub fn PreviewPaintWeight(vertex:project.MeshVertex,bone:int32,amount:int32,erase:bool)->int32{
+pub fn PreviewPaintWeight(vertex:Project.MeshVertex,bone:int32,amount:int32,erase:bool)->int32{
     var target:int32=0;for i in 0..vertex.Influences.Len(){if(vertex.Influences[i].BoneIndex==bone){target=vertex.Influences[i].WeightUnits;}}
     if(erase){if(vertex.Influences.Len()==1){return target;}return Math.Imax(0,target-amount) as int32;}
     if(target==0&&vertex.Influences.Len()>=4){return 0;}return Math.Imin(1000000,target+amount) as int32;
 }
-pub fn PaintMeshWeights(model:project.Model,id:string,bone:int32,amounts:[int32],erase:bool)->EditResult{
-    if(project.HasDeform(model,id)||bone<0||bone>=model.Bones.Len()){return Failure("deform lock or invalid brush bone");}
+pub fn PaintMeshWeights(model:Project.Model,id:string,bone:int32,amounts:[int32],erase:bool)->EditResult{
+    if(Project.HasDeform(model,id)||bone<0||bone>=model.Bones.Len()){return Failure("deform lock or invalid brush bone");}
     var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;const index=FindMesh(m,id);
     if(index<0||amounts.Len()!=m.Meshes[index].Vertices.Len()||amounts.Len()>1024){return Failure("invalid brush mesh/vertex shape");}
-    const setup=project.Evaluate(m,-1,0.0);var mesh=m.Meshes[index];var changed:int32=0;
+    const setup=Project.Evaluate(m,-1,0.0);var mesh=m.Meshes[index];var changed:int32=0;
     for i in 0..amounts.Len(){
         if(amounts[i]<0||amounts[i]>1000000){return Failure("invalid brush strength");}if(amounts[i]==0){continue;}
         const v=mesh.Vertices[i];const weights=PaintInfluenceWeights(v,bone,amounts[i],erase);if(!weights.Ok){return Failure("invalid vertex weights");}if(!weights.Changed){continue;}
-        const p=skin.TransformMeshVertex(setup,v);if(!p.Ok){return Failure(p.Error);}
+        const p=Skin.TransformMeshVertex(setup,v);if(!p.Ok){return Failure(p.Error);}
         const bound=BindWeights(setup,weights.Bones,weights.Units,p.Points[0].X,p.Points[0].Y);if(bound.Len()==0){return Failure("brush inverse bind refused");}
         mesh.Vertices[i].Influences=bound;changed+=1;
     }
@@ -1100,7 +1100,7 @@ pub fn PaintMeshWeights(model:project.Model,id:string,bone:int32,amounts:[int32]
 // timestamp remains legal); the other kinds reject destination collisions.
 pub class TrackKeyRef{Ok:bool;Kind:int32;Index:int32;Clip:int32;Time:float64;Source:bool;Id:string;}
 fn MissingTrack()->TrackKeyRef{return new TrackKeyRef{Ok:false,Kind:-1,Index:-1,Clip:-1,Time:0.0,Source:false,Id:""};}
-pub fn TrackKeyCount(m:project.Model,kind:int32)->int32{
+pub fn TrackKeyCount(m:Project.Model,kind:int32)->int32{
     if(kind==0){return m.EventKeys.Len();}
     if(kind==1){return m.DrawKeys.Len();}
     if(kind==2){return m.AttachmentKeys.Len();}
@@ -1112,28 +1112,28 @@ pub fn TrackKeyCount(m:project.Model,kind:int32)->int32{
     if(kind==8){return m.IkKeys.Len();}
     return 0;
 }
-pub fn TrackKeyAt(m:project.Model,kind:int32,index:int32)->TrackKeyRef{
+pub fn TrackKeyAt(m:Project.Model,kind:int32,index:int32)->TrackKeyRef{
     if(index<0||index>=TrackKeyCount(m,kind)){return MissingTrack();}
     if(kind==0){const k=m.EventKeys[index];return new TrackKeyRef{Ok:true,Kind:kind,Index:index,Clip:k.ClipIndex,Time:k.Time,Source:false,Id:"eventKey:"+k.Id};}
-    if(kind==1){const k=m.DrawKeys[index];return new TrackKeyRef{Ok:true,Kind:kind,Index:index,Clip:k.ClipIndex,Time:k.Time,Source:false,Id:project.DrawKeyIdentity(m,index)};}
-    if(kind==2){const k=m.AttachmentKeys[index];return new TrackKeyRef{Ok:true,Kind:kind,Index:index,Clip:k.ClipIndex,Time:k.Time,Source:false,Id:project.AttachmentKeyIdentity(m,index)};}
-    if(kind==3){const k=m.SkinKeys[index];return new TrackKeyRef{Ok:true,Kind:kind,Index:index,Clip:k.ClipIndex,Time:k.Time,Source:false,Id:project.SkinKeyIdentity(m,index)};}
-    if(kind==4){const k=m.TintKeys[index];return new TrackKeyRef{Ok:true,Kind:kind,Index:index,Clip:k.ClipIndex,Time:k.Time,Source:k.Source,Id:project.TintKeyIdentity(m,index)};}
-    if(kind==5){const k=m.ScaleKeys[index];return new TrackKeyRef{Ok:true,Kind:kind,Index:index,Clip:k.ClipIndex,Time:k.Time,Source:k.Source,Id:project.ScaleKeyIdentity(m,index)};}
-    if(kind==6){const k=m.ShearKeys[index];return new TrackKeyRef{Ok:true,Kind:kind,Index:index,Clip:k.ClipIndex,Time:k.Time,Source:k.Source,Id:project.ShearKeyIdentity(m,index)};}
-    if(kind==7){const k=m.DeformKeys[index];return new TrackKeyRef{Ok:true,Kind:kind,Index:index,Clip:k.ClipIndex,Time:k.Time,Source:k.Mode>0,Id:project.DeformKeyIdentity(m,index)};}
-    if(kind==8){const k=m.IkKeys[index];return new TrackKeyRef{Ok:true,Kind:kind,Index:index,Clip:k.ClipIndex,Time:k.Time,Source:false,Id:project.IkKeyIdentity(m,index)};}
+    if(kind==1){const k=m.DrawKeys[index];return new TrackKeyRef{Ok:true,Kind:kind,Index:index,Clip:k.ClipIndex,Time:k.Time,Source:false,Id:Project.DrawKeyIdentity(m,index)};}
+    if(kind==2){const k=m.AttachmentKeys[index];return new TrackKeyRef{Ok:true,Kind:kind,Index:index,Clip:k.ClipIndex,Time:k.Time,Source:false,Id:Project.AttachmentKeyIdentity(m,index)};}
+    if(kind==3){const k=m.SkinKeys[index];return new TrackKeyRef{Ok:true,Kind:kind,Index:index,Clip:k.ClipIndex,Time:k.Time,Source:false,Id:Project.SkinKeyIdentity(m,index)};}
+    if(kind==4){const k=m.TintKeys[index];return new TrackKeyRef{Ok:true,Kind:kind,Index:index,Clip:k.ClipIndex,Time:k.Time,Source:k.Source,Id:Project.TintKeyIdentity(m,index)};}
+    if(kind==5){const k=m.ScaleKeys[index];return new TrackKeyRef{Ok:true,Kind:kind,Index:index,Clip:k.ClipIndex,Time:k.Time,Source:k.Source,Id:Project.ScaleKeyIdentity(m,index)};}
+    if(kind==6){const k=m.ShearKeys[index];return new TrackKeyRef{Ok:true,Kind:kind,Index:index,Clip:k.ClipIndex,Time:k.Time,Source:k.Source,Id:Project.ShearKeyIdentity(m,index)};}
+    if(kind==7){const k=m.DeformKeys[index];return new TrackKeyRef{Ok:true,Kind:kind,Index:index,Clip:k.ClipIndex,Time:k.Time,Source:k.Mode>0,Id:Project.DeformKeyIdentity(m,index)};}
+    if(kind==8){const k=m.IkKeys[index];return new TrackKeyRef{Ok:true,Kind:kind,Index:index,Clip:k.ClipIndex,Time:k.Time,Source:false,Id:Project.IkKeyIdentity(m,index)};}
     return MissingTrack();
 }
-pub fn BoneTrackKeyAt(m:project.Model,clip:int32,index:int32)->TrackKeyRef{
+pub fn BoneTrackKeyAt(m:Project.Model,clip:int32,index:int32)->TrackKeyRef{
     if(clip<0||clip>=m.Clips.Len()||index<0||index>=m.Clips[clip].Keys.Len()){return MissingTrack();}const k=m.Clips[clip].Keys[index];
-    return new TrackKeyRef{Ok:true,Kind:9,Index:index,Clip:clip,Time:k.Time,Source:false,Id:"boneTrack:"+ToString(clip)+":"+project.BoneSemanticId(m,k.BoneIndex)+":"+project.FloatHex(k.Time)};
+    return new TrackKeyRef{Ok:true,Kind:9,Index:index,Clip:clip,Time:k.Time,Source:false,Id:"boneTrack:"+ToString(clip)+":"+Project.BoneSemanticId(m,k.BoneIndex)+":"+Project.FloatHex(k.Time)};
 }
-pub fn VisibleBoneTrack(m:project.Model,clip:int32,marker:string)->TrackKeyRef{
+pub fn VisibleBoneTrack(m:Project.Model,clip:int32,marker:string)->TrackKeyRef{
     if(clip<0||clip>=m.Clips.Len()||!marker.StartsWith("timelineKey:")){return MissingTrack();}
-    for i in 0..m.Clips[clip].Keys.Len(){if(project.BoneKeySemanticId(m,clip,i,false)==marker){return BoneTrackKeyAt(m,clip,i);}}return MissingTrack();
+    for i in 0..m.Clips[clip].Keys.Len(){if(Project.BoneKeySemanticId(m,clip,i,false)==marker){return BoneTrackKeyAt(m,clip,i);}}return MissingTrack();
 }
-pub fn FindTrackKey(m:project.Model,id:string)->TrackKeyRef{
+pub fn FindTrackKey(m:Project.Model,id:string)->TrackKeyRef{
     if(id.AsBytes().Len()>256){return MissingTrack();}if(id.StartsWith("boneTrack:")){for c in 0..m.Clips.Len(){for i in 0..m.Clips[c].Keys.Len(){const k=BoneTrackKeyAt(m,c,i);if(k.Id==id){return k;}}}return MissingTrack();}
 
     var kind:int32=-1;
@@ -1149,20 +1149,20 @@ pub fn FindTrackKey(m:project.Model,id:string)->TrackKeyRef{
     for i in 0..TrackKeyCount(m,kind){const k=TrackKeyAt(m,kind,i);if(k.Id==id){return k;}}return MissingTrack();
 }
 pub fn TrackDestination(key:TrackKeyRef,time:float64)->float64{if(key.Source){return (time as float32) as float64;}return time;}
-pub fn MoveTrackKey(m:project.Model,id:string,destination:float64)->EditResult{
+pub fn MoveTrackKey(m:Project.Model,id:string,destination:float64)->EditResult{
     const key=FindTrackKey(m,id);if(!key.Ok||key.Clip<0||key.Clip>=m.Clips.Len()||destination!=destination||destination<0.0||destination>m.Clips[key.Clip].Duration){return Failure("unknown track key or invalid destination");}
     const to=TrackDestination(key,destination);if(to==key.Time||to>m.Clips[key.Clip].Duration){return Failure("unchanged or out-of-range track destination");}
     const clip=key.Clip;const at=key.Index;const from=key.Time;
     if(key.Kind==0){const k=m.EventKeys[at];return SetEventKey(m,k.Id,clip,to,k.Name,k.OverrideMask,k.Integer,k.Number,k.Text);}
-    if(key.Kind==1){const k=m.DrawKeys[at];if(project.DrawKeyIndex(m,clip,to)>=0){return Failure("destination key exists");}const removed=RemoveDrawKey(m,clip,from);if(!removed.Ok){return removed;}return SetDrawKey(removed.Value,clip,to,k.Ids);}
-    if(key.Kind==2){const k=m.AttachmentKeys[at];if(project.AttachmentKeyIndex(m,clip,to,k.GroupId)>=0){return Failure("destination key exists");}const removed=RemoveAttachmentKey(m,clip,from,k.GroupId);if(!removed.Ok){return removed;}return SetAttachmentKey(removed.Value,clip,to,k.GroupId,k.Active);}
-    if(key.Kind==3){const k=m.SkinKeys[at];if(project.SkinKeyIndex(m,clip,to,k.GroupId)>=0){return Failure("destination key exists");}const removed=RemoveSkinKey(m,clip,from,k.GroupId);if(!removed.Ok){return removed;}return SetSkinKey(removed.Value,clip,to,k.GroupId,k.PlaceholderId);}
-    if(key.Kind==4){const k=m.TintKeys[at];if(project.TintKeyIndex(m,clip,k.Kind,k.TargetId,to,k.Mask)>=0){return Failure("destination key exists");}const removed=RemoveTintKey(m,clip,k.Kind,k.TargetId,from,k.Mask);if(!removed.Ok){return removed;}return SetTintKey(removed.Value,clip,k.Kind,k.TargetId,to,k.Mask,k.Source,k.Step,k.Value);}
-    if(key.Kind==5){const k=m.ScaleKeys[at];if(project.ScaleKeyIndex(m,clip,k.BoneIndex,k.Axis,to)>=0){return Failure("destination key exists");}const removed=RemoveScaleKey(m,clip,k.BoneIndex,k.Axis,from);if(!removed.Ok){return removed;}return SetScaleKey(removed.Value,clip,k.BoneIndex,k.Axis,to,k.Value,k.Source,k.Step);}
-    if(key.Kind==6){const k=m.ShearKeys[at];if(project.ShearKeyIndex(m,clip,k.BoneIndex,k.Axis,to)>=0){return Failure("destination key exists");}const removed=RemoveShearKey(m,clip,k.BoneIndex,k.Axis,from);if(!removed.Ok){return removed;}return SetShearKey(removed.Value,clip,k.BoneIndex,k.Axis,to,k.Value,k.Source,k.Step);}
-    if(key.Kind==7){const k=m.DeformKeys[at];if(project.DeformKeyIndex(m,clip,k.MeshId,to)>=0){return Failure("destination key exists");}const removed=RemoveDeformKey(m,clip,k.MeshId,from);if(!removed.Ok){return removed;}return SetDeformKey(removed.Value,clip,k.MeshId,to,k.Mode,k.Step,k.Values);}
+    if(key.Kind==1){const k=m.DrawKeys[at];if(Project.DrawKeyIndex(m,clip,to)>=0){return Failure("destination key exists");}const removed=RemoveDrawKey(m,clip,from);if(!removed.Ok){return removed;}return SetDrawKey(removed.Value,clip,to,k.Ids);}
+    if(key.Kind==2){const k=m.AttachmentKeys[at];if(Project.AttachmentKeyIndex(m,clip,to,k.GroupId)>=0){return Failure("destination key exists");}const removed=RemoveAttachmentKey(m,clip,from,k.GroupId);if(!removed.Ok){return removed;}return SetAttachmentKey(removed.Value,clip,to,k.GroupId,k.Active);}
+    if(key.Kind==3){const k=m.SkinKeys[at];if(Project.SkinKeyIndex(m,clip,to,k.GroupId)>=0){return Failure("destination key exists");}const removed=RemoveSkinKey(m,clip,from,k.GroupId);if(!removed.Ok){return removed;}return SetSkinKey(removed.Value,clip,to,k.GroupId,k.PlaceholderId);}
+    if(key.Kind==4){const k=m.TintKeys[at];if(Project.TintKeyIndex(m,clip,k.Kind,k.TargetId,to,k.Mask)>=0){return Failure("destination key exists");}const removed=RemoveTintKey(m,clip,k.Kind,k.TargetId,from,k.Mask);if(!removed.Ok){return removed;}return SetTintKey(removed.Value,clip,k.Kind,k.TargetId,to,k.Mask,k.Source,k.Step,k.Value);}
+    if(key.Kind==5){const k=m.ScaleKeys[at];if(Project.ScaleKeyIndex(m,clip,k.BoneIndex,k.Axis,to)>=0){return Failure("destination key exists");}const removed=RemoveScaleKey(m,clip,k.BoneIndex,k.Axis,from);if(!removed.Ok){return removed;}return SetScaleKey(removed.Value,clip,k.BoneIndex,k.Axis,to,k.Value,k.Source,k.Step);}
+    if(key.Kind==6){const k=m.ShearKeys[at];if(Project.ShearKeyIndex(m,clip,k.BoneIndex,k.Axis,to)>=0){return Failure("destination key exists");}const removed=RemoveShearKey(m,clip,k.BoneIndex,k.Axis,from);if(!removed.Ok){return removed;}return SetShearKey(removed.Value,clip,k.BoneIndex,k.Axis,to,k.Value,k.Source,k.Step);}
+    if(key.Kind==7){const k=m.DeformKeys[at];if(Project.DeformKeyIndex(m,clip,k.MeshId,to)>=0){return Failure("destination key exists");}const removed=RemoveDeformKey(m,clip,k.MeshId,from);if(!removed.Ok){return removed;}return SetDeformKey(removed.Value,clip,k.MeshId,to,k.Mode,k.Step,k.Values);}
     if(key.Kind==9){const k=m.Clips[clip].Keys[at];return MoveKey(m,clip,k.BoneIndex,from,to);}
-    if(key.Kind==8){const k=m.IkKeys[at];if(project.IkKeyIndex(m,clip,k.Id,k.Channel,to)>=0){return Failure("destination key exists");}const removed=RemoveIkKey(m,clip,k.Id,k.Channel,from);if(!removed.Ok){return removed;}return SetIkKey(removed.Value,clip,k.Id,k.Channel,to,k.Value,k.Step);}
+    if(key.Kind==8){const k=m.IkKeys[at];if(Project.IkKeyIndex(m,clip,k.Id,k.Channel,to)>=0){return Failure("destination key exists");}const removed=RemoveIkKey(m,clip,k.Id,k.Channel,from);if(!removed.Ok){return removed;}return SetIkKey(removed.Value,clip,k.Id,k.Channel,to,k.Value,k.Step);}
     return Failure("unsupported track key");
 }
 
@@ -1174,7 +1174,7 @@ pub class TrackMove {Key:TrackKeyRef;To:float64;}
 pub class TrackTranslation {Ok:bool;Error:string;Clip:int32;Moves:[TrackMove];}
 fn TranslationFailure(error:string)->TrackTranslation{return new TrackTranslation{Ok:false,Error:error,Clip:-1,Moves:[]};}
 fn MoveTag(kind:int32,index:int32)->string{return ToString(kind)+":"+ToString(index);}
-pub fn TrackScope(m:project.Model,k:TrackKeyRef)->string{
+pub fn TrackScope(m:Project.Model,k:TrackKeyRef)->string{
     const prefix=ToString(k.Kind)+":";
     if(k.Kind==0){return prefix+m.EventKeys[k.Index].Id;}
     if(k.Kind==1){return prefix+"order";}
@@ -1187,13 +1187,13 @@ pub fn TrackScope(m:project.Model,k:TrackKeyRef)->string{
     if(k.Kind==8){const r=m.IkKeys[k.Index];return prefix+r.Id+":"+ToString(r.Channel);}
     return prefix+ToString(m.Clips[k.Clip].Keys[k.Index].BoneIndex);
 }
-pub fn SampledEndpoint(m:project.Model,key:TrackKeyRef)->bool{
+pub fn SampledEndpoint(m:Project.Model,key:TrackKeyRef)->bool{
     if(key.Kind==4){const k=m.TintKeys[key.Index];for i in 0..m.TintCurves.Len(){const c=m.TintCurves[i];if(c.ClipIndex==key.Clip&&c.Kind==k.Kind&&c.TargetId==k.TargetId&&c.Mask==k.Mask&&(c.Start==key.Time||c.End==key.Time)){return true;}}}
     if(key.Kind==7){const k=m.DeformKeys[key.Index];for i in 0..m.DeformCurves.Len(){const c=m.DeformCurves[i];if(c.ClipIndex==key.Clip&&c.MeshId==k.MeshId&&(c.Start==key.Time||c.End==key.Time)){return true;}}}
     if(key.Kind==9){const k=m.Clips[key.Clip].Keys[key.Index];for i in 0..m.Curves.Len(){const c=m.Curves[i];if(c.ClipIndex==key.Clip&&c.BoneIndex==k.BoneIndex&&c.Source.Len()>0&&(c.Start==key.Time||c.End==key.Time)){return true;}}}
     return false;
 }
-pub fn PlanTrackTranslation(m:project.Model,ids:[string],delta:float64)->TrackTranslation{
+pub fn PlanTrackTranslation(m:Project.Model,ids:[string],delta:float64)->TrackTranslation{
     if(ids.Len()==0||ids.Len()>64||delta!=delta||delta==0.0||Math.Abs(delta)>1000000.0){return TranslationFailure("expected 1..64 exact keys and finite nonzero offset");}
     var moves:[TrackMove]=[];var target:Map<string,float64> = Map.New();var clip:int32=-1;
     for i in 0..ids.Len(){const k=FindTrackKey(m,ids[i]);if(!k.Ok||k.Clip<0||k.Clip>=m.Clips.Len()){return TranslationFailure("unknown selected key");}
@@ -1208,13 +1208,13 @@ pub fn PlanTrackTranslation(m:project.Model,ids:[string],delta:float64)->TrackTr
     for kind in 0..10{var count=TrackKeyCount(m,kind);if(kind==9){count=m.Clips[clip].Keys.Len();}
         for i in 0..count{var k=TrackKeyAt(m,kind,i);if(kind==9){k=BoneTrackKeyAt(m,clip,i);}if(k.Clip!=clip){continue;}
             var time=k.Time;const tag=MoveTag(kind,i);if(target.Has(tag)){time=target.Get(tag);}if(time==0.0){time=0.0;}
-            const identity=TrackScope(m,k)+":"+project.FloatHex(time);
+            const identity=TrackScope(m,k)+":"+Project.FloatHex(time);
             if(finalKeys.Has(identity)){return TranslationFailure("final selection destination collision");}finalKeys.Set(identity,true);
         }
     }
     return new TrackTranslation{Ok:true,Error:"",Clip:clip,Moves:moves};
 }
-pub fn TranslateTrackKeys(m:project.Model,ids:[string],delta:float64)->EditResult{
+pub fn TranslateTrackKeys(m:Project.Model,ids:[string],delta:float64)->EditResult{
     const plan=PlanTrackTranslation(m,ids,delta);if(!plan.Ok){return Failure(plan.Error);}var copied=Copy(m);if(!copied.Ok){return copied;}var out=copied.Value;
     var targets:Map<string,float64> = Map.New();var changed:[bool]=[false,false,false,false,false,false,false,false,false,false];for i in 0..plan.Moves.Len(){const move=plan.Moves[i];targets.Set(MoveTag(move.Key.Kind,move.Key.Index),move.To);changed[move.Key.Kind]=true;}
     const clip=plan.Clip;
@@ -1227,62 +1227,62 @@ pub fn TranslateTrackKeys(m:project.Model,ids:[string],delta:float64)->EditResul
     }
     for i in 0..out.Clips[clip].Keys.Len(){const tag=MoveTag(9,i);if(targets.Has(tag)){out.Clips[clip].Keys[i].Time=targets.Get(tag);}}
     if(changed[0]){
-        var kept:[project.EventKey]=[];var shifted:[project.EventKey]=[];
+        var kept:[Project.EventKey]=[];var shifted:[Project.EventKey]=[];
         for i in 0..out.EventKeys.Len(){var row=out.EventKeys[i];const tag=MoveTag(0,i);if(targets.Has(tag)){row.Time=targets.Get(tag);shifted.Push(row);}else{kept.Push(row);}}
-        for i in 0..shifted.Len(){const row=shifted[i];var next:[project.EventKey]=[];var inserted=false;for j in 0..kept.Len(){const k=kept[j];if(!inserted&&(k.ClipIndex>row.ClipIndex||(k.ClipIndex==row.ClipIndex&&k.Time>row.Time))){next.Push(row);inserted=true;}next.Push(k);}if(!inserted){next.Push(row);}kept=next;}
+        for i in 0..shifted.Len(){const row=shifted[i];var next:[Project.EventKey]=[];var inserted=false;for j in 0..kept.Len(){const k=kept[j];if(!inserted&&(k.ClipIndex>row.ClipIndex||(k.ClipIndex==row.ClipIndex&&k.Time>row.Time))){next.Push(row);inserted=true;}next.Push(k);}if(!inserted){next.Push(row);}kept=next;}
         out.EventKeys=kept;
     }
     if(changed[1]){
-        var kept:[project.DrawKey]=[];var shifted:[project.DrawKey]=[];
+        var kept:[Project.DrawKey]=[];var shifted:[Project.DrawKey]=[];
         for i in 0..out.DrawKeys.Len(){var row=out.DrawKeys[i];const tag=MoveTag(1,i);if(targets.Has(tag)){row.Time=targets.Get(tag);shifted.Push(row);}else{kept.Push(row);}}
-        for i in 0..shifted.Len(){const row=shifted[i];var next:[project.DrawKey]=[];var inserted=false;for j in 0..kept.Len(){const k=kept[j];if(!inserted&&(k.ClipIndex>row.ClipIndex||(k.ClipIndex==row.ClipIndex&&k.Time>row.Time))){next.Push(row);inserted=true;}next.Push(k);}if(!inserted){next.Push(row);}kept=next;}
+        for i in 0..shifted.Len(){const row=shifted[i];var next:[Project.DrawKey]=[];var inserted=false;for j in 0..kept.Len(){const k=kept[j];if(!inserted&&(k.ClipIndex>row.ClipIndex||(k.ClipIndex==row.ClipIndex&&k.Time>row.Time))){next.Push(row);inserted=true;}next.Push(k);}if(!inserted){next.Push(row);}kept=next;}
         out.DrawKeys=kept;
     }
     if(changed[2]){
-        var kept:[project.AttachmentKey]=[];var shifted:[project.AttachmentKey]=[];
+        var kept:[Project.AttachmentKey]=[];var shifted:[Project.AttachmentKey]=[];
         for i in 0..out.AttachmentKeys.Len(){var row=out.AttachmentKeys[i];const tag=MoveTag(2,i);if(targets.Has(tag)){row.Time=targets.Get(tag);shifted.Push(row);}else{kept.Push(row);}}
-        for i in 0..shifted.Len(){const row=shifted[i];var next:[project.AttachmentKey]=[];var inserted=false;for j in 0..kept.Len(){const k=kept[j];if(!inserted&&(k.ClipIndex>row.ClipIndex||(k.ClipIndex==row.ClipIndex&&k.Time>row.Time))){next.Push(row);inserted=true;}next.Push(k);}if(!inserted){next.Push(row);}kept=next;}
+        for i in 0..shifted.Len(){const row=shifted[i];var next:[Project.AttachmentKey]=[];var inserted=false;for j in 0..kept.Len(){const k=kept[j];if(!inserted&&(k.ClipIndex>row.ClipIndex||(k.ClipIndex==row.ClipIndex&&k.Time>row.Time))){next.Push(row);inserted=true;}next.Push(k);}if(!inserted){next.Push(row);}kept=next;}
         out.AttachmentKeys=kept;
     }
     if(changed[3]){
-        var kept:[project.SkinKey]=[];var shifted:[project.SkinKey]=[];
+        var kept:[Project.SkinKey]=[];var shifted:[Project.SkinKey]=[];
         for i in 0..out.SkinKeys.Len(){var row=out.SkinKeys[i];const tag=MoveTag(3,i);if(targets.Has(tag)){row.Time=targets.Get(tag);shifted.Push(row);}else{kept.Push(row);}}
-        for i in 0..shifted.Len(){const row=shifted[i];var next:[project.SkinKey]=[];var inserted=false;for j in 0..kept.Len(){const k=kept[j];if(!inserted&&(k.ClipIndex>row.ClipIndex||(k.ClipIndex==row.ClipIndex&&k.GroupId==row.GroupId&&k.Time>row.Time))){next.Push(row);inserted=true;}next.Push(k);}if(!inserted){next.Push(row);}kept=next;}
+        for i in 0..shifted.Len(){const row=shifted[i];var next:[Project.SkinKey]=[];var inserted=false;for j in 0..kept.Len(){const k=kept[j];if(!inserted&&(k.ClipIndex>row.ClipIndex||(k.ClipIndex==row.ClipIndex&&k.GroupId==row.GroupId&&k.Time>row.Time))){next.Push(row);inserted=true;}next.Push(k);}if(!inserted){next.Push(row);}kept=next;}
         out.SkinKeys=kept;
     }
     if(changed[4]){
-        var kept:[project.TintKey]=[];var shifted:[project.TintKey]=[];
+        var kept:[Project.TintKey]=[];var shifted:[Project.TintKey]=[];
         for i in 0..out.TintKeys.Len(){var row=out.TintKeys[i];const tag=MoveTag(4,i);if(targets.Has(tag)){row.Time=targets.Get(tag);shifted.Push(row);}else{kept.Push(row);}}
-        for i in 0..shifted.Len(){const row=shifted[i];var next:[project.TintKey]=[];var inserted=false;for j in 0..kept.Len(){const k=kept[j];if(!inserted&&(k.ClipIndex>row.ClipIndex||(k.ClipIndex==row.ClipIndex&&k.Kind==row.Kind&&k.TargetId==row.TargetId&&k.Mask==row.Mask&&k.Time>row.Time))){next.Push(row);inserted=true;}next.Push(k);}if(!inserted){next.Push(row);}kept=next;}
+        for i in 0..shifted.Len(){const row=shifted[i];var next:[Project.TintKey]=[];var inserted=false;for j in 0..kept.Len(){const k=kept[j];if(!inserted&&(k.ClipIndex>row.ClipIndex||(k.ClipIndex==row.ClipIndex&&k.Kind==row.Kind&&k.TargetId==row.TargetId&&k.Mask==row.Mask&&k.Time>row.Time))){next.Push(row);inserted=true;}next.Push(k);}if(!inserted){next.Push(row);}kept=next;}
         out.TintKeys=kept;
     }
     if(changed[5]){
-        var kept:[project.ScaleKey]=[];var shifted:[project.ScaleKey]=[];
+        var kept:[Project.ScaleKey]=[];var shifted:[Project.ScaleKey]=[];
         for i in 0..out.ScaleKeys.Len(){var row=out.ScaleKeys[i];const tag=MoveTag(5,i);if(targets.Has(tag)){row.Time=targets.Get(tag);shifted.Push(row);}else{kept.Push(row);}}
-        for i in 0..shifted.Len(){const row=shifted[i];var next:[project.ScaleKey]=[];var inserted=false;for j in 0..kept.Len(){const k=kept[j];if(!inserted&&(k.ClipIndex==row.ClipIndex&&k.BoneIndex==row.BoneIndex&&k.Axis==row.Axis&&k.Time>row.Time)){next.Push(row);inserted=true;}next.Push(k);}if(!inserted){next.Push(row);}kept=next;}
+        for i in 0..shifted.Len(){const row=shifted[i];var next:[Project.ScaleKey]=[];var inserted=false;for j in 0..kept.Len(){const k=kept[j];if(!inserted&&(k.ClipIndex==row.ClipIndex&&k.BoneIndex==row.BoneIndex&&k.Axis==row.Axis&&k.Time>row.Time)){next.Push(row);inserted=true;}next.Push(k);}if(!inserted){next.Push(row);}kept=next;}
         out.ScaleKeys=kept;
     }
     if(changed[6]){
-        var kept:[project.ShearKey]=[];var shifted:[project.ShearKey]=[];
+        var kept:[Project.ShearKey]=[];var shifted:[Project.ShearKey]=[];
         for i in 0..out.ShearKeys.Len(){var row=out.ShearKeys[i];const tag=MoveTag(6,i);if(targets.Has(tag)){row.Time=targets.Get(tag);shifted.Push(row);}else{kept.Push(row);}}
-        for i in 0..shifted.Len(){const row=shifted[i];var next:[project.ShearKey]=[];var inserted=false;for j in 0..kept.Len(){const k=kept[j];if(!inserted&&(k.ClipIndex==row.ClipIndex&&k.BoneIndex==row.BoneIndex&&k.Axis==row.Axis&&k.Time>row.Time)){next.Push(row);inserted=true;}next.Push(k);}if(!inserted){next.Push(row);}kept=next;}
+        for i in 0..shifted.Len(){const row=shifted[i];var next:[Project.ShearKey]=[];var inserted=false;for j in 0..kept.Len(){const k=kept[j];if(!inserted&&(k.ClipIndex==row.ClipIndex&&k.BoneIndex==row.BoneIndex&&k.Axis==row.Axis&&k.Time>row.Time)){next.Push(row);inserted=true;}next.Push(k);}if(!inserted){next.Push(row);}kept=next;}
         out.ShearKeys=kept;
     }
     if(changed[7]){
-        var kept:[project.DeformKey]=[];var shifted:[project.DeformKey]=[];
+        var kept:[Project.DeformKey]=[];var shifted:[Project.DeformKey]=[];
         for i in 0..out.DeformKeys.Len(){var row=out.DeformKeys[i];const tag=MoveTag(7,i);if(targets.Has(tag)){row.Time=targets.Get(tag);shifted.Push(row);}else{kept.Push(row);}}
-        for i in 0..shifted.Len(){const row=shifted[i];var next:[project.DeformKey]=[];var inserted=false;for j in 0..kept.Len(){const k=kept[j];if(!inserted&&(k.ClipIndex>row.ClipIndex||(k.ClipIndex==row.ClipIndex&&k.MeshId==row.MeshId&&k.Time>row.Time))){next.Push(row);inserted=true;}next.Push(k);}if(!inserted){next.Push(row);}kept=next;}
+        for i in 0..shifted.Len(){const row=shifted[i];var next:[Project.DeformKey]=[];var inserted=false;for j in 0..kept.Len(){const k=kept[j];if(!inserted&&(k.ClipIndex>row.ClipIndex||(k.ClipIndex==row.ClipIndex&&k.MeshId==row.MeshId&&k.Time>row.Time))){next.Push(row);inserted=true;}next.Push(k);}if(!inserted){next.Push(row);}kept=next;}
         out.DeformKeys=kept;
     }
     if(changed[8]){
-        var kept:[project.IkKey]=[];var shifted:[project.IkKey]=[];
+        var kept:[Project.IkKey]=[];var shifted:[Project.IkKey]=[];
         for i in 0..out.IkKeys.Len(){var row=out.IkKeys[i];const tag=MoveTag(8,i);if(targets.Has(tag)){row.Time=targets.Get(tag);shifted.Push(row);}else{kept.Push(row);}}
-        for i in 0..shifted.Len(){const row=shifted[i];var next:[project.IkKey]=[];var inserted=false;for j in 0..kept.Len(){const k=kept[j];if(!inserted&&(k.ClipIndex==row.ClipIndex&&k.Id==row.Id&&k.Channel==row.Channel&&k.Time>row.Time)){next.Push(row);inserted=true;}next.Push(k);}if(!inserted){next.Push(row);}kept=next;}
+        for i in 0..shifted.Len(){const row=shifted[i];var next:[Project.IkKey]=[];var inserted=false;for j in 0..kept.Len(){const k=kept[j];if(!inserted&&(k.ClipIndex==row.ClipIndex&&k.Id==row.Id&&k.Channel==row.Channel&&k.Time>row.Time)){next.Push(row);inserted=true;}next.Push(k);}if(!inserted){next.Push(row);}kept=next;}
         out.IkKeys=kept;
     }
     return Checked(out);
 }
-pub fn TranslatedSelection(before:project.Model,after:project.Model,ids:[string],delta:float64)->[string]{
+pub fn TranslatedSelection(before:Project.Model,after:Project.Model,ids:[string],delta:float64)->[string]{
     const plan=PlanTrackTranslation(before,ids,delta);var result:[string]=[];if(!plan.Ok){return result;}
     for i in 0..plan.Moves.Len(){const move=plan.Moves[i];const scope=TrackScope(before,move.Key);var count=TrackKeyCount(after,move.Key.Kind);if(move.Key.Kind==9){count=after.Clips[plan.Clip].Keys.Len();}
         var found=false;for j in 0..count{var k=TrackKeyAt(after,move.Key.Kind,j);if(move.Key.Kind==9){k=BoneTrackKeyAt(after,plan.Clip,j);}if(k.Clip==plan.Clip&&k.Time==move.To&&TrackScope(after,k)==scope){result.Push(k.Id.AsBytes().AsString());found=true;break;}}
@@ -1294,22 +1294,22 @@ pub fn TranslatedSelection(before:project.Model,after:project.Model,ids:[string]
 // moves the logical GUID subtree when a later parent is selected. Only rigid
 // hierarchies with static affected ancestry are accepted: no silently
 // retargeted animation, affine decomposition or constrained solver changes.
-pub fn BoneParentGuid(m:project.Model,bone:int32)->string{
-    if(bone<0||bone>=m.Bones.Len()||m.BoneGuidSeed==""){return "";}const parent=m.Bones[bone].Parent;if(parent<0){return "-";}return project.BoneGuid(m,parent);
+pub fn BoneParentGuid(m:Project.Model,bone:int32)->string{
+    if(bone<0||bone>=m.Bones.Len()||m.BoneGuidSeed==""){return "";}const parent=m.Bones[bone].Parent;if(parent<0){return "-";}return Project.BoneGuid(m,parent);
 }
-fn AncestorOrSelf(m:project.Model,ancestor:int32,bone:int32)->bool{
+fn AncestorOrSelf(m:Project.Model,ancestor:int32,bone:int32)->bool{
     var at=bone;for i in 0..m.Bones.Len()+1{if(at<0||at>=m.Bones.Len()){return false;}if(at==ancestor){return true;}at=m.Bones[at].Parent;}return false;
 }
-fn AnimatedAncestry(m:project.Model,animated:Map<int32,bool>,bone:int32)->bool{
+fn AnimatedAncestry(m:Project.Model,animated:Map<int32,bool>,bone:int32)->bool{
     var at=bone;for i in 0..m.Bones.Len()+1{if(at<0||at>=m.Bones.Len()){return false;}if(animated.Has(at)){return true;}at=m.Bones[at].Parent;}return true;
 }
-pub fn ReparentWorldGuard(m:project.Model,guid:string,expectedParent:string,newParent:string)->string{
-    const bone=project.FindBoneGuid(m,guid);if(bone<0){return "world reparent requires an existing persistent bone GUID";}
+pub fn ReparentWorldGuard(m:Project.Model,guid:string,expectedParent:string,newParent:string)->string{
+    const bone=Project.FindBoneGuid(m,guid);if(bone<0){return "world reparent requires an existing persistent bone GUID";}
     if(BoneParentGuid(m,bone)!=expectedParent){return "stale expected parent GUID";}
-    var parent:int32=-1;if(newParent!="-"){parent=project.FindBoneGuid(m,newParent);if(parent<0){return "unknown target parent GUID";}}
+    var parent:int32=-1;if(newParent!="-"){parent=Project.FindBoneGuid(m,newParent);if(parent<0){return "unknown target parent GUID";}}
     if(parent==m.Bones[bone].Parent){return "unchanged parent";}
     if(parent>=0&&AncestorOrSelf(m,bone,parent)){return "cannot parent a bone to itself or its subtree";}
-    if(project.HasAffine(m)){return "world reparent currently requires a rigid setup and animation model";}
+    if(Project.HasAffine(m)){return "world reparent currently requires a rigid setup and animation model";}
     if(m.Ik.Len()>0){return "world reparent currently refuses IK-constrained models";}
     var animated:Map<int32,bool> = Map.New();
     for i in 0..m.Clips.Len(){for j in 0..m.Clips[i].Keys.Len(){animated.Set(m.Clips[i].Keys[j].BoneIndex,true);}}
@@ -1319,17 +1319,17 @@ pub fn ReparentWorldGuard(m:project.Model,guid:string,expectedParent:string,newP
 fn NearWorldReparent(a:float64,b:float64)->bool{
     if(!FiniteWorld(a)||!FiniteWorld(b)){return false;}return Math.Abs(a-b)<=0.00000001+Math.Max(Math.Abs(a),Math.Abs(b))*0.000000000001;
 }
-fn SameReparentPoints(a:skin.PositionsResult,b:skin.PositionsResult)->bool{
+fn SameReparentPoints(a:Skin.PositionsResult,b:Skin.PositionsResult)->bool{
     if(!a.Ok||!b.Ok||a.Points.Len()!=b.Points.Len()){return false;}
     for i in 0..a.Points.Len(){if(!NearWorldReparent(a.Points[i].X,b.Points[i].X)||!NearWorldReparent(a.Points[i].Y,b.Points[i].Y)){return false;}}return true;
 }
-pub fn ReparentBoneWorld(model:project.Model,guid:string,expectedParent:string,newParent:string)->EditResult{
+pub fn ReparentBoneWorld(model:Project.Model,guid:string,expectedParent:string,newParent:string)->EditResult{
     const guard=ReparentWorldGuard(model,guid,expectedParent,newParent);if(guard!=""){return Failure(guard);}
-    const bone=project.FindBoneGuid(model,guid);var parent:int32=-1;if(newParent!="-"){parent=project.FindBoneGuid(model,newParent);}
-    const before=project.Evaluate(model,-1,0.0);if(before.Len()!=model.Bones.Len()){return Failure("invalid original world pose");}
+    const bone=Project.FindBoneGuid(model,guid);var parent:int32=-1;if(newParent!="-"){parent=Project.FindBoneGuid(model,newParent);}
+    const before=Project.Evaluate(model,-1,0.0);if(before.Len()!=model.Bones.Len()){return Failure("invalid original world pose");}
     const pose=before[bone];var x=pose.X;var y=pose.Y;var rotation=pose.Rotation;
     if(parent>=0){const p=before[parent];const angle=p.Rotation*0.017453292519943295;const cosine=Math.Cos(angle);const sine=Math.Sin(angle);const dx=pose.X-p.X;const dy=pose.Y-p.Y;x=dx*cosine+dy*sine;y=-dx*sine+dy*cosine;rotation=pose.Rotation-p.Rotation;}
-    var candidate=new EditResult{Ok:true,Value:project.NewEmpty("Invalid"),Error:""};
+    var candidate=new EditResult{Ok:true,Value:Project.NewEmpty("Invalid"),Error:""};
     if(parent>=bone){
         // Keep existing parent edges while imposing the new parent-before-
         // child ordering. Stable old-index choice makes the permutation
@@ -1337,42 +1337,42 @@ pub fn ReparentBoneWorld(model:project.Model,guid:string,expectedParent:string,n
         var done:[bool]=[];for i in 0..model.Bones.Len(){done.Push(false);}var order:[string]=[];
         for step in 0..model.Bones.Len(){var next:int32=-1;
             for i in 0..model.Bones.Len(){const old=model.Bones[i].Parent;if(!done[i]&&(old<0||done[old])&&(i!=bone||done[parent])){next=i;break;}}
-            if(next<0){return Failure("parent-first reorder cycle");}done[next]=true;order.Push(project.BoneGuid(model,next));
+            if(next<0){return Failure("parent-first reorder cycle");}done[next]=true;order.Push(Project.BoneGuid(model,next));
         }
         candidate=ReorderBones(model,order);if(!candidate.Ok){return candidate;}
     }else{candidate=Copy(model);if(!candidate.Ok){return candidate;}}
-    var ordered=candidate.Value;const index=project.FindBoneGuid(ordered,guid);var target:int32=-1;if(newParent!="-"){target=project.FindBoneGuid(ordered,newParent);}
+    var ordered=candidate.Value;const index=Project.FindBoneGuid(ordered,guid);var target:int32=-1;if(newParent!="-"){target=Project.FindBoneGuid(ordered,newParent);}
     if(index<0||target>=index){return Failure("invalid reparent GUID permutation");}
     ordered.Bones[index].Parent=target;ordered.Bones[index].X=x;ordered.Bones[index].Y=y;ordered.Bones[index].Rotation=rotation;
-    const checked=Checked(ordered);if(!checked.Ok){return checked;}const after=project.Evaluate(checked.Value,-1,0.0);if(after.Len()!=before.Len()){return Failure("invalid candidate world pose");}
+    const checked=Checked(ordered);if(!checked.Ok){return checked;}const after=Project.Evaluate(checked.Value,-1,0.0);if(after.Len()!=before.Len()){return Failure("invalid candidate world pose");}
     // Check the complete logical pose and setup geometry, not just the moved
     // joint. Weighted local points and descendant transforms must survive.
-    for i in 0..before.Len(){const at=project.FindBoneGuid(checked.Value,project.BoneGuid(model,i));if(at<0){return Failure("bone identity lost during reparent");}
+    for i in 0..before.Len(){const at=Project.FindBoneGuid(checked.Value,Project.BoneGuid(model,i));if(at<0){return Failure("bone identity lost during reparent");}
         const a=before[i];const b=after[at];
-        if(!NearWorldReparent(a.X,b.X)||!NearWorldReparent(a.Y,b.Y)||!NearWorldReparent(a.Rotation,b.Rotation)||!NearWorldReparent(project.PoseA(a),project.PoseA(b))||!NearWorldReparent(project.PoseB(a),project.PoseB(b))||!NearWorldReparent(project.PoseC(a),project.PoseC(b))||!NearWorldReparent(project.PoseD(a),project.PoseD(b))||a.Length!=b.Length){return Failure("world reparent precision or pose invariant failed");}
+        if(!NearWorldReparent(a.X,b.X)||!NearWorldReparent(a.Y,b.Y)||!NearWorldReparent(a.Rotation,b.Rotation)||!NearWorldReparent(Project.PoseA(a),Project.PoseA(b))||!NearWorldReparent(Project.PoseB(a),Project.PoseB(b))||!NearWorldReparent(Project.PoseC(a),Project.PoseC(b))||!NearWorldReparent(Project.PoseD(a),Project.PoseD(b))||a.Length!=b.Length){return Failure("world reparent precision or pose invariant failed");}
     }
     for i in 0..model.Slots.Len(){const a=model.Slots[i];const find=FindSlot(checked.Value,a.Id);if(find<0){return Failure("region identity lost");}const b=checked.Value.Slots[find];
-        if(!SameReparentPoints(skin.TransformRegion(before,a.BoneIndex,a.X,a.Y,a.Width,a.Height,a.Rotation),skin.TransformRegion(after,b.BoneIndex,b.X,b.Y,b.Width,b.Height,b.Rotation))){return Failure("world reparent region invariant failed");}
+        if(!SameReparentPoints(Skin.TransformRegion(before,a.BoneIndex,a.X,a.Y,a.Width,a.Height,a.Rotation),Skin.TransformRegion(after,b.BoneIndex,b.X,b.Y,b.Width,b.Height,b.Rotation))){return Failure("world reparent region invariant failed");}
     }
     for i in 0..model.Meshes.Len(){const a=model.Meshes[i];const find=FindMesh(checked.Value,a.Id);if(find<0){return Failure("mesh identity lost");}
-        if(!SameReparentPoints(skin.TransformMesh(before,a),skin.TransformMesh(after,checked.Value.Meshes[find]))){return Failure("world reparent weighted mesh invariant failed");}
+        if(!SameReparentPoints(Skin.TransformMesh(before,a),Skin.TransformMesh(after,checked.Value.Meshes[find]))){return Failure("world reparent weighted mesh invariant failed");}
     }
     return checked;
 }
 
 // Exact reviewed setup world translation; rigid unconstrained ancestry only.
-pub fn MoveBoneWorldGuard(m:project.Model,guid:string,expectedParent:string)->string{
-    const bone=project.FindBoneGuid(m,guid);if(bone<0){return "world move requires persistent bone GUID";}
+pub fn MoveBoneWorldGuard(m:Project.Model,guid:string,expectedParent:string)->string{
+    const bone=Project.FindBoneGuid(m,guid);if(bone<0){return "world move requires persistent bone GUID";}
     if(BoneParentGuid(m,bone)!=expectedParent){return "stale expected parent GUID";}
-    if(project.HasAffine(m)||m.Ik.Len()>0){return "world move currently requires rigid unconstrained setup";}
+    if(Project.HasAffine(m)||m.Ik.Len()>0){return "world move currently requires rigid unconstrained setup";}
     var animated:Map<int32,bool> = Map.New();for i in 0..m.Clips.Len(){for j in 0..m.Clips[i].Keys.Len(){animated.Set(m.Clips[i].Keys[j].BoneIndex,true);}}
     if(AnimatedAncestry(m,animated,bone)){return "world move refuses animated moved bone or ancestor";}
     return "";
 }
-pub fn MoveBoneWorld(m:project.Model,guid:string,expectedParent:string,wx:float64,wy:float64)->EditResult{
+pub fn MoveBoneWorld(m:Project.Model,guid:string,expectedParent:string,wx:float64,wy:float64)->EditResult{
     const guard=MoveBoneWorldGuard(m,guid,expectedParent);if(guard!=""){return Failure(guard);}
     if(!FiniteWorld(wx)||!FiniteWorld(wy)||Math.Abs(wx)>1000000.0||Math.Abs(wy)>1000000.0){return Failure("invalid world position");}
-    const at=project.FindBoneGuid(m,guid);const b=m.Bones[at];const poses=project.Evaluate(m,-1,0.0);if(poses.Len()!=m.Bones.Len()){return Failure("invalid setup pose");}
+    const at=Project.FindBoneGuid(m,guid);const b=m.Bones[at];const poses=Project.Evaluate(m,-1,0.0);if(poses.Len()!=m.Bones.Len()){return Failure("invalid setup pose");}
     if(wx==poses[at].X&&wy==poses[at].Y){return Failure("unchanged world position");}
     var x=wx;var y=wy;if(b.Parent>=0){const parent=poses[b.Parent];const a=parent.Rotation*0.017453292519943295;const dx=wx-parent.X;const dy=wy-parent.Y;x=dx*Math.Cos(a)+dy*Math.Sin(a);y=-dx*Math.Sin(a)+dy*Math.Cos(a);}
     return SetBone(m,at,b.Name,b.Parent,x,y,b.Rotation,b.Length);

@@ -1,7 +1,7 @@
 // Bounded exact rigid key inventory and raw single-token authoring plans.
 // No runtime evaluator duplication, no implicit curve conversion.
-import rig;
-import binary;
+import Rig;
+import Binary;
 @Version("1")
 pub class Key { Id:string;ClipId:string;BoneGuid:string;BoneIndex:int32;Row:int32;RowStart:int32;RowEnd:int32;TimeHex:string;Time:float64;X:float64;Y:float64;Rotation:float64;XHex:string;YHex:string;RotationHex:string; }
 pub class Inventory { Ok:bool;Code:string;Keys:[Key];InsertAt:int32;ClipId:string; }
@@ -14,7 +14,7 @@ fn HexTime(time:float64)->string{var bits=Math.Float64ToBits(time);var s="";cons
 fn Time(hex:string)->float64{const b=hex.AsBytes();if(b.Len()!=16){return -1.0;}var bits:uint64=0;for i in 0..16{const c=b[i];var digit:int32=-1;if(c>=48&&c<=57){digit=c-48;}else if(c>=97&&c<=102){digit=c-87;}if(digit<0){return -1.0;}bits=bits*16+(digit as uint64);}return Math.Float64FromBits(bits);}
 fn Index(text:string)->int32{const b=text.AsBytes();if(b.Len()<1||b.Len()>3||(b.Len()>1&&b[0]==48)){return -1;}var n:int32=0;for i in 0..b.Len(){const c=b[i];if(c<48||c>57){return -1;}n=n*10+c-48;}return n;}
 fn Id(clipId:string,guid:string,time:string)->string{return "key:"+clipId.Substr(5,clipId.Len()-5)+":"+guid+":"+time;}
-pub fn Read(raw:string,setup:rig.Frame,clipName:string,duration:float64)->Inventory{
+pub fn Read(raw:string,setup:Rig.Frame,clipName:string,duration:float64)->Inventory{
     if(!setup.Ok||clipName==""||duration<=0.0||!raw.EndsWith("\n")||raw.AsBytes().Len()>1048576){return Invalid("invalid_key_inventory");}
     const bytes=raw.AsBytes();const clipId=ClipId(clipName);var active=false;var found=false;var out:[Key]=[];var seen:Map<string,bool> = Map.New();var offset:int32=0;var row:int32=0;var insertAt:int32=-1;
     while(offset<bytes.Len()){if(row>=4096){return Invalid("key_row_limit");}const start=offset;while(offset<bytes.Len()&&bytes[offset]!=10){offset+=1;}if(offset>=bytes.Len()){return Invalid("key_row_termination");}const fields=bytes.Slice(start,offset).AsString().Split("\t");offset+=1;const k=fields.Get(0);
@@ -33,7 +33,7 @@ fn KeyFields(raw:string,key:Key)->[string]{
 }
 fn Splice(raw:string,start:int32,end:int32,replacement:string)->string{
     const bytes=raw.AsBytes();const part=replacement.AsBytes();if(start<0||end<start||end>bytes.Len()){return "";}const n=bytes.Len()-(end-start)+part.Len();if(n<1||n>1048576){return "";}
-    const out=Bytes.New(n);if(start>0){binary.copy(out,0,bytes,0,start);}if(part.Len()>0){binary.copy(out,start,part,0,part.Len());}if(end<bytes.Len()){binary.copy(out,start+part.Len(),bytes,end,bytes.Len()-end);}return out.AsString();
+    const out=Bytes.New(n);if(start>0){Binary.copy(out,0,bytes,0,start);}if(part.Len()>0){Binary.copy(out,start,part,0,part.Len());}if(end<bytes.Len()){Binary.copy(out,start+part.Len(),bytes,end,bytes.Len()-end);}return out.AsString();
 }
 pub fn Retime(raw:string,sourceSha:string,revision:int64,inventory:Inventory,keyId:string,newMicros:int64,duration:float64)->Plan{
     if(revision<1||Crypto.Sha256(raw)!=sourceSha||!inventory.Ok||newMicros<0||newMicros>9007199254740990){return Bad("invalid_retime_request");}
@@ -77,7 +77,7 @@ pub fn StepControlId(keyId:string,axis:string,direction:string)->string{return "
 // current runtime; no inverse matrix, no rounded values. The outgoing step
 // mask is inherited from the preceding source key. This is safe only for
 // the explicitly admitted rigid track subset, never sampled/cubic curves.
-pub fn Insert(raw:string,sourceSha:string,revision:int64,inventory:Inventory,local:rig.LocalTransform,newMicros:int64,duration:float64)->Plan{
+pub fn Insert(raw:string,sourceSha:string,revision:int64,inventory:Inventory,local:Rig.LocalTransform,newMicros:int64,duration:float64)->Plan{
     if(revision<1||Crypto.Sha256(raw)!=sourceSha||!inventory.Ok||inventory.InsertAt<0||inventory.Keys.Len()>=64||!local.Ok||local.Guid.AsBytes().Len()!=32||local.BoneIndex<0||local.BoneIndex>=256||local.StepMask<0||local.StepMask>7||newMicros<0||newMicros>9007199254740990){return Bad("invalid_insert_request");}
     const time=(newMicros as float64)/1000000.0;if(time>duration||Math.Floor(time*1000000.0+0.5) as int64!=newMicros){return Bad("invalid_insert_time");}
     if(!(local.X>= -1000000.0&&local.X<=1000000.0&&local.Y>= -1000000.0&&local.Y<=1000000.0&&local.Rotation>= -1000000.0&&local.Rotation<=1000000.0)){return Bad("invalid_local_sample");}

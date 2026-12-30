@@ -1,21 +1,21 @@
-import gui;
-import fs;
-import os;
-import "../runtime/src/Project.wang" as project;
-import "./PngPreview.wang" as png;
-import "../runtime/src/TextureLimits.wang" as limits;
+import Gui;
+import FileSystem;
+import OperatingSystem;
+import "../runtime/src/Project.wang" as Project;
+import "./PngPreview.wang" as Png;
+import "../runtime/src/TextureLimits.wang" as Limits;
 
 // User-opted scene cache. Never scans directories, reads only active,
 // project-relative PNG references via the same held bounded byte reader.
 pub class Wanted { Key:string; Path:string; }
 pub class Demand { Items:[Wanted]; Total:int32; }
 pub class Crop { Ok:bool; X:int64; Y:int64; Width:int64; Height:int64; }
-pub class Entry { Key:string; Path:string; Stamp:string; Texture:gui.Texture; Bytes:int64; Last:int64; Visible:bool; State:string; }
-pub fn Key(model:project.Model,id:string,path:string)->string{
-    const guid=project.AttachmentAssetGuid(model,id);if(guid!=""){return "g:"+guid;}return "p:"+path;
+pub class Entry { Key:string; Path:string; Stamp:string; Texture:Gui.Texture; Bytes:int64; Last:int64; Visible:bool; State:string; }
+pub fn Key(model:Project.Model,id:string,path:string)->string{
+    const guid=Project.AttachmentAssetGuid(model,id);if(guid!=""){return "g:"+guid;}return "p:"+path;
 }
-pub fn Desired(model:project.Model,clip:int32,time:float64,maximum:int32)->Demand{
-    var out=new Demand{Items:[],Total:0};if(maximum<1||maximum>16){return out;}const order=project.VisibleAttachmentOrderAt(model,clip,time);var seen:Map<string,bool> = Map.New();
+pub fn Desired(model:Project.Model,clip:int32,time:float64,maximum:int32)->Demand{
+    var out=new Demand{Items:[],Total:0};if(maximum<1||maximum>16){return out;}const order=Project.VisibleAttachmentOrderAt(model,clip,time);var seen:Map<string,bool> = Map.New();
     // Prefer frontmost distinct visible assets; shared atlas appears once.
     // Count all unique active PNG references so overflow is not hidden.
     for i in 0..order.Len(){const item=order[order.Len()-1-i];if(item.Mask){continue;}var path="";if(item.Mesh){path=model.Meshes[item.Index].AssetPath;}else{path=model.Slots[item.Index].AssetPath;}
@@ -23,67 +23,67 @@ pub fn Desired(model:project.Model,clip:int32,time:float64,maximum:int32)->Deman
         if(out.Items.Len()<maximum){out.Items.Push(new Wanted{Key:key.AsBytes().AsString(),Path:path.AsBytes().AsString()});}
     }return out;
 }
-pub fn TextureCrop(model:project.Model,id:string,width:int64,height:int64)->Crop{
-    var x:int64=0;var y:int64=0;var w=width;var h=height;const i=project.AtlasIndex(model,id);
+pub fn TextureCrop(model:Project.Model,id:string,width:int64,height:int64)->Crop{
+    var x:int64=0;var y:int64=0;var w=width;var h=height;const i=Project.AtlasIndex(model,id);
     if(i>=0){const r=model.Atlas[i];x=r.X;y=r.Y;w=r.Width;h=r.Height;}
     return new Crop{Ok:width>0&&height>0&&x>=0&&y>=0&&w>0&&h>0&&x+w<=width&&y+h<=height,X:x,Y:y,Width:w,Height:h};
 }
 // File metadata is advisory. Every actual decode uses a private snapshot of
 // the held no-redirect bounded read; never send a project path to the GPU.
 fn Stamp(projectPath:string,assetPath:string)->string{
-    const path=png.ResolvePath(projectPath,assetPath);if(path==""){return "invalid";}
+    const path=Png.ResolvePath(projectPath,assetPath);if(path==""){return "invalid";}
     const stat=Sys.FsStat(path,false);if(!Json.AsBool(Json.Get(stat,"ok"))){return "error:"+Json.AsString(Json.Get(stat,"kind"));}
     const value=Json.Get(stat,"value");if(!Json.AsBool(Json.Get(value,"is_file"))||Json.AsBool(Json.Get(value,"is_symlink"))){return "nonregular";}
-    const size=Json.AsI64(Json.Get(value,"size"));if(size<45||size>limits.MaxEncodedBytes()){return "size:"+ToString(size);}
+    const size=Json.AsI64(Json.Get(value,"size"));if(size<45||size>Limits.MaxEncodedBytes()){return "size:"+ToString(size);}
     return "regular:"+ToString(size)+":"+ToString(Json.AsI64(Json.Get(value,"modified")));
 }
-pub fn Upload(view:gui.Ui,candidate:png.Candidate)->gui.Texture{
-    if(!candidate.Ok){return gui.blank();}
-    const scratch=fs.temp_dir("openspine-png-preview");const file=fs.join(scratch,"Preview.png");const write=Sys.FsWriteBytes(file,Crypto.HexEncode(candidate.Data));
-    var loaded=gui.blank();if(Json.AsBool(Json.Get(write,"ok"))){var actual=file;if(!fs.is_absolute(file)){actual=fs.join(fs.root(),file);}loaded=gui.texture_for(view,actual);}
-    fs.grant("delete");fs.remove_all(scratch);fs.revoke("delete");
-    if(loaded.width!=candidate.Width||loaded.height!=candidate.Height){if(loaded.width>0){gui.release_texture_for(view,loaded);}return gui.blank();}return loaded;
+pub fn Upload(view:Gui.Ui,candidate:Png.Candidate)->Gui.Texture{
+    if(!candidate.Ok){return Gui.blank();}
+    const scratch=FileSystem.temp_dir("openspine-png-preview");const file=FileSystem.join(scratch,"Preview.png");const write=Sys.FsWriteBytes(file,Crypto.HexEncode(candidate.Data));
+    var loaded=Gui.blank();if(Json.AsBool(Json.Get(write,"ok"))){var actual=file;if(!FileSystem.is_absolute(file)){actual=FileSystem.join(FileSystem.root(),file);}loaded=Gui.texture_for(view,actual);}
+    FileSystem.grant("delete");FileSystem.remove_all(scratch);FileSystem.revoke("delete");
+    if(loaded.width!=candidate.Width||loaded.height!=candidate.Height){if(loaded.width>0){Gui.release_texture_for(view,loaded);}return Gui.blank();}return loaded;
 }
-fn BlankEntry(key:string,path:string)->Entry{return new Entry{Key:key.AsBytes().AsString(),Path:path.AsBytes().AsString(),Stamp:"",Texture:gui.blank(),Bytes:0,Last:0,Visible:false,State:"pending"};}
+fn BlankEntry(key:string,path:string)->Entry{return new Entry{Key:key.AsBytes().AsString(),Path:path.AsBytes().AsString(),Stamp:"",Texture:Gui.blank(),Bytes:0,Last:0,Visible:false,State:"pending"};}
 pub class Cache {
     Enabled:bool; ProjectPath:string; Items:[Entry]; EntryLimit:int32; ByteLimit:int64;
     Bytes:int64; Epoch:int64; Revision:int64; Pending:int32; NextStat:int64; Loads:int64; Evictions:int64; VisibleCount:int32; TotalVisible:int32; Fault:bool;
     pub fn Index(key:string)->int32{for i in 0..self.Items.Len(){if(self.Items[i].Key==key){return i;}}return -1;}
-    pub fn Lookup(model:project.Model,id:string,path:string)->int32{
+    pub fn Lookup(model:Project.Model,id:string,path:string)->int32{
         if(!self.Enabled){return -1;}const i=self.Index(Key(model,id,path));if(i<0){return -1;}const item=self.Items[i];if(!item.Visible||item.State!="ready"||item.Path!=path||item.Texture.width<=0){return -1;}return i;
     }
-    fn DropTexture(view:gui.Ui,index:int32)->bool{
+    fn DropTexture(view:Gui.Ui,index:int32)->bool{
         if(self.Items[index].Bytes>0){
-            if(!gui.release_texture_for(view,self.Items[index].Texture)){self.Fault=true;self.Enabled=false;self.Revision+=1;return false;}
-            self.Bytes-=self.Items[index].Bytes;self.Items[index].Texture=gui.blank();self.Items[index].Bytes=0;self.Revision+=1;
+            if(!Gui.release_texture_for(view,self.Items[index].Texture)){self.Fault=true;self.Enabled=false;self.Revision+=1;return false;}
+            self.Bytes-=self.Items[index].Bytes;self.Items[index].Texture=Gui.blank();self.Items[index].Bytes=0;self.Revision+=1;
         }return true;
     }
-    fn ResetItems(view:gui.Ui)->bool{
+    fn ResetItems(view:Gui.Ui)->bool{
         var ok=true;for i in 0..self.Items.Len(){if(!self.DropTexture(view,i)){ok=false;}}
         if(!ok){return false;}self.Items=[];self.Bytes=0;self.Pending=0;self.VisibleCount=0;self.TotalVisible=0;self.NextStat=0;self.Fault=false;self.Revision+=1;return true;
     }
-    pub fn Disable(view:gui.Ui){self.ResetItems(view);self.Enabled=false;self.ProjectPath="";}
-    pub fn Enable(view:gui.Ui,path:string)->bool{
-        self.Disable(view);if(self.Fault||path==""||!path.EndsWith(".spx")||gui.backend(view)=="d3d12"){return false;}
+    pub fn Disable(view:Gui.Ui){self.ResetItems(view);self.Enabled=false;self.ProjectPath="";}
+    pub fn Enable(view:Gui.Ui,path:string)->bool{
+        self.Disable(view);if(self.Fault||path==""||!path.EndsWith(".spx")||Gui.backend(view)=="d3d12"){return false;}
         self.ProjectPath=path.AsBytes().AsString();self.Enabled=true;return true;
     }
-    pub fn Refresh(view:gui.Ui){if(self.Enabled){self.ResetItems(view);}}
+    pub fn Refresh(view:Gui.Ui){if(self.Enabled){self.ResetItems(view);}}
     pub fn NeedsDraw(now:int64)->bool{return self.Enabled&&(self.Pending>0||now>=self.NextStat);}
     fn OldestInactive()->int32{
         var index:int32=-1;for i in 0..self.Items.Len(){const e=self.Items[i];if(e.Visible||e.Key==""){continue;}if(index<0||e.Last<self.Items[index].Last){index=i;}}
         return index;
     }
-    fn EvictInactive(view:gui.Ui)->bool{
+    fn EvictInactive(view:Gui.Ui)->bool{
         const i=self.OldestInactive();if(i<0||!self.DropTexture(view,i)){return false;}
         self.Items[i]=BlankEntry("", "");self.Items[i].State="empty";self.Evictions+=1;self.Revision+=1;return true;
     }
-    fn Room(view:gui.Ui,required:int64)->bool{
+    fn Room(view:Gui.Ui,required:int64)->bool{
         if(required>self.ByteLimit){return false;}
         while(self.Bytes+required>self.ByteLimit){if(!self.EvictInactive(view)){return false;}}return true;
     }
-    pub fn Prepare(view:gui.Ui,model:project.Model,path:string,clip:int32,time:float64){
+    pub fn Prepare(view:Gui.Ui,model:Project.Model,path:string,clip:int32,time:float64){
         if(!self.Enabled){return;}if(path!=self.ProjectPath){self.Disable(view);return;}
-        self.Epoch+=1;const now=os.monotonic_ms();const check=now>=self.NextStat;if(check){self.NextStat=now+1000;}
+        self.Epoch+=1;const now=OperatingSystem.monotonic_ms();const check=now>=self.NextStat;if(check){self.NextStat=now+1000;}
         const demand=Desired(model,clip,time,self.EntryLimit);const wanted=demand.Items;var topology=false;if(self.TotalVisible!=demand.Total){self.TotalVisible=demand.Total;self.Revision+=1;}
         // Mark all existing needed entries before any admission/eviction.
         for i in 0..self.Items.Len(){var visible=false;for j in 0..wanted.Len(){if(wanted[j].Key==self.Items[i].Key){visible=true;}}
@@ -103,7 +103,7 @@ pub class Cache {
         // admissions until metadata/topology/reload changes; no busy retry.
         var attempts:int32=0;for j in 0..wanted.Len(){var i=self.Index(wanted[j].Key);if(i<0||self.Items[i].State!="pending"||attempts>=2){continue;}attempts+=1;
             const before=self.Items[i].Stamp.AsBytes().AsString();if(!before.StartsWith("regular:")){self.Items[i].State="unavailable";self.Revision+=1;continue;}
-            const candidate=png.Read(path,wanted[j].Path);if(!candidate.Ok){self.Items[i].State="unavailable";self.Revision+=1;continue;}
+            const candidate=Png.Read(path,wanted[j].Path);if(!candidate.Ok){self.Items[i].State="unavailable";self.Revision+=1;continue;}
             const required=candidate.Width*candidate.Height*4;const after=Stamp(path,wanted[j].Path);if(before!=after){self.Items[i].Stamp=after.AsBytes().AsString();self.Items[i].State="unavailable";self.Revision+=1;continue;}
             if(!self.Room(view,required)){if(self.Fault){return;}i=self.Index(wanted[j].Key);self.Items[i].State="budget";self.Revision+=1;continue;}
             i=self.Index(wanted[j].Key);const texture=Upload(view,candidate);if(texture.width==0){self.Items[i].State="unavailable";self.Revision+=1;continue;}
@@ -114,6 +114,6 @@ pub class Cache {
     pub fn ReadyCount()->int32{var n:int32=0;for i in 0..self.Items.Len(){if(self.Items[i].Visible&&self.Items[i].State=="ready"){n+=1;}}return n;}
 }
 pub fn Create(entries:int32,bytes:int64)->Cache{
-    const count=Math.Imax(1,Math.Imin(16,entries)) as int32;const budget=Math.Imax(4,Math.Imin(limits.MaxDecodedRgbaBytes(),bytes));
+    const count=Math.Imax(1,Math.Imin(16,entries)) as int32;const budget=Math.Imax(4,Math.Imin(Limits.MaxDecodedRgbaBytes(),bytes));
     return new Cache{Enabled:false,ProjectPath:"",Items:[],EntryLimit:count,ByteLimit:budget,Bytes:0,Epoch:0,Revision:0,Pending:0,NextStat:0,Loads:0,Evictions:0,VisibleCount:0,TotalVisible:0,Fault:false};
 }

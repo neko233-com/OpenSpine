@@ -1,11 +1,11 @@
 // Independent bounded reader for the conventional text atlas rectangle subset.
 // Unsupported authoring/rendering metadata is explicitly reported, not dropped.
-import fs;
-import utf8;
-import "./PngPreview.wang" as png;
-import "../runtime/src/Project.wang" as project;
-import "./Edit.wang" as edit;
-import "../runtime/src/TextureLimits.wang" as limits;
+import FileSystem;
+import Utf8;
+import "./PngPreview.wang" as Png;
+import "../runtime/src/Project.wang" as Project;
+import "./Edit.wang" as Edit;
+import "../runtime/src/TextureLimits.wang" as Limits;
 pub class Page { Name:string; Width:int32; Height:int32; Reason:string; }
 pub class Region { Name:string; PageIndex:int32; X:int32; Y:int32; Width:int32; Height:int32; OriginalWidth:int32; OriginalHeight:int32; OffsetX:int32; OffsetY:int32; Rotation:int32; Reason:string; }
 pub class Catalog { Ok:bool; Error:string; Pages:[Page]; Regions:[Region]; }
@@ -28,17 +28,17 @@ fn Numbers(s:string,count:int32)->[int32]{
     var values:[int32]=[];for i in 0..tokens.Len(){const n=Number(tokens.Get(i));if(n == -1000001){return [];}values.Push(n);}return values;
 }
 fn SafePage(name:string)->bool{
-    const p=fs.virtual_path(name);
+    const p=FileSystem.virtual_path(name);
     return p.ok && p.value==name && name.EndsWith(".png") && name.AsBytes().Len()<=512 && !name.Contains(":") && !name.Contains("\\");
 }
 fn NameValid(s:string)->bool{
-    const b=s.AsBytes();if(b.Len()==0 || b.Len()>512 || utf8.first_error(b)>=0){return false;}
+    const b=s.AsBytes();if(b.Len()==0 || b.Len()>512 || Utf8.first_error(b)>=0){return false;}
     for i in 0..b.Len(){if(b[i]<32 || b[i]==127 || b[i]==58){return false;}}return true;
 }
 fn Reason(current:string,next:string)->string{if(current==""){return next;}return current+";"+next;}
 pub fn Parse(text:string)->Catalog{
     const raw=text.AsBytes();
-    if(raw.Len()==0 || raw.Len()>262144 || utf8.first_error(raw)>=0){return Failure("invalid atlas size or UTF-8");}
+    if(raw.Len()==0 || raw.Len()>262144 || Utf8.first_error(raw)>=0){return Failure("invalid atlas size or UTF-8");}
     for k in 0..raw.Len(){if((raw[k]<32 && raw[k]!=9 && raw[k]!=10 && raw[k]!=13) || raw[k]==127){return Failure("invalid atlas control byte");}}
     const lines=text.Replace("\r\n","\n").Replace("\r","\n").Split("\n");
     if(lines.Len()>8192){return Failure("atlas record limit");}
@@ -60,7 +60,7 @@ pub fn Parse(text:string)->Catalog{
             if(key=="size"){
                 const a=Numbers(value,2);if(a.Len()!=2 || a[0]<1 || a[1]<1){return Failure("invalid page size");}
                 page.Width=a[0];page.Height=a[1];
-                if(!limits.DimensionsAllowed(page.Width as int64,page.Height as int64)){page.Reason=Reason(page.Reason,"page exceeds preview limit");}
+                if(!Limits.DimensionsAllowed(page.Width as int64,page.Height as int64)){page.Reason=Reason(page.Reason,"page exceeds preview limit");}
             }else if(key=="pma"){
                 if(value!="true" && value!="false"){return Failure("invalid page pma");}
                 if(value=="true"){page.Reason=Reason(page.Reason,"premultiplied alpha");}
@@ -126,18 +126,18 @@ pub fn Parse(text:string)->Catalog{
 }
 pub fn Read(path:string)->Catalog{
     if(!path.EndsWith(".atlas")){return Failure("expected .atlas file");}
-    const read=fs.read_byte_buf_limited(path,262144);
+    const read=FileSystem.read_byte_buf_limited(path,262144);
     if(!read.ok){return Failure("atlas read failed: "+read.kind);}
-    if(utf8.first_error(read.data)>=0){return Failure("invalid atlas UTF-8");}
+    if(Utf8.first_error(read.data)>=0){return Failure("invalid atlas UTF-8");}
     return Parse(read.data.AsString());
 }
 fn Directory(path:string)->string{
     const bytes=path.AsBytes();var end:int32=0;for i in 0..bytes.Len(){if(bytes[i]==47 || bytes[i]==92){end=i+1;}}
     return bytes.Slice(0,end).AsString();
 }
-fn Reject(message:string)->edit.EditResult{return new edit.EditResult{Ok:false,Value:project.NewEmpty("Invalid"),Error:message};}
-pub fn Bind(model:project.Model,output:string,relative:string,id:string,name:string)->edit.EditResult{
-    const normalized=fs.virtual_path(relative);
+fn Reject(message:string)->Edit.EditResult{return new Edit.EditResult{Ok:false,Value:Project.NewEmpty("Invalid"),Error:message};}
+pub fn Bind(model:Project.Model,output:string,relative:string,id:string,name:string)->Edit.EditResult{
+    const normalized=FileSystem.virtual_path(relative);
     if(!normalized.ok || normalized.value!=relative || relative.Contains(":") || relative.Contains("\\") || !relative.EndsWith(".atlas")){return Reject("atlas path must be relative to output project");}
     const catalog=Read(Directory(output)+relative);
     if(!catalog.Ok){return Reject(catalog.Error);}
@@ -148,10 +148,10 @@ pub fn Bind(model:project.Model,output:string,relative:string,id:string,name:str
     if(page.Reason!=""){return Reject(page.Reason);}
     if(region.Reason!=""){return Reject(region.Reason);}
     const asset=Directory(relative)+page.Name;
-    const candidate=png.Read(output,asset);
+    const candidate=Png.Read(output,asset);
     if(!candidate.Ok){return Reject(candidate.Error);}
     if(candidate.Width!=(page.Width as int64) || candidate.Height!=(page.Height as int64)){return Reject("atlas page/PNG dimension mismatch");}
-    if(region.Rotation==0&&region.OffsetX==0&&region.OffsetY==0&&region.OriginalWidth==region.Width&&region.OriginalHeight==region.Height){return edit.BindAtlasRect(model,id,asset,region.X,region.Y,region.Width,region.Height);}
+    if(region.Rotation==0&&region.OffsetX==0&&region.OffsetY==0&&region.OriginalWidth==region.Width&&region.OriginalHeight==region.Height){return Edit.BindAtlasRect(model,id,asset,region.X,region.Y,region.Width,region.Height);}
     var w=region.Width;var h=region.Height;if(region.Rotation==90||region.Rotation==270){w=region.Height;h=region.Width;}
-    return edit.BindAtlasFrame(model,id,asset,region.X,region.Y,w,h,region.OriginalWidth,region.OriginalHeight,region.OffsetX,region.OffsetY,region.Rotation);
+    return Edit.BindAtlasFrame(model,id,asset,region.X,region.Y,w,h,region.OriginalWidth,region.OriginalHeight,region.OffsetX,region.OffsetY,region.Rotation);
 }

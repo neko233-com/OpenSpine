@@ -1,57 +1,57 @@
 // Strict opt-in import of an existing project-local PNG; no directory scanning,
 // no automatic source removal, no overwrite or filesystem/model joint commit.
-import fs;
-import "./PngPreview.wang" as preview;
-import "./Edit.wang" as edit;
-import "../runtime/src/Project.wang" as project;
-import png_compressed;
+import FileSystem;
+import "./PngPreview.wang" as Preview;
+import "./Edit.wang" as Edit;
+import "../runtime/src/Project.wang" as Project;
+import PngCompressed;
 
 pub class Verified{Ok:bool;Error:string;Data:bytes;Sha256:string;Width:int64;Height:int64;}
 fn Bad(reason:string)->Verified{return new Verified{Ok:false,Error:reason,Data:Bytes.New(0),Sha256:"",Width:0,Height:0};}
 pub fn ValidPath(path:string)->bool{
     const raw=path.AsBytes();if(raw.Len()<5||raw.Len()>256||!path.EndsWith(".png")){return false;}
     for i in 0..raw.Len(){if(raw[i]<32||raw[i]==127||raw[i]==92||raw[i]==58){return false;}}
-    const relative=fs.virtual_path(path);return relative.ok&&relative.value==path;
+    const relative=FileSystem.virtual_path(path);return relative.ok&&relative.value==path;
 }
 pub fn RootPrefix(path:string)->string{
     const raw=path.AsBytes();var end:int32=0;for i in 0..raw.Len(){if(raw[i]==47||raw[i]==92){end=i+1;}}return raw.Slice(0,end).AsString();
 }
 pub fn Inspect(data:bytes)->Verified{
-    const candidate=preview.Inspect(data);if(!candidate.Ok){return Bad(candidate.Error);}
+    const candidate=Preview.Inspect(data);if(!candidate.Ok){return Bad(candidate.Error);}
     // Explicit strict profile only: noninterlaced RGBA8, consecutive IDAT,
     // exact CRC/zlib/scanline. General preview remains broader than import.
-    const decoded=png_compressed.decode_rgba8(data,0,data.Len(),8388608,16777216,250000000);
+    const decoded=PngCompressed.decode_rgba8(data,0,data.Len(),8388608,16777216,250000000);
     if(!decoded.ok||decoded.width as int64!=candidate.Width||decoded.height as int64!=candidate.Height){return Bad("Strict RGBA8 import refused: "+decoded.code);}
     return new Verified{Ok:true,Error:"",Data:data.Slice(0,data.Len()),Sha256:Crypto.Sha256Hex(Crypto.HexEncode(data)),Width:candidate.Width,Height:candidate.Height};
 }
 pub fn Read(projectPath:string,path:string)->Verified{
     if(!ValidPath(path)){return Bad("Expected canonical project-relative PNG path");}
-    const filepath=preview.ResolvePath(projectPath,path);if(filepath==""){return Bad("Expected .spx project path");}
-    const data=fs.read_byte_buf_limited_large(filepath,8388608);if(!data.ok){return Bad("PNG read failed: "+data.kind);}return Inspect(data.data);
+    const filepath=Preview.ResolvePath(projectPath,path);if(filepath==""){return Bad("Expected .spx project path");}
+    const data=FileSystem.read_byte_buf_limited_large(filepath,8388608);if(!data.ok){return Bad("PNG read failed: "+data.kind);}return Inspect(data.data);
 }
 pub fn CopyNew(projectPath:string,source:string,target:string,expectedSha:string)->string{
     if(!ValidPath(source)||!ValidPath(target)||source==target){return "Invalid distinct local PNG paths";}
     const image=Read(projectPath,source);if(!image.Ok){return image.Error;}if(image.Sha256!=expectedSha){return "Stale PNG SHA-256";}
-    const boundPath=preview.ResolvePath(projectPath,target);
-    if(fs.exists(boundPath)){return "New PNG publication refused: target already exists";}
+    const boundPath=Preview.ResolvePath(projectPath,target);
+    if(FileSystem.exists(boundPath)){return "New PNG publication refused: target already exists";}
     const result=Sys.FsWriteByteBufAtomic(boundPath,image.Data);
     if(!Json.AsBool(Json.Get(result,"ok"))){return "New PNG publication failed: "+Json.AsString(Json.Get(result,"kind"));}return "";
 }
-pub fn GuidFor(m:project.Model,path:string,digest:string)->string{
+pub fn GuidFor(m:Project.Model,path:string,digest:string)->string{
     for i in 0..m.Assets.Len(){if(m.Assets[i].Path==path){return m.Assets[i].Guid.AsBytes().AsString();}}
     return Crypto.Sha256("openspine-verified-image/v1:"+m.BoneGuidSeed+":"+path+":"+digest).Substr(0,32);
 }
-pub fn RegionId(m:project.Model)->string{
-    for i in 1..289{const id="Region"+ToString(i);if(edit.FindSlot(m,id)<0&&edit.FindMesh(m,id)<0&&project.ClippingIndex(m,id)<0){return id;}}return "";
+pub fn RegionId(m:Project.Model)->string{
+    for i in 1..289{const id="Region"+ToString(i);if(Edit.FindSlot(m,id)<0&&Edit.FindMesh(m,id)<0&&Project.ClippingIndex(m,id)<0){return id;}}return "";
 }
-fn EditBad(reason:string)->edit.EditResult{return new edit.EditResult{Ok:false,Error:reason,Value:project.NewEmpty("Invalid")};}
-pub fn Attach(m:project.Model,image:Verified,expectedSha:string,path:string,guid:string,revision:int32,boneGuid:string,id:string)->edit.EditResult{
+fn EditBad(reason:string)->Edit.EditResult{return new Edit.EditResult{Ok:false,Error:reason,Value:Project.NewEmpty("Invalid")};}
+pub fn Attach(m:Project.Model,image:Verified,expectedSha:string,path:string,guid:string,revision:int32,boneGuid:string,id:string)->Edit.EditResult{
     if(!image.Ok||image.Sha256!=expectedSha||!ValidPath(path)){return EditBad("Invalid or stale verified PNG");}
-    if(m.AssetRevision<=0||revision!=m.AssetRevision||!project.CanonicalGuid(guid)||id==""||edit.FindSlot(m,id)>=0||edit.FindMesh(m,id)>=0||project.ClippingIndex(m,id)>=0){return EditBad("Stale asset revision or existing attachment ID");}
-    const bone=project.FindBoneGuid(m,boneGuid);if(bone<0){return EditBad("Unknown enrolled bone GUID");}
-    const existing=project.AssetIndex(m,guid);if(existing>=0&&m.Assets[existing].Path!=path){return EditBad("Asset GUID/path mismatch");}
+    if(m.AssetRevision<=0||revision!=m.AssetRevision||!Project.CanonicalGuid(guid)||id==""||Edit.FindSlot(m,id)>=0||Edit.FindMesh(m,id)>=0||Project.ClippingIndex(m,id)>=0){return EditBad("Stale asset revision or existing attachment ID");}
+    const bone=Project.FindBoneGuid(m,boneGuid);if(bone<0){return EditBad("Unknown enrolled bone GUID");}
+    const existing=Project.AssetIndex(m,guid);if(existing>=0&&m.Assets[existing].Path!=path){return EditBad("Asset GUID/path mismatch");}
     for i in 0..m.Assets.Len(){if(m.Assets[i].Path==path&&m.Assets[i].Guid!=guid){return EditBad("Path already has another GUID");}}
-    if(existing>=0){return edit.SetRegion(m,id,id,bone,path,0.0,0.0,0.0,image.Width as float64,image.Height as float64);}
-    const registered=edit.RegisterAsset(m,guid,path,revision);if(!registered.Ok){return registered;}
-    return edit.SetRegion(registered.Value,id,id,bone,path,0.0,0.0,0.0,image.Width as float64,image.Height as float64);
+    if(existing>=0){return Edit.SetRegion(m,id,id,bone,path,0.0,0.0,0.0,image.Width as float64,image.Height as float64);}
+    const registered=Edit.RegisterAsset(m,guid,path,revision);if(!registered.Ok){return registered;}
+    return Edit.SetRegion(registered.Value,id,id,bone,path,0.0,0.0,0.0,image.Width as float64,image.Height as float64);
 }

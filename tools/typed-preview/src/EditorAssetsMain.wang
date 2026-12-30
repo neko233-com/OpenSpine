@@ -1,39 +1,39 @@
 // Real PNG and crop render through the same typed editor, including the
 // dual CPU and tiled accepted-frame gates. This is a synthetic fixture.
-import rig;
-import paint;
-import presentation;
-import font;
-import fs;
-import os;
-import "EditorAssets.wang" as assets;
-import "EditorSession.wang" as editor;
-import "EditorRender.wang" as render;
-import "EditorProof.wang" as proof;
-import "Preview.wang" as preview;
+import Rig;
+import Paint;
+import Presentation;
+import Font;
+import FileSystem;
+import OperatingSystem;
+import "EditorAssets.wang" as Assets;
+import "EditorSession.wang" as Editor;
+import "EditorRender.wang" as Render;
+import "EditorProof.wang" as Proof;
+import "Preview.wang" as Preview;
 @Version("1")
-fn Region(path:string,sha:string)->assets.ExpectedImage{return new assets.ExpectedImage{Guid:"a7f1d92a82c848fe834d98558ce2b347",Path:path,EncodedSha:sha};}
-fn Mesh()->assets.ExpectedImage{return new assets.ExpectedImage{Guid:"171198542f114d0598f56bd688079992",Path:"Art/Mesh.png",EncodedSha:"e2b97739de0dd3fcccd34d8aecfce5f19513983508061b5f6940099533c0fc2b"};}
-fn main(){if(os.args().Len()!=0){os.exit(2);return;}
-    const raw=proof.Read("Fixtures/TypedAnimation.spx");const source=raw.Replace("asset-catalog\t","atlas-rect\tRegion\t1\t1\t4\t2\nasset-catalog\t");const state=editor.Open(source,77);Assert(state.State().Ok);
+fn Region(path:string,sha:string)->Assets.ExpectedImage{return new Assets.ExpectedImage{Guid:"a7f1d92a82c848fe834d98558ce2b347",Path:path,EncodedSha:sha};}
+fn Mesh()->Assets.ExpectedImage{return new Assets.ExpectedImage{Guid:"171198542f114d0598f56bd688079992",Path:"Art/Mesh.png",EncodedSha:"e2b97739de0dd3fcccd34d8aecfce5f19513983508061b5f6940099533c0fc2b"};}
+fn main(){if(OperatingSystem.args().Len()!=0){OperatingSystem.exit(2);return;}
+    const raw=Proof.Read("Fixtures/TypedAnimation.spx");const source=raw.Replace("asset-catalog\t","atlas-rect\tRegion\t1\t1\t4\t2\nasset-catalog\t");const state=Editor.Open(source,77);Assert(state.State().Ok);
     const model=state.Rig();const resources=model.Resources();AssertEq(resources.Len(),2);const regionSha="e3ef69c6720835ff8f91da1f8a390aba621d218c9f7e8d05eef9ec2445ceca48";const pins=[Mesh(),Region("Art/Region.png",regionSha)];
-    const images=assets.Load("Fixtures",resources,pins);Assert(images.Ok);AssertEq(images.DecodedBytes,200);AssertEq(assets.ValidateFrame(images,state.Frame()),"");
+    const images=Assets.Load("Fixtures",resources,pins);Assert(images.Ok);AssertEq(images.DecodedBytes,200);AssertEq(Assets.ValidateFrame(images,state.Frame()),"");
     var found=false;for i in 0..images.Images.Len(){const a=images.Images[i];if(a.Guid==pins[1].Guid){AssertEq(a.Width,7);AssertEq(a.Height,5);AssertEq(a.RgbaSha,"d801a94e205caa0000f540f9d602212348ab7104b99b6498562d1b4591e96e1f");found=true;}else{AssertEq(a.Width,5);AssertEq(a.Height,3);AssertEq(a.RgbaSha,"e831e136bca1e0e070a3320bce07bd9170228010e3d3297d4de47ec170da5c62");}}Assert(found);
-    AssertEq(assets.Load("Fixtures",resources,[Mesh(),Region("Art/Region.png",pins[0].EncodedSha)]).Code,"resource_digest_mismatch");
-    AssertEq(assets.Load("Fixtures",resources,[Mesh(),Region("Art/../Region.png",regionSha)]).Code,"invalid_manifest_identity");
-    AssertEq(assets.Load("Fixtures",resources,[Mesh(),Region("Art/Other.png",regionSha)]).Code,"resource_path_identity_mismatch");
-    AssertEq(assets.Load("../Fixtures",resources,pins).Code,"invalid_manifest");Assert(!assets.Load("Missing",resources,pins).Ok);
-    const damaged=fs.read_byte_buf_limited("Damaged/Art/Region.png",1048576);Assert(damaged.ok);const crcSha=Crypto.Sha256Hex(Crypto.HexEncode(damaged.data));const invalid=assets.Load("Damaged",resources,[Mesh(),Region("Art/Region.png",crcSha)]);Assert(!invalid.Ok&&invalid.Code.StartsWith("png:")&&invalid.Images.Len()==0);
-    Assert(!assets.Load("Linked",resources,pins).Ok);Assert(!assets.Load("Oversized",resources,pins).Ok);
-    const outside=editor.Open(source.Replace("atlas-rect\tRegion\t1\t1\t4\t2","atlas-rect\tRegion\t6\t1\t4\t2"),78);Assert(outside.State().Ok);AssertEq(assets.ValidateFrame(images,outside.Frame()),"invalid_atlas_crop");
-    var cpu=paint.CreateCpuTextureSurface(800,480,8388608,61);var tiled=paint.CreateCpuTiledSurface(800,480,128,1048576,8388608,62);var pc=presentation.CreateCursor(77,1,800,480,128);Assert(cpu.Ok&&tiled.Ok&&pc.Open);
-    const cache=font.OpenCachedFont("Fonts/NotoSansSC-Regular.ttf","d45f67f0a7c0ca3f256950777ce6a61cc7ce5f9696d02900cbbaac25f8aa7d16",0,256,1048576);Assert(cache.Ready());var local:[preview.ResourceBinding]=[];var tiles:[preview.ResourceBinding]=[];
-    for i in 0..images.Images.Len(){const a=images.Images[i];const l=cpu.UploadTexture(a.Width,a.Height,a.Data);const t=tiled.UploadTexture(a.Width,a.Height,a.Data);Assert(l.Ok&&t.Ok);local.Push(assets.Binding(a,61,l.Handle));tiles.Push(assets.Binding(a,62,t.Handle));}
-    Assert(!preview.Prepare(state.Frame(),local,62,800,480,391.0,205.0,3.0,0x202126,0,4096).Ok);
-    var current=proof.Present(state,cache,cpu,tiled,pc,local,tiles,0,0,0);const roi=proof.Roi(current.Pixels);proof.WriteNew("ActualTextures.rgba",current.Pixels);
-    Assert(render.Activate(state,current.Rendered,"stage:Animation",0,140,20));current=proof.Present(state,cache,cpu,tiled,pc,local,tiles,current.FontCpu,current.FontTile,current.Revision);
-    const view=state.State();Assert(state.Scrub(view.SourceSha,view.ViewRevision,view.ClipId,0.5));current=proof.Present(state,cache,cpu,tiled,pc,local,tiles,current.FontCpu,current.FontTile,current.Revision);
-    Assert(Crypto.Sha256Hex(Crypto.HexEncode(proof.Roi(current.Pixels)))!=Crypto.Sha256Hex(Crypto.HexEncode(roi)));proof.WriteNew("ActualTexturesMid.rgba",current.Pixels);
-    AssertEq(state.Raw(),source);AssertEq(state.State().UndoCount,0);AssertEq(proof.Read("Fixtures/TypedAnimation.spx"),raw);
-    Assert(cpu.Close()&&tiled.Close()&&pc.Close());Assert(Result.UnwrapOr(font.CloseCache(cache),false));Io.Println("digest-pinned actual PNG/crop/alpha and dual CPU render, invalid inputs refused, animation reuses textures, source unchanged PASS");
+    AssertEq(Assets.Load("Fixtures",resources,[Mesh(),Region("Art/Region.png",pins[0].EncodedSha)]).Code,"resource_digest_mismatch");
+    AssertEq(Assets.Load("Fixtures",resources,[Mesh(),Region("Art/../Region.png",regionSha)]).Code,"invalid_manifest_identity");
+    AssertEq(Assets.Load("Fixtures",resources,[Mesh(),Region("Art/Other.png",regionSha)]).Code,"resource_path_identity_mismatch");
+    AssertEq(Assets.Load("../Fixtures",resources,pins).Code,"invalid_manifest");Assert(!Assets.Load("Missing",resources,pins).Ok);
+    const damaged=FileSystem.read_byte_buf_limited("Damaged/Art/Region.png",1048576);Assert(damaged.ok);const crcSha=Crypto.Sha256Hex(Crypto.HexEncode(damaged.data));const invalid=Assets.Load("Damaged",resources,[Mesh(),Region("Art/Region.png",crcSha)]);Assert(!invalid.Ok&&invalid.Code.StartsWith("png:")&&invalid.Images.Len()==0);
+    Assert(!Assets.Load("Linked",resources,pins).Ok);Assert(!Assets.Load("Oversized",resources,pins).Ok);
+    const outside=Editor.Open(source.Replace("atlas-rect\tRegion\t1\t1\t4\t2","atlas-rect\tRegion\t6\t1\t4\t2"),78);Assert(outside.State().Ok);AssertEq(Assets.ValidateFrame(images,outside.Frame()),"invalid_atlas_crop");
+    var cpu=Paint.CreateCpuTextureSurface(800,480,8388608,61);var tiled=Paint.CreateCpuTiledSurface(800,480,128,1048576,8388608,62);var pc=Presentation.CreateCursor(77,1,800,480,128);Assert(cpu.Ok&&tiled.Ok&&pc.Open);
+    const cache=Font.OpenCachedFont("Fonts/NotoSansSC-Regular.ttf","d45f67f0a7c0ca3f256950777ce6a61cc7ce5f9696d02900cbbaac25f8aa7d16",0,256,1048576);Assert(cache.Ready());var local:[Preview.ResourceBinding]=[];var tiles:[Preview.ResourceBinding]=[];
+    for i in 0..images.Images.Len(){const a=images.Images[i];const l=cpu.UploadTexture(a.Width,a.Height,a.Data);const t=tiled.UploadTexture(a.Width,a.Height,a.Data);Assert(l.Ok&&t.Ok);local.Push(Assets.Binding(a,61,l.Handle));tiles.Push(Assets.Binding(a,62,t.Handle));}
+    Assert(!Preview.Prepare(state.Frame(),local,62,800,480,391.0,205.0,3.0,0x202126,0,4096).Ok);
+    var current=Proof.Present(state,cache,cpu,tiled,pc,local,tiles,0,0,0);const roi=Proof.Roi(current.Pixels);Proof.WriteNew("ActualTextures.rgba",current.Pixels);
+    Assert(Render.Activate(state,current.Rendered,"stage:Animation",0,140,20));current=Proof.Present(state,cache,cpu,tiled,pc,local,tiles,current.FontCpu,current.FontTile,current.Revision);
+    const view=state.State();Assert(state.Scrub(view.SourceSha,view.ViewRevision,view.ClipId,0.5));current=Proof.Present(state,cache,cpu,tiled,pc,local,tiles,current.FontCpu,current.FontTile,current.Revision);
+    Assert(Crypto.Sha256Hex(Crypto.HexEncode(Proof.Roi(current.Pixels)))!=Crypto.Sha256Hex(Crypto.HexEncode(roi)));Proof.WriteNew("ActualTexturesMid.rgba",current.Pixels);
+    AssertEq(state.Raw(),source);AssertEq(state.State().UndoCount,0);AssertEq(Proof.Read("Fixtures/TypedAnimation.spx"),raw);
+    Assert(cpu.Close()&&tiled.Close()&&pc.Close());Assert(Result.UnwrapOr(Font.CloseCache(cache),false));Io.Println("digest-pinned actual PNG/crop/alpha and dual CPU render, invalid inputs refused, animation reuses textures, source unchanged PASS");
 }

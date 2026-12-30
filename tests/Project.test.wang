@@ -1,62 +1,62 @@
-import "../runtime/src/Project.wang" as project;
-import fs;
+import "../runtime/src/Project.wang" as Project;
+import FileSystem;
 @Test
 fn SampleRoundTrip() {
-    var m = project.NewSample();
-    AssertEq(project.Validate(m), "");
-    var encoded = project.Encode(m);
+    var m = Project.NewSample();
+    AssertEq(Project.Validate(m), "");
+    var encoded = Project.Encode(m);
     Assert(encoded.StartsWith("SPX\t1\nproject\tClockwork Bird\n"));
-    var read = project.Decode(encoded);
+    var read = Project.Decode(encoded);
     Assert(read.Ok);
-    AssertEq(project.Encode(read.Value), encoded);
+    AssertEq(Project.Encode(read.Value), encoded);
     AssertEq(read.Value.Bones.Len(), 3);
     AssertEq(read.Value.Clips[0].Keys.Len(), 3);
 }
 @Test
 fn InterpolationAndHierarchy() {
-    var m = project.NewSample();
-    var poses = project.Evaluate(m, 0, 0.25);
+    var m = Project.NewSample();
+    var poses = Project.Evaluate(m, 0, 0.25);
     AssertEq(poses.Len(),3);
     Assert(Math.Abs(poses[1].Rotation-15.0)<0.000001);
     Assert(Math.Abs(poses[2].X-97.7851787088)<0.00001);
     Assert(Math.Abs(poses[2].Y-16.8232379317)<0.00001);
     Assert(Math.Abs(poses[2].Rotation+10.0)<0.000001);
-    AssertEq(project.LocalPose(m,0,2.0,1).Rotation,-30.0);
-    AssertEq(project.LocalPose(m,-1,0.0,1).Rotation,0.0);
+    AssertEq(Project.LocalPose(m,0,2.0,1).Rotation,-30.0);
+    AssertEq(Project.LocalPose(m,-1,0.0,1).Rotation,0.0);
 }
 @Test
 fn ParentRotationAndRootOffset() {
-    var m = project.NewSample();
+    var m = Project.NewSample();
     m.Bones[0].X = 5.0;
     m.Bones[0].Y = 12.0;
     m.Bones[0].Rotation = 90.0;
-    var p = project.Evaluate(m,-1,0.0);
+    var p = Project.Evaluate(m,-1,0.0);
     Assert(Math.Abs(p[1].X-5.0)<0.00001);
     Assert(Math.Abs(p[1].Y-47.0)<0.00001);
     Assert(Math.Abs(p[2].Y-112.0)<0.00001);
 }
 @Test
 fn RejectInvalidHierarchyAndKeys() {
-    var m = project.NewSample();
+    var m = Project.NewSample();
     m.Bones[0].Parent = 1;
-    Assert(project.Validate(m)!="");
-    AssertEq(project.Encode(m),"");
+    Assert(Project.Validate(m)!="");
+    AssertEq(Project.Encode(m),"");
     m.Bones[0].Parent = -1;
     m.Clips[0].Keys.Push(m.Clips[0].Keys[0]);
-    Assert(project.Validate(m)!="");
+    Assert(Project.Validate(m)!="");
 }
 @Test
 fn RejectMalformedWireAndExactValues() {
-    var encoded = project.Encode(project.NewSample());
-    Assert(!project.Decode(encoded.Replace("SPX\t1","SPX\t2")).Ok);
-    Assert(!project.Decode(encoded.Replace("end\n","end\ntrailing\n")).Ok);
-    Assert(!project.Decode(encoded.Replace("4041800000000000","7ff0000000000000")).Ok);
-    Assert(!project.Decode(encoded.Replace("4041800000000000","fffffffffffffffg")).Ok);
-    var m = project.NewSample();
+    var encoded = Project.Encode(Project.NewSample());
+    Assert(!Project.Decode(encoded.Replace("SPX\t1","SPX\t2")).Ok);
+    Assert(!Project.Decode(encoded.Replace("end\n","end\ntrailing\n")).Ok);
+    Assert(!Project.Decode(encoded.Replace("4041800000000000","7ff0000000000000")).Ok);
+    Assert(!Project.Decode(encoded.Replace("4041800000000000","fffffffffffffffg")).Ok);
+    var m = Project.NewSample();
     m.Name = "羽 Wing";
     m.Bones[0].X = Math.Float64FromBits(0x3fd5555555555555);
     m.Bones[0].Y = Math.Float64FromBits(0x8000000000000000);
-    var read = project.Decode(project.Encode(m));
+    var read = Project.Decode(Project.Encode(m));
     Assert(read.Ok);
     AssertEq(read.Value.Name,m.Name);
     AssertEq(Math.Float64ToBits(read.Value.Bones[0].X),0x3fd5555555555555);
@@ -64,62 +64,62 @@ fn RejectMalformedWireAndExactValues() {
 }
 @Test
 fn LocalAtomicFileRoundTrip() {
-    var folder = fs.temp_dir("openspine-project-test");
-    var path = fs.join(folder,"Project.spx");
-    var m = project.NewSample();
-    AssertEq(project.Save(m,path),"");
-    var read = project.Load(path);
+    var folder = FileSystem.temp_dir("openspine-project-test");
+    var path = FileSystem.join(folder,"Project.spx");
+    var m = Project.NewSample();
+    AssertEq(Project.Save(m,path),"");
+    var read = Project.Load(path);
     Assert(read.Ok);
-    AssertEq(project.Encode(read.Value),project.Encode(m));
+    AssertEq(Project.Encode(read.Value),Project.Encode(m));
     m.Bones[0].Parent = 0;
-    Assert(project.Save(m,path)!="");
-    Assert(project.Load(path).Ok);
-    fs.grant("delete");
-    fs.remove_all(folder);
-    fs.revoke("delete");
+    Assert(Project.Save(m,path)!="");
+    Assert(Project.Load(path).Ok);
+    FileSystem.grant("delete");
+    FileSystem.remove_all(folder);
+    FileSystem.revoke("delete");
 }
 @Test
 fn UnsortedKeysInterpolateFromBindAndHold() {
-    var m = project.NewSample();
+    var m = Project.NewSample();
     m.Bones[1].Rotation = 10.0;
     m.Clips[0].Keys = [];
-    m.Clips[0].Keys.Push(new project.Key { BoneIndex: 1, Time: 0.75, X: 35.0, Y: 0.0, Rotation: 730.0, StepMask:0 });
-    m.Clips[0].Keys.Push(new project.Key { BoneIndex: 1, Time: 0.25, X: 35.0, Y: 0.0, Rotation: 90.0, StepMask:0 });
-    AssertEq(project.Validate(m),"");
-    AssertEq(project.LocalPose(m,0,0.125,1).Rotation,50.0);
-    AssertEq(project.LocalPose(m,0,0.5,1).Rotation,410.0);
-    AssertEq(project.LocalPose(m,0,1.0,1).Rotation,730.0);
+    m.Clips[0].Keys.Push(new Project.Key { BoneIndex: 1, Time: 0.75, X: 35.0, Y: 0.0, Rotation: 730.0, StepMask:0 });
+    m.Clips[0].Keys.Push(new Project.Key { BoneIndex: 1, Time: 0.25, X: 35.0, Y: 0.0, Rotation: 90.0, StepMask:0 });
+    AssertEq(Project.Validate(m),"");
+    AssertEq(Project.LocalPose(m,0,0.125,1).Rotation,50.0);
+    AssertEq(Project.LocalPose(m,0,0.5,1).Rotation,410.0);
+    AssertEq(Project.LocalPose(m,0,1.0,1).Rotation,730.0);
 }
 @Test
 fn RejectUnexpectedRecordsAndControlNames() {
-    var encoded = project.Encode(project.NewSample());
-    Assert(!project.Decode(encoded.Replace("end\n","\nend\n")).Ok);
-    Assert(!project.Decode(encoded.Replace("bone\tBody","unknown\tBody")).Ok);
-    Assert(!project.Decode(encoded.Replace("bone\tWing\t0","bone\tWing\t00")).Ok);
-    var model = project.NewSample();
+    var encoded = Project.Encode(Project.NewSample());
+    Assert(!Project.Decode(encoded.Replace("end\n","\nend\n")).Ok);
+    Assert(!Project.Decode(encoded.Replace("bone\tBody","unknown\tBody")).Ok);
+    Assert(!Project.Decode(encoded.Replace("bone\tWing\t0","bone\tWing\t00")).Ok);
+    var model = Project.NewSample();
     model.Name = "Bad\tName";
-    Assert(project.Validate(model)!="");
+    Assert(Project.Validate(model)!="");
     model.Name = "Good";
     model.Bones[1].Name = model.Bones[0].Name;
-    Assert(project.Validate(model)!="");
+    Assert(Project.Validate(model)!="");
 }
 @Test
 fn RejectNaNAndInfinityWithoutTrap() {
-    var m = project.NewSample();
-    var encoded = project.Encode(m);
-    Assert(!project.Decode(encoded.Replace("4041800000000000","7ff8000000000000")).Ok);
-    Assert(!project.Decode(encoded.Replace("4041800000000000","fff0000000000000")).Ok);
+    var m = Project.NewSample();
+    var encoded = Project.Encode(m);
+    Assert(!Project.Decode(encoded.Replace("4041800000000000","7ff8000000000000")).Ok);
+    Assert(!Project.Decode(encoded.Replace("4041800000000000","fff0000000000000")).Ok);
     var nan = Math.Float64FromBits(0x7ff8000000000000);
     m.Bones[0].X = nan;
-    Assert(project.Validate(m)!="");
-    m = project.NewSample();
-    AssertEq(project.LocalPose(m,0,nan,1).Rotation,0.0);
+    Assert(Project.Validate(m)!="");
+    m = Project.NewSample();
+    AssertEq(Project.LocalPose(m,0,nan,1).Rotation,0.0);
 }
 
 @Test
 fn CrossfadeHalfTurnTieUsesNegativeDirection(){
-    var model=project.NewEmpty("Tie");model.Bones.Push(new project.Bone{Name:"Root",Parent:-1,X:0.0,Y:0.0,Rotation:0.0,Length:1.0});
-    model.Clips.Push(new project.Clip{Name:"A",Duration:1.0,Keys:[new project.Key{BoneIndex:0,Time:0.0,X:0.0,Y:0.0,Rotation:0.0,StepMask:0}]});
-    model.Clips.Push(new project.Clip{Name:"B",Duration:1.0,Keys:[new project.Key{BoneIndex:0,Time:0.0,X:0.0,Y:0.0,Rotation:180.0,StepMask:0}]});
-    AssertEq(project.Validate(model),"");const poses=project.EvaluateMixed(model,0,0.0,1,0.0,0.5);AssertEq(poses[0].Rotation,-90.0);
+    var model=Project.NewEmpty("Tie");model.Bones.Push(new Project.Bone{Name:"Root",Parent:-1,X:0.0,Y:0.0,Rotation:0.0,Length:1.0});
+    model.Clips.Push(new Project.Clip{Name:"A",Duration:1.0,Keys:[new Project.Key{BoneIndex:0,Time:0.0,X:0.0,Y:0.0,Rotation:0.0,StepMask:0}]});
+    model.Clips.Push(new Project.Clip{Name:"B",Duration:1.0,Keys:[new Project.Key{BoneIndex:0,Time:0.0,X:0.0,Y:0.0,Rotation:180.0,StepMask:0}]});
+    AssertEq(Project.Validate(model),"");const poses=Project.EvaluateMixed(model,0,0.0,1,0.0,0.5);AssertEq(poses[0].Rotation,-90.0);
 }

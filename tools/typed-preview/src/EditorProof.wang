@@ -1,36 +1,36 @@
 // Actual stock0 isolated editor-profile fixture. All inputs/outputs belong
 // to a fresh staged scratch package. No user project or visible OS window.
-import rig;
-import paint;
-import input;
-import presentation;
-import font;
-import fs;
-import binary;
-import "Preview.wang" as preview;
-import "EditorSession.wang" as editor;
-import "EditorRender.wang" as render;
+import Rig;
+import Paint;
+import Input;
+import Presentation;
+import Font;
+import FileSystem;
+import Binary;
+import "Preview.wang" as Preview;
+import "EditorSession.wang" as Editor;
+import "EditorRender.wang" as Render;
 @Version("1")
-pub class ResultFrame { Rendered:render.Rendered;Pixels:bytes;Sha:string;FontCpu:int64;FontTile:int64;Revision:int64;ManifestSha:string;Dirty:int32; }
+pub class ResultFrame { Rendered:Render.Rendered;Pixels:bytes;Sha:string;FontCpu:int64;FontTile:int64;Revision:int64;ManifestSha:string;Dirty:int32; }
 pub fn Read(path:string)->string{const r=Sys.FsReadText(path);Assert(Json.AsBool(Json.Get(r,"ok")));return Json.AsString(Json.Get(r,"value"));}
 pub fn Image(index:int32)->bytes{const raw=Bytes.New(16*16*4);for y in 0..16{for x in 0..16{const i=(y*16+x)*4;const light=((x/4+y/4)%2)==0;if(index==0){raw[i]=219;raw[i+1]=123;if(light){raw[i+2]=108;}else{raw[i+2]=72;}}else{raw[i]=46;if(light){raw[i+1]=142;}else{raw[i+1]=106;}raw[i+2]=164;}raw[i+3]=255;}}return raw;}
-pub fn Binding(r:rig.Resource,surface:int64,handle:int64,raw:bytes)->preview.ResourceBinding{return new preview.ResourceBinding{Key:r.Key,Path:r.Path,RgbaSha256:Crypto.Sha256Hex(Crypto.HexEncode(raw)),SurfaceHandle:surface,TextureHandle:handle,Width:16,Height:16};}
-fn CompareTile(tile:paint.CpuTileReceipt,data:bytes,full:bytes){for y in 0..tile.Height{const src=(((tile.Y+y)*800+tile.X)*4) as int32;const dst=(y*tile.Width*4) as int32;const count=(tile.Width*4) as int32;for i in 0..count{AssertEq(data[dst+i],full[src+i]);}}}
-pub fn Roi(full:bytes)->bytes{const out=Bytes.New(426*302*4);for y in 0..302{binary.copy(out,y*426*4,full,((y+54)*800+188)*4,426*4);}return out;}
-pub fn PresentPlan(plan:render.RenderPlan,cpu:paint.CpuSurface,tiled:paint.CpuTiledSurface,pc:presentation.PresentationCursor,local:[preview.ResourceBinding],tiles:[preview.ResourceBinding],priorCpu:int64,priorTile:int64,previous:int64,log:bool)->ResultFrame{
+pub fn Binding(r:Rig.Resource,surface:int64,handle:int64,raw:bytes)->Preview.ResourceBinding{return new Preview.ResourceBinding{Key:r.Key,Path:r.Path,RgbaSha256:Crypto.Sha256Hex(Crypto.HexEncode(raw)),SurfaceHandle:surface,TextureHandle:handle,Width:16,Height:16};}
+fn CompareTile(tile:Paint.CpuTileReceipt,data:bytes,full:bytes){for y in 0..tile.Height{const src=(((tile.Y+y)*800+tile.X)*4) as int32;const dst=(y*tile.Width*4) as int32;const count=(tile.Width*4) as int32;for i in 0..count{AssertEq(data[dst+i],full[src+i]);}}}
+pub fn Roi(full:bytes)->bytes{const out=Bytes.New(426*302*4);for y in 0..302{Binary.copy(out,y*426*4,full,((y+54)*800+188)*4,426*4);}return out;}
+pub fn PresentPlan(plan:Render.RenderPlan,cpu:Paint.CpuSurface,tiled:Paint.CpuTiledSurface,pc:Presentation.PresentationCursor,local:[Preview.ResourceBinding],tiles:[Preview.ResourceBinding],priorCpu:int64,priorTile:int64,previous:int64,log:bool)->ResultFrame{
     const start=Time.NowUs();const page=plan.Text.Page;const a=cpu.UploadTexture(page.Width,page.Height,page.Data);const b=tiled.UploadTexture(page.Width,page.Height,page.Data);Assert(a.Ok&&b.Ok);
-    const first=render.Draw(plan,local,61,a.Handle);const second=render.Draw(plan,tiles,62,b.Handle);Assert(first.Ok&&second.Ok);AssertEq(first.Packet.HitSha256,second.Packet.HitSha256);
+    const first=Render.Draw(plan,local,61,a.Handle);const second=Render.Draw(plan,tiles,62,b.Handle);Assert(first.Ok&&second.Ok);AssertEq(first.Packet.HitSha256,second.Packet.HitSha256);
     if(priorTile>0){Assert(!tiled.CloseTexture(priorTile));}
     AssertEq(cpu.SubmitV2(first.Packet.Data),"");const pixels=cpu.Readback(1536000);Assert(pixels.Ok&&pixels.Data.Len()==1536000);
     const batch=tiled.Prepare(second.Packet.Data,previous);Assert(batch.Ok);var dirty:[int32]=[];for i in 0..batch.Tiles{const tile=tiled.Tile(i,batch.Revision);if(tile.Dirty){dirty.Push(i);}}
-    const manifest=presentation.Encode(77,1,previous,batch.Revision,800,480,128,dirty);Assert(manifest.Ok&&pc.Begin(manifest.Data).Ok);if(dirty.Len()>0){Assert(!pc.Commit(1,batch.Revision).Ok);}
+    const manifest=Presentation.Encode(77,1,previous,batch.Revision,800,480,128,dirty);Assert(manifest.Ok&&pc.Begin(manifest.Data).Ok);if(dirty.Len()>0){Assert(!pc.Commit(1,batch.Revision).Ok);}
     for i in 0..dirty.Len(){const tile=tiled.Tile(dirty[i],batch.Revision);const px=tiled.Render(dirty[i],batch.Revision,tile.Digest);Assert(px.Ok);CompareTile(tile,px.Data,pixels.Data);Assert(pc.MarkTile(1,batch.Revision,dirty[i],px.Data).Ok);}
     Assert(pc.Commit(1,batch.Revision).Ok&&tiled.CommitPrepared(batch.Revision));AssertEq(pc.ActiveRevision,batch.Revision);
     if(priorTile>0){Assert(tiled.CloseTexture(priorTile)&&cpu.CloseTexture(priorCpu));}
     const sha=Crypto.Sha256Hex(Crypto.HexEncode(pixels.Data));if(log){Io.Println("stage="+plan.View.Stage+" clip="+plan.View.ClipName+" time="+ToString(plan.View.Time)+" view="+ToString(plan.View.ViewRevision)+" project="+ToString(plan.View.ProjectRevision)+" hits="+ToString(first.Packet.Hits)+" dirty="+ToString(dirty.Len())+"/"+ToString(batch.Tiles)+" WGCP="+manifest.Sha256+" RGBA="+sha+" elapsed_us="+ToString(Time.NowUs()-start));}
     return new ResultFrame{Rendered:first,Pixels:pixels.Data,Sha:sha,FontCpu:a.Handle,FontTile:b.Handle,Revision:batch.Revision,ManifestSha:manifest.Sha256,Dirty:dirty.Len()};
 }
-pub fn Present(session:editor.Session,cache:font.CachedFont,cpu:paint.CpuSurface,tiled:paint.CpuTiledSurface,pc:presentation.PresentationCursor,local:[preview.ResourceBinding],tiles:[preview.ResourceBinding],priorCpu:int64,priorTile:int64,previous:int64)->ResultFrame{
-    const plan=render.Build(session,cache);return PresentPlan(plan,cpu,tiled,pc,local,tiles,priorCpu,priorTile,previous,true);
+pub fn Present(session:Editor.Session,cache:Font.CachedFont,cpu:Paint.CpuSurface,tiled:Paint.CpuTiledSurface,pc:Presentation.PresentationCursor,local:[Preview.ResourceBinding],tiles:[Preview.ResourceBinding],priorCpu:int64,priorTile:int64,previous:int64)->ResultFrame{
+    const plan=Render.Build(session,cache);return PresentPlan(plan,cpu,tiled,pc,local,tiles,priorCpu,priorTile,previous,true);
 }
-pub fn WriteNew(path:string,data:bytes){const result=fs.write_byte_buf_new_atomic_result(path,data);Assert(Json.AsBool(Json.Get(result,"ok")));}
+pub fn WriteNew(path:string,data:bytes){const result=FileSystem.write_byte_buf_new_atomic_result(path,data);Assert(Json.AsBool(Json.Get(result,"ok")));}

@@ -1,23 +1,23 @@
-import "../runtime/src/Project.wang" as project;
-import "../src/EditorImport.wang" as legacy;
-import "../src/Edit.wang" as edit;
-import "../runtime/src/Skinning.wang" as skin;
+import "../runtime/src/Project.wang" as Project;
+import "../src/EditorImport.wang" as Legacy;
+import "../src/Edit.wang" as Edit;
+import "../runtime/src/Skinning.wang" as Skin;
 fn Fixture()->string{
     return r#"{"format":"spine-editor-x-project","version":1,"skeletons":[{"name":"Skins","document":{"skeleton":{"spine":"4.3"},"bones":[{"name":"Root","length":60}],"slots":[{"name":"Body","bone":"Root","attachment":"Idle"},{"name":"Overlay","bone":"Root","attachment":"Overlay"}],"skins":[{"name":"default","attachments":{"Body":{"Idle":{"type":"region","path":"Art/Idle.png","width":160,"height":160},"Attack":{"type":"region","path":"Art/Attack.png","width":100,"height":100}},"Overlay":{"Overlay":{"type":"region","path":"Art/Overlay.png","x":155,"width":20,"height":20}}}},{"name":"Alternate","attachments":{"Body":{"Idle":{"type":"mesh","path":"Art/Alt.png","uvs":[0,0,1,0,0,1],"triangles":[0,1,2],"vertices":[-80,-80,80,-80,0,80]},"Exclusive":{"type":"region","path":"Art/Exclusive.png","width":60,"height":60}}}}],"animations":{"Move":{"slots":{"Body":{"attachment":[{"time":0.25,"name":"Attack"},{"time":0.5,"name":"Exclusive"},{"time":0.75,"name":null},{"time":1,"name":"Idle"}]}},"drawOrder":[{"time":0.5,"offsets":[{"slot":"Body","offset":1}]},{"time":1}],"attachments":{"Alternate":{"Body":{"Idle":{"deform":[{"time":0.25},{"time":1,"vertices":[20,0]}]}}}}}}}}]}"#;
 }
-fn SkinId(m:project.Model,name:string)->string{for i in 0..m.Skins.Len(){if(m.Skins[i].Name==name){return m.Skins[i].Id.AsBytes().AsString();}}return "";}
-fn Placeholder(m:project.Model,group:string,name:string)->string{for i in 0..m.SkinPlaceholders.Len(){const p=m.SkinPlaceholders[i];if(p.GroupId==group&&p.Name==name){return p.Id.AsBytes().AsString();}}return "";}
-fn Paths(m:project.Model,skinId:string,time:float64)->string{
-    const order=project.VisibleAttachmentOrderAtSkin(m,skinId,0,time);var out="";
+fn SkinId(m:Project.Model,name:string)->string{for i in 0..m.Skins.Len(){if(m.Skins[i].Name==name){return m.Skins[i].Id.AsBytes().AsString();}}return "";}
+fn Placeholder(m:Project.Model,group:string,name:string)->string{for i in 0..m.SkinPlaceholders.Len(){const p=m.SkinPlaceholders[i];if(p.GroupId==group&&p.Name==name){return p.Id.AsBytes().AsString();}}return "";}
+fn Paths(m:Project.Model,skinId:string,time:float64)->string{
+    const order=Project.VisibleAttachmentOrderAtSkin(m,skinId,0,time);var out="";
     for i in 0..order.Len(){if(i>0){out+=",";}const a=order[i];if(a.Mesh){out+=m.Meshes[a.Index].AssetPath;}else{out+=m.Slots[a.Index].AssetPath;}}return out;
 }
 @Test
 fn StableMultiSkinPlaceholderFallbackAndAnimation(){
-    const parsed=legacy.ConvertLegacy(Fixture());Assert(parsed.Ok);const m=parsed.Value;AssertEq(m.Skins.Len(),2);AssertEq(m.ActiveSkin,"default");Io.Println("import ok");
+    const parsed=Legacy.ConvertLegacy(Fixture());Assert(parsed.Ok);const m=parsed.Value;AssertEq(m.Skins.Len(),2);AssertEq(m.ActiveSkin,"default");Io.Println("import ok");
     AssertEq(m.SkinSlots.Len(),2);AssertEq(m.SkinVariants.Len(),5);AssertEq(m.SkinPlaceholders.Len(),4);AssertEq(m.SkinKeys.Len(),4);AssertEq(m.AttachmentKeys.Len(),0);
     const alt=SkinId(m,"Alternate");Assert(alt!="");const idle=Placeholder(m,"Body","Idle");const exclusive=Placeholder(m,"Body","Exclusive");
-    Assert(project.ResolveSkinPlaceholder(m,alt,idle)!=project.ResolveSkinPlaceholder(m,"default",idle));
-    AssertEq(project.ResolveSkinPlaceholder(m,"default",exclusive),"");
+    Assert(Project.ResolveSkinPlaceholder(m,alt,idle)!=Project.ResolveSkinPlaceholder(m,"default",idle));
+    AssertEq(Project.ResolveSkinPlaceholder(m,"default",exclusive),"");
     AssertEq(Paths(m,"default",0.0),"Art/Idle.png,Art/Overlay.png");
     AssertEq(Paths(m,alt,0.0),"Art/Alt.png,Art/Overlay.png");
     AssertEq(Paths(m,alt,0.25),"Art/Attack.png,Art/Overlay.png");
@@ -25,22 +25,22 @@ fn StableMultiSkinPlaceholderFallbackAndAnimation(){
     AssertEq(Paths(m,alt,0.5),"Art/Overlay.png,Art/Exclusive.png");
     AssertEq(Paths(m,alt,0.75),"Art/Overlay.png");
     AssertEq(Paths(m,alt,1.0),"Art/Alt.png,Art/Overlay.png");
-    Io.Println("visible checks ok");const deform=skin.EvaluateMesh(m,0,0,1.0);Assert(deform.Ok);AssertEq(deform.Points[0].X,-60.0);
-    Io.Println("deform ok");const encoded=project.Encode(m);Assert(encoded.StartsWith("SPX\t18\n"));AssertEq(project.Encode(project.Decode(encoded).Value),encoded);
-    Io.Println("roundtrip ok");const switched=edit.SetActiveSkin(m,alt);Assert(switched.Ok);AssertEq(project.VisibleAttachmentOrderAt(switched.Value,0,0.0)[0].Id,m.Meshes[0].Id);
-    Assert(!edit.SetSkinSetup(m,"Body",Placeholder(m,"Overlay","Overlay")).Ok);
-    Assert(!edit.SetSkinKey(m,0,0.125,"Body",Placeholder(m,"Overlay","Overlay")).Ok);
-    Assert(!edit.SetAttachmentKey(m,0,0.125,"Body",m.Meshes[0].Id).Ok);
-    Io.Println("skin edit guards ok");const hidden=edit.SetSkinKey(switched.Value,0,0.125,"Body","");Assert(hidden.Ok);AssertEq(Paths(hidden.Value,alt,0.125),"Art/Overlay.png");
-    const removed=edit.RemoveSkinKey(hidden.Value,0,0.125,"Body");Assert(removed.Ok);AssertEq(project.Encode(removed.Value),project.Encode(switched.Value));
-    Io.Println("key roundtrip ok");var history=edit.BeginHistory(m);AssertEq(edit.Record(history,switched.Value),"");AssertEq(project.Encode(edit.Undo(history).Value),encoded);
-    Io.Println("history ok");const assets=edit.EnableAssetCatalog(m);Assert(assets.Ok);AssertEq(assets.Value.Assets.Len(),5);AssertEq(project.Encode(project.Decode(project.Encode(assets.Value)).Value),project.Encode(assets.Value));
+    Io.Println("visible checks ok");const deform=Skin.EvaluateMesh(m,0,0,1.0);Assert(deform.Ok);AssertEq(deform.Points[0].X,-60.0);
+    Io.Println("deform ok");const encoded=Project.Encode(m);Assert(encoded.StartsWith("SPX\t18\n"));AssertEq(Project.Encode(Project.Decode(encoded).Value),encoded);
+    Io.Println("roundtrip ok");const switched=Edit.SetActiveSkin(m,alt);Assert(switched.Ok);AssertEq(Project.VisibleAttachmentOrderAt(switched.Value,0,0.0)[0].Id,m.Meshes[0].Id);
+    Assert(!Edit.SetSkinSetup(m,"Body",Placeholder(m,"Overlay","Overlay")).Ok);
+    Assert(!Edit.SetSkinKey(m,0,0.125,"Body",Placeholder(m,"Overlay","Overlay")).Ok);
+    Assert(!Edit.SetAttachmentKey(m,0,0.125,"Body",m.Meshes[0].Id).Ok);
+    Io.Println("skin edit guards ok");const hidden=Edit.SetSkinKey(switched.Value,0,0.125,"Body","");Assert(hidden.Ok);AssertEq(Paths(hidden.Value,alt,0.125),"Art/Overlay.png");
+    const removed=Edit.RemoveSkinKey(hidden.Value,0,0.125,"Body");Assert(removed.Ok);AssertEq(Project.Encode(removed.Value),Project.Encode(switched.Value));
+    Io.Println("key roundtrip ok");var history=Edit.BeginHistory(m);AssertEq(Edit.Record(history,switched.Value),"");AssertEq(Project.Encode(Edit.Undo(history).Value),encoded);
+    Io.Println("history ok");const assets=Edit.EnableAssetCatalog(m);Assert(assets.Ok);AssertEq(assets.Value.Assets.Len(),5);AssertEq(Project.Encode(Project.Decode(Project.Encode(assets.Value)).Value),Project.Encode(assets.Value));
 }
 @Test
 fn RejectUnsupportedSkinSemantics(){
     const text=Fixture();
-    Assert(!legacy.ConvertLegacy(text.Replace(r#""name":"Alternate""#,r#""name":"default""#)).Ok);
-    Assert(!legacy.ConvertLegacy(text.Replace(r#""name":"Alternate""#,r#""name":"Alternate","bones":["Root"]"#)).Ok);
-    Assert(!legacy.ConvertLegacy(text.Replace(r#""name":"Exclusive""#,r#""name":"Missing""#)).Ok);
-    Assert(!legacy.ConvertLegacy(text.Replace(r#""attachments":{"Alternate":{"Body""#,r#""attachments":{"default":{"Body""#)).Ok);
+    Assert(!Legacy.ConvertLegacy(text.Replace(r#""name":"Alternate""#,r#""name":"default""#)).Ok);
+    Assert(!Legacy.ConvertLegacy(text.Replace(r#""name":"Alternate""#,r#""name":"Alternate","bones":["Root"]"#)).Ok);
+    Assert(!Legacy.ConvertLegacy(text.Replace(r#""name":"Exclusive""#,r#""name":"Missing""#)).Ok);
+    Assert(!Legacy.ConvertLegacy(text.Replace(r#""attachments":{"Alternate":{"Body""#,r#""attachments":{"default":{"Body""#)).Ok);
 }

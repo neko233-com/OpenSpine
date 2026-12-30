@@ -1082,7 +1082,7 @@ pub fn Validate(m: Model) -> string {
         const raw=m.SourceMetadata.AsBytes();const scan=JsonWire.scan_window(raw,0,raw.Len(),8192,16,1024);
         if(!scan.ok || scan.tokens.Len()==0 || scan.tokens.Get(0).kind!="object_start"){return "invalid opaque source metadata object";}
     }
-    if(m.ConstraintsRaw!="" ){const rb=m.ConstraintsRaw.AsBytes();if(rb.Len()>65536 || utf8.first_error(rb)>=0){return "invalid raw constraint data size";}const rs=jsonwire.scan_window(rb,0,rb.Len(),65536,64,8192);if(!rs.ok || rs.tokens.Len()==0 || rs.tokens.Get(0).kind!="array_start"){return "invalid raw constraint JSON";}}
+    if(m.ConstraintsRaw!="" ){const rb=m.ConstraintsRaw.AsBytes();if(rb.Len()>65536 || Utf8.first_error(rb)>=0){return "invalid raw constraint data size";}const rs=JsonWire.scan_window(rb,0,rb.Len(),65536,64,8192);if(!rs.ok || rs.tokens.Len()==0 || rs.tokens.Get(0).kind!="array_start"){return "invalid raw constraint JSON";}}
     if(m.Ik.Len()>32){return "native IK constraint count limit";}
     for n in 0..m.Ik.Len(){
         const chain=m.Ik[n];
@@ -1264,18 +1264,8 @@ pub fn LocalPose(m: Model, clipIndex: int32, time: float64, boneIndex: int32) ->
 fn IsDescendantOrSelf(m:Model,root:int32,b:int32)->bool{
     var at=b;var steps:int32=0;while(at>=0&&at<m.Bones.Len()&&steps<256){if(at==root){return true;}const next=m.Bones[at].Parent;if(next>=at){return false;}at=next;steps+=1;}return false;
 }
-fn RotatePoseSubtree(m:Model,result:[Pose],root:int32,pivotX:float64,pivotY:float64,deg:float64)->bool{
-    if(!IsFinite(deg)){return false;}const rad=deg*0.017453292519943295;const cs=Math.Cos(rad);const sn=Math.Sin(rad);
-    for i in 0..result.Len(){if(!IsDescendantOrSelf(m,root,i)){continue;}const p=result[i];const dx=p.X-pivotX;const dy=p.Y-pivotY;p.X=pivotX+dx*cs-dy*sn;p.Y=pivotY+dx*sn+dy*cs;p.Rotation+=deg;
-        if(p.Affine){const a=p.A;const b=p.B;const c=p.C;const d=p.D;p.A=cs*a-sn*c;p.B=cs*b-sn*d;p.C=sn*a+cs*c;p.D=sn*b+cs*d;}
-    }
-    return true;
-}
-fn ShiftPoseSubtree(m:Model,result:[Pose],root:int32,dx:float64,dy:float64)->bool{
-    if(!IsFinite(dx)||!IsFinite(dy)){return false;}
-    for i in 0..result.Len(){if(!IsDescendantOrSelf(m,root,i)){continue;}result[i].X+=dx;result[i].Y+=dy;}
-    return true;
-}
+class PoseApplyResult { Ok:bool; Value:[Pose]; }
+fn ClonePose(p:Pose)->Pose{return new Pose{X:p.X,Y:p.Y,Rotation:p.Rotation,Length:p.Length,Affine:p.Affine,A:p.A,B:p.B,C:p.C,D:p.D};}
 fn PathPointAt(points:[float64],distance:float64)->[float64]{
     var total:float64=0.0;const n=points.Len()/2;
     for i in 0..n-1{const dx=points[(i+1)*2]-points[i*2];const dy=points[(i+1)*2+1]-points[i*2+1];total+=Math.Sqrt(dx*dx+dy*dy);}
@@ -1284,27 +1274,66 @@ fn PathPointAt(points:[float64],distance:float64)->[float64]{
         if(walked+len>=d||i==n-2){const t=Math.Min(Math.Max((d-walked)/len,0.0),1.0);return [x0+dx*t,y0+dy*t,Math.Atan2(dy,dx)*57.29577951308232];}walked+=len;
     }
     return [points[0],points[1],0.0];
-}
-fn ApplyNativeConstraints(m:Model,result:[Pose])->bool{
-    for ci in 0..m.TransformConstraints.Len(){const c=m.TransformConstraints[ci];if(c.SourceBone<0||c.SourceBone>=result.Len()){return false;}const src=result[c.SourceBone];
-        for bi in 0..c.Bones.Len(){const t=c.Bones[bi];if(t<0||t>=result.Len()){return false;}var desired=src.Rotation+c.OffsetRotation;if(c.Relative){desired+=result[t].Rotation;}
-            const delta=MixAngle(result[t].Rotation,desired,c.MixRotate)-result[t].Rotation;if(!RotatePoseSubtree(m,result,t,result[t].X,result[t].Y,delta)){return false;}
-            const dx=(src.X+c.OffsetX-result[t].X)*c.MixX;const dy=(src.Y+c.OffsetY-result[t].Y)*c.MixY;if(!ShiftPoseSubtree(m,result,t,dx,dy)){return false;}
+}fn ApplyNativeConstraints(m:Model,result:[Pose])->PoseApplyResult{
+    const failure=new PoseApplyResult{Ok:false,Value:[]};
+    var work:[Pose]=[];
+    for i in 0..result.Len(){work.Push(ClonePose(result[i]));}
+    for ci in 0..m.TransformConstraints.Len(){
+        const c=m.TransformConstraints[ci];if(c.SourceBone<0||c.SourceBone>=work.Len()){return failure;}
+        for bi in 0..c.Bones.Len(){
+            const t=c.Bones[bi];if(t<0||t>=work.Len()){return failure;}
+            var desired=work[c.SourceBone].Rotation+c.OffsetRotation;if(c.Relative){desired+=work[t].Rotation;}
+            const pivotX=work[t].X;const pivotY=work[t].Y;
+            const delta=MixAngle(work[t].Rotation,desired,c.MixRotate)-work[t].Rotation;
+            if(!IsFinite(delta)){return failure;}
+            const rad=delta*0.017453292519943295;const cs=Math.Cos(rad);const sn=Math.Sin(rad);
+            for i in 0..work.Len(){
+                if(!IsDescendantOrSelf(m,t,i)){continue;}
+                const dx=work[i].X-pivotX;const dy=work[i].Y-pivotY;
+                work[i].X=pivotX+dx*cs-dy*sn;work[i].Y=pivotY+dx*sn+dy*cs;work[i].Rotation+=delta;
+                if(work[i].Affine){const a=work[i].A;const b=work[i].B;const cc=work[i].C;const d=work[i].D;work[i].A=cs*a-sn*cc;work[i].B=cs*b-sn*d;work[i].C=sn*a+cs*cc;work[i].D=sn*b+cs*d;}
+            }
+            const dx=(work[c.SourceBone].X+c.OffsetX-pivotX)*c.MixX;const dy=(work[c.SourceBone].Y+c.OffsetY-pivotY)*c.MixY;
+            if(!IsFinite(dx)||!IsFinite(dy)){return failure;}
+            for i in 0..work.Len(){if(!IsDescendantOrSelf(m,t,i)){continue;}work[i].X+=dx;work[i].Y+=dy;}
         }
     }
-    for ci in 0..m.PathConstraints.Len(){const c=m.PathConstraints[ci];if(c.Points.Len()<6||c.Points.Len()%2!=0){continue;}
-        for bi in 0..c.Bones.Len(){const t=c.Bones[bi];if(t<0||t>=result.Len()){return false;}const at=PathPointAt(c.Points,c.Position+c.Spacing*((bi as float64)));
-            const delta=MixAngle(result[t].Rotation,at[2],c.MixRotate)-result[t].Rotation;if(!RotatePoseSubtree(m,result,t,result[t].X,result[t].Y,delta)){return false;}
-            const dx=(at[0]-result[t].X)*c.MixX;const dy=(at[1]-result[t].Y)*c.MixY;if(!ShiftPoseSubtree(m,result,t,dx,dy)){return false;}
+    for ci in 0..m.PathConstraints.Len(){
+        const c=m.PathConstraints[ci];if(c.Points.Len()<6||c.Points.Len()%2!=0){continue;}
+        for bi in 0..c.Bones.Len(){
+            const t=c.Bones[bi];if(t<0||t>=work.Len()){return failure;}
+            const at=PathPointAt(c.Points,c.Position+c.Spacing*((bi as float64)));
+            const pivotX=work[t].X;const pivotY=work[t].Y;
+            const delta=MixAngle(work[t].Rotation,at[2],c.MixRotate)-work[t].Rotation;
+            if(!IsFinite(delta)){return failure;}
+            const rad=delta*0.017453292519943295;const cs=Math.Cos(rad);const sn=Math.Sin(rad);
+            for i in 0..work.Len(){
+                if(!IsDescendantOrSelf(m,t,i)){continue;}
+                const dx=work[i].X-pivotX;const dy=work[i].Y-pivotY;
+                work[i].X=pivotX+dx*cs-dy*sn;work[i].Y=pivotY+dx*sn+dy*cs;work[i].Rotation+=delta;
+                if(work[i].Affine){const a=work[i].A;const b=work[i].B;const cc=work[i].C;const d=work[i].D;work[i].A=cs*a-sn*cc;work[i].B=cs*b-sn*d;work[i].C=sn*a+cs*cc;work[i].D=sn*b+cs*d;}
+            }
+            const dx=(at[0]-pivotX)*c.MixX;const dy=(at[1]-pivotY)*c.MixY;
+            if(!IsFinite(dx)||!IsFinite(dy)){return failure;}
+            for i in 0..work.Len(){if(!IsDescendantOrSelf(m,t,i)){continue;}work[i].X+=dx;work[i].Y+=dy;}
         }
     }
-    for ci in 0..m.PhysicsConstraints.Len(){const c=m.PhysicsConstraints[ci];if(c.Bone<0||c.Bone>=result.Len()){return false;}if(c.Mix<=0.0){continue;}
-        if(!RotatePoseSubtree(m,result,c.Bone,result[c.Bone].X,result[c.Bone].Y,c.Rotate*c.Mix)){return false;}
-        if(!ShiftPoseSubtree(m,result,c.Bone,c.X*c.Mix,c.Y*c.Mix)){return false;}
+    for ci in 0..m.PhysicsConstraints.Len(){
+        const c=m.PhysicsConstraints[ci];if(c.Bone<0||c.Bone>=work.Len()){return failure;}if(c.Mix<=0.0){continue;}
+        const t=c.Bone;const pivotX=work[t].X;const pivotY=work[t].Y;
+        const delta=c.Rotate*c.Mix;if(!IsFinite(delta)){return failure;}
+        const rad=delta*0.017453292519943295;const cs=Math.Cos(rad);const sn=Math.Sin(rad);
+        for i in 0..work.Len(){
+            if(!IsDescendantOrSelf(m,t,i)){continue;}
+            const dx=work[i].X-pivotX;const dy=work[i].Y-pivotY;
+            work[i].X=pivotX+dx*cs-dy*sn;work[i].Y=pivotY+dx*sn+dy*cs;work[i].Rotation+=delta;
+            if(work[i].Affine){const a=work[i].A;const b=work[i].B;const cc=work[i].C;const d=work[i].D;work[i].A=cs*a-sn*cc;work[i].B=cs*b-sn*d;work[i].C=sn*a+cs*cc;work[i].D=sn*b+cs*d;}
+        }
+        const sx=c.X*c.Mix;const sy=c.Y*c.Mix;if(!IsFinite(sx)||!IsFinite(sy)){return failure;}
+        for i in 0..work.Len(){if(!IsDescendantOrSelf(m,t,i)){continue;}work[i].X+=sx;work[i].Y+=sy;}
     }
-    return true;
-}
-fn MixAngle(a:float64,b:float64,weight:float64)->float64{
+    return new PoseApplyResult{Ok:true,Value:work};
+}fn MixAngle(a:float64,b:float64,weight:float64)->float64{
     const difference=b-a;
     // Deterministic shortest arc in [-180,180), with a -180 tie.
     return a+(difference-360.0*Math.Floor((difference+180.0)/360.0))*weight;
@@ -1407,7 +1436,7 @@ fn EvaluateWithTarget(m:Model,clipIndex:int32,time:float64,otherClip:int32,other
         if(children.Len()>0&&children[i]>=0){const index=children[i];const mix=ikMix[index];if(mix>0.0){p.X=jointX[index];p.Y=jointY[index];if(mix==1.0){p.Rotation=childRotation[index];}else{const parent=result[b.Parent];p.Rotation=parent.Rotation+MixAngle(p.Rotation-parent.Rotation,childRotation[index],mix);}}}
         result.Push(p);
     }
-    if(m.TransformConstraints.Len()>0||m.PathConstraints.Len()>0||m.PhysicsConstraints.Len()>0){if(!ApplyNativeConstraints(m,result)){return [];}}
+    if(m.TransformConstraints.Len()>0||m.PathConstraints.Len()>0||m.PhysicsConstraints.Len()>0){const applied=ApplyNativeConstraints(m,result);if(!applied.Ok){return [];}result=applied.Value;}
     return result;
 }
 // A fixed-width IEEE-754 bit string avoids locale and decimal conversion
@@ -1599,8 +1628,8 @@ pub fn Encode(m: Model) -> string {
     for i in 0..m.IkBindings.Len(){const b=m.IkBindings[i];lines.Push("ik-target-bone\t"+b.Id+"\t"+ToString(b.BoneIndex));}
     if(m.BoneGuidSeed!=""){lines.Push("bone-guids\t"+m.BoneGuidSeed+"\t"+ToString(m.BoneGuidNext));for i in 0..m.BoneGuids.Len(){lines.Push("bone-guid\t"+m.BoneGuids[i]);}}
     for i in 0..m.TintCurves.Len(){const c=m.TintCurves[i];var row="tint-curve\t"+ToString(c.ClipIndex)+"\t"+ToString(c.Kind)+"\t"+c.TargetId+"\t"+ToString(c.Mask)+"\t"+FloatHex(c.Start)+"\t"+FloatHex(c.End)+"\t"+FloatHex(c.RawStart)+"\t"+FloatHex(c.RawEnd);for j in 0..c.Channels.Len(){row+="\t"+FloatHex(c.Channels[j]);}lines.Push(row);}
-    if(wireVersion>=31){for i in 0..m.PathConstraints.Len(){const c=m.PathConstraints[i];if(c.SlotName!=""){lines.Push("path-constraint-slot\t"+c.Id+"\t"+c.SlotName);}}if(m.ExtraAnimationsRaw!=""){const cc=baseenc.base64(true);lines.Push("animations-raw\t"+cc.encode(m.ExtraAnimationsRaw.AsBytes()));}}
-    if(m.ConstraintsRaw!=""){const cc=baseenc.base64(true);lines.Push("constraints-raw\t"+cc.encode(m.ConstraintsRaw.AsBytes()));}
+    if(wireVersion>=31){for i in 0..m.PathConstraints.Len(){const c=m.PathConstraints[i];if(c.SlotName!=""){lines.Push("path-constraint-slot\t"+c.Id+"\t"+c.SlotName);}}if(m.ExtraAnimationsRaw!=""){const cc=BaseEnc.base64(true);lines.Push("animations-raw\t"+cc.encode(m.ExtraAnimationsRaw.AsBytes()));}}
+    if(m.ConstraintsRaw!=""){const cc=BaseEnc.base64(true);lines.Push("constraints-raw\t"+cc.encode(m.ConstraintsRaw.AsBytes()));}
     lines.Push("end");
     var result = lines.Join("\n")+"\n";
     if (result.AsBytes().Len() > 1048576) { return ""; }
@@ -1650,10 +1679,10 @@ pub fn Decode(text: string) -> DecodeResult {
             if(rowKind=="path-attachment"&&fields.Len()>=6&&m.PathAttachments.Len()<64){const closed=fields.Get(3);const count=ParseIndex(fields.Get(4));if((closed!="0"&&closed!="1")||ToString(count)!=fields.Get(4)||count<6||count>128||fields.Len()!=5+count){return Failure("invalid canonical path attachment");}var points:[float64]=[];for j in 0..count{points.Push(ParseFloatHex(fields.Get(5+j)));}m.PathAttachments.Push(new PathAttachment{Slot:fields.Get(1),Name:fields.Get(2),Points:points,Closed:closed=="1"});continue;}
             return Failure("invalid canonical wire-30 constraint record");
         }
-        if(fields.Get(0)=="constraints-raw"&&fields.Len()==2&&wireVersion>=29&&m.ConstraintsRaw==""){const cc=baseenc.base64(true);const rr=cc.decode_limited(fields.Get(1),65536);if(!rr.ok||utf8.first_error(rr.data)>=0){return Failure("invalid encoded constraints raw JSON");}const rs=jsonwire.scan_window(rr.data,0,rr.data.Len(),65536,64,8192);if(!rs.ok||rs.tokens.Len()==0||rs.tokens.Get(0).kind!="array_start"){return Failure("invalid constraints raw JSON");}m.ConstraintsRaw=rr.data.AsString();continue;}
+        if(fields.Get(0)=="constraints-raw"&&fields.Len()==2&&wireVersion>=29&&m.ConstraintsRaw==""){const cc=BaseEnc.base64(true);const rr=cc.decode_limited(fields.Get(1),65536);if(!rr.ok||Utf8.first_error(rr.data)>=0){return Failure("invalid encoded constraints raw JSON");}const rs=JsonWire.scan_window(rr.data,0,rr.data.Len(),65536,64,8192);if(!rs.ok||rs.tokens.Len()==0||rs.tokens.Get(0).kind!="array_start"){return Failure("invalid constraints raw JSON");}m.ConstraintsRaw=rr.data.AsString();continue;}
         if(m.ConstraintsRaw!=""){return Failure("constraints raw record must be last");}
         if(wireVersion>=31&&rowKind=="path-constraint-slot"&&fields.Len()==3&&m.ExtraAnimationsRaw==""&&m.ConstraintsRaw==""){var hit=false;for j in 0..m.PathConstraints.Len(){if(m.PathConstraints[j].Id==fields.Get(1)&&m.PathConstraints[j].SlotName==""){m.PathConstraints[j].SlotName=fields.Get(2);hit=true;}}if(!hit){return Failure("invalid path constraint slot name record");}continue;}
-        if(wireVersion>=31&&rowKind=="animations-raw"&&fields.Len()==2&&m.ExtraAnimationsRaw==""&&m.ConstraintsRaw==""){const cc=baseenc.base64(true);const rr=cc.decode_limited(fields.Get(1),65536);if(!rr.ok||utf8.first_error(rr.data)>=0){return Failure("invalid encoded animations raw JSON");}const rs=jsonwire.scan_window(rr.data,0,rr.data.Len(),65536,64,8192);if(!rs.ok||rs.tokens.Len()==0||rs.tokens.Get(0).kind!="object_start"){return Failure("invalid animations raw JSON");}m.ExtraAnimationsRaw=rr.data.AsString();continue;}
+        if(wireVersion>=31&&rowKind=="animations-raw"&&fields.Len()==2&&m.ExtraAnimationsRaw==""&&m.ConstraintsRaw==""){const cc=BaseEnc.base64(true);const rr=cc.decode_limited(fields.Get(1),65536);if(!rr.ok||Utf8.first_error(rr.data)>=0){return Failure("invalid encoded animations raw JSON");}const rs=JsonWire.scan_window(rr.data,0,rr.data.Len(),65536,64,8192);if(!rs.ok||rs.tokens.Len()==0||rs.tokens.Get(0).kind!="object_start"){return Failure("invalid animations raw JSON");}m.ExtraAnimationsRaw=rr.data.AsString();continue;}
         if(fields.Get(0)=="tint-curve"&&wireVersion>=28&&fields.Len()>=15&&fields.Len()<=33&&m.TintCurves.Len()<1024){const clip=ParseIndex(fields.Get(1));const kind=ParseIndex(fields.Get(2));const mask=ParseIndex(fields.Get(4));if(ToString(clip)!=fields.Get(1)||ToString(kind)!=fields.Get(2)||ToString(mask)!=fields.Get(4)||TintChannels(mask)==0||fields.Len()!=9+TintChannels(mask)*6){return Failure("invalid sampled tint curve shape");}var channels:[float64]=[];for j in 9..fields.Len(){channels.Push(ParseFloatHex(fields.Get(j)));}m.TintCurves.Push(new TintCurve{ClipIndex:clip,Kind:kind,TargetId:fields.Get(3),Mask:mask,Start:ParseFloatHex(fields.Get(5)),End:ParseFloatHex(fields.Get(6)),RawStart:ParseFloatHex(fields.Get(7)),RawEnd:ParseFloatHex(fields.Get(8)),Channels:channels});continue;}
         if(m.TintCurves.Len()>0){return Failure("sampled tint curve records must be last");}
         if(fields.Get(0)=="bone-guids"&&fields.Len()==3&&wireVersion>=27&&m.BoneGuidSeed==""){const next=ParseBoneSerial(fields.Get(2));if(ToString(next)!=fields.Get(2)||!CanonicalGuid(fields.Get(1))){return Failure("invalid bone GUID catalog header");}m.BoneGuidSeed=fields.Get(1);m.BoneGuidNext=next;continue;}

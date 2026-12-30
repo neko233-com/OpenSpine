@@ -1,0 +1,879 @@
+// Pure-Wang VP8 intra-only keyframe encoder for genuine WebM output.
+// All macroblocks use DC_PRED with a Y2 WHT block; quality index 0,
+// default coefficient probabilities, one token partition, no loop filter.
+// The bool coder, forward/inverse transforms and token framing follow RFC 6386.
+import "./Vp8Probs.wang" as Probs;
+
+pub class Vp8Encoded {
+    Ok: bool;
+    Error: string;
+    Data: bytes;
+    Width: int32;
+    Height: int32;
+}
+
+// RFC 6386 bool range encoder (libvpx bitwriter behavior).
+class Bw {
+    OutBuf: bytes;
+    Cap: int32;
+    Pos: int32;
+    LowVal: int64;
+    Rng: int32;
+    Cnt: int32;
+    Err: bool;
+
+    pub fn Start() {
+        self.LowVal = 0;
+        self.Rng = 255;
+        self.Cnt = -24;
+        self.Pos = 0;
+        self.Err = false;
+    }
+
+    fn Carry() {
+        var x: int32 = self.Pos - 1;
+        while (x >= 0 && (self.OutBuf[x] as int32) == 255) {
+            self.OutBuf[x] = 0;
+            x -= 1;
+        }
+        if (x >= 0) {
+            self.OutBuf[x] = ((self.OutBuf[x] as int32) + 1) % 256;
+        } else {
+            self.Err = true;
+        }
+    }
+
+    pub fn Write(bit: int32, probability: int32) {
+        if (self.Err) { return; }
+        const oldRange: int32 = self.Rng;
+        const split: int32 = 1 + (((oldRange - 1) * probability) / 256);
+        self.Rng = split;
+        if (bit != 0) {
+            self.LowVal = (self.LowVal + split as int64) % 4294967296;
+            self.Rng = oldRange - split;
+        }
+        var shift: int32 = 0;
+        while (self.Rng < 128) {
+            self.Rng = self.Rng * 2;
+            shift += 1;
+        }
+        self.Cnt += shift;
+        var postShift: int32 = shift;
+        if (self.Cnt >= 0) {
+            const countAfter: int32 = self.Cnt;
+            const offset: int32 = shift - countAfter;
+            const carryProbe: int64 = (self.LowVal * Pow2L(offset - 1)) % 4294967296;
+            if (carryProbe >= 2147483648) { self.Carry(); }
+            const outByte: int64 = (self.LowVal / Pow2L(24 - offset)) % 256;
+            if (self.Pos < self.Cap) {
+                self.OutBuf[self.Pos] = outByte as int32;
+                self.Pos += 1;
+            } else {
+                self.Err = true;
+                return;
+            }
+            self.LowVal = (self.LowVal * Pow2L(offset)) % 4294967296;
+            self.LowVal = self.LowVal % 16777216;
+            self.Cnt -= 8;
+            postShift = countAfter;
+        }
+        self.LowVal = (self.LowVal * Pow2L(postShift)) % 4294967296;
+    }
+
+    pub fn WriteSign(bit: int32) {
+        if (self.Err) { return; }
+        const split: int32 = (self.Rng + 1) / 2;
+        if (bit != 0) {
+            self.LowVal = (self.LowVal + split as int64) % 4294967296;
+            self.Rng = self.Rng - split;
+        } else {
+            self.Rng = split;
+        }
+        self.Rng = self.Rng * 2;
+        if ((self.LowVal / 2147483648) % 2 == 1) { self.Carry(); }
+        self.LowVal = (self.LowVal * 2) % 4294967296;
+        self.Cnt += 1;
+        if (self.Cnt == 0) {
+            if (self.Pos < self.Cap) {
+                self.OutBuf[self.Pos] = ((self.LowVal / 16777216) % 256) as int32;
+                self.Pos += 1;
+            } else {
+                self.Err = true;
+                return;
+            }
+            self.LowVal = self.LowVal % 16777216;
+            self.Cnt = -8;
+        }
+    }
+    pub fn WriteLiteral(value: int32, bits: int32) {
+        for i in 0..bits {
+            const bit: int32 = (value / Pow2I(bits - 1 - i)) % 2;
+            self.Write(bit, 128);
+        }
+    }
+
+    pub fn Stop() {
+        for i in 0..32 { self.Write(0, 128); }
+        if (!self.Err && self.Pos > 0) {
+            const last: int32 = self.OutBuf[self.Pos - 1] as int32;
+            if (last >= 192 && last <= 223) {
+                if (self.Pos < self.Cap) {
+                    self.OutBuf[self.Pos] = 0;
+                    self.Pos += 1;
+                } else {
+                    self.Err = true;
+                }
+            }
+        }
+    }
+}
+
+fn Pow2I(n: int32) -> int32 {
+    var v: int32 = 1;
+    for i in 0..n { v = v * 2; }
+    return v;
+}
+fn Pow2L(n: int32) -> int64 {
+    var v: int64 = 1;
+    for i in 0..n { v = v * 2; }
+    return v;
+}
+fn FloorDiv(v: int64, d: int64) -> int64 {
+    var q: int64 = v / d;
+    if (v < 0 && v % d != 0) { q -= 1; }
+    return q;
+}
+fn Asr(v: int64, n: int32) -> int64 {
+    return FloorDiv(v, Pow2L(n));
+}
+fn ZeroInts(n: int32) -> [int32] {
+    var a: [int32] = [];
+    for i in 0..n { a.Push(0); }
+    return a;
+}
+fn Clamp255(v: int32) -> int32 {
+    if (v < 0) { return 0; }
+    if (v > 255) { return 255; }
+    return v;
+}
+fn AbsI(v: int32) -> int32 {
+    if (v < 0) { return -v; }
+    return v;
+}
+
+// ---- VP8 fixed-point transforms ----
+fn Fdct4x4(input: [int32]) -> [int32] {
+    var temp: [int32] = ZeroInts(16);
+    for r in 0..4 {
+        const a1: int64 = ((input[r*4] + input[r*4+3]) as int64) * 8;
+        const b1: int64 = ((input[r*4+1] + input[r*4+2]) as int64) * 8;
+        const c1: int64 = ((input[r*4+1] - input[r*4+2]) as int64) * 8;
+        const d1: int64 = ((input[r*4] - input[r*4+3]) as int64) * 8;
+        temp[r*4] = (a1 + b1) as int32;
+        temp[r*4+2] = (a1 - b1) as int32;
+        temp[r*4+1] = FloorDiv(c1 * 2217 + d1 * 5352 + 14500, 4096) as int32;
+        temp[r*4+3] = FloorDiv(d1 * 2217 - c1 * 5352 + 7500, 4096) as int32;
+    }
+    var out: [int32] = ZeroInts(16);
+    for c in 0..4 {
+        const a1: int64 = (temp[c] + temp[12+c]) as int64;
+        const b1: int64 = (temp[4+c] + temp[8+c]) as int64;
+        const c1: int64 = (temp[4+c] - temp[8+c]) as int64;
+        const d1: int64 = (temp[c] - temp[12+c]) as int64;
+        out[c] = FloorDiv(a1 + b1 + 7, 16) as int32;
+        out[8+c] = FloorDiv(a1 - b1 + 7, 16) as int32;
+        var mid: int64 = FloorDiv(c1 * 2217 + d1 * 5352 + 12000, 65536);
+        if (d1 != 0) { mid += 1; }
+        out[4+c] = mid as int32;
+        out[12+c] = FloorDiv(d1 * 2217 - c1 * 5352 + 51000, 65536) as int32;
+    }
+    return out;
+}
+
+fn Wht4x4(input: [int32]) -> [int32] {
+    var temp: [int32] = ZeroInts(16);
+    for r in 0..4 {
+        const a1: int64 = ((input[r*4] + input[r*4+2]) as int64) * 4;
+        const d1: int64 = ((input[r*4+1] + input[r*4+3]) as int64) * 4;
+        const c1: int64 = ((input[r*4+1] - input[r*4+3]) as int64) * 4;
+        const b1: int64 = ((input[r*4] - input[r*4+2]) as int64) * 4;
+        var v0: int64 = a1 + d1;
+        if (a1 != 0) { v0 += 1; }
+        temp[r*4] = v0 as int32;
+        temp[r*4+1] = (b1 + c1) as int32;
+        temp[r*4+2] = (b1 - c1) as int32;
+        temp[r*4+3] = (a1 - d1) as int32;
+    }
+    var out: [int32] = ZeroInts(16);
+    for c in 0..4 {
+        const a1: int64 = (temp[c] + temp[8+c]) as int64;
+        const d1: int64 = (temp[4+c] + temp[12+c]) as int64;
+        const c1: int64 = (temp[4+c] - temp[12+c]) as int64;
+        const b1: int64 = (temp[c] - temp[8+c]) as int64;
+        var a2: int64 = a1 + d1;
+        var b2: int64 = b1 + c1;
+        var c2: int64 = b1 - c1;
+        var d2: int64 = a1 - d1;
+        if (a2 < 0) { a2 += 1; }
+        if (b2 < 0) { b2 += 1; }
+        if (c2 < 0) { c2 += 1; }
+        if (d2 < 0) { d2 += 1; }
+        out[c] = FloorDiv(a2 + 3, 8) as int32;
+        out[4+c] = FloorDiv(b2 + 3, 8) as int32;
+        out[8+c] = FloorDiv(c2 + 3, 8) as int32;
+        out[12+c] = FloorDiv(d2 + 3, 8) as int32;
+    }
+    return out;
+}
+
+fn InvWht4x4(input: [int32]) -> [int32] {
+    var temp: [int32] = ZeroInts(16);
+    for c in 0..4 {
+        const a1: int32 = input[c] + input[12+c];
+        const b1: int32 = input[4+c] + input[8+c];
+        const c1: int32 = input[4+c] - input[8+c];
+        const d1: int32 = input[c] - input[12+c];
+        temp[c] = a1 + b1;
+        temp[4+c] = c1 + d1;
+        temp[8+c] = a1 - b1;
+        temp[12+c] = d1 - c1;
+    }
+    var out: [int32] = ZeroInts(16);
+    for r in 0..4 {
+        const a1: int64 = (temp[r*4] + temp[r*4+3]) as int64;
+        const b1: int64 = (temp[r*4+1] + temp[r*4+2]) as int64;
+        const c1: int64 = (temp[r*4+1] - temp[r*4+2]) as int64;
+        const d1: int64 = (temp[r*4] - temp[r*4+3]) as int64;
+        out[r*4] = FloorDiv(a1 + b1 + 3, 8) as int32;
+        out[r*4+1] = FloorDiv(c1 + d1 + 3, 8) as int32;
+        out[r*4+2] = FloorDiv(a1 - b1 + 3, 8) as int32;
+        out[r*4+3] = FloorDiv(d1 - c1 + 3, 8) as int32;
+    }
+    return out;
+}
+
+fn InvDct4x4(input: [int32]) -> [int32] {
+    var temp: [int32] = ZeroInts(16);
+    for c in 0..4 {
+        const ip0: int64 = input[c] as int64;
+        const ip4: int64 = input[4+c] as int64;
+        const ip8: int64 = input[8+c] as int64;
+        const ip12: int64 = input[12+c] as int64;
+        const a1: int64 = ip0 + ip8;
+        const b1: int64 = ip0 - ip8;
+        const t1: int64 = Asr(ip4 * 35468, 16);
+        const t2: int64 = ip12 + Asr(ip12 * 20091, 16);
+        const c1: int64 = t1 - t2;
+        const t3: int64 = ip4 + Asr(ip4 * 20091, 16);
+        const t4: int64 = Asr(ip12 * 35468, 16);
+        const d1: int64 = t3 + t4;
+        temp[c] = (a1 + d1) as int32;
+        temp[12+c] = (a1 - d1) as int32;
+        temp[4+c] = (b1 + c1) as int32;
+        temp[8+c] = (b1 - c1) as int32;
+    }
+    var out: [int32] = ZeroInts(16);
+    for r in 0..4 {
+        const ip0: int64 = temp[r*4] as int64;
+        const ip1: int64 = temp[r*4+1] as int64;
+        const ip2: int64 = temp[r*4+2] as int64;
+        const ip3: int64 = temp[r*4+3] as int64;
+        const a1: int64 = ip0 + ip2;
+        const b1: int64 = ip0 - ip2;
+        const t1: int64 = Asr(ip1 * 35468, 16);
+        const t2: int64 = ip3 + Asr(ip3 * 20091, 16);
+        const c1: int64 = t1 - t2;
+        const t3: int64 = ip1 + Asr(ip1 * 20091, 16);
+        const t4: int64 = Asr(ip3 * 35468, 16);
+        const d1: int64 = t3 + t4;
+        out[r*4] = Asr(a1 + d1 + 4, 3) as int32;
+        out[r*4+3] = Asr(a1 - d1 + 4, 3) as int32;
+        out[r*4+1] = Asr(b1 + c1 + 4, 3) as int32;
+        out[r*4+2] = Asr(b1 - c1 + 4, 3) as int32;
+    }
+    return out;
+}
+
+fn Quantize(v: int32, factor: int32) -> int32 {
+    const av: int64 = AbsI(v) as int64;
+    var q: int64 = (av + (factor / 2) as int64) / (factor as int64);
+    if (v < 0) { q = -q; }
+    if (q > 2100) { q = 2100; }
+    if (q < -2100) { q = -2100; }
+    return q as int32;
+}
+
+// ---- Coefficient token helpers ----
+fn ZigzagAt(i: int32) -> int32 {
+    if (i == 0) { return 0; }
+    if (i == 1) { return 1; }
+    if (i == 2) { return 4; }
+    if (i == 3) { return 8; }
+    if (i == 4) { return 5; }
+    if (i == 5) { return 2; }
+    if (i == 6) { return 3; }
+    if (i == 7) { return 6; }
+    if (i == 8) { return 9; }
+    if (i == 9) { return 12; }
+    if (i == 10) { return 13; }
+    if (i == 11) { return 10; }
+    if (i == 12) { return 7; }
+    if (i == 13) { return 11; }
+    if (i == 14) { return 14; }
+    return 15;
+}
+fn CoefBand(i: int32) -> int32 {
+    if (i == 0) { return 0; }
+    if (i == 1) { return 1; }
+    if (i == 2) { return 2; }
+    if (i == 3) { return 3; }
+    if (i == 4) { return 6; }
+    if (i == 5) { return 4; }
+    if (i == 6) { return 5; }
+    if (i == 15) { return 7; }
+    return 6;
+}
+fn TokenForValue(v: int32) -> int32 {
+    const a: int32 = AbsI(v);
+    if (a <= 4) { return a; }
+    if (a <= 6) { return 5; }
+    if (a <= 10) { return 6; }
+    if (a <= 18) { return 7; }
+    if (a <= 34) { return 8; }
+    if (a <= 66) { return 9; }
+    return 10;
+}
+fn TokenBase(tok: int32) -> int32 {
+    if (tok == 5) { return 5; }
+    if (tok == 6) { return 7; }
+    if (tok == 7) { return 11; }
+    if (tok == 8) { return 19; }
+    if (tok == 9) { return 35; }
+    if (tok == 10) { return 67; }
+    return 0;
+}
+fn TokenCode(tok: int32) -> int32 {
+    if (tok == 11) { return 0; }
+    if (tok == 0) { return 2; }
+    if (tok == 1) { return 6; }
+    if (tok == 2) { return 28; }
+    if (tok == 3) { return 58; }
+    if (tok == 4) { return 59; }
+    if (tok == 5) { return 60; }
+    if (tok == 6) { return 61; }
+    if (tok == 7) { return 124; }
+    if (tok == 8) { return 125; }
+    if (tok == 9) { return 126; }
+    if (tok == 10) { return 127; }
+    return 0;
+}
+fn TokenLen(tok: int32) -> int32 {
+    if (tok == 11) { return 1; }
+    if (tok == 0) { return 2; }
+    if (tok == 1) { return 3; }
+    if (tok == 2) { return 5; }
+    if (tok >= 3 && tok <= 6) { return 6; }
+    return 7;
+}
+fn TokenClass(tok: int32) -> int32 {
+    if (tok == 0 || tok == 11) { return 0; }
+    if (tok == 1) { return 1; }
+    return 2;
+}
+fn TokenTreeAt(i: int32) -> int32 {
+    if (i == 0) { return -11; }
+    if (i == 1) { return 2; }
+    if (i == 2) { return 0; }
+    if (i == 3) { return 4; }
+    if (i == 4) { return -1; }
+    if (i == 5) { return 6; }
+    if (i == 6) { return 8; }
+    if (i == 7) { return 12; }
+    if (i == 8) { return -2; }
+    if (i == 9) { return 10; }
+    if (i == 10) { return -3; }
+    if (i == 11) { return -4; }
+    if (i == 12) { return 14; }
+    if (i == 13) { return 16; }
+    if (i == 14) { return -5; }
+    if (i == 15) { return -6; }
+    if (i == 16) { return 18; }
+    if (i == 17) { return 20; }
+    if (i == 18) { return -7; }
+    if (i == 19) { return -8; }
+    if (i == 20) { return -9; }
+    return -10;
+}
+fn ExtraLen(tok: int32) -> int32 {
+    if (tok == 5) { return 1; }
+    if (tok == 6) { return 2; }
+    if (tok == 7) { return 3; }
+    if (tok == 8) { return 4; }
+    if (tok == 9) { return 5; }
+    if (tok == 10) { return 11; }
+    return 0;
+}
+fn ExtraProb(tok: int32, k: int32) -> int32 {
+    if (tok == 5) { return 159; }
+    if (tok == 6) {
+        if (k == 0) { return 165; }
+        return 145;
+    }
+    if (tok == 7) {
+        if (k == 0) { return 173; }
+        if (k == 1) { return 148; }
+        return 140;
+    }
+    if (tok == 8) {
+        if (k == 0) { return 176; }
+        if (k == 1) { return 155; }
+        if (k == 2) { return 140; }
+        return 135;
+    }
+    if (tok == 9) {
+        if (k == 0) { return 180; }
+        if (k == 1) { return 157; }
+        if (k == 2) { return 141; }
+        if (k == 3) { return 134; }
+        return 130;
+    }
+    if (tok == 10) {
+        if (k == 0) { return 254; }
+        if (k == 1) { return 254; }
+        if (k == 2) { return 243; }
+        if (k == 3) { return 230; }
+        if (k == 4) { return 196; }
+        if (k == 5) { return 177; }
+        if (k == 6) { return 153; }
+        if (k == 7) { return 140; }
+        if (k == 8) { return 133; }
+        if (k == 9) { return 130; }
+        return 129;
+    }
+    return 128;
+}
+
+class Ctx {
+    Above: [int32];
+    Left: [int32];
+    Cols: int32;
+    pub fn ResetRow() {
+        for i in 0..9 { self.Left[i] = 0; }
+    }
+    pub fn Read(aboveSlot: int32, leftSlot: int32, mbCol: int32) -> int32 {
+        return self.Above[mbCol*9 + aboveSlot] + self.Left[leftSlot];
+    }
+    pub fn Set(aboveSlot: int32, leftSlot: int32, mbCol: int32, v: int32) {
+        self.Above[mbCol*9 + aboveSlot] = v;
+        self.Left[leftSlot] = v;
+    }
+}
+
+class Coder {
+    W: Bw;
+    P: [int32];
+    pub fn WriteCode(tok: int32, baseIdx: int32, skipRoot: bool) {
+        const code: int32 = TokenCode(tok);
+        const len: int32 = TokenLen(tok);
+        var node: int32 = 0;
+        var bitPos: int32 = len - 1;
+        if (skipRoot) {
+            node = 2;
+            bitPos = len - 2;
+        }
+        while (bitPos >= 0) {
+            const bit: int32 = (code / Pow2I(bitPos)) % 2;
+            const prob: int32 = self.P[baseIdx + node / 2];
+            self.W.Write(bit, prob);
+            node = TokenTreeAt(node + bit);
+            bitPos -= 1;
+        }
+    }
+    pub fn WriteExtra(tok: int32, extra: int32) {
+        if (tok < 5) { return; }
+        const len: int32 = ExtraLen(tok);
+        const mag: int32 = extra / 2;
+        for k in 0..len {
+            const bit: int32 = (mag / Pow2I(len - 1 - k)) % 2;
+            self.W.Write(bit, ExtraProb(tok, k));
+        }
+    }
+    pub fn WriteSignBit(sign: int32) {
+        self.W.WriteSign(sign);
+    }
+    pub fn Block(q: [int32], blockType: int32, start: int32, ctx: Ctx, aboveSlot: int32, leftSlot: int32, mbCol: int32) {
+        const pt0: int32 = ctx.Read(aboveSlot, leftSlot, mbCol);
+        var eob: int32 = 0;
+        for c in start..16 {
+            if (q[ZigzagAt(c)] != 0) { eob = c + 1; }
+        }
+        if (eob == 0) {
+            const band: int32 = CoefBand(start);
+            const baseIdx: int32 = ((blockType * 8 + band) * 3 + pt0) * 11;
+            self.WriteCode(11, baseIdx, false);
+            ctx.Set(aboveSlot, leftSlot, mbCol, 0);
+            return;
+        }
+        var pt: int32 = pt0;
+        var first: bool = true;
+        for c in start..eob {
+            const v: int32 = q[ZigzagAt(c)];
+            const tok: int32 = TokenForValue(v);
+            const band: int32 = CoefBand(c);
+            var skipRoot: bool = false;
+            if (!first && pt == 0) { skipRoot = true; }
+            const baseIdx: int32 = ((blockType * 8 + band) * 3 + pt) * 11;
+            self.WriteCode(tok, baseIdx, skipRoot);
+            if (tok >= 1 && tok <= 10) {
+                if (tok >= 5) {
+                    const extra: int32 = (AbsI(v) - TokenBase(tok)) * 2;
+                    var ex: int32 = extra;
+                    if (v < 0) { ex += 1; }
+                    self.WriteExtra(tok, ex);
+                }
+                var signBit: int32 = 0;
+                if (v < 0) { signBit = 1; }
+                self.WriteSignBit(signBit);
+            }
+            pt = TokenClass(tok);
+            first = false;
+        }
+        if (eob < 16) {
+            const band: int32 = CoefBand(eob);
+            const baseIdx: int32 = ((blockType * 8 + band) * 3 + pt) * 11;
+            self.WriteCode(11, baseIdx, false);
+        }
+        ctx.Set(aboveSlot, leftSlot, mbCol, 1);
+    }
+}
+
+fn YuvFromRgb(r: int64, g: int64, b: int64) -> [int32] {
+    var out: [int32] = ZeroInts(3);
+    const y: int64 = FloorDiv(66*r + 129*g + 25*b + 128, 256) + 16;
+    const u: int64 = FloorDiv(-38*r - 74*g + 112*b + 128, 256) + 128;
+    const v: int64 = FloorDiv(112*r - 94*g - 18*b + 128, 256) + 128;
+    out[0] = Clamp255(y as int32);
+    out[1] = Clamp255(u as int32);
+    out[2] = Clamp255(v as int32);
+    return out;
+}
+
+fn Reject(code: string) -> Vp8Encoded {
+    return new Vp8Encoded{Ok:false, Error:code, Data:Bytes.New(0), Width:0, Height:0};
+}
+
+// Starts a token partition writer and returns it via class field wrappers.
+class TokenCtx {
+    W: Bw;
+    C: Coder;
+}
+
+pub fn EncodeKeyframe(pixels: bytes, width: int32, height: int32, maxBytes: int32) -> Vp8Encoded {
+    if (width < 1 || height < 1 || width > 16383 || height > 16383) { return Reject("InvalidDimensions"); }
+    const w: int32 = width;
+    const h: int32 = height;
+    const pixelBytes: int64 = (w as int64) * (h as int64) * 4;
+    if ((pixels.Len() as int64) < pixelBytes) { return Reject("InvalidFrameLength"); }
+    const mbCols: int32 = (w + 15) / 16;
+    const mbRows: int32 = (h + 15) / 16;
+    const pw: int32 = mbCols * 16;
+    const ph: int32 = mbRows * 16;
+    const cw: int32 = mbCols * 8;
+    const ch: int32 = mbRows * 8;
+
+    // Planar YUV420 target planes, padded by edge replication.
+    var tgtY: [int32] = ZeroInts(pw * ph);
+    var tgtU: [int32] = ZeroInts(cw * ch);
+    var tgtV: [int32] = ZeroInts(cw * ch);
+    for py in 0..ph {
+        for px in 0..pw {
+            var sx: int32 = px;
+            var sy: int32 = py;
+            if (sx >= w) { sx = w - 1; }
+            if (sy >= h) { sy = h - 1; }
+            const at: int32 = (sy * w + sx) * 4;
+            const yuv: [int32] = YuvFromRgb(pixels[at] as int64, pixels[at+1] as int64, pixels[at+2] as int64);
+            tgtY[py * pw + px] = yuv[0];
+        }
+    }
+    for cy in 0..ch {
+        for cx in 0..cw {
+            var sr: int64 = 0;
+            var sg: int64 = 0;
+            var sb: int64 = 0;
+            for dy in 0..2 {
+                for dx in 0..2 {
+                    var sx2: int32 = cx * 2 + dx;
+                    var sy2: int32 = cy * 2 + dy;
+                    if (sx2 >= w) { sx2 = w - 1; }
+                    if (sy2 >= h) { sy2 = h - 1; }
+                    const at2: int32 = (sy2 * w + sx2) * 4;
+                    sr += pixels[at2] as int64;
+                    sg += pixels[at2+1] as int64;
+                    sb += pixels[at2+2] as int64;
+                }
+            }
+            const yuv2: [int32] = YuvFromRgb(sr / 4, sg / 4, sb / 4);
+            tgtU[cy * cw + cx] = yuv2[1];
+            tgtV[cy * cw + cx] = yuv2[2];
+        }
+    }
+
+    var recY: [int32] = ZeroInts(pw * ph);
+    var recU: [int32] = ZeroInts(cw * ch);
+    var recV: [int32] = ZeroInts(cw * ch);
+
+    // First partition: keyframe header parameters + coefficient probability
+    // updates (all 1056 "unchanged") + one DC_PRED Y/UV mode per macroblock.
+    var hCap: int32 = 4096 + mbCols * mbRows * 4;
+    if (maxBytes > 0 && hCap > maxBytes) { hCap = maxBytes; }
+    const hwBw = new Bw{OutBuf:Bytes.New(hCap), Cap:hCap, Pos:0, LowVal:0, Rng:255, Cnt:-24, Err:false};
+    hwBw.Start();
+    hwBw.Write(0, 128); // color_space = 0
+    hwBw.Write(0, 128); // clamping_type = 0
+    hwBw.Write(0, 128); // segmentation_enabled = 0
+    hwBw.Write(0, 128); // filter_type = 0
+    hwBw.WriteLiteral(0, 6); // filter_level = 0
+    hwBw.WriteLiteral(0, 3); // sharpness_level = 0
+    hwBw.Write(0, 128); // mode_ref_lf_delta_enabled = 0
+    hwBw.WriteLiteral(0, 2); // multi_token_partition = 0 (one partition)
+    hwBw.WriteLiteral(0, 7); // base_qindex = 0
+    for qd in 0..5 { hwBw.Write(0, 128); } // y1dc/y2dc/y2ac/uvdc/uvac deltas = 0
+    hwBw.Write(0, 128); // refresh_entropy_probs = 0
+    const upd: [int32] = Probs.UpdateCoef();
+    for ui in 0..upd.Len() { hwBw.Write(0, upd[ui]); }
+    hwBw.Write(0, 128); // mb_no_coeff_skip = 0
+    for mbr in 0..mbRows {
+        for mbc in 0..mbCols {
+            // Keyframe Y mode DC_PRED path: 1 (145), 0 (156), 0 (163).
+            hwBw.Write(1, 145);
+            hwBw.Write(0, 156);
+            hwBw.Write(0, 163);
+            // UV mode DC_PRED: bit 0 with probability 142.
+            hwBw.Write(0, 142);
+        }
+    }
+    hwBw.Stop();
+    if (hwBw.Err) { return Reject("OutputLimit"); }
+
+    // Token partition.
+    var tCap: int64 = (w as int64) * (h as int64) * 32 + 262144;
+    if (maxBytes > 0 && tCap > (maxBytes as int64)) { tCap = maxBytes as int64; }
+    if (tCap > 2147483647) { tCap = 2147483647; }
+    const twBw = new Bw{OutBuf:Bytes.New(tCap as int32), Cap:tCap as int32, Pos:0, LowVal:0, Rng:255, Cnt:-24, Err:false};
+    twBw.Start();
+    const coder = new Coder{W:twBw, P:Probs.DefaultCoef()};
+    var above: [int32] = ZeroInts(mbCols * 9);
+    var left: [int32] = ZeroInts(9);
+    const ctx = new Ctx{Above:above, Left:left, Cols:mbCols};
+
+    for mbRow in 0..mbRows {
+        ctx.ResetRow();
+        for mbCol in 0..mbCols {
+            const baseX: int32 = mbCol * 16;
+            const baseY: int32 = mbRow * 16;
+            const hasAbove: bool = mbRow > 0;
+            const hasLeft: bool = mbCol > 0;
+
+            // --- luma DC prediction for the 16x16 macroblock ---
+            var predY: [int32] = ZeroInts(256);
+            var sumY: int32 = 0;
+            var cntY: int32 = 0;
+            if (hasAbove) {
+                for i in 0..16 {
+                    sumY += recY[(baseY - 1) * pw + baseX + i];
+                }
+                cntY += 16;
+            }
+            if (hasLeft) {
+                for i in 0..16 {
+                    sumY += recY[(baseY + i) * pw + baseX - 1];
+                }
+                cntY += 16;
+            }
+            var dcY: int32 = 128;
+            if (cntY > 0) {
+                dcY = (sumY + cntY / 2) / cntY;
+            }
+            dcY = Clamp255(dcY);
+            for i in 0..256 { predY[i] = dcY; }
+
+            // --- residual + per-4x4 forward DCT; collect Y2 DCs ---
+            var y2Input: [int32] = ZeroInts(16);
+            var qY: [int32] = ZeroInts(256);
+            for br in 0..4 {
+                for bc in 0..4 {
+                    const blk: int32 = br * 4 + bc;
+                    var blockIn: [int32] = ZeroInts(16);
+                    for ry in 0..4 {
+                        for rx in 0..4 {
+                            const yy: int32 = baseY + br * 4 + ry;
+                            const xx: int32 = baseX + bc * 4 + rx;
+                            blockIn[ry * 4 + rx] = tgtY[yy * pw + xx] - predY[(br * 4 + ry) * 16 + bc * 4 + rx];
+                        }
+                    }
+                    const coeff: [int32] = Fdct4x4(blockIn);
+                    y2Input[blk] = coeff[0];
+                    for ci in 1..16 { qY[blk * 16 + ci] = Quantize(coeff[ci], 4); }
+                }
+            }
+            const y2Coeff: [int32] = Wht4x4(y2Input);
+            var qY2: [int32] = ZeroInts(16);
+            for ci in 0..16 { qY2[ci] = Quantize(y2Coeff[ci], 8); }
+
+            // --- chroma prediction + residual + DCT ---
+            var predU: [int32] = ZeroInts(64);
+            var predV: [int32] = ZeroInts(64);
+            const cbaseX: int32 = mbCol * 8;
+            const cbaseY: int32 = mbRow * 8;
+            var su: int32 = 0;
+            var sv: int32 = 0;
+            var cntUV: int32 = 0;
+            if (hasAbove) {
+                for i in 0..8 {
+                    su += recU[(cbaseY - 1) * cw + cbaseX + i];
+                    sv += recV[(cbaseY - 1) * cw + cbaseX + i];
+                }
+                cntUV += 8;
+            }
+            if (hasLeft) {
+                for i in 0..8 {
+                    su += recU[(cbaseY + i) * cw + cbaseX - 1];
+                    sv += recV[(cbaseY + i) * cw + cbaseX - 1];
+                }
+                cntUV += 8;
+            }
+            var dcU: int32 = 128;
+            var dcV: int32 = 128;
+            if (cntUV > 0) {
+                dcU = (su + cntUV / 2) / cntUV;
+                dcV = (sv + cntUV / 2) / cntUV;
+            }
+            dcU = Clamp255(dcU);
+            dcV = Clamp255(dcV);
+            for i in 0..64 { predU[i] = dcU; predV[i] = dcV; }
+
+            var qU: [int32] = ZeroInts(64);
+            var qV: [int32] = ZeroInts(64);
+            for cp in 0..2 {
+                for br in 0..2 {
+                    for bc in 0..2 {
+                        const blk: int32 = br * 2 + bc;
+                        var blockIn: [int32] = ZeroInts(16);
+                        for ry in 0..4 {
+                            for rx in 0..4 {
+                                const yy: int32 = cbaseY + br * 4 + ry;
+                                const xx: int32 = cbaseX + bc * 4 + rx;
+                                if (cp == 0) {
+                                    blockIn[ry * 4 + rx] = tgtU[yy * cw + xx] - predU[(br * 4 + ry) * 8 + bc * 4 + rx];
+                                } else {
+                                    blockIn[ry * 4 + rx] = tgtV[yy * cw + xx] - predV[(br * 4 + ry) * 8 + bc * 4 + rx];
+                                }
+                            }
+                        }
+                        const coeff: [int32] = Fdct4x4(blockIn);
+                        for ci in 0..16 {
+                            if (cp == 0) { qU[blk * 16 + ci] = Quantize(coeff[ci], 4); }
+                            else { qV[blk * 16 + ci] = Quantize(coeff[ci], 4); }
+                        }
+                    }
+                }
+            }
+            // --- token order: Y2, 16 luma AC blocks, 4 U, 4 V ---
+            coder.Block(qY2, 1, 0, ctx, 8, 8, mbCol);
+            for br in 0..4 {
+                for bc in 0..4 {
+                    const blk2: int32 = br * 4 + bc;
+                    var qb: [int32] = ZeroInts(16);
+                    for ci in 1..16 { qb[ci] = qY[blk2 * 16 + ci]; }
+                    coder.Block(qb, 0, 1, ctx, bc, br, mbCol);
+                }
+            }
+            for br in 0..2 {
+                for bc in 0..2 {
+                    const blk3: int32 = br * 2 + bc;
+                    var qb: [int32] = ZeroInts(16);
+                    for ci in 0..16 { qb[ci] = qU[blk3 * 16 + ci]; }
+                    coder.Block(qb, 2, 0, ctx, 4 + bc, 4 + br, mbCol);
+                }
+            }
+            for br in 0..2 {
+                for bc in 0..2 {
+                    const blk4: int32 = br * 2 + bc;
+                    var qb: [int32] = ZeroInts(16);
+                    for ci in 0..16 { qb[ci] = qV[blk4 * 16 + ci]; }
+                    coder.Block(qb, 2, 0, ctx, 6 + bc, 6 + br, mbCol);
+                }
+            }
+
+            // --- reconstruction: Y2 inverse WHT supplies each Y block DC ---
+            var y2Deq: [int32] = ZeroInts(16);
+            for ci in 0..16 { y2Deq[ci] = qY2[ci] * 8; }
+            const dcVals: [int32] = InvWht4x4(y2Deq);
+            for br in 0..4 {
+                for bc in 0..4 {
+                    const blk5: int32 = br * 4 + bc;
+                    var dq: [int32] = ZeroInts(16);
+                    dq[0] = dcVals[blk5];
+                    for ci in 1..16 { dq[ci] = qY[blk5 * 16 + ci] * 4; }
+                    const res: [int32] = InvDct4x4(dq);
+                    for ry in 0..4 {
+                        for rx in 0..4 {
+                            const yy: int32 = baseY + br * 4 + ry;
+                            const xx: int32 = baseX + bc * 4 + rx;
+                            recY[yy * pw + xx] = Clamp255(predY[(br * 4 + ry) * 16 + bc * 4 + rx] + res[ry * 4 + rx]);
+                        }
+                    }
+                }
+            }
+            for cp in 0..2 {
+                for br in 0..2 {
+                    for bc in 0..2 {
+                        const blk6: int32 = br * 2 + bc;
+                        var dq: [int32] = ZeroInts(16);
+                        for ci in 0..16 {
+                            if (cp == 0) { dq[ci] = qU[blk6 * 16 + ci] * 4; }
+                            else { dq[ci] = qV[blk6 * 16 + ci] * 4; }
+                        }
+                        const res: [int32] = InvDct4x4(dq);
+                        for ry in 0..4 {
+                            for rx in 0..4 {
+                                const yy: int32 = cbaseY + br * 4 + ry;
+                                const xx: int32 = cbaseX + bc * 4 + rx;
+                                if (cp == 0) {
+                                    recU[yy * cw + xx] = Clamp255(predU[(br * 4 + ry) * 8 + bc * 4 + rx] + res[ry * 4 + rx]);
+                                } else {
+                                    recV[yy * cw + xx] = Clamp255(predV[(br * 4 + ry) * 8 + bc * 4 + rx] + res[ry * 4 + rx]);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    twBw.Stop();
+    if (twBw.Err) { return Reject("OutputLimit"); }
+
+    const firstLen: int32 = hwBw.Pos;
+    const total: int32 = 10 + hwBw.Pos + twBw.Pos;
+    var tagVal: int64 = (firstLen as int64) * 32 + 16; // partition<<5 | show_frame<<4
+    var out = Bytes.New(total);
+    out[0] = (tagVal % 256) as int32;
+    out[1] = ((tagVal / 256) % 256) as int32;
+    out[2] = ((tagVal / 65536) % 256) as int32;
+    out[3] = 157;
+    out[4] = 1;
+    out[5] = 42;
+    out[6] = w % 256;
+    out[7] = (w / 256) % 256;
+    out[8] = h % 256;
+    out[9] = (h / 256) % 256;
+    var at: int32 = 10;
+    for i in 0..hwBw.Pos { out[at + i] = hwBw.OutBuf[i] as int32; }
+    at += hwBw.Pos;
+    for i in 0..twBw.Pos { out[at + i] = twBw.OutBuf[i] as int32; }
+    at += twBw.Pos;
+    if (at != total) { return Reject("InternalLayout"); }
+    return new Vp8Encoded{Ok:true, Error:"", Data:out, Width:w, Height:h};
+}

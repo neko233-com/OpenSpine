@@ -1,14 +1,14 @@
 // Explicit Dev-only application. Never imported by EditorMain Release.
-import gui;
-import gui_dev;
-import apple;
-import "./Batch.wang" as batch;
-import os;
-import fs;
-import "./Editor.wang" as app;
-import "./EditorState.wang" as editor;
-import "./Edit.wang" as edit;
-import "../runtime/src/Project.wang" as project;
+import Gui;
+import GuiDev;
+import Apple;
+import "./Batch.wang" as Batch;
+import OperatingSystem;
+import FileSystem;
+import "./Editor.wang" as App;
+import "./EditorState.wang" as Editor;
+import "./Edit.wang" as Edit;
+import "../runtime/src/Project.wang" as Project;
 @Version("1")
 
 fn EnvelopeOk(value:json)->bool{return Json.AsBool(Json.Get(value,"ok"));}
@@ -20,7 +20,7 @@ fn PrivatePath(path:string,directory:bool)->bool{
     else{if(!Json.AsBool(Json.Get(info,"is_file"))){return false;}}
     // POSIX session root/token must not be accessible to group/others. Windows
     // permission mapping is not a Unix ACL; package wrapper owns that boundary.
-    if(os.platform()!="windows" && Json.AsI64(Json.Get(info,"permissions"))%64!=0){return false;}
+    if(OperatingSystem.platform()!="windows" && Json.AsI64(Json.Get(info,"permissions"))%64!=0){return false;}
     return true;
 }
 fn Absent(path:string)->bool{
@@ -35,58 +35,58 @@ class BatchPanel{
     Active:bool;Ready:bool;PlanHash:string;ResultHash:string;Lines:[string];Error:string;Report:string;
     fn Clear(){self.Active=false;self.Ready=false;self.PlanHash="";self.ResultHash="";self.Lines=[];self.Error="";self.Report="";}
     fn Deny(error:string)->bool{self.Ready=false;self.Error=error.AsBytes().AsString();self.PlanHash="";self.ResultHash="";self.Lines=[];self.Report="";return false;}
-    fn Review(state:editor.State)->bool{
+    fn Review(state:Editor.State)->bool{
         if(!state.CanAgentBatch()){return self.Deny("Finish the current edit/play first");}
         self.Clear();self.Active=true;
         // Fixed file inside the already isolated, authenticated Dev root.
         // No untrusted arbitrary project path or network filesystem command.
         if(!PrivatePath("data/BatchRequest.json",false)){return self.Deny("Stage a private data/BatchRequest.json first");}
-        const request=batch.ReadRequest("data/BatchRequest.json");if(!request.Ok){return self.Deny(request.Error);}
+        const request=Batch.ReadRequest("data/BatchRequest.json");if(!request.Ok){return self.Deny(request.Error);}
         const planned=state.ReviewAgentBatch(request.Text);if(!planned.Ok){return self.Deny("Batch refused at "+ToString(planned.FailedIndex)+": "+planned.Error);}
-        const report=Json.Stringify(batch.Report(planned));if(report.AsBytes().Len()>60000){return self.Deny("Batch review report too large");}
+        const report=Json.Stringify(Batch.Report(planned));if(report.AsBytes().Len()>60000){return self.Deny("Batch review report too large");}
         self.PlanHash=planned.PlanSha256.AsBytes().AsString();self.ResultHash=planned.ResultSha256.AsBytes().AsString();
         for i in 0..planned.Operations.Len(){self.Lines.Push(planned.Operations[i].AsBytes().AsString());}
         self.Report=report;self.Ready=true;return true;
     }
-    fn Apply(state:editor.State)->bool{
+    fn Apply(state:Editor.State)->bool{
         if(!self.Active||!self.Ready||!state.CanAgentBatch()){return self.Deny("Review the batch first");}
         if(!PrivatePath("data/BatchRequest.json",false)){return self.Deny("Staged batch no longer available");}
-        const request=batch.ReadRequest("data/BatchRequest.json");if(!request.Ok){return self.Deny(request.Error);}
+        const request=Batch.ReadRequest("data/BatchRequest.json");if(!request.Ok){return self.Deny(request.Error);}
         if(!state.CommitAgentBatch(request.Text,self.PlanHash)){return self.Deny(state.Status);}
         self.Clear();return true;
     }
-    fn Action(state:editor.State,id:string)->bool{
+    fn Action(state:Editor.State,id:string)->bool{
         if(id=="devBatchCancel"){self.Clear();return true;}if(id=="devBatchReview"){return self.Review(state);}if(id=="devBatchApply"){return self.Apply(state);}return false;
     }
-    fn Draw(view:gui.Ui,state:editor.State){
+    fn Draw(view:Gui.Ui,state:Editor.State){
         if(view.width<840||view.height<580){return;}
-        var theme=apple.Dark();if(state.LightTheme){theme=apple.Light();}
+        var theme=Apple.Dark();if(state.LightTheme){theme=Apple.Light();}
         if(!self.Active){
-            if(state.CanAgentBatch()){apple.Button(view,theme,"devBatchReview",8,38,96,26,"Agent batch","normal",false);}return;
+            if(state.CanAgentBatch()){Apple.Button(view,theme,"devBatchReview",8,38,96,26,"Agent batch","normal",false);}return;
         }
         const x=(view.width-620)/2;const y=(view.height-294)/2;
-        apple.Panel(view,theme,x,y,620,294,"panel");
-        gui.label_sized(view,x+18,y+10,584,24,"AGENT BATCH REVIEW",theme.Accent,theme.Panel);
-        gui.label_sized(view,x+18,y+36,584,20,"Private staged request; no project changes until Apply",theme.Muted,theme.Panel);
+        Apple.Panel(view,theme,x,y,620,294,"panel");
+        Gui.label_sized(view,x+18,y+10,584,24,"AGENT BATCH REVIEW",theme.Accent,theme.Panel);
+        Gui.label_sized(view,x+18,y+36,584,20,"Private staged request; no project changes until Apply",theme.Muted,theme.Panel);
         if(self.Ready){
-            gui.label_sized(view,x+18,y+62,584,20,ToString(self.Lines.Len())+" checked operations — exactly one Undo",theme.Text,theme.Panel);
-            gui.label_sized(view,x+18,y+84,584,20,"Plan "+self.PlanHash,theme.Muted,theme.Panel);
-            for i in 0..self.Lines.Len(){if(i>=5){break;}gui.label_sized(view,x+18,y+108+i*20,584,20,ToString(i+1)+". "+ShortBatchText(self.Lines[i],76),theme.Text,theme.Panel);}
-            if(self.Lines.Len()>5){gui.label_sized(view,x+18,y+209,584,20,"+"+ToString(self.Lines.Len()-5)+" more; full machine-readable review returned",theme.Muted,theme.Panel);}
-            apple.Button(view,theme,"devBatchApply",x+446,y+250,156,30,"Apply batch","primary",false);
-        }else{gui.label_sized(view,x+18,y+74,584,24,"Not ready — "+ShortBatchText(self.Error,72),theme.Danger,theme.Panel);}
-        apple.Button(view,theme,"devBatchReview",x+18,y+250,156,30,"Review again","normal",false);
-        apple.Button(view,theme,"devBatchCancel",x+230,y+250,146,30,"Cancel","normal",false);
+            Gui.label_sized(view,x+18,y+62,584,20,ToString(self.Lines.Len())+" checked operations — exactly one Undo",theme.Text,theme.Panel);
+            Gui.label_sized(view,x+18,y+84,584,20,"Plan "+self.PlanHash,theme.Muted,theme.Panel);
+            for i in 0..self.Lines.Len(){if(i>=5){break;}Gui.label_sized(view,x+18,y+108+i*20,584,20,ToString(i+1)+". "+ShortBatchText(self.Lines[i],76),theme.Text,theme.Panel);}
+            if(self.Lines.Len()>5){Gui.label_sized(view,x+18,y+209,584,20,"+"+ToString(self.Lines.Len()-5)+" more; full machine-readable review returned",theme.Muted,theme.Panel);}
+            Apple.Button(view,theme,"devBatchApply",x+446,y+250,156,30,"Apply batch","primary",false);
+        }else{Gui.label_sized(view,x+18,y+74,584,24,"Not ready — "+ShortBatchText(self.Error,72),theme.Danger,theme.Panel);}
+        Apple.Button(view,theme,"devBatchReview",x+18,y+250,156,30,"Review again","normal",false);
+        Apple.Button(view,theme,"devBatchCancel",x+230,y+250,146,30,"Cancel","normal",false);
     }
 }
-fn Context(state:editor.State,preview:app.PreviewSession,panel:BatchPanel)->string{
+fn Context(state:Editor.State,preview:App.PreviewSession,panel:BatchPanel)->string{
     const value=Json.Object();
     Json.Set(value,"boneMoving",Json.FromBool(state.BoneMove.Active));Json.Set(value,"meshDragging",Json.FromBool(state.MeshDrag.Active));Json.Set(value,"paintActive",Json.FromBool(state.Paint.Active));Json.Set(value,"ikDragging",Json.FromBool(state.IkDrag.Active));Json.Set(value,"curveDragging",Json.FromBool(state.CurveDrag.Active));Json.Set(value,"trackDragging",Json.FromBool(state.TrackDrag.Active));Json.Set(value,"multiKeyCount",Json.FromI64(state.MultiKeys.Len()));Json.Set(value,"multiArmed",Json.FromBool(state.MultiArmed));Json.Set(value,"clipboardReady",Json.FromBool(state.ClipboardPacket!=""));Json.Set(value,"worldParentCandidate",Json.FromString(state.WorldParentCandidate));Json.Set(value,"ikId",Json.FromString(state.IkId));Json.Set(value,"ikTargetBone",Json.FromI64(state.IkBoneTarget()));Json.Set(value,"ikTargetCandidate",Json.FromI64(state.IkTargetCandidate));Json.Set(value,"paintMode",Json.FromBool(state.Paint.Enabled));Json.Set(value,"paintBone",Json.FromI64(state.Paint.Bone));Json.Set(value,"paintRadius",Json.FromI64(state.Paint.Radius));Json.Set(value,"paintStrength",Json.FromI64(state.Paint.Strength));Json.Set(value,"meshVertex",Json.FromI64(state.MeshVertex));
     Json.Set(value,"batchActive",Json.FromBool(panel.Active));Json.Set(value,"batchReady",Json.FromBool(panel.Ready));Json.Set(value,"batchPlanSha256",Json.FromString(panel.PlanHash));Json.Set(value,"batchResultSha256",Json.FromString(panel.ResultHash));Json.Set(value,"batchOperationCount",Json.FromI64(panel.Lines.Len()));Json.Set(value,"batchError",Json.FromString(ShortBatchText(panel.Error,256)));
-    Json.Set(value,"project",Json.FromString(state.Model.Name));Json.Set(value,"modelSha256",Json.FromString(Crypto.Sha256(project.Encode(state.Model))));
+    Json.Set(value,"project",Json.FromString(state.Model.Name));Json.Set(value,"modelSha256",Json.FromString(Crypto.Sha256(Project.Encode(state.Model))));
     Json.Set(value,"stage",Json.FromI64(state.Stage));Json.Set(value,"dirty",Json.FromBool(state.Dirty));Json.Set(value,"animation",Json.FromBool(state.Animation));
     Json.Set(value,"time",Json.FromF64(state.Time));Json.Set(value,"status",Json.FromString(state.Status));Json.Set(value,"lightTheme",Json.FromBool(state.LightTheme));Json.Set(value,"reducedTransparency",Json.FromBool(state.ReduceTransparency));
-    var bone="";if(state.Bone>=0 && state.Bone<state.Model.Bones.Len()){bone=state.Model.Bones[state.Bone].Name;}Json.Set(value,"selectedBone",Json.FromString(bone));Json.Set(value,"selectedBoneIndex",Json.FromI64(state.Bone));Json.Set(value,"selectedBoneGuid",Json.FromString(project.BoneGuid(state.Model,state.Bone)));Json.Set(value,"boneGuidsEnabled",Json.FromBool(state.Model.BoneGuidSeed!=""));
+    var bone="";if(state.Bone>=0 && state.Bone<state.Model.Bones.Len()){bone=state.Model.Bones[state.Bone].Name;}Json.Set(value,"selectedBone",Json.FromString(bone));Json.Set(value,"selectedBoneIndex",Json.FromI64(state.Bone));Json.Set(value,"selectedBoneGuid",Json.FromString(Project.BoneGuid(state.Model,state.Bone)));Json.Set(value,"boneGuidsEnabled",Json.FromBool(state.Model.BoneGuidSeed!=""));
     var clip="";var count:int32=0;if(state.Clip>=0 && state.Clip<state.Model.Clips.Len()){clip=state.Model.Clips[state.Clip].Name;count=state.Model.Clips[state.Clip].Keys.Len();}
     Json.Set(value,"clip",Json.FromString(clip));Json.Set(value,"keys",Json.FromI64(count));Json.Set(value,"currentKey",Json.FromBool(state.HasCurrentKey()));
     Json.Set(value,"selectedClipping",Json.FromString(state.MaskId));Json.Set(value,"clippingCount",Json.FromI64(state.Model.Clippings.Len()));Json.Set(value,"selectedEvent",Json.FromString(state.EventId));Json.Set(value,"eventCount",Json.FromI64(state.Model.EventKeys.Len()));Json.Set(value,"eventDefinitions",Json.FromI64(state.Model.EventDefinitions.Len()));Json.Set(value,"firedEvents",Json.FromI64(state.FiredEvents));Json.Set(value,"drawKeys",Json.FromI64(state.Model.DrawKeys.Len()));Json.Set(value,"currentDrawKey",Json.FromBool(state.HasCurrentDrawKey()));
@@ -97,24 +97,24 @@ fn Context(state:editor.State,preview:app.PreviewSession,panel:BatchPanel)->stri
     if(state.AssetMode==5){Json.Set(value,"boneDraftSha256",Json.FromString(Crypto.Sha256(state.AssetDraft)));}
     if(state.AssetMode==4){Json.Set(value,"assetDraftSha256",Json.FromString(Crypto.Sha256(state.AssetDraft)));}
     Json.Set(value,"sceneTextures",Json.FromBool(preview.Scene.Enabled));Json.Set(value,"textureRevision",Json.FromI64(preview.Scene.Revision));Json.Set(value,"textureReady",Json.FromI64(preview.Scene.ReadyCount()));Json.Set(value,"textureRequested",Json.FromI64(preview.Scene.TotalVisible));Json.Set(value,"textureAdmitted",Json.FromI64(preview.Scene.VisibleCount));Json.Set(value,"textureFault",Json.FromBool(preview.Scene.Fault));Json.Set(value,"texturePending",Json.FromI64(preview.Scene.Pending));Json.Set(value,"textureBytes",Json.FromI64(preview.Scene.Bytes));
-    Json.Set(value,"treeTab",Json.FromI64(state.TreeTab));Json.Set(value,"treeSearchSha256",Json.FromString(Crypto.Sha256(app.HierarchySearch(preview))));Json.Set(value,"playing",Json.FromBool(state.Playing));Json.Set(value,"timelineStart",Json.FromI64(state.TimelineStart));Json.Set(value,"timelineSpan",Json.FromI64(state.TimelineSpan));Json.Set(value,"timelineSnap",Json.FromBool(state.TimelineSnap));Json.Set(value,"cameraX",Json.FromI64(state.CameraX));Json.Set(value,"cameraY",Json.FromI64(state.CameraY));Json.Set(value,"cameraZoom",Json.FromF64(state.CameraZoom));return Json.Stringify(value);
+    Json.Set(value,"treeTab",Json.FromI64(state.TreeTab));Json.Set(value,"treeSearchSha256",Json.FromString(Crypto.Sha256(App.HierarchySearch(preview))));Json.Set(value,"playing",Json.FromBool(state.Playing));Json.Set(value,"timelineStart",Json.FromI64(state.TimelineStart));Json.Set(value,"timelineSpan",Json.FromI64(state.TimelineSpan));Json.Set(value,"timelineSnap",Json.FromBool(state.TimelineSnap));Json.Set(value,"cameraX",Json.FromI64(state.CameraX));Json.Set(value,"cameraY",Json.FromI64(state.CameraY));Json.Set(value,"cameraZoom",Json.FromF64(state.CameraZoom));return Json.Stringify(value);
 }
 fn Unit(seconds:float64)->int64{return Math.Imax(0,(seconds*1000000.0+0.5) as int64);}
 fn UnsafeActivation(id:string)->bool{return id=="cameraPan"||id.StartsWith("dock")||id.StartsWith("curveHandle:")||id=="assetDraft";}
-fn Publish(session:gui_dev.Session,view:gui.Ui,state:editor.State,preview:app.PreviewSession,panel:BatchPanel)->bool{
-    const controls:List<gui_dev.Control> = List.New();const metadata:List<gui_dev.Semantic> = List.New();
-    const links:List<gui_dev.SemanticLink> = List.New();const capabilities:List<gui_dev.SemanticCapability> = List.New();const numerics:List<gui_dev.SemanticNumeric> = List.New();
+fn Publish(session:GuiDev.Session,view:Gui.Ui,state:Editor.State,preview:App.PreviewSession,panel:BatchPanel)->bool{
+    const controls:List<GuiDev.Control> = List.New();const metadata:List<GuiDev.Semantic> = List.New();
+    const links:List<GuiDev.SemanticLink> = List.New();const capabilities:List<GuiDev.SemanticCapability> = List.New();const numerics:List<GuiDev.SemanticNumeric> = List.New();
     const ordinal:Map<string,int32> = Map.New();const treeOrdinal:Map<string,int32> = Map.New();const treeParent:Map<string,string> = Map.New();
     const stages:[string]=["setup","meshStage","constraintsStage","animate","graphStage","previewStage"];
     const stageLabels:[string]=["Modeling","Mesh","Constraints","Animation","Graph","Preview"];
     const tabs:[string]=["Bones","Slots","Skins","Images","IK"];
-    const busy=gui.has_capture(view)||state.CameraDragging||state.KeyDragging||state.BoneMove.Active||state.MeshDrag.Active||state.Paint.Active||state.IkDrag.Active||state.CurveDrag.Active||state.TrackDrag.Active;const modal=state.AssetMode!=0||panel.Active;
+    const busy=Gui.has_capture(view)||state.CameraDragging||state.KeyDragging||state.BoneMove.Active||state.MeshDrag.Active||state.Paint.Active||state.IkDrag.Active||state.CurveDrag.Active||state.TrackDrag.Active;const modal=state.AssetMode!=0||panel.Active;
     for i in 0..view.hits.Len(){
         const hit=view.hits.Get(i);const left=Math.Imax(0,hit.x);const top=Math.Imax(0,hit.y);
         const right=Math.Imin(view.width,hit.x+hit.w);const bottom=Math.Imin(view.height,hit.y+hit.h);
         if(right<=left||bottom<=top){continue;}
         const id=hit.id;var order:int32=0;if(ordinal.Has(id)){order=ordinal.Get(id);}ordinal.Set(id,order+1);
-        controls.Push(new gui_dev.Control{Id:id,X:left,Y:top,Width:right-left,Height:bottom-top});
+        controls.Push(new GuiDev.Control{Id:id,X:left,Y:top,Width:right-left,Height:bottom-top});
         var role="button";var label=id;var selected=false;var parent="";var isTree=false;
         var activate=!UnsafeActivation(id)&&!busy&&(!modal||(!panel.Active&&(id=="assetClear"||id=="assetCancel"||id=="assetCommit"||id=="assetInspect")));
         if(BatchTarget(id)){activate=!busy&&state.CanAgentBatch()&&(id!="devBatchApply"||panel.Ready);if(id=="devBatchReview"){label="Review staged agent batch";if(panel.Active){label="Review staged agent batch again";}}else if(id=="devBatchApply"){label="Apply reviewed batch as one Undo";}else{label="Cancel reviewed batch";}}
@@ -123,148 +123,148 @@ fn Publish(session:gui_dev.Session,view:gui.Ui,state:editor.State,preview:app.Pr
         for k in 0..tabs.Len(){if(id=="treeTab:"+ToString(k)){role="tab";label=tabs[k];selected=state.TreeTab==k;}}
         if(id.StartsWith("boneMove:")){role="control";label="Native setup bone move (pointer drag; agent uses move-bone-world batch)";activate=false;}
         if(id.StartsWith("curveHandle:")){role="control";label="Native cubic handle (pointer drag; agent uses set-curve batch)";activate=false;}
-        if(id=="treeSearch"){role="textfield";label="Search tree";if(activate){capabilities.Push(new gui_dev.SemanticCapability{Id:id,Ordinal:order,Kind:"set-text",MaxBytes:256});}}
+        if(id=="treeSearch"){role="textfield";label="Search tree";if(activate){capabilities.Push(new GuiDev.SemanticCapability{Id:id,Ordinal:order,Kind:"set-text",MaxBytes:256});}}
         if(id=="timeline"){role="slider";label="Timeline time (microseconds)";const limit=Unit(state.Duration());const current=Unit(state.Time);
-            if(activate&&state.Animation&&limit>0&&current<=limit){numerics.Push(new gui_dev.SemanticNumeric{Id:id,Ordinal:order,Minimum:0,Maximum:limit,Step:1,Value:current});}}
+            if(activate&&state.Animation&&limit>0&&current<=limit){numerics.Push(new GuiDev.SemanticNumeric{Id:id,Ordinal:order,Minimum:0,Maximum:limit,Step:1,Value:current});}}
         if(id=="cameraPan"){role="canvas";label="Viewport camera drag";}
         if(id.StartsWith("dock")){role="splitter";}
         var refactorText=false;
         if(id=="assetDraft"){role="textfield";label="Asset path (manual input)";
-            if(state.AssetMode==4 && !busy){refactorText=true;label="Guarded asset reference path only";capabilities.Push(new gui_dev.SemanticCapability{Id:id,Ordinal:order,Kind:"set-text",MaxBytes:256});}else if(state.AssetMode==5&&!busy){refactorText=true;label="Guarded bone GUID rename";capabilities.Push(new gui_dev.SemanticCapability{Id:id,Ordinal:order,Kind:"set-text",MaxBytes:128});}else if(state.AssetMode==6&&!busy){refactorText=true;label="Verified project-relative local PNG";capabilities.Push(new gui_dev.SemanticCapability{Id:id,Ordinal:order,Kind:"set-text",MaxBytes:256});}}
-        if(id=="timelineSnap"){role="checkbox";label="Snap timeline";if(activate){capabilities.Push(new gui_dev.SemanticCapability{Id:id,Ordinal:order,Kind:"toggle",MaxBytes:0});}}
+            if(state.AssetMode==4 && !busy){refactorText=true;label="Guarded asset reference path only";capabilities.Push(new GuiDev.SemanticCapability{Id:id,Ordinal:order,Kind:"set-text",MaxBytes:256});}else if(state.AssetMode==5&&!busy){refactorText=true;label="Guarded bone GUID rename";capabilities.Push(new GuiDev.SemanticCapability{Id:id,Ordinal:order,Kind:"set-text",MaxBytes:128});}else if(state.AssetMode==6&&!busy){refactorText=true;label="Verified project-relative local PNG";capabilities.Push(new GuiDev.SemanticCapability{Id:id,Ordinal:order,Kind:"set-text",MaxBytes:256});}}
+        if(id=="timelineSnap"){role="checkbox";label="Snap timeline";if(activate){capabilities.Push(new GuiDev.SemanticCapability{Id:id,Ordinal:order,Kind:"toggle",MaxBytes:0});}}
         if(id=="toggleTheme"){label="Switch light or dark theme";}
         if(id=="toggleGlass"){label="Switch reduced transparency";}
         if(id=="play"){label="Play or pause";}
         if(id=="undo"){label="Undo";}if(id=="redo"){label="Redo";}
-        for k in 0..state.Model.Bones.Len(){if(id==project.BoneSemanticId(state.Model,k)){
+        for k in 0..state.Model.Bones.Len(){if(id==Project.BoneSemanticId(state.Model,k)){
             label=state.Model.Bones[k].Name;selected=state.Bone==k&&state.SlotId==""&&state.MeshId==""&&!state.IkSelected;
-            if(hit.w>17){role="treeitem";isTree=true;const p=state.Model.Bones[k].Parent;if(p>=0){parent=project.BoneSemanticId(state.Model,p);}}else{role="button";}
+            if(hit.w>17){role="treeitem";isTree=true;const p=state.Model.Bones[k].Parent;if(p>=0){parent=Project.BoneSemanticId(state.Model,p);}}else{role="button";}
         }}
-        for k in 0..state.Model.Bones.Len(){if(id==project.BoneTimelineId(state.Model,k)){role="listitem";label=state.Model.Bones[k].Name+" timeline";selected=state.Bone==k;}}
-        for k in 0..state.Model.SlotGroups.Len(){const g=state.Model.SlotGroups[k];if(id=="groupSelect:"+g.Id){role="treeitem";label=g.Id;isTree=true;if(state.TreeTab==0){const bone=app.GroupTreeParentBone(state,k);if(bone>=0){parent=project.BoneSemanticId(state.Model,bone);}}}}
+        for k in 0..state.Model.Bones.Len(){if(id==Project.BoneTimelineId(state.Model,k)){role="listitem";label=state.Model.Bones[k].Name+" timeline";selected=state.Bone==k;}}
+        for k in 0..state.Model.SlotGroups.Len(){const g=state.Model.SlotGroups[k];if(id=="groupSelect:"+g.Id){role="treeitem";label=g.Id;isTree=true;if(state.TreeTab==0){const bone=App.GroupTreeParentBone(state,k);if(bone>=0){parent=Project.BoneSemanticId(state.Model,bone);}}}}
         for k in 0..state.Model.Slots.Len(){if(id=="slot:"+ToString(k)){label=state.Model.Slots[k].Name;selected=state.SelectedSlot()==k;
-            if(hit.w>17){role="treeitem";isTree=true;if(state.TreeTab==0){parent=project.BoneSemanticId(state.Model,state.Model.Slots[k].BoneIndex);}const group=project.AttachmentGroupIndex(state.Model,state.Model.Slots[k].Id);if(group>=0 && state.TreeTab!=3){parent="groupSelect:"+state.Model.SlotGroups[group].Id;}}}}
-        for k in 0..state.Model.Meshes.Len(){if(id=="mesh:"+ToString(k)){label=state.Model.Meshes[k].Name;selected=state.SelectedMesh()==k;if(hit.w>17){role="treeitem";isTree=true;const group=project.AttachmentGroupIndex(state.Model,state.Model.Meshes[k].Id);if(group>=0 && state.TreeTab!=3){parent="groupSelect:"+state.Model.SlotGroups[group].Id;}}}}
-        if(id.StartsWith("clipMask:")){for k in 0..state.Model.Clippings.Len(){const c=state.Model.Clippings[k];if(id=="clipMask:"+c.Id){label=c.Name+" clipping";selected=state.MaskId==c.Id;if(hit.w>17){role="treeitem";isTree=true;if(state.TreeTab==0){parent=project.BoneSemanticId(state.Model,c.BoneIndex);}}}}}
+            if(hit.w>17){role="treeitem";isTree=true;if(state.TreeTab==0){parent=Project.BoneSemanticId(state.Model,state.Model.Slots[k].BoneIndex);}const group=Project.AttachmentGroupIndex(state.Model,state.Model.Slots[k].Id);if(group>=0 && state.TreeTab!=3){parent="groupSelect:"+state.Model.SlotGroups[group].Id;}}}}
+        for k in 0..state.Model.Meshes.Len(){if(id=="mesh:"+ToString(k)){label=state.Model.Meshes[k].Name;selected=state.SelectedMesh()==k;if(hit.w>17){role="treeitem";isTree=true;const group=Project.AttachmentGroupIndex(state.Model,state.Model.Meshes[k].Id);if(group>=0 && state.TreeTab!=3){parent="groupSelect:"+state.Model.SlotGroups[group].Id;}}}}
+        if(id.StartsWith("clipMask:")){for k in 0..state.Model.Clippings.Len(){const c=state.Model.Clippings[k];if(id=="clipMask:"+c.Id){label=c.Name+" clipping";selected=state.MaskId==c.Id;if(hit.w>17){role="treeitem";isTree=true;if(state.TreeTab==0){parent=Project.BoneSemanticId(state.Model,c.BoneIndex);}}}}}
         for k in 0..state.Model.Ik.Len(){const c=state.Model.Ik[k];if(id=="ikSelect:"+c.Id||id=="ikTarget:"+c.Id){label="IK "+c.Id;selected=state.SelectedIk()==k;if(id=="ikSelect:"+c.Id){role="treeitem";isTree=true;}}}
         if(id.StartsWith("skin:")){for k in 0..state.Model.Skins.Len(){const skin=state.Model.Skins[k];if(id=="skin:"+skin.Id){role="treeitem";label=skin.Name;selected=state.Model.ActiveSkin==skin.Id;isTree=true;}}}
-        if(state.Clip>=0&&state.Clip<state.Model.Clips.Len()){for k in 0..state.Model.Clips[state.Clip].Keys.Len(){const key=state.Model.Clips[state.Clip].Keys[k];if(id==project.BoneKeySemanticId(state.Model,state.Clip,k,false)||id==project.BoneKeySemanticId(state.Model,state.Clip,k,true)){role="listitem";label=state.Model.Bones[key.BoneIndex].Name+" key";selected=state.Bone==key.BoneIndex&&state.Time==key.Time;}}}
-        for k in 0..state.Model.IkKeys.Len(){const key=state.Model.IkKeys[k];if(id==project.IkKeyIdentity(state.Model,k)){role="listitem";const names:[string]=["target X","target Y","mix"];label=key.Id+" IK "+names[key.Channel]+" key";selected=state.IkId==key.Id&&state.Clip==key.ClipIndex&&state.Time==key.Time;}}
-        for k in 0..state.Model.SkinKeys.Len(){const key=state.Model.SkinKeys[k];if(id==project.SkinKeyIdentity(state.Model,k)){role="listitem";label=key.GroupId+" skin placeholder key";selected=state.Clip==key.ClipIndex && state.Time==key.Time;}}
+        if(state.Clip>=0&&state.Clip<state.Model.Clips.Len()){for k in 0..state.Model.Clips[state.Clip].Keys.Len(){const key=state.Model.Clips[state.Clip].Keys[k];if(id==Project.BoneKeySemanticId(state.Model,state.Clip,k,false)||id==Project.BoneKeySemanticId(state.Model,state.Clip,k,true)){role="listitem";label=state.Model.Bones[key.BoneIndex].Name+" key";selected=state.Bone==key.BoneIndex&&state.Time==key.Time;}}}
+        for k in 0..state.Model.IkKeys.Len(){const key=state.Model.IkKeys[k];if(id==Project.IkKeyIdentity(state.Model,k)){role="listitem";const names:[string]=["target X","target Y","mix"];label=key.Id+" IK "+names[key.Channel]+" key";selected=state.IkId==key.Id&&state.Clip==key.ClipIndex&&state.Time==key.Time;}}
+        for k in 0..state.Model.SkinKeys.Len(){const key=state.Model.SkinKeys[k];if(id==Project.SkinKeyIdentity(state.Model,k)){role="listitem";label=key.GroupId+" skin placeholder key";selected=state.Clip==key.ClipIndex && state.Time==key.Time;}}
         if(id.StartsWith("asset:")){for k in 0..state.Model.Assets.Len(){const a=state.Model.Assets[k];if(id=="asset:"+a.Guid){role="treeitem";label=a.Path;selected=state.AssetGuid==a.Guid;isTree=true;}}}
         if(id.StartsWith("assetRef:")){for k in 0..state.Model.AssetBindings.Len(){const b=state.Model.AssetBindings[k];if(id=="assetRef:"+b.AttachmentId){role="button";label="Attachment "+b.AttachmentId;}}}
         if(id=="worldParentPrev"){label="Previous compatible world-preserving parent";}if(id=="worldParentNext"){label="Next compatible world-preserving parent";}if(id=="worldParentApply"){label="Apply exact GUID reparent keeping world pose";}
         if(id=="assetRefactor"){label="Refactor asset references without moving files";}
-        for k in 0..state.Model.ScaleKeys.Len(){const key=state.Model.ScaleKeys[k];if(id==project.ScaleKeyIdentity(state.Model,k)){role="listitem";label="Scale key "+ToString(key.Axis);selected=state.Bone==key.BoneIndex&&state.Time==key.Time;}}
-        for k in 0..state.Model.ShearKeys.Len(){const key=state.Model.ShearKeys[k];if(id==project.ShearKeyIdentity(state.Model,k)){role="listitem";label="Shear key "+ToString(key.Axis);selected=state.Bone==key.BoneIndex&&state.Time==key.Time;}}
-        for k in 0..state.Model.TintKeys.Len(){const key=state.Model.TintKeys[k];if(id==project.TintKeyIdentity(state.Model,k)){role="listitem";label=key.TargetId+" tint key";selected=state.Clip==key.ClipIndex&&state.Time==key.Time;}}
-        for k in 0..state.Model.DeformKeys.Len(){const key=state.Model.DeformKeys[k];if(id==project.DeformKeyIdentity(state.Model,k)){role="listitem";label=key.MeshId+" deform key";selected=state.Clip==key.ClipIndex && state.Time==key.Time;}}
+        for k in 0..state.Model.ScaleKeys.Len(){const key=state.Model.ScaleKeys[k];if(id==Project.ScaleKeyIdentity(state.Model,k)){role="listitem";label="Scale key "+ToString(key.Axis);selected=state.Bone==key.BoneIndex&&state.Time==key.Time;}}
+        for k in 0..state.Model.ShearKeys.Len(){const key=state.Model.ShearKeys[k];if(id==Project.ShearKeyIdentity(state.Model,k)){role="listitem";label="Shear key "+ToString(key.Axis);selected=state.Bone==key.BoneIndex&&state.Time==key.Time;}}
+        for k in 0..state.Model.TintKeys.Len(){const key=state.Model.TintKeys[k];if(id==Project.TintKeyIdentity(state.Model,k)){role="listitem";label=key.TargetId+" tint key";selected=state.Clip==key.ClipIndex&&state.Time==key.Time;}}
+        for k in 0..state.Model.DeformKeys.Len(){const key=state.Model.DeformKeys[k];if(id==Project.DeformKeyIdentity(state.Model,k)){role="listitem";label=key.MeshId+" deform key";selected=state.Clip==key.ClipIndex && state.Time==key.Time;}}
         for k in 0..state.Model.EventKeys.Len(){const event=state.Model.EventKeys[k];if(id=="eventKey:"+event.Id){role="listitem";label=event.Name+" event";selected=state.EventId==event.Id;}}
-        for k in 0..state.Model.DrawKeys.Len(){const key=state.Model.DrawKeys[k];if(id==project.DrawKeyIdentity(state.Model,k)){role="listitem";label="Draw order key";selected=state.Clip==key.ClipIndex && state.Time==key.Time;}}
-        for k in 0..state.Model.AttachmentKeys.Len(){const key=state.Model.AttachmentKeys[k];if(id==project.AttachmentKeyIdentity(state.Model,k)){role="listitem";label=key.GroupId+" attachment switch";selected=state.Clip==key.ClipIndex && state.Time==key.Time;}}
+        for k in 0..state.Model.DrawKeys.Len(){const key=state.Model.DrawKeys[k];if(id==Project.DrawKeyIdentity(state.Model,k)){role="listitem";label="Draw order key";selected=state.Clip==key.ClipIndex && state.Time==key.Time;}}
+        for k in 0..state.Model.AttachmentKeys.Len(){const key=state.Model.AttachmentKeys[k];if(id==Project.AttachmentKeyIdentity(state.Model,k)){role="listitem";label=key.GroupId+" attachment switch";selected=state.Clip==key.ClipIndex && state.Time==key.Time;}}
         if(id.StartsWith("meshVertex:")){const mesh=state.SelectedMesh();if(mesh>=0){for k in 0..state.Model.Meshes[mesh].Vertices.Len(){if(id=="meshVertex:"+ToString(k)){label="Mesh vertex "+ToString(k+1);selected=state.MeshVertex==k;}}}}
         if(id=="groupActivate"){label="Activate selected attachment";}if(id=="groupHide"){label="Hide logical slot";}
         if(id=="eventDefine"){label="New event type";}if(id=="eventAdd"){label="Add event at cursor";}
         for k in 0..state.Model.Clips.Len(){if(id=="clip:"+ToString(k)){role="listitem";label=state.Model.Clips[k].Name;selected=state.Clip==k;}}
         if(id=="multiCopy"){label="Copy selected keys into internal compatible clipboard";}if(id=="multiPaste"){label="Paste compatible clipboard at cursor as one Undo";}if(id=="multiMode"){label="Select multiple timeline keys";if(state.MultiMode){selected=true;}}if(id=="multiArm"){label="Arm selected key drag (or use reviewed translate-track-keys batch)";selected=state.MultiArmed;}
         if(state.MultiMode&&(id.StartsWith("timelineKey:")||id.StartsWith("eventKey:")||id.StartsWith("drawKey:")||id.StartsWith("attachmentKey:")||id.StartsWith("skinKey:")||id.StartsWith("tintKey:")||id.StartsWith("scaleKey:")||id.StartsWith("shearKey:")||id.StartsWith("deformKey:")||id.StartsWith("ikKey:"))){selected=false;
-            for j in 0..state.MultiKeys.Len(){const k=state.MultiKeys[j];var marker=k.Id.AsBytes().AsString();if(k.Kind==9){marker=project.BoneKeySemanticId(state.Model,k.Clip,k.Index,false);}if(marker==id){selected=true;break;}}
+            for j in 0..state.MultiKeys.Len(){const k=state.MultiKeys[j];var marker=k.Id.AsBytes().AsString();if(k.Kind==9){marker=Project.BoneKeySemanticId(state.Model,k.Clip,k.Index,false);}if(marker==id){selected=true;break;}}
         }
         if(label==""||label.AsBytes().Len()>256){label=id;}
         const states:List<string> = List.New();if(activate||refactorText){states.Push("enabled");}else{states.Push("disabled");}if(selected){states.Push("selected");}
         if(id=="timelineSnap"){if(state.TimelineSnap){states.Push("checked");}else{states.Push("unchecked");}}
-        metadata.Push(new gui_dev.Semantic{Id:id,Ordinal:order,Role:role,Label:label,States:states,CanActivate:activate});
+        metadata.Push(new GuiDev.Semantic{Id:id,Ordinal:order,Role:role,Label:label,States:states,CanActivate:activate});
         if(isTree){treeOrdinal.Set(id,order);if(parent!=""){treeParent.Set(id,parent);}}
     }
     // Only visible row occurrences are linked. Canvas duplicate IDs remain roots.
     for i in 0..metadata.Len(){const row=metadata.Get(i);if(row.Role=="treeitem"&&treeParent.Has(row.Id)){
-        const p=treeParent.Get(row.Id);if(treeOrdinal.Has(p)){links.Push(new gui_dev.SemanticLink{ChildId:row.Id,ChildOrdinal:row.Ordinal,ParentId:p,ParentOrdinal:treeOrdinal.Get(p)});}
+        const p=treeParent.Get(row.Id);if(treeOrdinal.Has(p)){links.Push(new GuiDev.SemanticLink{ChildId:row.Id,ChildOrdinal:row.Ordinal,ParentId:p,ParentOrdinal:treeOrdinal.Get(p)});}
     }}
     return session.PublishStableNumericContext(view.width,view.height,controls,metadata,links,capabilities,numerics,Context(state,preview,panel));
 }
-fn Render(session:gui_dev.Session,view:gui.Ui,state:editor.State,preview:app.PreviewSession,path:string,panel:BatchPanel)->bool{
-    if(view.width<1 || view.height<1){return false;}app.Draw(view,state,path,preview);panel.Draw(view,state);gui.present(view);return Publish(session,view,state,preview,panel);
+fn Render(session:GuiDev.Session,view:Gui.Ui,state:Editor.State,preview:App.PreviewSession,path:string,panel:BatchPanel)->bool{
+    if(view.width<1 || view.height<1){return false;}App.Draw(view,state,path,preview);panel.Draw(view,state);Gui.present(view);return Publish(session,view,state,preview,panel);
 }
-fn Ready(session:gui_dev.Session,instance:string,offscreen:bool)->bool{
+fn Ready(session:GuiDev.Session,instance:string,offscreen:bool)->bool{
     const data=Json.Object();Json.Set(data,"schema",Json.FromString("openspine-dev/v1"));Json.Set(data,"instance",Json.FromString(instance));var surface="window";if(offscreen){surface="offscreen";}Json.Set(data,"surface",Json.FromString(surface));Json.Set(data,"address",Json.FromString(session.Address()));Json.Set(data,"frame",Json.FromI64(session.Frame()));Json.Set(data,"fingerprint",Json.FromString(session.Fingerprint()));
     return EnvelopeOk(Sys.FsWriteTextNewAtomic("ready.json",Json.Stringify(data)));
 }
-fn ReplyCapture(session:gui_dev.Session,state:editor.State,preview:app.PreviewSession,name:string,panel:BatchPanel)->bool{
+fn ReplyCapture(session:GuiDev.Session,state:Editor.State,preview:App.PreviewSession,name:string,panel:BatchPanel)->bool{
     const data=Json.Object();Json.Set(data,"capture",Json.FromString(name));Json.Set(data,"context",Json.Parse(Context(state,preview,panel)));
     return session.ReplyCapture(name,Json.Stringify(data));
 }
-fn OpenView(instance:string,offscreen:bool,backend:string)->gui.Ui{
-    if(offscreen){return gui.offscreen(1280,800,backend);}
-    return gui.window("OpenSpine Dev ["+instance+"]",1280,800);
+fn OpenView(instance:string,offscreen:bool,backend:string)->Gui.Ui{
+    if(offscreen){return Gui.offscreen(1280,800,backend);}
+    return Gui.window("OpenSpine Dev ["+instance+"]",1280,800);
 }
 // Deliberately explicit independent synthetic Dev fixture, no real asset files.
-fn AssetFixture()->editor.State{
-    var state=editor.Create();const enabled=edit.EnableAssetCatalog(state.Model);Assert(enabled.Ok);state.Model=enabled.Value;
-    const other=edit.RegisterAsset(state.Model,"11111111111111111111111111111111","Art/Other.png",state.Model.AssetRevision);Assert(other.Ok);state.Model=other.Value;
-    const atlas=edit.RegisterAsset(state.Model,"22222222222222222222222222222222","Art/Atlas.png",state.Model.AssetRevision);Assert(atlas.Ok);state.Model=atlas.Value;
-    const region=edit.SetRegion(state.Model,"Region","Region",0,"Art/Atlas.png",-70.0,0.0,0.0,80.0,80.0);Assert(region.Ok);state.Model=region.Value;
-    const mesh=edit.NewMeshTriangle(state.Model,"Mesh","Mesh","Art/Atlas.png",0,[20.0,-40.0,100.0,-40.0,50.0,40.0]);Assert(mesh.Ok);state.Model=mesh.Value;
+fn AssetFixture()->Editor.State{
+    var state=Editor.Create();const enabled=Edit.EnableAssetCatalog(state.Model);Assert(enabled.Ok);state.Model=enabled.Value;
+    const other=Edit.RegisterAsset(state.Model,"11111111111111111111111111111111","Art/Other.png",state.Model.AssetRevision);Assert(other.Ok);state.Model=other.Value;
+    const atlas=Edit.RegisterAsset(state.Model,"22222222222222222222222222222222","Art/Atlas.png",state.Model.AssetRevision);Assert(atlas.Ok);state.Model=atlas.Value;
+    const region=Edit.SetRegion(state.Model,"Region","Region",0,"Art/Atlas.png",-70.0,0.0,0.0,80.0,80.0);Assert(region.Ok);state.Model=region.Value;
+    const mesh=Edit.NewMeshTriangle(state.Model,"Mesh","Mesh","Art/Atlas.png",0,[20.0,-40.0,100.0,-40.0,50.0,40.0]);Assert(mesh.Ok);state.Model=mesh.Value;
     state.ResetHistory();return state;
 }
 fn Usage(){Io.Println("Usage: OpenSpine Dev --session-root ABSOLUTE --instance ID --address 127.0.0.1:PORT [--offscreen] [--asset-fixture]");}
 fn main(){
-    const args=os.args();var root="";var instance="";var address="";var index:int32=0;var offscreen=false;var assetFixture=false;
+    const args=OperatingSystem.args();var root="";var instance="";var address="";var index:int32=0;var offscreen=false;var assetFixture=false;
     if(args.Len()==1 && args.Get(0)=="--help"){Usage();return;}
     while(index<args.Len()){
         const flag=args.Get(index);index+=1;
         if(flag=="--offscreen"&&!offscreen){offscreen=true;continue;}
         if(flag=="--asset-fixture"&&!assetFixture){assetFixture=true;continue;}
-        if(index>=args.Len()){Usage();os.exit(2);return;}
+        if(index>=args.Len()){Usage();OperatingSystem.exit(2);return;}
         const value=args.Get(index);index+=1;
         if(flag=="--session-root" && root==""){root=value;}
         else if(flag=="--instance" && instance==""){instance=value;}
         else if(flag=="--address" && address==""){address=value;}
-        else{Usage();os.exit(2);return;}
+        else{Usage();OperatingSystem.exit(2);return;}
     }
-    if(root=="" || instance=="" || address=="" || !fs.is_absolute(root)){Usage();os.exit(2);return;}
+    if(root=="" || instance=="" || address=="" || !FileSystem.is_absolute(root)){Usage();OperatingSystem.exit(2);return;}
     var backend="";
-    if(os.platform()=="windows"){
-        if(!offscreen){Io.Println("Windows Dev requires explicit --offscreen until visible app acceptance");os.exit(2);return;}
+    if(OperatingSystem.platform()=="windows"){
+        if(!offscreen){Io.Println("Windows Dev requires explicit --offscreen until visible app acceptance");OperatingSystem.exit(2);return;}
         backend="d3d12";
-    }else if(os.platform()=="macos"){backend="metal";}
-    if(offscreen&&!gui.offscreen_supported(1280,800,backend)){Io.Println("Requested Dev offscreen GPU backend unsupported");os.exit(2);return;}
+    }else if(OperatingSystem.platform()=="macos"){backend="metal";}
+    if(offscreen&&!Gui.offscreen_supported(1280,800,backend)){Io.Println("Requested Dev offscreen GPU backend unsupported");OperatingSystem.exit(2);return;}
     const normal=Sys.FsNormalize(root);const fixed=Sys.FsRoot();
     if(!EnvelopeOk(normal) || !EnvelopeOk(fixed) || Json.AsString(Json.Get(normal,"value"))!=Json.AsString(Json.Get(fixed,"value")) || !Absent("data/Document.spx") || !Absent("ready.json")){
-        Io.Println("Invalid isolated Dev session root");os.exit(2);return;
+        Io.Println("Invalid isolated Dev session root");OperatingSystem.exit(2);return;
     }
     var token="";
-    if(os.platform()=="windows"){
+    if(OperatingSystem.platform()=="windows"){
         // Independently checks the private owner/DACL/reparse/single-link root
         // and reads the exact held lowercase-hex token. No env/argv trust.
-        token=gui_dev.ReadWindowsPrivateToken(root);
+        token=GuiDev.ReadWindowsPrivateToken(root);
     }else{
         if(!PrivatePath(".",true) || !PrivatePath("data",true) || !PrivatePath("cache",true) || !PrivatePath("tmp",true) || !PrivatePath("token",false)){
-            Io.Println("Invalid isolated Dev session root");os.exit(2);return;
+            Io.Println("Invalid isolated Dev session root");OperatingSystem.exit(2);return;
         }
-        const tokenRead=fs.read_byte_buf_limited("token",64);if(tokenRead.ok&&tokenRead.data.Len()==64){token=tokenRead.data.AsString();}
+        const tokenRead=FileSystem.read_byte_buf_limited("token",64);if(tokenRead.ok&&tokenRead.data.Len()==64){token=tokenRead.data.AsString();}
     }
-    if(token.Len()!=64){Io.Println("Invalid Dev session token or private ACL");os.exit(2);return;}
-    var session=gui_dev.Open(instance,token,address);
-    if(!session.IsOpen()||!session.EnableVerifiedCapture()){Io.Println("Dev loopback session could not open");os.exit(2);return;}
+    if(token.Len()!=64){Io.Println("Invalid Dev session token or private ACL");OperatingSystem.exit(2);return;}
+    var session=GuiDev.Open(instance,token,address);
+    if(!session.IsOpen()||!session.EnableVerifiedCapture()){Io.Println("Dev loopback session could not open");OperatingSystem.exit(2);return;}
     // Always use an owned synthetic document for the first agent contract.
     // The Debug protocol never accepts a project path or filesystem command.
-    const path="data/Document.spx";var state=editor.Create();if(assetFixture){state=AssetFixture();}const initial=project.Encode(state.Model);
-    if(!EnvelopeOk(Sys.FsWriteTextNewAtomic(path,initial))){session.Close();Io.Println("Dev document creation failed");os.exit(2);return;}
-    var view=OpenView(instance,offscreen,backend);var preview=app.NewPreview();var panel=new BatchPanel{Active:false,Ready:false,PlanHash:"",ResultHash:"",Lines:[],Error:"",Report:""};gui.poll(view);
-    if(!Render(session,view,state,preview,path,panel) || !Ready(session,instance,offscreen)){preview.Clear(view);gui.shutdown(view);session.Close();Io.Println("Dev frame publication failed");os.exit(2);return;}
-    var captures:int32=0;var previous=os.monotonic_ms();var lastDraw=previous;var failed=false;
+    const path="data/Document.spx";var state=Editor.Create();if(assetFixture){state=AssetFixture();}const initial=Project.Encode(state.Model);
+    if(!EnvelopeOk(Sys.FsWriteTextNewAtomic(path,initial))){session.Close();Io.Println("Dev document creation failed");OperatingSystem.exit(2);return;}
+    var view=OpenView(instance,offscreen,backend);var preview=App.NewPreview();var panel=new BatchPanel{Active:false,Ready:false,PlanHash:"",ResultHash:"",Lines:[],Error:"",Report:""};Gui.poll(view);
+    if(!Render(session,view,state,preview,path,panel) || !Ready(session,instance,offscreen)){preview.Clear(view);Gui.shutdown(view);session.Close();Io.Println("Dev frame publication failed");OperatingSystem.exit(2);return;}
+    var captures:int32=0;var previous=OperatingSystem.monotonic_ms();var lastDraw=previous;var failed=false;
     while(!view.close && session.IsOpen()){
-        gui.poll(view);if(view.close){break;}var input:int32=0;
+        Gui.poll(view);if(view.close){break;}var input:int32=0;
         if(panel.Active){if(view.key==27){panel.Clear();input=1;}else if(view.key==513&&BatchTarget(view.target)){panel.Action(state,view.target);input=1;}}
-        else if(view.key==513&&view.target=="devBatchReview"&&!gui.has_capture(view)&&state.CanAgentBatch()){panel.Review(state);input=1;}
-        else{input=app.HandleInput(view,state,path,preview);}
+        else if(view.key==513&&view.target=="devBatchReview"&&!Gui.has_capture(view)&&state.CanAgentBatch()){panel.Review(state);input=1;}
+        else{input=App.HandleInput(view,state,path,preview);}
         if(input<0){break;}if(input==1){view.dirty=true;}
-        const now=os.monotonic_ms();if(state.Playing && now-lastDraw>=33){state.Tick((now-previous) as float64/1000.0);view.dirty=true;previous=now;}if(!state.Playing){previous=now;}if(preview.NeedsTextureRedraw(now)){view.dirty=true;}
+        const now=OperatingSystem.monotonic_ms();if(state.Playing && now-lastDraw>=33){state.Tick((now-previous) as float64/1000.0);view.dirty=true;previous=now;}if(!state.Playing){previous=now;}if(preview.NeedsTextureRedraw(now)){view.dirty=true;}
         if(view.dirty && view.width>0 && view.height>0){if(!Render(session,view,state,preview,path,panel)){failed=true;break;}lastDraw=now;}
         const request=session.Poll();
         if(request.Ready){
             if(request.Operation=="close"){
-                session.Reply(true,"closed",Context(state,preview,panel));const until=os.monotonic_ms()+1000;while(!session.Flush() && os.monotonic_ms()<until){Time.SleepMs(5);}break;
+                session.Reply(true,"closed",Context(state,preview,panel));const until=OperatingSystem.monotonic_ms()+1000;while(!session.Flush() && OperatingSystem.monotonic_ms()<until){Time.SleepMs(5);}break;
             }
             if(request.Operation=="action"){
                 // This phase invokes registered click actions, not arbitrary
@@ -274,30 +274,30 @@ fn main(){
                     if(!Render(session,view,state,preview,path,panel)){failed=true;break;}
                     var code="batch-refused";if(changed){code="batch-reviewed";if(request.Id=="devBatchApply"){code="batch-applied";}else if(request.Id=="devBatchCancel"){code="batch-cancelled";}}
                     const reply=Json.Parse(Context(state,preview,panel));if(panel.Report!=""){Json.Set(reply,"batchPlan",Json.Parse(panel.Report));}
-                    if(!session.Reply(changed,code,Json.Stringify(reply))){failed=true;break;}lastDraw=os.monotonic_ms();continue;
+                    if(!session.Reply(changed,code,Json.Stringify(reply))){failed=true;break;}lastDraw=OperatingSystem.monotonic_ms();continue;
                 }
                 const unsupported=panel.Active||request.Id.StartsWith("boneMove:")||request.Id=="cameraPan" || request.Id.StartsWith("dock") || request.Id=="assetDraft";
-                if(unsupported || gui.has_capture(view) || state.CameraDragging || state.KeyDragging || state.BoneMove.Active||state.MeshDrag.Active||state.Paint.Active||state.IkDrag.Active||state.CurveDrag.Active||state.TrackDrag.Active){
+                if(unsupported || Gui.has_capture(view) || state.CameraDragging || state.KeyDragging || state.BoneMove.Active||state.MeshDrag.Active||state.Paint.Active||state.IkDrag.Active||state.CurveDrag.Active||state.TrackDrag.Active){
                     if(!Publish(session,view,state,preview,panel)){failed=true;break;}
                     if(unsupported){session.Reply(false,"unsupported-interaction",Context(state,preview,panel));}else{session.Reply(false,"busy-ui",Context(state,preview,panel));}
                 }else{
                     view.host.x=request.X;view.host.y=request.Y;view.text="";
-                    app.Action(view,state,path,513,request.Id,preview);
+                    App.Action(view,state,path,513,request.Id,preview);
                     if(!Render(session,view,state,preview,path,panel)){failed=true;break;}
-                    session.Reply(true,"dispatched",Context(state,preview,panel));lastDraw=os.monotonic_ms();
+                    session.Reply(true,"dispatched",Context(state,preview,panel));lastDraw=OperatingSystem.monotonic_ms();
                 }
             }else if(request.Operation=="set-value"||request.Operation=="set-text"||request.Operation=="toggle"){
                 var changed=false;
-                if(!panel.Active&&!gui.has_capture(view)&&!state.CameraDragging&&!state.KeyDragging&&!state.BoneMove.Active&&!state.MeshDrag.Active&&!state.Paint.Active&&!state.IkDrag.Active&&!state.CurveDrag.Active&&!state.TrackDrag.Active&&state.AssetMode==6&&request.Operation=="set-text"&&request.Id=="assetDraft"){changed=state.SetVerifiedDraft(request.Value);}
-                if(!panel.Active&&!gui.has_capture(view)&&!state.CameraDragging&&!state.KeyDragging&&!state.BoneMove.Active&&!state.MeshDrag.Active&&!state.Paint.Active&&!state.IkDrag.Active&&!state.CurveDrag.Active&&!state.TrackDrag.Active&&state.AssetMode==5&&request.Operation=="set-text"&&request.Id=="assetDraft"){changed=state.SetBoneRenameDraft(request.Value);}
-                if(!panel.Active&&!gui.has_capture(view)&&!state.CameraDragging&&!state.KeyDragging&&!state.BoneMove.Active&&!state.MeshDrag.Active&&!state.Paint.Active&&!state.IkDrag.Active&&!state.CurveDrag.Active&&!state.TrackDrag.Active&&state.AssetMode==4&&request.Operation=="set-text"&&request.Id=="assetDraft"){changed=state.SetAssetRenameDraft(request.Value);}
-                if(!panel.Active&&!gui.has_capture(view)&&!state.CameraDragging&&!state.KeyDragging&&!state.BoneMove.Active&&!state.MeshDrag.Active&&!state.Paint.Active&&!state.IkDrag.Active&&!state.CurveDrag.Active&&!state.TrackDrag.Active&&state.AssetMode==0){
+                if(!panel.Active&&!Gui.has_capture(view)&&!state.CameraDragging&&!state.KeyDragging&&!state.BoneMove.Active&&!state.MeshDrag.Active&&!state.Paint.Active&&!state.IkDrag.Active&&!state.CurveDrag.Active&&!state.TrackDrag.Active&&state.AssetMode==6&&request.Operation=="set-text"&&request.Id=="assetDraft"){changed=state.SetVerifiedDraft(request.Value);}
+                if(!panel.Active&&!Gui.has_capture(view)&&!state.CameraDragging&&!state.KeyDragging&&!state.BoneMove.Active&&!state.MeshDrag.Active&&!state.Paint.Active&&!state.IkDrag.Active&&!state.CurveDrag.Active&&!state.TrackDrag.Active&&state.AssetMode==5&&request.Operation=="set-text"&&request.Id=="assetDraft"){changed=state.SetBoneRenameDraft(request.Value);}
+                if(!panel.Active&&!Gui.has_capture(view)&&!state.CameraDragging&&!state.KeyDragging&&!state.BoneMove.Active&&!state.MeshDrag.Active&&!state.Paint.Active&&!state.IkDrag.Active&&!state.CurveDrag.Active&&!state.TrackDrag.Active&&state.AssetMode==4&&request.Operation=="set-text"&&request.Id=="assetDraft"){changed=state.SetAssetRenameDraft(request.Value);}
+                if(!panel.Active&&!Gui.has_capture(view)&&!state.CameraDragging&&!state.KeyDragging&&!state.BoneMove.Active&&!state.MeshDrag.Active&&!state.Paint.Active&&!state.IkDrag.Active&&!state.CurveDrag.Active&&!state.TrackDrag.Active&&state.AssetMode==0){
                     if(request.Operation=="set-value"&&request.Id=="timeline"){var seconds=request.NumericValue as float64/1000000.0;if(request.NumericValue==Unit(state.Duration())){seconds=state.Duration();}changed=state.Scrub(seconds);}
-                    if(request.Operation=="set-text"&&request.Id=="treeSearch"){changed=app.SetHierarchySearch(preview,state,request.Value);}
+                    if(request.Operation=="set-text"&&request.Id=="treeSearch"){changed=App.SetHierarchySearch(preview,state,request.Value);}
                     if(request.Operation=="toggle"&&request.Id=="timelineSnap"){state.ToggleTimelineSnap();changed=true;}
                 }
                 if(!Render(session,view,state,preview,path,panel)){failed=true;break;}
-                if(changed){session.Reply(true,"dispatched",Context(state,preview,panel));}else{session.Reply(false,"unsupported-interaction",Context(state,preview,panel));}lastDraw=os.monotonic_ms();
+                if(changed){session.Reply(true,"dispatched",Context(state,preview,panel));}else{session.Reply(false,"unsupported-interaction",Context(state,preview,panel));}lastDraw=OperatingSystem.monotonic_ms();
             }else if(request.Operation=="capture"){
                 if(captures>=8 || view.width<1 || view.height<1 || view.width>2048 || view.height>1536 || view.width*view.height>2097152){
                     session.Reply(false,"capture-limit",Context(state,preview,panel));
@@ -305,19 +305,19 @@ fn main(){
                     captures+=1;const name="Capture"+ToString(captures)+".bmp";
                     if(!session.CaptureNameAvailable(name)||!Absent(name)){session.Reply(false,"capture-unavailable",Context(state,preview,panel));}
                     else{
-                        gui.capture_next(view,name);
+                        Gui.capture_next(view,name);
                         if(!Render(session,view,state,preview,path,panel)){failed=true;break;}
                         if(!session.CaptureCurrent()){
-                            fs.grant("delete");fs.remove(name);fs.revoke("delete");
+                            FileSystem.grant("delete");FileSystem.remove(name);FileSystem.revoke("delete");
                             session.Reply(false,"capture-stale",Context(state,preview,panel));
                         }else if(!ReplyCapture(session,state,preview,name,panel)){failed=true;break;}
-                        lastDraw=os.monotonic_ms();
+                        lastDraw=OperatingSystem.monotonic_ms();
                     }
                 }
             }
         }
         Time.SleepMs(12);
     }
-    session.Close();preview.Clear(view);gui.shutdown(view);
-    if(failed){Io.Println("Dev session frame failed");os.exit(1);}
+    session.Close();preview.Clear(view);Gui.shutdown(view);
+    if(failed){Io.Println("Dev session frame failed");OperatingSystem.exit(1);}
 }

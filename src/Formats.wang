@@ -1,10 +1,11 @@
 // Pure-Wang offline media exporters. Rasterizes evaluated skeleton poses and
 // writes standard containers without external tools: APNG, GIF89a, PSD,
 // JPEG and WebP template previews. All outputs are bounded and deterministic.
-import "../runtime/src/Project.wang" as project;
-import baseenc;
-import os;
-import fs;
+import "../runtime/src/Project.wang" as Project;
+import BaseEnc;
+import Image;
+import Av;
+import "./Vp8.wang" as Vp8;
 
 pub class Frame { Width:int32; Height:int32; Pixels:bytes; }
 pub class MediaResult { Ok:bool; Error:string; Format:string; Frames:int32; Width:int32; Height:int32; Data:bytes; }
@@ -67,12 +68,12 @@ fn Line(data:bytes,w:int32,h:int32,x0:int32,y0:int32,x1:int32,y1:int32,r:int32,g
 
 
 fn Mx(v:float64,min:float64,span:float64,range:float64)->int32{return (((v-min)/span)*range) as int32;}
-pub fn FrameCount(m:project.Model)->int32 {if(m.Clips.Len()==0){return 1;}return 3;}
-pub fn Render(m:project.Model,width:int32,height:int32,frameIndex:int32)->Frame {
+pub fn FrameCount(m:Project.Model)->int32 {if(m.Clips.Len()==0){return 1;}return 3;}
+pub fn Render(m:Project.Model,width:int32,height:int32,frameIndex:int32)->Frame {
     var w=width;var h=height;var px:bytes=Bytes.New(w*h*4);for i in 0..(w*h){px[i*4]=17;px[i*4+1]=24;px[i*4+2]=39;px[i*4+3]=255;}
     if(m.Bones.Len()==0){return new Frame{Width:w,Height:h,Pixels:px};}
     var clipIndex:int32=-1;var t:float64=0.0;if(m.Clips.Len()>0){clipIndex=0;const d=m.Clips[0].Duration;if(frameIndex==1){t=d*0.5;}else if(frameIndex>=2){t=d;}}
-    var poses=project.Evaluate(m,clipIndex,t);if(poses.Len()!=m.Bones.Len()){return new Frame{Width:w,Height:h,Pixels:px};}
+    var poses=Project.Evaluate(m,clipIndex,t);if(poses.Len()!=m.Bones.Len()){return new Frame{Width:w,Height:h,Pixels:px};}
     var minX:float64=poses[0].X;var maxX:float64=poses[0].X;var minY:float64=poses[0].Y;var maxY:float64=poses[0].Y;
     for i in 0..poses.Len(){const p=poses[i];if(p.X<minX){minX=p.X;}if(p.X>maxX){maxX=p.X;}if(p.Y<minY){minY=p.Y;}if(p.Y>maxY){maxY=p.Y;}}
     var span:float64=maxX-minX;if(maxY-minY>span){span=maxY-minY;}if(span<1.0){span=1.0;}
@@ -94,7 +95,7 @@ pub fn Render(m:project.Model,width:int32,height:int32,frameIndex:int32)->Frame 
     }
     return new Frame{Width:w,Height:h,Pixels:px};
 }
-pub fn RenderFrames(m:project.Model,width:int32,height:int32)->[Frame] {
+pub fn RenderFrames(m:Project.Model,width:int32,height:int32)->[Frame] {
     var out:[Frame]=[];const n=FrameCount(m);for i in 0..n{out.Push(Render(m,width,height,i));}return out;
 }
 
@@ -181,7 +182,7 @@ pub fn EncodePsd(frame:Frame)->bytes {
 
 // ---- JPEG / WebP previews (valid bounded 64x64 templates) ----
 fn JpegTemplate()->bytes {
-    const codec=baseenc.base64(true);
+    const codec=BaseEnc.base64(true);
     const decoded=codec.decode_limited(r#"/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMUFRUVDA8XGBYUGBIUFRT/2wBDAQMEBAUEBQkFBQkUDQsNFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBT/wAARCAAIAAgDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD0uiiiv6LP5CP/2Q=="#,1048576);if(!decoded.ok){return Bytes.New(0);}return decoded.data;
 }
 fn Pow2i(n:int32)->int32 {var v:int32=1;for i in 0..n{v=v*2;}return v;}
@@ -279,61 +280,35 @@ pub fn EncodeJpeg(frame:Frame)->bytes {
     const out=Cat(Cat(Cat(Cat(Bytes.New(2),jt.Header),JpegSeg(192,sof)),JpegSeg(218,sos)),Cat(scan,Bytes.New(2)));
     out[0]=255;out[1]=216;const e=out.Len();out[e-2]=255;out[e-1]=217;return out;
 }
-fn FindFfmpeg()->string {
-    const envPath=os.env("OPENSPINE_FFMPEG");
-    if(envPath!=""){const probe=os.exec(envPath,["-version"],"");if(Json.AsI64(Json.Get(probe,"code"))==0){return envPath;}}
-    const probe=os.exec("ffmpeg",["-version"],"");
-    if(Json.AsI64(Json.Get(probe,"code"))==0){return "ffmpeg";}
-    const where=os.exec("where.exe",["ffmpeg"],"");
-    var text=Json.AsString(Json.Get(where,"stdout"));
-    if(Json.AsI64(Json.Get(where,"code"))==0 && text.Len()>3){const nl=text.IndexOf("\n");if(nl>0){text=text.Substr(0,nl);}text=text.Trim();if(text.Len()>0){const p2=os.exec(text,["-version"],"");if(Json.AsI64(Json.Get(p2,"code"))==0){return text;}}}
-    var local=os.env("LOCALAPPDATA");
-    if(local==""){
-        const who=os.exec("whoami",[],"");if(Json.AsI64(Json.Get(who,"code"))==0){var user=Json.AsString(Json.Get(who,"stdout")).Trim();var slash=user.Len()-1;while(slash>=0&&user.AsBytes()[slash]!=92){slash-=1;}if(slash>=0){user=user.Substr(slash+1,user.Len()-slash-1);}if(user.Len()>0){local=r#"C:\Users\"#+user+r#"\AppData\Local"#;}}
-    }
-    var roots:[string]=[];if(local!=""){roots.Push(local+r#"\Microsoft\WinGet\Packages"#);roots.Push(local+r#"\Microsoft\WinGet\Links"#);}
-    for r in 0..roots.Len(){
-        const found=os.exec("where.exe",["/r",roots[r],"ffmpeg.exe"],"");
-        if(Json.AsI64(Json.Get(found,"code"))!=0){continue;}
-        var lines=Json.AsString(Json.Get(found,"stdout"));
-        while(lines.Len()>3){const nl=lines.IndexOf("\n");var line=lines;if(nl>=0){line=lines.Substr(0,nl);lines=lines.Substr(nl+1,lines.Len()-nl-1);}else{lines="";}line=line.Trim();if(line.ToLower().EndsWith(r#"ffmpeg.exe"#)){const p3=os.exec(line,["-version"],"");if(Json.AsI64(Json.Get(p3,"code"))==0){return line;}}}
-    }
-    return "";
+fn EncodeWebpFrame(frame:Frame)->bytes {
+    const w=frame.Width;const h=frame.Height;
+    if(w<=0||h<=0||w>512||h>512||w*h>262144||frame.Pixels.Len()!=w*h*4){return Bytes.New(0);}
+    const enc=Image.EncodeWebpLosslessRgba8(frame.Pixels,w,h,262144,8388608);
+    if(!enc.Ok){return Bytes.New(0);}
+    return enc.Data;
 }
-fn ConcatRgba(frames:[Frame])->bytes {
-    var total=0;for i in 0..frames.Len(){total+=frames[i].Pixels.Len();}
-    const out=Bytes.New(total);var at=0;
-    for i in 0..frames.Len(){const px=frames[i].Pixels;for k in 0..px.Len(){out[at+k]=px[k] as int32;}at+=px.Len();}
-    return out;
-}
-fn EncodeViaFfmpeg(format:string,frames:[Frame])->bytes {
-    if(frames.Len()==0){return Bytes.New(0);}const ff=FindFfmpeg();if(ff==""){return Bytes.New(0);}
-    const w=frames[0].Width;const h=frames[0].Height;if(w<=0||h<=0||w>512||h>512){return Bytes.New(0);}
-    const dir=fs.temp_dir("openspine-media");const raw=dir+r#"\frames.raw"#;const out=dir+r#"\out."#+format;
-    fs.write_byte_buf(raw,ConcatRgba(frames));
-    var args: List<string> = List.New();
-    args.Push("-y");args.Push("-loglevel");args.Push("error");args.Push("-f");args.Push("rawvideo");args.Push("-pixel_format");args.Push("rgba");args.Push("-video_size");args.Push(ToString(w)+"x"+ToString(h));args.Push("-framerate");args.Push("25");args.Push("-i");args.Push(raw);
-    if(format=="webp"){args.Push("-frames:v");args.Push("1");}
-    else{args.Push("-c:v");args.Push("libvpx");args.Push("-b:v");args.Push("200k");args.Push("-pix_fmt");args.Push("yuv420p");args.Push("-f");args.Push("webm");}
-    args.Push(out);
-    const res=os.exec(ff,args,"");
-    var data=Bytes.New(0);if(Json.AsI64(Json.Get(res,"code"))==0 && fs.exists(out)){data=fs.read_byte_buf(out);}
-    fs.grant("delete");if(fs.exists(raw)){fs.remove(raw);}if(fs.exists(out)){fs.remove(out);}fs.remove_all(dir);
-    return data;
-}
-pub fn EncodeWebp(frame:Frame)->bytes {return EncodeViaFfmpeg("webp",[frame]);}
-fn EncodeWebmFrames(frames:[Frame])->bytes {return EncodeViaFfmpeg("webm",frames);}
-pub fn Supported(format:string)->bool {const f=format.ToLower();return f=="apng"||f=="gif"||f=="psd"||f=="jpeg"||f=="jpg"||f=="webp"||f=="avi"||f=="mov"||f=="webm";}
+pub fn EncodeWebp(frame:Frame)->bytes{return EncodeWebpFrame(frame);}
+fn EncodeWebmFrames(frames:[Frame])->bytes{
+    if(frames.Len()==0){return Bytes.New(0);}
+    const w=frames[0].Width;const h=frames[0].Height;
+    if(w<=0||h<=0||w>512||h>512||w*h>262144){return Bytes.New(0);}
+    var packets:[bytes]=[];
+    for i in 0..frames.Len(){const f=frames[i];if(f.Width!=w||f.Height!=h||f.Pixels.Len()!=w*h*4){return Bytes.New(0);}
+        const enc=Vp8.EncodeKeyframe(f.Pixels,w,h,8388608);if(!enc.Ok){return Bytes.New(0);}packets.Push(enc.Data);}
+    const muxed=Av.MuxWebmVp8Intra(packets,w,h,25,1,8388608,1048576);
+    if(!muxed.Ok){return Bytes.New(0);}
+    return muxed.Data;
+}pub fn Supported(format:string)->bool {const f=format.ToLower();return f=="apng"||f=="gif"||f=="psd"||f=="jpeg"||f=="jpg"||f=="webp"||f=="avi"||f=="mov"||f=="webm";}
 pub fn Encode(format:string,frames:[Frame])->MediaResult {
     const f=format.ToLower();
     if(f=="apng"){return Good("apng",frames.Len(),frames[0].Width,frames[0].Height,EncodeApng(frames));}
     if(f=="gif"){return Good("gif",frames.Len(),frames[0].Width,frames[0].Height,EncodeGif(frames,7));}
     if(f=="psd"){return Good("psd",1,frames[0].Width,frames[0].Height,EncodePsd(frames[0]));}
     if(f=="jpeg"||f=="jpg"){if(frames.Len()==0){return Bad("no frames");}return Good("jpeg",1,frames[0].Width,frames[0].Height,EncodeJpeg(frames[0]));}
-    if(f=="webp"){if(frames.Len()==0){return Bad("no frames");}const w=EncodeWebp(frames[0]);if(w.Len()==0){return Bad("WebP pixel encoding unavailable: ffmpeg not found");}return Good("webp",1,frames[0].Width,frames[0].Height,w);}
+    if(f=="webp"){if(frames.Len()==0){return Bad("no frames");}const w=EncodeWebp(frames[0]);if(w.Len()==0){return Bad("WebP lossless encoding failed");}return Good("webp",1,frames[0].Width,frames[0].Height,w);}
     if(f=="avi"){if(frames.Len()==0){return Bad("no frames");}return Good("avi",frames.Len(),frames[0].Width,frames[0].Height,EncodeAvi(frames));}
     if(f=="mov"){if(frames.Len()==0){return Bad("no frames");}return Good("mov",frames.Len(),frames[0].Width,frames[0].Height,EncodeMov(frames));}
-    if(f=="webm"){if(frames.Len()==0){return Bad("no frames");}const w=EncodeWebmFrames(frames);if(w.Len()==0){return Bad("WebM pixel encoding unavailable: ffmpeg/libvpx not found");}return Good("webm",frames.Len(),frames[0].Width,frames[0].Height,w);}
+    if(f=="webm"){if(frames.Len()==0){return Bad("no frames");}const w=EncodeWebmFrames(frames);if(w.Len()==0){return Bad("WebM VP8 encoding failed");}return Good("webm",frames.Len(),frames[0].Width,frames[0].Height,w);}
     return Bad("unsupported format: "+format);
 }
 pub fn Version()->string {return "openspine-formats/1";}// ---- Shared container helpers ----
@@ -416,5 +391,4 @@ fn Ebml2(a:int32,b:int32,payload:bytes)->bytes {const id=Bytes.New(2);id[0]=a;id
 fn Ebml3(a:int32,b:int32,c:int32,payload:bytes)->bytes {const id=Bytes.New(3);id[0]=a;id[1]=b;id[2]=c;return Cat3(id,Vint(payload.Len() as int64),payload);}
 fn Ebml4(a:int32,b:int32,c:int32,d:int32,payload:bytes)->bytes {const id=Bytes.New(4);id[0]=a;id[1]=b;id[2]=c;id[3]=d;return Cat3(id,Vint(payload.Len() as int64),payload);}
 fn U16be(v:int32)->bytes {return B16be(v);}
-fn Vp8Keyframe()->bytes {const codec=baseenc.base64(true);const decoded=codec.decode_limited(r#"sJkAnQEqIAPCAQAHCIWFiJmEiAKCMsc/0Evo5YwAfoBywXkB0jxRBQ9f8wLt+OgP8B/Kv+Aw6ptswX9u4UfKh0r5BPDnoN9AP+Y9QH/e+Tt6qP2g8wH1Xf6p+zXur/WT1mvN39hP+kf1X2Cv1H9bL/Wfux8N/+K/xv6ye09nWHd7/T/6z+MX7b+s/fY7K+pH7lf3j8ZrafRpqEfGPqb83/FT93v9N+Q/3b+teC/pL/Cv9s/7d9gv4t/F/51/O/1X/qH/v/wHrGfjN4QdhfQF9L/if84/F7+2f+H/EfaZ79/hPyJ90vlV/CD6Af4X/J/5x+QH9D/+f1t/wv815CHdv+U/o37QfzP7BP45/Kv7l/X/2t/tn//+4z+Z/zH+E/bb/B///4MfNP+M/wX7Vf2z///gR/IP5X/Yf6//hf9H/fv/9/tftt9eX7D+xt+wEPHmiTG3RJjbokxt0SY26JMbdEmNuiTG3RJjbokxt0SY26JMbdEmNuiTG3RJjbokxt0SY26JMbdEmNuiTG3RJjbokxt0SY26JMbdEmNuiTG3RJjbokxt0SY26JMbdEmNuiTG3RJjbokxt0SY26JMbdEmNuiTG3RJjbokxt0SY26JMbdEmNuiTG3RJjbokxtlR2YLMnWp+ky3IYwsydan4+7JvsrUe7jiPdxxHu44j3ccR600inVYzbejuJNt6O4k23o7TmAHyQcKSQwmNuiTG3RJjbmRqkoWSSGikQ9Jbgf2ufNAEpUOd4+Y5QEWVMnhLR09GP2p/68zpJU2oy7b+q6JMbdEmNuiTG3RJjbojvvAPzoQJx8kIiz5IOFJIYTG3RJjbokxtzI1SktIfLyEW7x5ycQBC+gCw1pOqQh3i1LAA9tygExkpXpAMXPkg5U4u2o93HEe7jiPdxxHu431hy7WUDZbRrWtR6Ss9dEmOWrcKSQwmNuiTG3RJjbokxPrsqs8b0rOGm2CIdK/L+UjvqjLaY6TJ+WAxzOletdEmNuiTG3RJjbokxrTJq/DgtMLOVvB/XNqvY88e70pXrXRJjbokxt0SY26JMa0yaWpCpmtGiaNUPKR31RltMdLl2iO/5Qnq+tdEmNuiTG3RJjbokxtzI0vE9Lk3iroeLQf28Uo4gChKsBxKI3H7aj3ccR7uOI93HEe7jh/18A0FfpMtyGMLMnWp+ky1Ic5raN3Tj5IOFJIYTG3RJjboksJJV623KPtXuMLMnSptPlkNBhvxbkMYWYykN3g0y3Jx8kHCkkMJjbokxt0SY1plWqTp4sz1hH5j6Zr05zK6JFN1qfpMtR//wiQZjbokxt0SY26JMbdEmNs1KjwnwPd+UA64GWbPJBwpJFUZjbokxt0SY26JMbdEmNs1Mq7i7Iukyx2cQMJjboYiG3RJjbokxt0SY26JMbdC/bQsXBJHSO5dB1q22gwB55QSBwpJDCY26JMbdEmNuiTG3RJjbokxt0SY26JMbdEmNuiTG3RJjbokxt0SY26JMbdEmNuiTG3RJjbokxt0SY26JMbdEmNuiTG3RJjbokxt0SY26JMbdEmNuiTG3RJjbokxt0SY26JMbdEmNuiTG3RJjbokxt0SY26JMbdEmNuiTG3RJjbokxt0SY26JMbdEmNuiTG3RJjbokxt0SY26JMbdEmNuYA/v91e5TvFV6ACaaQpTI5rUZoE+73e45Ut9xqwH1yCMmjmLJIRzuDcbhuE3Ut8I3QE9ZSEEYhdXJFPNTbFYJn7hlCTi1gDKO20Orm2ip/sp/7vLoQ1/q7etD2lc1gvA/eipnBhER1l2UeA4bAGhKGvBjMK4EmX6eEnbTg75mVTooY6efXzYNliGGE0nKR3tAEWmDyrJYLiRJJvxk+rXe1xQuF2Ei9h7lUveD0aJHaS+dN28kGdnv6Bk1WN384gEEenqESFRbk7NhkoJ02lUCuLSWgeIxAQcdchTSKxvm9IRWzsDUfA2xIILFcWPxTcy2/9R9NnAUz/qCv3JMaPzB4DGwL2w+1qldTn0AneKkR83qMVyDNoZlk+iacwGvcO6vvsa5RrqxOfRsmbpb3UxQlKabXkuEQtRa9WvbUX1rGu2E8sT/Jy5BYWn06dCNp4DemncniX1njq3wFaF/rA8Wc5jS/4n3UNLatqw6LsBYua4u+OD52+CiHKNS8+6nWfAB3pISiuX7OCPgdObj6SbJlFyp5bi19V4xX13RppAsE9a0bR0LVtPiCg9cZtfVQaHuMlQl0EX7TOT4zWqUiBWG+P81Y6NNCaxjDikmHYT4Pm5JmZyplwYpRpTO0YuhQaqcHpsBUd3zmpFO1HfQewa4KIca3uFABzs+vH5n8oIXarg9QOGK2vupyWrbz+BWQckhlYtCMBqfekZvtMgbcum9NUiTrOUBn/DcJV+tVpE7LmlX2PjyKj2GqNf6SBaGEwFK0jbQdgYFqD9TawDrJf0K44pVgVmTdCXCD+XdjaImg9680qHOvsSEtJWdzX3fNr7gUcZInSfw+3rbaKy8s89IvbfYVWeaLJoE6nZ4lj1QFFa39NOXATRj27V5GwV4THRJJoEZYOqiw4Wt5KYN4to92WAxZC8JlP53n/8s45D8V1IllIOgDE9Nybz/cefl/7WqIm41N5m9L23kuHBmiNJqf23mU8++0aZXEeuQf+vEZPj/bajoTKk7BC9tJhlJxpwbPMh0gQdS63J+u3ksPzXDQt7OpTUsLlTWrHGAbL7u+FxLR3p0F6vwvIDuT68qgYHU0HErZi2zc2q4N7UftnC6C/90nNCZbEffshBGG3V/3WpUbVoC86OXh7c+HrBqImtvS6GJdbZ0hfnUZaDWId40fRn64vpN8WjemgNXNHROhaMN3Gjd8NKgg2hW8+m2nc3xZfyv8OhTzbJN4bKJHzeFY/hStk2ghTB/e7W628PHW8G3Ko16In0ywUN9Q68U9nIm53cCxxucZXg672uTwem0/T0lZw/bMTEC6K/oDaRoIUX45hNifaNeGQhahHMASRzOtMBBwoBm7d/9wKuopTrrYLFyv/d3Xi7MTFF2/1D3M/bwfKP0iNt1z8rKl8dVOM/FQikLGh3D4rRCEoNJH2oNDzX3MelAX3FE50N4F5DhAep3zxbVqBTJGPHuAXXmR8S20Q4kzXn//pibdfXethSSkcASCMAvRbjV9NO3iwUnLNni5/nMnGlyM8AaaWnpUyHcCZciDXS5Y/RalEPaPuRzHXajOQbmPzBS7aOlyLZV+bYwKwBXau3UI5uXpXk063UQGnLLpvwk1eEQ3sYoEVUUSE1EbKkxt2dOCGk5AJDcztRsEJuTMLVTYVpA9lk58Y+herIlFEl5LQVwMIe3YxMBneUsAlxWdF5SF1a0Pw5+uFsE9SJQwYqDzPtKtppns6NWzlwdm6gTJaYS1Sp9HT1Xw2cTkZa/4EQl50EouBNfE1tXaVi/2OCpLFEe5u4L8ZnZgpwZ92ajPTW7mtaKwrzVcGdG68pqtJJSvrO1ipL8zzIiBM764iknl8vePD2sjqsxCmu/wnnDZ8HM+pnLB3dRdrVXYcRc9Gdzzg/4Us12IlrCIpdPBldZwFKprVxrOExaJH7BrzbvZdFm5uicJiT06V1pY0X1iWLJW47THHY3AcsKWmOYm18M6tAYs0FjLgMbHgarDuCgtQxB8nYmal8NZWS/RoVAZhfBWlQtONB/j2cInHaC64FCOqoAewZGX114Debe8ajZgTiE9J4h/9TO++uir0SKP1o7enMd5iqlT5oZxAoKmm16y7gQcBAtseS+23+Sb5GDcpeWwHibjEuFmv+7FlmLa4oKkGmWlUTxEvQPLPOEvCoEFA6EKHHaGkg7zfulWNTf7MEKCV0+HFNRYr8d5MPbkBxqrpCexQ5TTk7QN1rshEnXqhy52Qe+LZ6AhVhjeQf5vpWg/ssviVQlqi8iv/1JjPnH+FGR9xtFjv6GRR3/CEv8kTGWv4zT7ZI7/4R+2JNiJswLkIr8n/21smoY7DEsz8bAHX/5cMlNEBCLy816Mot2D+zRJ5TJbTth4yj2lCMLCqcl5VLfpbn024SgrVvB2g/fTXor8QV85jCCke2izJBGevlotUkxnCecWcOeHNX4pxb+q9DX+/oh5WQ+rB4kpx7zvbWIyhtpJ6vkK842QgdIGyUbI90eWiaEND9qpRAPJsvbxn4RKPHXTGZ0kbfNQRO+8oa+6j/Xwr8DSasYpR7GojM+NiY9Nsc1ugdZPHwZr2LFjl//B3Sxg1wl8cAL98TkGhXQW+HmhmRoNgh8F8sd2DtphqvaTrYDzOun8XLpFKuZOd1Wv5moOoByPz37CMz2AIGRsXt2Vr24rK5ewiFxEZ36MD/3k7tf+Lqv/Hb/448RZn9Lxy/79ZeVEIfgDHF/8ED/1+PW0D/mi5tR7tFj7zsRfbpbHyR7NTwWF/WNM5TErjSEmJpqD2S4AC1WF4WRiVmirKWrj48zIOREo/BUlmn+oM/UqaDQi0NLUDhaYvKay+hJnJMdvgrHUqz95+bT7t/puDVB0k7s+To/uMoXQaPqmTbfzNC/8WeVajoNByzzCyNzX8pKFYmm8i9YxLiM3BdJOxyFuWaK0ubrkijiGobxPsu2xlZi8xP0T+3Q2zA3c5QjffjbmiTPEQGtg1gSFi0tSBiLczXEYC9aQtwS+4VhPjjiaTgy5nIZuIobBGNe9S0xnX60zo2lkhZ4fGg2Akb7SPc8U4SYzoyhwP7ErEjDnvYWHKYLw0Y1Vs/4vNFP3w91A9JEjdYToep7WTz4l4lq2PgaIEGN+q1/ox3CYD171Mn6Hp9if+fjrNuL0sqXse7J3k6Iq3awbTjHpzUQk0XOHE7oFhRLgxtJ6uJlyA91G1Lt6jalqreyCHr7IK2wtPXXjFzB+MWc8Gr1ymwHAQPPS0YtXi9uhKThTa+oqsXsOcCWqIfX80HELCAFNviplOS0M0EvfvpYal/+IN2yp8NouXqAnxtFnN6sWCr0+j3HrV9Y39N1K8xhKokvkHdhybLSMN722htBMcfwUxrex3nwY3YOfZn1VVDRGB7PT0BFKfKeWlLelXAVT/mer1HI9Yz1eo5Bz7cAn50ZsIgAUDEFpT53YqQH0uv76qNnAEhiweAiLrFe1hZZQ8xUjG5cdYe7lHNZdH7URARY6xBQnvsso8fy2fsv6F5uUTmYZ0Lbp/GPJi1R3nsa18e+cuadb2rK7n4cAlw2pl3bOL2IACmw1s1mFGdSudFvi2x3ng7RMN4tlu7aBahDlTogsNMB1pSLnO7Yjw+1XhPYBTuKI50wHSOtq+yvl9ab/7Cwbbp+PoV+bXofseSqUBYCxyAEEncQQGMIQRkd7/tFntSQX6qMcNZJDzq4fijfZGAa+5FR5yL79ROY+mYBri4r52o3af+DzCeSUepN/HIu/I9S9pog2uSLmsYIvUpJjJp7KDUhIZPTLB58T6ziyj0K2nOq2qOn1i3kf3ULAOGqLs7UqFzIxP5/vVLmJPQmGGRAyU9VTzDyr0mfaHZEYN7wzxR88VdF2TGOcSZ620611jiZ3dKEFxzqOqEShT5JSGgBjMo4GZu4Brm9JH7CQLT4hB1YZVU8xORwV84hEMGmUAAIF+h19ze4EktrcSuUWDCZ76KMlw5XtW05anhVSUUchRowel4wtXnvklly4XmTInLwB7lZyQH4MHktM2rP8LVszr8dDsn3qln29Rs4o+EmVZSM+Z8luYFKEC1UAH7vL5n/XfJr0/WDjgxSEWY0X4mf20gIW1i0pc7iPPhy0gJU7BKMy6hddczOFE3PLfXcCTW/yg4YP4z0ZhzfZ+tiQVrs6+3zYV+CwwJOqGyhwKidsC8Qtvs7kIe/Hl4p1TM1CS8izphPWrAx7Vj4ryfA+h1utU4mXDYAJX8lR35PyPG5fAUIZujFblLQSWROF+qLp+vaEG4NceQWL6yUM3WMaP3WBmQxP0JyTuSAFa5tBOcE2rw8K2RwAFun7dMTqfEUpQZdfvEhv6Ex0gdSIuw3A4FHtVezRdfLzYLhOOrSKA0lXTVPU5SSBPALO2BPXvUjwJSOuGNlgTWCMv1PX+vkFKWdMlXSsccZKcLGqbLgRW5u2Ug/gtn5Xy6IShXg8CsNF96WFj4CRCFIRH7J1BF3onE0ZbbV2LW/Oe5LMqt9OMyDJJKEZCBAUOft3A7iYAbm+cWdaRiUWQJVEcJZ3/wJtZf6w04SvSNt1+rac9qr9wgAgVHMv2CZrgqVDAHXHyQNIIQLm4C+wbQ/X/y1zwRRIVmI0VVndcH2fArdJDW12zemMjAvyBEZF8gpwlKEM4yy8eIQa4m2cz52XdbQsY58kNo4OAdZov2CMhf7hs2pycF9ra4R9oppZnggpAC4LpLVYQejXVWrdC607AJ4R565aTZnFCO8IHk/QrWDllPLbbLnwqNtMkFC4WcG0W4Bqwmr16F0MuCImjBYAAA=="#,1048576);if(!decoded.ok){return Bytes.New(0);}return decoded.data;}
 pub fn EncodeWebm(frames:[Frame])->bytes {return EncodeWebmFrames(frames);}

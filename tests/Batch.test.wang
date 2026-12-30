@@ -1,34 +1,34 @@
-import "../src/Batch.wang" as batch;
-import "../src/Edit.wang" as edit;
-import "../runtime/src/Project.wang" as project;
+import "../src/Batch.wang" as Batch;
+import "../src/Edit.wang" as Edit;
+import "../runtime/src/Project.wang" as Project;
 fn Request(source:string,ops:string)->string{return r#"{"schema":"openspine-agent-batch/v1","expectedSourceSha256":""#+Crypto.Sha256(source)+r#"","operations":["#+ops+"]}";}
 @Test
 fn CheckedSequentialPlanHashNoMutationAndGuidRefactor(){
-    const base=edit.EnableAssetCatalog(project.NewSample());Assert(base.Ok);
-    const registered=edit.RegisterAsset(base.Value,"11111111111111111111111111111111","Art/Old.png",base.Value.AssetRevision);Assert(registered.Ok);
-    const region=edit.SetRegion(registered.Value,"WingTexture","Wing Texture",1,"Art/Old.png",0.0,0.0,0.0,20.0,20.0);Assert(region.Ok);
-    const mesh=edit.NewMeshTriangle(region.Value,"WingMesh","Wing Mesh","Art/Old.png",1,[0.0,0.0,10.0,0.0,0.0,10.0]);Assert(mesh.Ok);
-    const source=project.Encode(mesh.Value);
+    const base=Edit.EnableAssetCatalog(Project.NewSample());Assert(base.Ok);
+    const registered=Edit.RegisterAsset(base.Value,"11111111111111111111111111111111","Art/Old.png",base.Value.AssetRevision);Assert(registered.Ok);
+    const region=Edit.SetRegion(registered.Value,"WingTexture","Wing Texture",1,"Art/Old.png",0.0,0.0,0.0,20.0,20.0);Assert(region.Ok);
+    const mesh=Edit.NewMeshTriangle(region.Value,"WingMesh","Wing Mesh","Art/Old.png",1,[0.0,0.0,10.0,0.0,0.0,10.0]);Assert(mesh.Ok);
+    const source=Project.Encode(mesh.Value);
     const ops=r#"{"op":"rename-bone","bone":"Wing","name":"RigWing"},{"op":"set-key","clip":"Flap","bone":"RigWing","timeHex":"3fe0000000000000","x":35,"y":5,"rotation":90},{"op":"set-step","clip":"Flap","bone":"RigWing","time":0.5,"mask":2},{"op":"rename-asset-reference","guid":"11111111111111111111111111111111","revision":"#+ToString(mesh.Value.AssetRevision)+r#","oldPath":"Art/Old.png","newPath":"Art/New.png"}"#;
-    const req=Request(source,ops);const plan=batch.Plan(source,req);Assert(plan.Ok);AssertEq(plan.Operations.Len(),4);AssertEq(plan.SourceSha256,Crypto.Sha256(source));AssertEq(plan.BatchSha256,Crypto.Sha256(req));AssertEq(plan.ResultSha256,Crypto.Sha256(plan.ModelText));AssertEq(project.Encode(mesh.Value),source);
-    const read=project.Decode(plan.ModelText);Assert(read.Ok);AssertEq(read.Value.Bones[1].Name,"RigWing");AssertEq(read.Value.Clips[0].Keys[1].Y,5.0);AssertEq(read.Value.Clips[0].Keys[1].Rotation,90.0);AssertEq(read.Value.Clips[0].Keys[1].StepMask,2);
-    AssertEq(read.Value.Slots[0].AssetPath,"Art/New.png");AssertEq(read.Value.Meshes[0].AssetPath,"Art/New.png");AssertEq(project.AttachmentAssetGuid(read.Value,"WingTexture"),"11111111111111111111111111111111");AssertEq(read.Value.AssetRevision,mesh.Value.AssetRevision+1);
-    const repeat=batch.Plan(source,req);Assert(repeat.Ok);AssertEq(plan.PlanSha256,repeat.PlanSha256);AssertEq(plan.ModelText,repeat.ModelText);
-    const changed=batch.Plan(source,req+" ");Assert(changed.Ok);AssertEq(changed.ResultSha256,plan.ResultSha256);Assert(changed.PlanSha256!=plan.PlanSha256);
-    Assert(!batch.Plan(plan.ModelText,req).Ok);
+    const req=Request(source,ops);const plan=Batch.Plan(source,req);Assert(plan.Ok);AssertEq(plan.Operations.Len(),4);AssertEq(plan.SourceSha256,Crypto.Sha256(source));AssertEq(plan.BatchSha256,Crypto.Sha256(req));AssertEq(plan.ResultSha256,Crypto.Sha256(plan.ModelText));AssertEq(Project.Encode(mesh.Value),source);
+    const read=Project.Decode(plan.ModelText);Assert(read.Ok);AssertEq(read.Value.Bones[1].Name,"RigWing");AssertEq(read.Value.Clips[0].Keys[1].Y,5.0);AssertEq(read.Value.Clips[0].Keys[1].Rotation,90.0);AssertEq(read.Value.Clips[0].Keys[1].StepMask,2);
+    AssertEq(read.Value.Slots[0].AssetPath,"Art/New.png");AssertEq(read.Value.Meshes[0].AssetPath,"Art/New.png");AssertEq(Project.AttachmentAssetGuid(read.Value,"WingTexture"),"11111111111111111111111111111111");AssertEq(read.Value.AssetRevision,mesh.Value.AssetRevision+1);
+    const repeat=Batch.Plan(source,req);Assert(repeat.Ok);AssertEq(plan.PlanSha256,repeat.PlanSha256);AssertEq(plan.ModelText,repeat.ModelText);
+    const changed=Batch.Plan(source,req+" ");Assert(changed.Ok);AssertEq(changed.ResultSha256,plan.ResultSha256);Assert(changed.PlanSha256!=plan.PlanSha256);
+    Assert(!Batch.Plan(plan.ModelText,req).Ok);
 }
 @Test
 fn InvalidLaterOperationRejectsEntireCandidateAndDuplicateAliases(){
-    const source=project.Encode(project.NewSample());const rename=r#"{"op":"rename-bone","bone":"Wing","name":"NewWing"}"#;
-    const invalid=Request(source,rename+r#",{"op":"set-key","clip":"Flap","bone":"Wing","time":0.5,"x":0,"y":0,"rotation":0}"#);const denied=batch.Plan(source,invalid);Assert(!denied.Ok);AssertEq(denied.FailedIndex,1);AssertEq(denied.ModelText,"");AssertEq(denied.Operations.Len(),0);
-    Assert(!batch.Plan(source,Request(source,r#"{"op":"rename-bone","bone":"Wing","b\u006fne":"Body","name":"Other"}"#)).Ok);
-    Assert(!batch.Plan(source,Request(source,r#"{"op":"rename-bone","bone":"Wing","name":"Other","unknown":1}"#)).Ok);
-    Assert(!batch.Plan(source,Request(source,r#"{"op":"set-key","clip":"Flap","bone":"Wing","time":0.5,"timeHex":"3fe0000000000000","x":0,"y":0,"rotation":0}"#)).Ok);
-    Assert(!batch.Plan(source,Request(source,r#"{"op":"set-key","clip":"Flap","bone":"Wing","timeHex":"7ff8000000000000","x":0,"y":0,"rotation":0}"#)).Ok);
-    var excess="";for i in 0..65{if(i>0){excess+=",";}excess+=rename;}const bounded=batch.Plan(source,Request(source,excess));Assert(!bounded.Ok);AssertEq(bounded.FailedIndex,64);
-    Assert(!batch.Plan(source,Request(source,"")).Ok);Assert(!batch.Plan(source,Request(source,r#"{"op":"unsupported"}"#)).Ok);
+    const source=Project.Encode(Project.NewSample());const rename=r#"{"op":"rename-bone","bone":"Wing","name":"NewWing"}"#;
+    const invalid=Request(source,rename+r#",{"op":"set-key","clip":"Flap","bone":"Wing","time":0.5,"x":0,"y":0,"rotation":0}"#);const denied=Batch.Plan(source,invalid);Assert(!denied.Ok);AssertEq(denied.FailedIndex,1);AssertEq(denied.ModelText,"");AssertEq(denied.Operations.Len(),0);
+    Assert(!Batch.Plan(source,Request(source,r#"{"op":"rename-bone","bone":"Wing","b\u006fne":"Body","name":"Other"}"#)).Ok);
+    Assert(!Batch.Plan(source,Request(source,r#"{"op":"rename-bone","bone":"Wing","name":"Other","unknown":1}"#)).Ok);
+    Assert(!Batch.Plan(source,Request(source,r#"{"op":"set-key","clip":"Flap","bone":"Wing","time":0.5,"timeHex":"3fe0000000000000","x":0,"y":0,"rotation":0}"#)).Ok);
+    Assert(!Batch.Plan(source,Request(source,r#"{"op":"set-key","clip":"Flap","bone":"Wing","timeHex":"7ff8000000000000","x":0,"y":0,"rotation":0}"#)).Ok);
+    var excess="";for i in 0..65{if(i>0){excess+=",";}excess+=rename;}const bounded=Batch.Plan(source,Request(source,excess));Assert(!bounded.Ok);AssertEq(bounded.FailedIndex,64);
+    Assert(!Batch.Plan(source,Request(source,"")).Ok);Assert(!Batch.Plan(source,Request(source,r#"{"op":"unsupported"}"#)).Ok);
 }
 @Test
 fn KeyClipBoneCreationAndExactCurveIdentity(){
-    const source=project.Encode(project.NewSample());const req=Request(source,r#"{"op":"add-bone","name":"Extra","parent":"Wing","x":10,"y":0,"rotation":0,"length":5},{"op":"add-clip","name":"Idle","duration":1},{"op":"set-key","clip":"Idle","bone":"Extra","timeHex":"0000000000000000","x":10,"y":0,"rotation":0},{"op":"set-key","clip":"Idle","bone":"Extra","time":1,"x":20,"y":0,"rotation":90},{"op":"set-curve","clip":"Idle","bone":"Extra","time":0,"channel":"x","x1":0.25,"y1":10,"x2":0.75,"y2":20},{"op":"move-key","clip":"Flap","bone":"Wing","time":0.5,"to":0.6},{"op":"set-clip","clip":"Idle","name":"IdleLoop","duration":1}"#);const p=batch.Plan(source,req);Assert(p.Ok);AssertEq(p.Operations.Len(),7);const read=project.Decode(p.ModelText);Assert(read.Ok);AssertEq(read.Value.Bones.Len(),4);AssertEq(read.Value.Clips[1].Name,"IdleLoop");AssertEq(read.Value.Curves.Len(),1);AssertEq(read.Value.Clips[0].Keys[1].Time,0.6);
+    const source=Project.Encode(Project.NewSample());const req=Request(source,r#"{"op":"add-bone","name":"Extra","parent":"Wing","x":10,"y":0,"rotation":0,"length":5},{"op":"add-clip","name":"Idle","duration":1},{"op":"set-key","clip":"Idle","bone":"Extra","timeHex":"0000000000000000","x":10,"y":0,"rotation":0},{"op":"set-key","clip":"Idle","bone":"Extra","time":1,"x":20,"y":0,"rotation":90},{"op":"set-curve","clip":"Idle","bone":"Extra","time":0,"channel":"x","x1":0.25,"y1":10,"x2":0.75,"y2":20},{"op":"move-key","clip":"Flap","bone":"Wing","time":0.5,"to":0.6},{"op":"set-clip","clip":"Idle","name":"IdleLoop","duration":1}"#);const p=Batch.Plan(source,req);Assert(p.Ok);AssertEq(p.Operations.Len(),7);const read=Project.Decode(p.ModelText);Assert(read.Ok);AssertEq(read.Value.Bones.Len(),4);AssertEq(read.Value.Clips[1].Name,"IdleLoop");AssertEq(read.Value.Curves.Len(),1);AssertEq(read.Value.Clips[0].Keys[1].Time,0.6);
 }

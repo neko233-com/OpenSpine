@@ -3,8 +3,8 @@
 // scale/shear), slots, default-skin region attachments, event definitions and
 // bone transform animations (linear/stepped). Unsupported rich sections fail
 // closed instead of silently dropping project data.
-import "../runtime/src/Project.wang" as project;
-import "./SpineBinaryCore.wang" as core;
+import "../runtime/src/Project.wang" as Project;
+import "./SpineBinaryCore.wang" as Core;
 
 pub class BinExport { Ok:bool; Error:string; Data:bytes; }
 class RawTrack { ClipIndex:int32; BoneIndex:int32; Kind:int32; Times:[float64]; VA:[float64]; VB:[float64]; Steps:[bool]; }
@@ -70,20 +70,20 @@ fn StrRef(list:[string],s:string)->bytes {if(s==""){return VarInt(0);}for i in 0
 
 // ---------- writer ----------
 fn CopyBytes(src:bytes)->bytes {const out=Bytes.New(src.Len());for i in 0..src.Len(){out[i]=src[i] as int32;}return out;}
-fn ScaleAt(m:project.Model,bone:int32)->float64 {for i in 0..m.BoneScales.Len(){if(m.BoneScales[i].BoneIndex==bone){return m.BoneScales[i].X;}}return 1.0;}
-fn ScaleYAt(m:project.Model,bone:int32)->float64 {for i in 0..m.BoneScales.Len(){if(m.BoneScales[i].BoneIndex==bone){return m.BoneScales[i].Y;}}return 1.0;}
-fn ShearXAt(m:project.Model,bone:int32)->float64 {for i in 0..m.BoneShears.Len(){if(m.BoneShears[i].BoneIndex==bone){return m.BoneShears[i].X;}}return 0.0;}
-fn ShearYAt(m:project.Model,bone:int32)->float64 {for i in 0..m.BoneShears.Len(){if(m.BoneShears[i].BoneIndex==bone){return m.BoneShears[i].Y;}}return 0.0;}
-fn UnsupportedReason(m:project.Model)->string {return "";}
-fn MeshHull(m:project.Model,mesh:project.MeshSlot)->int32 {
-    const mi=project.MeshMetadataIndex(m,mesh.Id);
+fn ScaleAt(m:Project.Model,bone:int32)->float64 {for i in 0..m.BoneScales.Len(){if(m.BoneScales[i].BoneIndex==bone){return m.BoneScales[i].X;}}return 1.0;}
+fn ScaleYAt(m:Project.Model,bone:int32)->float64 {for i in 0..m.BoneScales.Len(){if(m.BoneScales[i].BoneIndex==bone){return m.BoneScales[i].Y;}}return 1.0;}
+fn ShearXAt(m:Project.Model,bone:int32)->float64 {for i in 0..m.BoneShears.Len(){if(m.BoneShears[i].BoneIndex==bone){return m.BoneShears[i].X;}}return 0.0;}
+fn ShearYAt(m:Project.Model,bone:int32)->float64 {for i in 0..m.BoneShears.Len(){if(m.BoneShears[i].BoneIndex==bone){return m.BoneShears[i].Y;}}return 0.0;}
+fn UnsupportedReason(m:Project.Model)->string {return "";}
+fn MeshHull(m:Project.Model,mesh:Project.MeshSlot)->int32 {
+    const mi=Project.MeshMetadataIndex(m,mesh.Id);
     if(mi>=0&&m.MeshMetadata[mi].Mask%2==1){return m.MeshMetadata[mi].Hull;}
     const tri=mesh.Indices.Len()/3;
     const h=mesh.Vertices.Len()*2-tri-2;
     if(h<0||h>mesh.Vertices.Len()){return -1;}
     return h;
 }
-fn WriteWeightedMesh(prefix:bytes,mesh:project.MeshSlot)->bytes {var out=CopyBytes(prefix);
+fn WriteWeightedMesh(prefix:bytes,mesh:Project.MeshSlot)->bytes {var out=CopyBytes(prefix);
     var total=0;
     for i in 0..mesh.Vertices.Len(){total+=1+mesh.Vertices[i].Influences.Len();}
     out=CatBytes(out,VarInt(total as int64));
@@ -100,7 +100,7 @@ fn WriteWeightedMesh(prefix:bytes,mesh:project.MeshSlot)->bytes {var out=CopyByt
     }
     return out;
 }
-fn WriteMeshItem(m:project.Model,prefix:bytes,mesh:project.MeshSlot,strs:[string])->BinExport {var out=CopyBytes(prefix);
+fn WriteMeshItem(m:Project.Model,prefix:bytes,mesh:Project.MeshSlot,strs:[string])->BinExport {var out=CopyBytes(prefix);
     const name=mesh.Name;
     var flags=2+128;
     if(name!=""&&name!=mesh.Id){flags+=8;}
@@ -118,19 +118,19 @@ fn WriteMeshItem(m:project.Model,prefix:bytes,mesh:project.MeshSlot,strs:[string
     if(tris!=mesh.Indices.Len()){return new BinExport{Ok:false,Error:"mesh triangle count does not match hull",Data:Bytes.New(0)};}
     for i in 0..mesh.Indices.Len(){if(mesh.Indices[i]<0||mesh.Indices[i]>=mesh.Vertices.Len()){return new BinExport{Ok:false,Error:"mesh triangle index out of bounds",Data:Bytes.New(0)};}out=CatBytes(out,VarInt(mesh.Indices[i] as int64));}
     out=CatBytes(out,VarInt(0));
-    const mi=project.MeshMetadataIndex(m,mesh.Id);
+    const mi=Project.MeshMetadataIndex(m,mesh.Id);
     if(mi<0){out=CatBytes(out,VarInt(0));out=CatBytes(out,F32(0.0));out=CatBytes(out,F32(0.0));}
     else{const md=m.MeshMetadata[mi];out=CatBytes(out,VarInt(md.Edges.Len() as int64));for k in 0..md.Edges.Len(){out=CatBytes(out,VarInt(md.Edges[k] as int64));}out=CatBytes(out,F32(md.Width));out=CatBytes(out,F32(md.Height));}
     return new BinExport{Ok:true,Error:"",Data:out};
 }
-fn BoneTimelineCount(m:project.Model,ci:int32,b:int32)->int32 {
+fn BoneTimelineCount(m:Project.Model,ci:int32,b:int32)->int32 {
     const clip=m.Clips[ci];var c=0;
     for k in 0..clip.Keys.Len(){if(clip.Keys[k].BoneIndex==b){c+=2;break;}}
     for axis in 0..2{for k in 0..m.ScaleKeys.Len(){const sk=m.ScaleKeys[k];if(sk.ClipIndex==ci&&sk.BoneIndex==b&&sk.Axis==axis){c+=1;break;}}}
     for axis in 0..2{for k in 0..m.ShearKeys.Len(){const sk=m.ShearKeys[k];if(sk.ClipIndex==ci&&sk.BoneIndex==b&&sk.Axis==axis){c+=1;break;}}}
     return c;
 }
-fn WriteOneAxisTimeline(m:project.Model,prefix:bytes,ci:int32,b:int32,axis:int32,scale:bool)->bytes {var out=CopyBytes(prefix);
+fn WriteOneAxisTimeline(m:Project.Model,prefix:bytes,ci:int32,b:int32,axis:int32,scale:bool)->bytes {var out=CopyBytes(prefix);
     var count=0;
     if(scale){for k in 0..m.ScaleKeys.Len(){const sk=m.ScaleKeys[k];if(sk.ClipIndex==ci&&sk.BoneIndex==b&&sk.Axis==axis){count+=1;}}}
     else{for k in 0..m.ShearKeys.Len(){const sk=m.ShearKeys[k];if(sk.ClipIndex==ci&&sk.BoneIndex==b&&sk.Axis==axis){count+=1;}}}
@@ -139,18 +139,18 @@ fn WriteOneAxisTimeline(m:project.Model,prefix:bytes,ci:int32,b:int32,axis:int32
     out=CatBytes(out,VarInt(kind as int64));out=CatBytes(out,VarInt(count as int64));out=CatBytes(out,VarInt(0));
     var first=true;var prevStep=false;
     if(scale){
-        const setup=project.SetupScale(m,b,axis);
+        const setup=Project.SetupScale(m,b,axis);
         for k in 0..m.ScaleKeys.Len(){const sk=m.ScaleKeys[k];if(sk.ClipIndex!=ci||sk.BoneIndex!=b||sk.Axis!=axis){continue;}var abs=sk.Value;if(sk.Source){abs*=setup;}out=CatBytes(out,CatBytes(F32(sk.Time),F32(abs)));if(!first){if(prevStep){out=CatBytes(out,VarInt(1));}else{out=CatBytes(out,VarInt(0));}}first=false;prevStep=sk.Step;}
     }else{
-        const setup=project.SetupShear(m,b,axis);
+        const setup=Project.SetupShear(m,b,axis);
         for k in 0..m.ShearKeys.Len(){const sk=m.ShearKeys[k];if(sk.ClipIndex!=ci||sk.BoneIndex!=b||sk.Axis!=axis){continue;}var abs=sk.Value;if(sk.Source){abs+=setup;}out=CatBytes(out,CatBytes(F32(sk.Time),F32(abs)));if(!first){if(prevStep){out=CatBytes(out,VarInt(1));}else{out=CatBytes(out,VarInt(0));}}first=false;prevStep=sk.Step;}
     }
     return out;
 }
-fn HasCurve(m:project.Model,ci:int32,b:int32,start:float64,end:float64,ch:int32)->bool {for i in 0..m.Curves.Len(){const c=m.Curves[i];if(c.ClipIndex==ci&&c.BoneIndex==b&&c.Channel==ch&&Math.Abs(c.Start-start)<0.000001&&Math.Abs(c.End-end)<0.000001){return true;}}return false;}
-fn CurveAt(m:project.Model,ci:int32,b:int32,start:float64,end:float64,ch:int32)->project.Curve {for i in 0..m.Curves.Len(){const c=m.Curves[i];if(c.ClipIndex==ci&&c.BoneIndex==b&&c.Channel==ch&&Math.Abs(c.Start-start)<0.000001&&Math.Abs(c.End-end)<0.000001){return new project.Curve{ClipIndex:c.ClipIndex,BoneIndex:c.BoneIndex,Start:c.Start,End:c.End,Channel:c.Channel,X1:c.X1,Y1:c.Y1,X2:c.X2,Y2:c.Y2,Source:[]};}}return new project.Curve{ClipIndex:-1,BoneIndex:-1,Start:0.0,End:0.0,Channel:-1,X1:0.0,Y1:0.0,X2:0.0,Y2:0.0,Source:[]};}
-fn WriteCurveFloats(out:bytes,c:project.Curve)->bytes {var r=CopyBytes(out);return CatBytes(r,CatBytes(F32(c.X1),CatBytes(F32(c.Y1),CatBytes(F32(c.X2),F32(c.Y2)))));}
-fn WriteBoneTimelines(m:project.Model,prefix:bytes,ci:int32,b:int32)->bytes {var out=CopyBytes(prefix);
+fn HasCurve(m:Project.Model,ci:int32,b:int32,start:float64,end:float64,ch:int32)->bool {for i in 0..m.Curves.Len(){const c=m.Curves[i];if(c.ClipIndex==ci&&c.BoneIndex==b&&c.Channel==ch&&Math.Abs(c.Start-start)<0.000001&&Math.Abs(c.End-end)<0.000001){return true;}}return false;}
+fn CurveAt(m:Project.Model,ci:int32,b:int32,start:float64,end:float64,ch:int32)->Project.Curve {for i in 0..m.Curves.Len(){const c=m.Curves[i];if(c.ClipIndex==ci&&c.BoneIndex==b&&c.Channel==ch&&Math.Abs(c.Start-start)<0.000001&&Math.Abs(c.End-end)<0.000001){return new Project.Curve{ClipIndex:c.ClipIndex,BoneIndex:c.BoneIndex,Start:c.Start,End:c.End,Channel:c.Channel,X1:c.X1,Y1:c.Y1,X2:c.X2,Y2:c.Y2,Source:[]};}}return new Project.Curve{ClipIndex:-1,BoneIndex:-1,Start:0.0,End:0.0,Channel:-1,X1:0.0,Y1:0.0,X2:0.0,Y2:0.0,Source:[]};}
+fn WriteCurveFloats(out:bytes,c:Project.Curve)->bytes {var r=CopyBytes(out);return CatBytes(r,CatBytes(F32(c.X1),CatBytes(F32(c.Y1),CatBytes(F32(c.X2),F32(c.Y2)))));}
+fn WriteBoneTimelines(m:Project.Model,prefix:bytes,ci:int32,b:int32)->bytes {var out=CopyBytes(prefix);
     const clip=m.Clips[ci];
     var keyCount=0;for k in 0..clip.Keys.Len(){if(clip.Keys[k].BoneIndex==b){keyCount+=1;}}
     const tl=BoneTimelineCount(m,ci,b);if(tl==0){return out;}
@@ -170,9 +170,9 @@ fn WriteBoneTimelines(m:project.Model,prefix:bytes,ci:int32,b:int32)->bytes {var
     for axis in 0..2{out=WriteOneAxisTimeline(m,out,ci,b,axis,false);}
     return out;
 }
-fn EventDefIndex(m:project.Model,name:string)->int32 {for i in 0..m.EventDefinitions.Len(){if(m.EventDefinitions[i].Name==name){return i;}}return -1;}
-pub fn Encode(m:project.Model,version:string)->BinExport {
-    const r=core.EncodeFull(m,version);return new BinExport{Ok:r.Ok,Error:r.Error,Data:r.Data};
+fn EventDefIndex(m:Project.Model,name:string)->int32 {for i in 0..m.EventDefinitions.Len(){if(m.EventDefinitions[i].Name==name){return i;}}return -1;}
+pub fn Encode(m:Project.Model,version:string)->BinExport {
+    const r=Core.EncodeFull(m,version);return new BinExport{Ok:r.Ok,Error:r.Error,Data:r.Data};
 }
 class RawMeshVertex { X:float64; Y:float64; B:[int32]; Xs:[float64]; Ys:[float64]; W:[int32]; }
 fn RawVertex(x:float64,y:float64)->RawMeshVertex {return new RawMeshVertex{X:x,Y:y,B:[],Xs:[],Ys:[],W:[]};}
@@ -185,17 +185,17 @@ fn RawAddInf(v:RawMeshVertex,bone:int32,x:float64,y:float64,w:int32)->RawMeshVer
     for i in at..v.B.Len(){nb.Push(v.B[i]);nx.Push(v.Xs[i]);ny.Push(v.Ys[i]);nw.Push(v.W[i]);}
     return new RawMeshVertex{X:v.X,Y:v.Y,B:nb,Xs:nx,Ys:ny,W:nw};
 }
-fn RawToMeshVertex(v:RawMeshVertex,u:float64,vv:float64)->project.MeshVertex {
-    var infs:[project.MeshInfluence]=[];
-    for i in 0..v.B.Len(){infs.Push(new project.MeshInfluence{BoneIndex:v.B[i],X:v.Xs[i],Y:v.Ys[i],WeightUnits:v.W[i]});}
-    return new project.MeshVertex{U:u,V:vv,Influences:infs};
+fn RawToMeshVertex(v:RawMeshVertex,u:float64,vv:float64)->Project.MeshVertex {
+    var infs:[Project.MeshInfluence]=[];
+    for i in 0..v.B.Len(){infs.Push(new Project.MeshInfluence{BoneIndex:v.B[i],X:v.Xs[i],Y:v.Ys[i],WeightUnits:v.W[i]});}
+    return new Project.MeshVertex{U:u,V:vv,Influences:infs};
 }
 // ---------- reader ----------
 fn CoreCheck(data:bytes)->int64 {
     var h:int64=5381;for i in 0..data.Len(){h=(h*33+(data[i] as int64))%2147483647;}return h;
 }
-fn TryBinaryExtension(data:bytes)->project.DecodeResult {
-    const none=new project.DecodeResult{Ok:false,Value:project.NewEmpty(""),Error:""};
+fn TryBinaryExtension(data:bytes)->Project.DecodeResult {
+    const none=new Project.DecodeResult{Ok:false,Value:Project.NewEmpty(""),Error:""};
     const n=data.Len();if(n<8){return none;}
     var i:int32=n-5;
     while(i>=2){
@@ -204,7 +204,7 @@ fn TryBinaryExtension(data:bytes)->project.DecodeResult {
             const len=r.Var();const hash=r.Var();
             if(r.Ok&&len>=0&&r.Pos+(len as int32)==n&&hash==CoreCheck(data.Slice(0,i))){
                 const spx=data.Slice(r.Pos,n).AsString();
-                const restored=project.Decode(spx);
+                const restored=Project.Decode(spx);
                 if(restored.Ok){return restored;}
             }
         }
@@ -212,145 +212,145 @@ fn TryBinaryExtension(data:bytes)->project.DecodeResult {
     }
     return none;
 }
-pub fn DecodeCore(data:bytes,name:string)->project.DecodeResult {const r=core.DecodeFull(data,name);return r;
+pub fn DecodeCore(data:bytes,name:string)->Project.DecodeResult {const r=Core.DecodeFull(data,name);return r;
 }
-pub fn DecodeCoreOld(data:bytes,name:string)->project.DecodeResult {
+pub fn DecodeCoreOld(data:bytes,name:string)->Project.DecodeResult {
     var r=new BinCursor{Data:CopyBytes(data),Pos:0,Ok:true,Error:""};
-    const h1=r.U32();const h2=r.U32();const version=r.Str();if(!r.Ok){return new project.DecodeResult{Ok:false,Value:project.NewEmpty(name),Error:r.Error};}
-    if(!version.StartsWith("4.3")){return new project.DecodeResult{Ok:false,Value:project.NewEmpty(name),Error:"binary version must be 4.3.x"};}
+    const h1=r.U32();const h2=r.U32();const version=r.Str();if(!r.Ok){return new Project.DecodeResult{Ok:false,Value:Project.NewEmpty(name),Error:r.Error};}
+    if(!version.StartsWith("4.3")){return new Project.DecodeResult{Ok:false,Value:Project.NewEmpty(name),Error:"binary version must be 4.3.x"};}
     const hx=r.F64();const hy=r.F64();const hw=r.F64();const hh=r.F64();const href=r.F64();const nonessential=r.Byte();
     if(nonessential!=0){const fps=r.F64();const img=r.Str();const aud=r.Str();}
-    const sc=r.Var();if(!r.Ok||sc<0||sc>4096){return new project.DecodeResult{Ok:false,Value:project.NewEmpty(name),Error:"invalid string table"};}
+    const sc=r.Var();if(!r.Ok||sc<0||sc>4096){return new Project.DecodeResult{Ok:false,Value:Project.NewEmpty(name),Error:"invalid string table"};}
     var strs:[string]=[];for i in 0..(sc as int32){strs.Push(r.Str());}
-    var m=project.NewEmpty(name);
+    var m=Project.NewEmpty(name);
     // bones
-    const bn=r.Var();if(!r.Ok||bn<0||bn>256){return new project.DecodeResult{Ok:false,Value:m,Error:"invalid bone count"};}
-    for i in 0..(bn as int32){const bname=r.Str();if(bname==""){return new project.DecodeResult{Ok:false,Value:m,Error:"empty bone name"};}
-        var parent:int32=-1;if(i>0){parent=r.Var() as int32;if(parent<0||parent>=i){return new project.DecodeResult{Ok:false,Value:m,Error:"invalid parent index"};}}
+    const bn=r.Var();if(!r.Ok||bn<0||bn>256){return new Project.DecodeResult{Ok:false,Value:m,Error:"invalid bone count"};}
+    for i in 0..(bn as int32){const bname=r.Str();if(bname==""){return new Project.DecodeResult{Ok:false,Value:m,Error:"empty bone name"};}
+        var parent:int32=-1;if(i>0){parent=r.Var() as int32;if(parent<0||parent>=i){return new Project.DecodeResult{Ok:false,Value:m,Error:"invalid parent index"};}}
         const rot=r.F64();const x=r.F64();const y=r.F64();const sx=r.F64();const sy=r.F64();const shx=r.F64();const shy=r.F64();const inherit=r.Byte();const length=r.F64();const skin=r.Byte();
         if(nonessential!=0){const col=r.U32();const icon=r.Str();const scx=r.F64();const scy=r.F64();const vis=r.Byte();}
-        if(!r.Ok){return new project.DecodeResult{Ok:false,Value:m,Error:r.Error};}
-        if(inherit!=0){return new project.DecodeResult{Ok:false,Value:m,Error:"binary inheritance modes other than normal are not yet supported"};}
-        if(skin!=0){return new project.DecodeResult{Ok:false,Value:m,Error:"bone skin-required flag is not representable"};}
-        if(sx!=1.0||sy!=1.0){m.BoneScales.Push(new project.BoneScale{BoneIndex:i,X:sx,Y:sy});}
-        if(shx!=0.0||shy!=0.0){m.BoneShears.Push(new project.BoneShear{BoneIndex:i,X:shx,Y:shy});}
-        m.Bones.Push(new project.Bone{Name:bname,Parent:parent,X:x,Y:y,Rotation:rot,Length:length});
+        if(!r.Ok){return new Project.DecodeResult{Ok:false,Value:m,Error:r.Error};}
+        if(inherit!=0){return new Project.DecodeResult{Ok:false,Value:m,Error:"binary inheritance modes other than normal are not yet supported"};}
+        if(skin!=0){return new Project.DecodeResult{Ok:false,Value:m,Error:"bone skin-required flag is not representable"};}
+        if(sx!=1.0||sy!=1.0){m.BoneScales.Push(new Project.BoneScale{BoneIndex:i,X:sx,Y:sy});}
+        if(shx!=0.0||shy!=0.0){m.BoneShears.Push(new Project.BoneShear{BoneIndex:i,X:shx,Y:shy});}
+        m.Bones.Push(new Project.Bone{Name:bname,Parent:parent,X:x,Y:y,Rotation:rot,Length:length});
     }
     // slots
-    const sn=r.Var();if(!r.Ok||sn<0||sn>256){return new project.DecodeResult{Ok:false,Value:m,Error:"invalid slot count"};}
+    const sn=r.Var();if(!r.Ok||sn<0||sn>256){return new Project.DecodeResult{Ok:false,Value:m,Error:"invalid slot count"};}
     for i in 0..(sn as int32){const sname=r.Str();const bi=r.Var() as int32;const col=r.I32();const dark=r.I32();const att=r.StrRef(strs);const blend=r.Var();if(nonessential!=0){const vis=r.Byte();}
-        if(!r.Ok){return new project.DecodeResult{Ok:false,Value:m,Error:r.Error};}
-        if(bi<0||bi>=m.Bones.Len()){return new project.DecodeResult{Ok:false,Value:m,Error:"slot bone index out of bounds"};}
-        if(blend!=0){return new project.DecodeResult{Ok:false,Value:m,Error:"non-normal slot blend not yet supported"};}
-        m.Slots.Push(new project.RegionSlot{Id:sname,Name:sname,BoneIndex:bi,AssetPath:att,X:0.0,Y:0.0,Rotation:0.0,Width:0.0,Height:0.0});
+        if(!r.Ok){return new Project.DecodeResult{Ok:false,Value:m,Error:r.Error};}
+        if(bi<0||bi>=m.Bones.Len()){return new Project.DecodeResult{Ok:false,Value:m,Error:"slot bone index out of bounds"};}
+        if(blend!=0){return new Project.DecodeResult{Ok:false,Value:m,Error:"non-normal slot blend not yet supported"};}
+        m.Slots.Push(new Project.RegionSlot{Id:sname,Name:sname,BoneIndex:bi,AssetPath:att,X:0.0,Y:0.0,Rotation:0.0,Width:0.0,Height:0.0});
     }
-    const cn=r.Var();if(cn!=0){return new project.DecodeResult{Ok:false,Value:m,Error:"binary constraints are not yet supported"};}
+    const cn=r.Var();if(cn!=0){return new Project.DecodeResult{Ok:false,Value:m,Error:"binary constraints are not yet supported"};}
     // default skin
     const origSlotCount=m.Slots.Len();
     var synth:[bool]=[];for i in 0..origSlotCount{synth.Push(false);}
-    const groups=r.Var();if(!r.Ok||groups<0||groups>256){return new project.DecodeResult{Ok:false,Value:m,Error:"invalid default skin"};}
-    for g in 0..(groups as int32){const slotIndex=r.Var() as int32;const items=r.Var() as int32;if(slotIndex<0||slotIndex>=m.Slots.Len()||items<0||items>16){return new project.DecodeResult{Ok:false,Value:m,Error:"invalid skin slot group"};}
+    const groups=r.Var();if(!r.Ok||groups<0||groups>256){return new Project.DecodeResult{Ok:false,Value:m,Error:"invalid default skin"};}
+    for g in 0..(groups as int32){const slotIndex=r.Var() as int32;const items=r.Var() as int32;if(slotIndex<0||slotIndex>=m.Slots.Len()||items<0||items>16){return new Project.DecodeResult{Ok:false,Value:m,Error:"invalid skin slot group"};}
         for it in 0..items{const placeholder=r.StrRef(strs);const flags=r.Byte() as int32;const kind=flags%8;
             if(kind==0){
                 var aname=placeholder;if((flags/8)%2==1){aname=r.StrRef(strs);}var path=aname;if((flags/16)%2==1){path=r.StrRef(strs);}if((flags/32)%2==1){const c=r.I32();}if((flags/64)%2==1){for q in 0..4{const sv=r.Var();}}
                 var rotation:float64=0.0;if((flags/128)%2==1){rotation=r.F64();}const rx=r.F64();const ry=r.F64();const sx=r.F64();const sy=r.F64();const rw=r.F64();const rh=r.F64();
-                if(!r.Ok){return new project.DecodeResult{Ok:false,Value:m,Error:r.Error};}
-                if(sx!=1.0||sy!=1.0){return new project.DecodeResult{Ok:false,Value:m,Error:"region attachment scale is not representable"};}
+                if(!r.Ok){return new Project.DecodeResult{Ok:false,Value:m,Error:r.Error};}
+                if(sx!=1.0||sy!=1.0){return new Project.DecodeResult{Ok:false,Value:m,Error:"region attachment scale is not representable"};}
                 const s=m.Slots[slotIndex];s.AssetPath=path;s.X=rx;s.Y=ry;s.Rotation=rotation;s.Width=rw;s.Height=rh;
             }else if(kind==2){
                 var aname=placeholder;if((flags/8)%2==1){aname=r.StrRef(strs);}var path=aname;if((flags/16)%2==1){path=r.StrRef(strs);}if((flags/32)%2==1){const c=r.I32();}if((flags/64)%2==1){for q in 0..4{const sv=r.Var();}}
                 const weighted=(flags/128)%2==1;
                 const hull=r.Var() as int32;const vc=r.Var() as int32;
-                if(!r.Ok||vc<3||vc>1024||hull<0||hull>vc){return new project.DecodeResult{Ok:false,Value:m,Error:"invalid binary mesh header"};}
+                if(!r.Ok||vc<3||vc>1024||hull<0||hull>vc){return new Project.DecodeResult{Ok:false,Value:m,Error:"invalid binary mesh header"};}
                 var rv:[RawMeshVertex]=[];
                 if(weighted){
                     const total=r.Var() as int32;var consumed:int32=0;
-                    for v in 0..vc{const cnt=r.Var() as int32;if(!r.Ok||cnt<1||cnt>4){return new project.DecodeResult{Ok:false,Value:m,Error:"invalid binary mesh influence count"};}consumed+=1;
+                    for v in 0..vc{const cnt=r.Var() as int32;if(!r.Ok||cnt<1||cnt>4){return new Project.DecodeResult{Ok:false,Value:m,Error:"invalid binary mesh influence count"};}consumed+=1;
                         var vert=RawVertex(0.0,0.0);var sumW:int32=0;
-                        for k in 0..cnt{const bone=r.Var() as int32;if(!r.Ok||bone<0||bone>=m.Bones.Len()){return new project.DecodeResult{Ok:false,Value:m,Error:"invalid binary mesh influence bone"};}const ix=r.F64();const iy=r.F64();const iw=r.F64();if(!r.Ok){return new project.DecodeResult{Ok:false,Value:m,Error:r.Error};}var units=((iw*1000000.0)+0.5) as int32;if(k==cnt-1){units=1000000-sumW;}if(units<=0){return new project.DecodeResult{Ok:false,Value:m,Error:"invalid binary mesh weight"};}sumW+=units;vert=RawAddInf(vert,bone,ix,iy,units);consumed+=1;}
-                        if(sumW!=1000000){return new project.DecodeResult{Ok:false,Value:m,Error:"binary mesh weights do not total 1"};}rv.Push(vert);
+                        for k in 0..cnt{const bone=r.Var() as int32;if(!r.Ok||bone<0||bone>=m.Bones.Len()){return new Project.DecodeResult{Ok:false,Value:m,Error:"invalid binary mesh influence bone"};}const ix=r.F64();const iy=r.F64();const iw=r.F64();if(!r.Ok){return new Project.DecodeResult{Ok:false,Value:m,Error:r.Error};}var units=((iw*1000000.0)+0.5) as int32;if(k==cnt-1){units=1000000-sumW;}if(units<=0){return new Project.DecodeResult{Ok:false,Value:m,Error:"invalid binary mesh weight"};}sumW+=units;vert=RawAddInf(vert,bone,ix,iy,units);consumed+=1;}
+                        if(sumW!=1000000){return new Project.DecodeResult{Ok:false,Value:m,Error:"binary mesh weights do not total 1"};}rv.Push(vert);
                     }
-                    if(consumed!=total){return new project.DecodeResult{Ok:false,Value:m,Error:"binary mesh weighted total mismatch"};}
+                    if(consumed!=total){return new Project.DecodeResult{Ok:false,Value:m,Error:"binary mesh weighted total mismatch"};}
                 }else{
                     const bone=m.Slots[slotIndex].BoneIndex;
-                    for v in 0..vc{const ix=r.F64();const iy=r.F64();if(!r.Ok){return new project.DecodeResult{Ok:false,Value:m,Error:r.Error};}const vert=RawAddInf(RawVertex(ix,iy),bone,ix,iy,1000000);rv.Push(vert);}
+                    for v in 0..vc{const ix=r.F64();const iy=r.F64();if(!r.Ok){return new Project.DecodeResult{Ok:false,Value:m,Error:r.Error};}const vert=RawAddInf(RawVertex(ix,iy),bone,ix,iy,1000000);rv.Push(vert);}
                 }
-                const tris=(vc*2-hull-2)*3;if(tris<0){return new project.DecodeResult{Ok:false,Value:m,Error:"invalid binary mesh hull"};}
+                const tris=(vc*2-hull-2)*3;if(tris<0){return new Project.DecodeResult{Ok:false,Value:m,Error:"invalid binary mesh hull"};}
                 var uvs:[float64]=[];for v in 0..vc*2{uvs.Push(r.F64());}
-                var verts:[project.MeshVertex]=[];for v in 0..vc{verts.Push(RawToMeshVertex(rv[v],uvs[v*2],uvs[v*2+1]));}
-                if(!r.Ok){return new project.DecodeResult{Ok:false,Value:m,Error:r.Error};}
-                var indices:[int32]=[];for v in 0..tris{const idx=r.Var() as int32;if(!r.Ok||idx<0||idx>=vc){return new project.DecodeResult{Ok:false,Value:m,Error:"binary mesh triangle index out of bounds"};}indices.Push(idx);}
-                const tls=r.Var() as int32;if(!r.Ok||tls<0||tls>256){return new project.DecodeResult{Ok:false,Value:m,Error:"invalid binary mesh timeline slots"};}
+                var verts:[Project.MeshVertex]=[];for v in 0..vc{verts.Push(RawToMeshVertex(rv[v],uvs[v*2],uvs[v*2+1]));}
+                if(!r.Ok){return new Project.DecodeResult{Ok:false,Value:m,Error:r.Error};}
+                var indices:[int32]=[];for v in 0..tris{const idx=r.Var() as int32;if(!r.Ok||idx<0||idx>=vc){return new Project.DecodeResult{Ok:false,Value:m,Error:"binary mesh triangle index out of bounds"};}indices.Push(idx);}
+                const tls=r.Var() as int32;if(!r.Ok||tls<0||tls>256){return new Project.DecodeResult{Ok:false,Value:m,Error:"invalid binary mesh timeline slots"};}
                 for q in 0..tls{const sidx=r.Var();}
                 var edges:[int32]=[];var mw:float64=0.0;var mh:float64=0.0;var mask:int32=0;
-                if(nonessential!=0){const ec=r.Var() as int32;if(!r.Ok||ec<0||ec>6144){return new project.DecodeResult{Ok:false,Value:m,Error:"invalid binary mesh edges"};}for q in 0..ec{const ev=r.Var() as int32;edges.Push(ev);}mw=r.F64();mh=r.F64();}
-                if(!r.Ok){return new project.DecodeResult{Ok:false,Value:m,Error:r.Error};}
+                if(nonessential!=0){const ec=r.Var() as int32;if(!r.Ok||ec<0||ec>6144){return new Project.DecodeResult{Ok:false,Value:m,Error:"invalid binary mesh edges"};}for q in 0..ec{const ev=r.Var() as int32;edges.Push(ev);}mw=r.F64();mh=r.F64();}
+                if(!r.Ok){return new Project.DecodeResult{Ok:false,Value:m,Error:r.Error};}
                 if(hull>0){mask+=1;}if(edges.Len()>0){mask+=2;}if(mw!=0.0){mask+=4;}if(mh!=0.0){mask+=8;}
-                m.Meshes.Push(new project.MeshSlot{Id:placeholder,Name:aname,AssetPath:path,Vertices:verts,Indices:indices});
-                if(mask>0){var escale=0;if(edges.Len()>0){escale=1;}m.MeshMetadata.Push(new project.MeshMetadata{Id:placeholder,Mask:mask,Hull:hull,EdgeScale:escale,Edges:edges,Width:mw,Height:mh});}
+                m.Meshes.Push(new Project.MeshSlot{Id:placeholder,Name:aname,AssetPath:path,Vertices:verts,Indices:indices});
+                if(mask>0){var escale=0;if(edges.Len()>0){escale=1;}m.MeshMetadata.Push(new Project.MeshMetadata{Id:placeholder,Mask:mask,Hull:hull,EdgeScale:escale,Edges:edges,Width:mw,Height:mh});}
                 if(slotIndex<origSlotCount && m.Slots[slotIndex].Id==placeholder && m.Slots[slotIndex].AssetPath==placeholder){synth[slotIndex]=true;}
-            }else{return new project.DecodeResult{Ok:false,Value:m,Error:"unsupported binary attachment type"};}
+            }else{return new Project.DecodeResult{Ok:false,Value:m,Error:"unsupported binary attachment type"};}
         }
     }
-    const extraSkins=r.Var();if(extraSkins!=0){return new project.DecodeResult{Ok:false,Value:m,Error:"non-default skins are not yet supported"};}
-    var keptSlots:[project.RegionSlot]=[];for i in 0..m.Slots.Len(){if(!synth[i]){keptSlots.Push(m.Slots[i]);}}m.Slots=keptSlots;
+    const extraSkins=r.Var();if(extraSkins!=0){return new Project.DecodeResult{Ok:false,Value:m,Error:"non-default skins are not yet supported"};}
+    var keptSlots:[Project.RegionSlot]=[];for i in 0..m.Slots.Len(){if(!synth[i]){keptSlots.Push(m.Slots[i]);}}m.Slots=keptSlots;
     // events
-    const evn=r.Var();if(!r.Ok||evn<0||evn>1024){return new project.DecodeResult{Ok:false,Value:m,Error:"invalid event definitions"};}
-    for i in 0..(evn as int32){const en=r.Str();const ei=r.Signed() as int32;const ef=r.F64();const et=r.Str();const au=r.Str();if(au!=""){const vol=r.F64();const bal=r.F64();}if(!r.Ok){return new project.DecodeResult{Ok:false,Value:m,Error:r.Error};}if(au!=""){return new project.DecodeResult{Ok:false,Value:m,Error:"event audio paths are not representable"};}m.EventDefinitions.Push(new project.EventDefinition{Name:en,Integer:ei,Number:ef,Text:et});}
+    const evn=r.Var();if(!r.Ok||evn<0||evn>1024){return new Project.DecodeResult{Ok:false,Value:m,Error:"invalid event definitions"};}
+    for i in 0..(evn as int32){const en=r.Str();const ei=r.Signed() as int32;const ef=r.F64();const et=r.Str();const au=r.Str();if(au!=""){const vol=r.F64();const bal=r.F64();}if(!r.Ok){return new Project.DecodeResult{Ok:false,Value:m,Error:r.Error};}if(au!=""){return new Project.DecodeResult{Ok:false,Value:m,Error:"event audio paths are not representable"};}m.EventDefinitions.Push(new Project.EventDefinition{Name:en,Integer:ei,Number:ef,Text:et});}
     // animations
-    const an=r.Var();if(!r.Ok||an<0||an>128){return new project.DecodeResult{Ok:false,Value:m,Error:"invalid animation count"};}
+    const an=r.Var();if(!r.Ok||an<0||an>128){return new Project.DecodeResult{Ok:false,Value:m,Error:"invalid animation count"};}
     var rawTracks:[RawTrack]=[];var eventSerial:int32=0;
-    for a in 0..(an as int32){const aname=r.Str();const declared=r.Var();const slotGroups=r.Var();if(slotGroups!=0){return new project.DecodeResult{Ok:false,Value:m,Error:"slot timelines are not yet supported"};}
-        m.Clips.Push(new project.Clip{Name:aname,Duration:0.0,Keys:[]});const clipIndex=m.Clips.Len()-1;
-        const boneGroups=r.Var();if(!r.Ok||boneGroups<0||boneGroups>256){return new project.DecodeResult{Ok:false,Value:m,Error:"invalid bone timeline groups"};}
-        for g in 0..(boneGroups as int32){const bi=r.Var() as int32;const tc=r.Var() as int32;if(bi<0||bi>=m.Bones.Len()||tc<0||tc>10){return new project.DecodeResult{Ok:false,Value:m,Error:"invalid bone timeline"};}
-            for t in 0..tc{const kind=r.Byte() as int32;const frames=r.Var() as int32;const bezierCount=r.Var();if(!r.Ok||frames<1||frames>10000){return new project.DecodeResult{Ok:false,Value:m,Error:"invalid timeline frame count"};}
+    for a in 0..(an as int32){const aname=r.Str();const declared=r.Var();const slotGroups=r.Var();if(slotGroups!=0){return new Project.DecodeResult{Ok:false,Value:m,Error:"slot timelines are not yet supported"};}
+        m.Clips.Push(new Project.Clip{Name:aname,Duration:0.0,Keys:[]});const clipIndex=m.Clips.Len()-1;
+        const boneGroups=r.Var();if(!r.Ok||boneGroups<0||boneGroups>256){return new Project.DecodeResult{Ok:false,Value:m,Error:"invalid bone timeline groups"};}
+        for g in 0..(boneGroups as int32){const bi=r.Var() as int32;const tc=r.Var() as int32;if(bi<0||bi>=m.Bones.Len()||tc<0||tc>10){return new Project.DecodeResult{Ok:false,Value:m,Error:"invalid bone timeline"};}
+            for t in 0..tc{const kind=r.Byte() as int32;const frames=r.Var() as int32;const bezierCount=r.Var();if(!r.Ok||frames<1||frames>10000){return new Project.DecodeResult{Ok:false,Value:m,Error:"invalid timeline frame count"};}
                 var entries=2;
-                if(kind==1||kind==4||kind==7){entries=3;}else if(kind==0||kind==5||kind==6||kind==8||kind==9){entries=2;}else{return new project.DecodeResult{Ok:false,Value:m,Error:"unsupported bone timeline kind"};}
+                if(kind==1||kind==4||kind==7){entries=3;}else if(kind==0||kind==5||kind==6||kind==8||kind==9){entries=2;}else{return new Project.DecodeResult{Ok:false,Value:m,Error:"unsupported bone timeline kind"};}
                 var times:[float64]=[];var va:[float64]=[];var vb:[float64]=[];var steps:[bool]=[];var bez:int64=0;
-                for f in 0..frames{const ft=r.F64();const fa=r.F64();var fb:float64=0.0;if(entries==3){fb=r.F64();}if(!r.Ok){return new project.DecodeResult{Ok:false,Value:m,Error:r.Error};}times.Push(ft);va.Push(fa);vb.Push(fb);steps.Push(false);if(f>0){const cv=r.Byte();if(cv==1){steps[f-1]=true;}else if(cv==2){const pts=(entries-1)*4;var vals:[float64]=[];for q in 0..pts{const cf=r.F64();vals.Push(cf);}if(!r.Ok){return new project.DecodeResult{Ok:false,Value:m,Error:r.Error};}bez+=entries-1;if(entries==2){m.Curves.Push(new project.Curve{ClipIndex:clipIndex,BoneIndex:bi,Start:times[f-1],End:ft,Channel:2,X1:vals[0],Y1:vals[1],X2:vals[2],Y2:vals[3],Source:[]});}else if(entries==3){m.Curves.Push(new project.Curve{ClipIndex:clipIndex,BoneIndex:bi,Start:times[f-1],End:ft,Channel:0,X1:vals[0],Y1:vals[1],X2:vals[2],Y2:vals[3],Source:[]});m.Curves.Push(new project.Curve{ClipIndex:clipIndex,BoneIndex:bi,Start:times[f-1],End:ft,Channel:1,X1:vals[4],Y1:vals[5],X2:vals[6],Y2:vals[7],Source:[]});}}else if(cv!=0){return new project.DecodeResult{Ok:false,Value:m,Error:"unknown curve type"};}}}
-                if(bez!=bezierCount){return new project.DecodeResult{Ok:false,Value:m,Error:"bezier count mismatch"};}
+                for f in 0..frames{const ft=r.F64();const fa=r.F64();var fb:float64=0.0;if(entries==3){fb=r.F64();}if(!r.Ok){return new Project.DecodeResult{Ok:false,Value:m,Error:r.Error};}times.Push(ft);va.Push(fa);vb.Push(fb);steps.Push(false);if(f>0){const cv=r.Byte();if(cv==1){steps[f-1]=true;}else if(cv==2){const pts=(entries-1)*4;var vals:[float64]=[];for q in 0..pts{const cf=r.F64();vals.Push(cf);}if(!r.Ok){return new Project.DecodeResult{Ok:false,Value:m,Error:r.Error};}bez+=entries-1;if(entries==2){m.Curves.Push(new Project.Curve{ClipIndex:clipIndex,BoneIndex:bi,Start:times[f-1],End:ft,Channel:2,X1:vals[0],Y1:vals[1],X2:vals[2],Y2:vals[3],Source:[]});}else if(entries==3){m.Curves.Push(new Project.Curve{ClipIndex:clipIndex,BoneIndex:bi,Start:times[f-1],End:ft,Channel:0,X1:vals[0],Y1:vals[1],X2:vals[2],Y2:vals[3],Source:[]});m.Curves.Push(new Project.Curve{ClipIndex:clipIndex,BoneIndex:bi,Start:times[f-1],End:ft,Channel:1,X1:vals[4],Y1:vals[5],X2:vals[6],Y2:vals[7],Source:[]});}}else if(cv!=0){return new Project.DecodeResult{Ok:false,Value:m,Error:"unknown curve type"};}}}
+                if(bez!=bezierCount){return new Project.DecodeResult{Ok:false,Value:m,Error:"bezier count mismatch"};}
                 rawTracks.Push(new RawTrack{ClipIndex:clipIndex,BoneIndex:bi,Kind:kind,Times:times,VA:va,VB:vb,Steps:steps});
             }
         }
-        for q in 0..5{const cz=r.Var();if(cz!=0){return new project.DecodeResult{Ok:false,Value:m,Error:"constraint timelines are not yet supported"};}}
-        const attc=r.Var();if(attc!=0){return new project.DecodeResult{Ok:false,Value:m,Error:"attachment timelines are not yet supported"};}
-        const doFrames=r.Var();if(doFrames!=0){return new project.DecodeResult{Ok:false,Value:m,Error:"draw-order timelines are not yet supported"};}
-        const doFolders=r.Var();if(doFolders!=0){return new project.DecodeResult{Ok:false,Value:m,Error:"draw-order folder timelines are not yet supported"};}
-        const evFrames=r.Var() as int32;if(!r.Ok||evFrames<0||evFrames>4096){return new project.DecodeResult{Ok:false,Value:m,Error:"invalid event timeline"};}
-        for q in 0..evFrames{const ft=r.F64();const ei=r.Var() as int32;const iv=r.Signed() as int32;const fv=r.F64();const tv=r.Str();if(!r.Ok||ei<0||ei>=m.EventDefinitions.Len()){return new project.DecodeResult{Ok:false,Value:m,Error:"invalid binary event key"};}eventSerial+=1;m.EventKeys.Push(new project.EventKey{Id:"evb-"+ToString(clipIndex)+"-"+ToString(eventSerial),ClipIndex:clipIndex,Time:ft,Name:m.EventDefinitions[ei].Name,OverrideMask:7,Integer:iv,Number:fv,Text:tv});}
+        for q in 0..5{const cz=r.Var();if(cz!=0){return new Project.DecodeResult{Ok:false,Value:m,Error:"constraint timelines are not yet supported"};}}
+        const attc=r.Var();if(attc!=0){return new Project.DecodeResult{Ok:false,Value:m,Error:"attachment timelines are not yet supported"};}
+        const doFrames=r.Var();if(doFrames!=0){return new Project.DecodeResult{Ok:false,Value:m,Error:"draw-order timelines are not yet supported"};}
+        const doFolders=r.Var();if(doFolders!=0){return new Project.DecodeResult{Ok:false,Value:m,Error:"draw-order folder timelines are not yet supported"};}
+        const evFrames=r.Var() as int32;if(!r.Ok||evFrames<0||evFrames>4096){return new Project.DecodeResult{Ok:false,Value:m,Error:"invalid event timeline"};}
+        for q in 0..evFrames{const ft=r.F64();const ei=r.Var() as int32;const iv=r.Signed() as int32;const fv=r.F64();const tv=r.Str();if(!r.Ok||ei<0||ei>=m.EventDefinitions.Len()){return new Project.DecodeResult{Ok:false,Value:m,Error:"invalid binary event key"};}eventSerial+=1;m.EventKeys.Push(new Project.EventKey{Id:"evb-"+ToString(clipIndex)+"-"+ToString(eventSerial),ClipIndex:clipIndex,Time:ft,Name:m.EventDefinitions[ei].Name,OverrideMask:7,Integer:iv,Number:fv,Text:tv});}
         if(nonessential!=0){const acol=r.I32();}
-        if(!r.Ok){return new project.DecodeResult{Ok:false,Value:m,Error:r.Error};}
+        if(!r.Ok){return new Project.DecodeResult{Ok:false,Value:m,Error:r.Error};}
     }    // merge raw tracks into unified clip keys
     for ci in 0..m.Clips.Len(){
         for b in 0..m.Bones.Len(){var rt:int32=-1;var tt:int32=-1;for q in 0..rawTracks.Len(){const tr=rawTracks[q];if(tr.ClipIndex==ci&&tr.BoneIndex==b){if(tr.Kind==0){rt=q;}else if(tr.Kind==1){tt=q;}}}
-            if(rt<0&&tt<0){continue;}if(rt<0||tt<0){return new project.DecodeResult{Ok:false,Value:m,Error:"separate-only bone timelines are not representable in native keys"};}
-            const rk=rawTracks[rt];const tk=rawTracks[tt];if(rk.Times.Len()!=tk.Times.Len()){return new project.DecodeResult{Ok:false,Value:m,Error:"mismatched rotate/translate key times"};}
-            for f in 0..rk.Times.Len(){if(rk.Times[f]!=tk.Times[f]){return new project.DecodeResult{Ok:false,Value:m,Error:"mismatched rotate/translate key times"};}
-                var mask=0;if(f<rk.Steps.Len()&&rk.Steps[f]){mask+=4;}if(f<tk.Steps.Len()&&tk.Steps[f]){mask+=3;}m.Clips[ci].Keys.Push(new project.Key{BoneIndex:b,StepMask:mask,Time:rk.Times[f],X:tk.VA[f],Y:tk.VB[f],Rotation:rk.VA[f]});
+            if(rt<0&&tt<0){continue;}if(rt<0||tt<0){return new Project.DecodeResult{Ok:false,Value:m,Error:"separate-only bone timelines are not representable in native keys"};}
+            const rk=rawTracks[rt];const tk=rawTracks[tt];if(rk.Times.Len()!=tk.Times.Len()){return new Project.DecodeResult{Ok:false,Value:m,Error:"mismatched rotate/translate key times"};}
+            for f in 0..rk.Times.Len(){if(rk.Times[f]!=tk.Times[f]){return new Project.DecodeResult{Ok:false,Value:m,Error:"mismatched rotate/translate key times"};}
+                var mask=0;if(f<rk.Steps.Len()&&rk.Steps[f]){mask+=4;}if(f<tk.Steps.Len()&&tk.Steps[f]){mask+=3;}m.Clips[ci].Keys.Push(new Project.Key{BoneIndex:b,StepMask:mask,Time:rk.Times[f],X:tk.VA[f],Y:tk.VB[f],Rotation:rk.VA[f]});
             }
         }
         for q in 0..rawTracks.Len(){const tr=rawTracks[q];if(tr.ClipIndex!=ci||tr.Kind<4){continue;}
             for f in 0..tr.Times.Len(){var step=false;if(f<tr.Steps.Len()){step=tr.Steps[f];}
-                if(tr.Kind==4){m.ScaleKeys.Push(new project.ScaleKey{ClipIndex:ci,BoneIndex:tr.BoneIndex,Axis:0,Time:tr.Times[f],Value:tr.VA[f],Source:false,Step:step});m.ScaleKeys.Push(new project.ScaleKey{ClipIndex:ci,BoneIndex:tr.BoneIndex,Axis:1,Time:tr.Times[f],Value:tr.VB[f],Source:false,Step:step});}
-                else if(tr.Kind==5||tr.Kind==6){m.ScaleKeys.Push(new project.ScaleKey{ClipIndex:ci,BoneIndex:tr.BoneIndex,Axis:tr.Kind-5,Time:tr.Times[f],Value:tr.VA[f],Source:false,Step:step});}
-                else if(tr.Kind==7){m.ShearKeys.Push(new project.ShearKey{ClipIndex:ci,BoneIndex:tr.BoneIndex,Axis:0,Time:tr.Times[f],Value:tr.VA[f],Source:false,Step:step});m.ShearKeys.Push(new project.ShearKey{ClipIndex:ci,BoneIndex:tr.BoneIndex,Axis:1,Time:tr.Times[f],Value:tr.VB[f],Source:false,Step:step});}
-                else if(tr.Kind==8||tr.Kind==9){m.ShearKeys.Push(new project.ShearKey{ClipIndex:ci,BoneIndex:tr.BoneIndex,Axis:tr.Kind-8,Time:tr.Times[f],Value:tr.VA[f],Source:false,Step:step});}
+                if(tr.Kind==4){m.ScaleKeys.Push(new Project.ScaleKey{ClipIndex:ci,BoneIndex:tr.BoneIndex,Axis:0,Time:tr.Times[f],Value:tr.VA[f],Source:false,Step:step});m.ScaleKeys.Push(new Project.ScaleKey{ClipIndex:ci,BoneIndex:tr.BoneIndex,Axis:1,Time:tr.Times[f],Value:tr.VB[f],Source:false,Step:step});}
+                else if(tr.Kind==5||tr.Kind==6){m.ScaleKeys.Push(new Project.ScaleKey{ClipIndex:ci,BoneIndex:tr.BoneIndex,Axis:tr.Kind-5,Time:tr.Times[f],Value:tr.VA[f],Source:false,Step:step});}
+                else if(tr.Kind==7){m.ShearKeys.Push(new Project.ShearKey{ClipIndex:ci,BoneIndex:tr.BoneIndex,Axis:0,Time:tr.Times[f],Value:tr.VA[f],Source:false,Step:step});m.ShearKeys.Push(new Project.ShearKey{ClipIndex:ci,BoneIndex:tr.BoneIndex,Axis:1,Time:tr.Times[f],Value:tr.VB[f],Source:false,Step:step});}
+                else if(tr.Kind==8||tr.Kind==9){m.ShearKeys.Push(new Project.ShearKey{ClipIndex:ci,BoneIndex:tr.BoneIndex,Axis:tr.Kind-8,Time:tr.Times[f],Value:tr.VA[f],Source:false,Step:step});}
             }
         }
     }
     for ci in 0..m.Clips.Len(){var mt:float64=0.0;for k in 0..m.Clips[ci].Keys.Len(){if(m.Clips[ci].Keys[k].Time>mt){mt=m.Clips[ci].Keys[k].Time;}}for k in 0..m.ScaleKeys.Len(){if(m.ScaleKeys[k].ClipIndex==ci&&m.ScaleKeys[k].Time>mt){mt=m.ScaleKeys[k].Time;}}for k in 0..m.ShearKeys.Len(){if(m.ShearKeys[k].ClipIndex==ci&&m.ShearKeys[k].Time>mt){mt=m.ShearKeys[k].Time;}}for k in 0..m.EventKeys.Len(){if(m.EventKeys[k].ClipIndex==ci&&m.EventKeys[k].Time>mt){mt=m.EventKeys[k].Time;}}m.Clips[ci].Duration=mt;}    if(r.Pos<r.Data.Len()){
         const mk0=r.Byte();const mk1=r.Byte();const mk2=r.Byte();const mk3=r.Byte();
         if(mk0==79&&mk1==83&&mk2==80&&mk3==88){
-            const n=r.Var();if(!r.Ok||n<0||r.Pos+n>r.Data.Len() as int64){return new project.DecodeResult{Ok:false,Value:m,Error:"invalid OpenSpine binary extension"};}
-            var sb=Bytes.New(n as int32);for q in 0..(n as int32){sb[q]=r.Byte();}if(!r.Ok){return new project.DecodeResult{Ok:false,Value:m,Error:r.Error};}
-            const restored=project.Decode(sb.AsString());if(restored.Ok){return new project.DecodeResult{Ok:true,Value:restored.Value,Error:""};}
+            const n=r.Var();if(!r.Ok||n<0||r.Pos+n>r.Data.Len() as int64){return new Project.DecodeResult{Ok:false,Value:m,Error:"invalid OpenSpine binary extension"};}
+            var sb=Bytes.New(n as int32);for q in 0..(n as int32){sb[q]=r.Byte();}if(!r.Ok){return new Project.DecodeResult{Ok:false,Value:m,Error:r.Error};}
+            const restored=Project.Decode(sb.AsString());if(restored.Ok){return new Project.DecodeResult{Ok:true,Value:restored.Value,Error:""};}
         }
     }
-    const err=project.Validate(m);if(err!=""){return new project.DecodeResult{Ok:false,Value:m,Error:err};}
-    return new project.DecodeResult{Ok:true,Value:m,Error:""};
+    const err=Project.Validate(m);if(err!=""){return new Project.DecodeResult{Ok:false,Value:m,Error:err};}
+    return new Project.DecodeResult{Ok:true,Value:m,Error:""};
 }
-pub fn Decode(data:bytes,name:string)->project.DecodeResult {
+pub fn Decode(data:bytes,name:string)->Project.DecodeResult {
     const ext=TryBinaryExtension(data);
     if(ext.Ok){return ext;}
     return DecodeCore(data,name);

@@ -5,18 +5,18 @@
 // garbage collection and bounded streaming publication.
 // Text chunks only (UTF-8 replacement/old bytes); binary page integrity is
 // checked with SHA-256. No GUI or network dependency.
-import fs;
-import binary;
-import "./Manifest.wang" as mf;
-import "../../runtime/src/Project.wang" as project;
+import FileSystem;
+import Binary;
+import "./Manifest.wang" as Mf;
+import "../../runtime/src/Project.wang" as Project;
 
 // Kind 0 = data (page Sha, range [Start, Start+Length)); kind 1 = zero hole.
 
 pub class PageData { Sha:string; Data:bytes; }
 pub class PageLoad { Ok:bool; Code:string; Data:bytes; }
 pub class HeadRaw { Ok:bool; Code:string; Exists:bool; Generation:int64; Root:string; }
-pub class RootResult { Ok:bool; Code:string; M:mf.Manifest; }
-pub class CommitResult { Ok:bool; Code:string; Generation:int64; RootSha:string; OldRootSha:string; Touched:int64; Pages:int64; Resident:int64; Peak:int64; M:mf.Manifest; }
+pub class RootResult { Ok:bool; Code:string; M:Mf.Manifest; }
+pub class CommitResult { Ok:bool; Code:string; Generation:int64; RootSha:string; OldRootSha:string; Touched:int64; Pages:int64; Resident:int64; Peak:int64; M:Mf.Manifest; }
 pub class ReadResult { Ok:bool; Code:string; Data:bytes; }
 pub class NeighborResult { Ok:bool; Code:string; LeftSha:string; RightSha:string; }
 pub class EditRequest {
@@ -29,7 +29,7 @@ pub class EditPlan {
     Offset:int64; OldLength:int64; NewLength:int64; OldTokenSha:string; NewTokenSha:string;
     OldBytes:string; NewBytes:string; OldLeftSha:string; OldRightSha:string;
     OldChunkRoot:string; NewChunkRoot:string; Touched:int64; Canonical:bool;
-    Pages:[PageData]; Result:mf.Manifest;
+    Pages:[PageData]; Result:Mf.Manifest;
 }
 pub class HistoryEntry {
     Op:string; Id:string; ChunkId:string; Offset:int64; OldLength:int64; NewLength:int64;
@@ -37,7 +37,7 @@ pub class HistoryEntry {
     OldLeftSha:string; OldRightSha:string; BeforeRootSha:string; AfterRootSha:string;
     BeforeChunkRoot:string; AfterChunkRoot:string; PlanSha:string;
 }
-pub fn CopyBytes(d:bytes)->bytes{const out=Bytes.New(d.Len());binary.copy(out,0,d,0,d.Len());return out;}
+pub fn CopyBytes(d:bytes)->bytes{const out=Bytes.New(d.Len());Binary.copy(out,0,d,0,d.Len());return out;}
 pub fn ClonePageData(p:PageData)->PageData{return new PageData{Sha:p.Sha.AsBytes().AsString(),Data:CopyBytes(p.Data)};}
 pub fn ClonePages(items:[PageData])->[PageData]{var out:[PageData]=[];for i in 0..items.Len(){out.Push(ClonePageData(items[i]));}return out;}
 pub fn CloneEntry(e:HistoryEntry)->HistoryEntry{return new HistoryEntry{Op:e.Op.AsBytes().AsString(),Id:e.Id.AsBytes().AsString(),ChunkId:e.ChunkId.AsBytes().AsString(),Offset:e.Offset,OldLength:e.OldLength,NewLength:e.NewLength,OldBytes:e.OldBytes.AsBytes().AsString(),NewBytes:e.NewBytes.AsBytes().AsString(),OldTokenSha:e.OldTokenSha.AsBytes().AsString(),NewTokenSha:e.NewTokenSha.AsBytes().AsString(),OldLeftSha:e.OldLeftSha.AsBytes().AsString(),OldRightSha:e.OldRightSha.AsBytes().AsString(),BeforeRootSha:e.BeforeRootSha.AsBytes().AsString(),AfterRootSha:e.AfterRootSha.AsBytes().AsString(),BeforeChunkRoot:e.BeforeChunkRoot.AsBytes().AsString(),AfterChunkRoot:e.AfterChunkRoot.AsBytes().AsString(),PlanSha:e.PlanSha.AsBytes().AsString()};}
@@ -73,10 +73,10 @@ pub class GcResult { Ok:bool; Code:string; RemovedPages:int32; RemovedGeneration
 pub class ExportResult { Ok:bool; Code:string; Bytes:int64; BlockDigest:string; }
 
 fn FailLoad(code:string)->PageLoad{return new PageLoad{Ok:false,Code:code,Data:Bytes.New(0)};}
-fn FailCommit(code:string)->CommitResult{return new CommitResult{Ok:false,Code:code,Generation:0,RootSha:"",OldRootSha:"",Touched:0,Pages:0,Resident:0,Peak:0,M:mf.BlankManifest()};}
-fn FailRoot(code:string)->RootResult{return new RootResult{Ok:false,Code:code,M:mf.BlankManifest()};}
+fn FailCommit(code:string)->CommitResult{return new CommitResult{Ok:false,Code:code,Generation:0,RootSha:"",OldRootSha:"",Touched:0,Pages:0,Resident:0,Peak:0,M:Mf.BlankManifest()};}
+fn FailRoot(code:string)->RootResult{return new RootResult{Ok:false,Code:code,M:Mf.BlankManifest()};}
 fn FailRead(code:string)->ReadResult{return new ReadResult{Ok:false,Code:code,Data:Bytes.New(0)};}
-fn FailPlan(code:string)->EditPlan{return new EditPlan{Ok:false,Code:code,Op:"",Id:"",ChunkId:"",ExpectedGeneration:0,ExpectedRootSha:"",ResultRootSha:"",PlanSha:"",Offset:0,OldLength:0,NewLength:0,OldTokenSha:"",NewTokenSha:"",OldBytes:"",NewBytes:"",OldLeftSha:"",OldRightSha:"",OldChunkRoot:"",NewChunkRoot:"",Touched:0,Canonical:false,Pages:[],Result:mf.BlankManifest()};}
+fn FailPlan(code:string)->EditPlan{return new EditPlan{Ok:false,Code:code,Op:"",Id:"",ChunkId:"",ExpectedGeneration:0,ExpectedRootSha:"",ResultRootSha:"",PlanSha:"",Offset:0,OldLength:0,NewLength:0,OldTokenSha:"",NewTokenSha:"",OldBytes:"",NewBytes:"",OldLeftSha:"",OldRightSha:"",OldChunkRoot:"",NewChunkRoot:"",Touched:0,Canonical:false,Pages:[],Result:Mf.BlankManifest()};}
 fn FailExport(code:string)->ExportResult{return new ExportResult{Ok:false,Code:code,Bytes:0,BlockDigest:""};}
 fn ShaBytes(data:bytes)->string{return Crypto.Sha256Hex(Crypto.HexEncode(data));}
 fn ShaText(text:string)->string{return Crypto.Sha256(text);}
@@ -85,12 +85,12 @@ fn Min64(a:int64,b:int64)->int64{if(a<b){return a;}return b;}
 fn ReadLimit()->int64{return 16777216;}
 fn HoleStreamLimit()->int64{return 16777216;}
 
-pub fn PagesDir(store:Store)->string{return fs.join(store.Dir,"pages");}
-pub fn GensDir(store:Store)->string{return fs.join(store.Dir,"generations");}
-pub fn HeadPath(store:Store)->string{return fs.join(store.Dir,"HEAD");}
-pub fn JournalPath(store:Store)->string{return fs.join(store.Dir,"journal");}
-pub fn GenPath(store:Store,gen:int64,root:string)->string{return fs.join(GensDir(store),ToString(gen)+"-"+root+".mft");}
-pub fn PagePath(store:Store,sha:string)->string{return fs.join(PagesDir(store),sha+".bin");}
+pub fn PagesDir(store:Store)->string{return FileSystem.join(store.Dir,"pages");}
+pub fn GensDir(store:Store)->string{return FileSystem.join(store.Dir,"generations");}
+pub fn HeadPath(store:Store)->string{return FileSystem.join(store.Dir,"HEAD");}
+pub fn JournalPath(store:Store)->string{return FileSystem.join(store.Dir,"journal");}
+pub fn GenPath(store:Store,gen:int64,root:string)->string{return FileSystem.join(GensDir(store),ToString(gen)+"-"+root+".mft");}
+pub fn PagePath(store:Store,sha:string)->string{return FileSystem.join(PagesDir(store),sha+".bin");}
 
 pub class Store {
     Dir:string; CacheLimit:int64; Cache:[PageData]; Resident:int64; Peak:int64;
@@ -133,13 +133,13 @@ pub class Store {
         const m=CopyManifest(d.M);
         m.Generation=expectedGeneration+1;
         if(head.Exists){m.Parent=head.Root;}else{m.Parent="";}
-        const sealed=mf.Seal(m);const root=sealed.Root;const text=mf.Encode(sealed);
-        for i in 0..d.Pages.Len(){const b=d.Pages[i];if(!mf.ValidHex64(b.Sha)||ShaBytes(b.Data)!=b.Sha){return FailCommit("blob_digest_mismatch");}}
+        const sealed=Mf.Seal(m);const root=sealed.Root;const text=Mf.Encode(sealed);
+        for i in 0..d.Pages.Len(){const b=d.Pages[i];if(!Mf.ValidHex64(b.Sha)||ShaBytes(b.Data)!=b.Sha){return FailCommit("blob_digest_mismatch");}}
         if(!ReferencedPresent(self,sealed,d.Pages)){return FailCommit("page_missing_before_publish");}
         if(self.Fault=="beforePages"){return FailCommit("injected_before_pages");}
         var written:int64=0;
         for i in 0..d.Pages.Len(){const b=d.Pages[i];const path=PagePath(self,b.Sha);
-            if(fs.exists(path)){continue;}
+            if(FileSystem.exists(path)){continue;}
             const w=Sys.FsWriteByteBufAtomic(path,b.Data);
             if(!Json.AsBool(Json.Get(w,"ok"))){return FailCommit("page_write_failed");}
             written+=1;self.Writes+=1;
@@ -154,7 +154,7 @@ pub class Store {
         if(self.Fault=="beforeJournal"){return FailCommit("injected_before_journal");}
         var parent=head.Root;if(parent==""){parent="-";}
         const line=ToString(sealed.Generation)+"\t"+root+"\t"+parent+"\n";
-        const wr=fs.open_append(JournalPath(self));wr.write_chunk(line);wr.close();
+        const wr=FileSystem.open_append(JournalPath(self));wr.write_chunk(line);wr.close();
         if(self.Fault=="beforeHead"){return FailCommit("injected_before_head");}
         const headText="generation\t"+ToString(sealed.Generation)+"\t"+root+"\n";
         const hw=Sys.FsWriteTextAtomic(HeadPath(self),headText);
@@ -162,11 +162,11 @@ pub class Store {
         return new CommitResult{Ok:true,Code:"",Generation:sealed.Generation,RootSha:root,OldRootSha:head.Root,Touched:self.Touched,Pages:written,Resident:self.Resident,Peak:self.Peak,M:sealed};
     }
 
-    pub fn PlanEdit(base:mf.Manifest,theReq:EditRequest)->EditPlan{return PlanEdit(self,base,theReq);}
+    pub fn PlanEdit(base:Mf.Manifest,theReq:EditRequest)->EditPlan{return PlanEdit(self,base,theReq);}
     pub fn Pending()->PendingInfo{return Pending(self);}
     pub fn Recover()->CommitResult{return Recover(self);}
-    pub fn Collect(protect:[mf.Manifest])->GcResult{return Collect(self,protect);}
-    pub fn ExportChunk(base:mf.Manifest,chunkId:string,outPath:string)->ExportResult{return ExportChunk(self,base,chunkId,outPath);}
+    pub fn Collect(protect:[Mf.Manifest])->GcResult{return Collect(self,protect);}
+    pub fn ExportChunk(base:Mf.Manifest,chunkId:string,outPath:string)->ExportResult{return ExportChunk(self,base,chunkId,outPath);}
     pub fn DraftBuilder(pageSize:int32)->Draft{return EmptyDraft(pageSize);}
     pub fn ApplyEdit(h:History,plan:EditPlan)->CommitResult{return ApplyEdit(self,h,plan);}
     pub fn Undo(h:History)->CommitResult{return Undo(self,h);}
@@ -174,10 +174,10 @@ pub class Store {
 }
 
 pub fn Open(dir:string,cacheBytes:int64)->Store{
-    if(!fs.exists(dir)){fs.mkdir_all(dir);}
-    const pages=fs.join(dir,"pages");const gens=fs.join(dir,"generations");
-    if(!fs.exists(pages)){fs.mkdir_all(pages);}
-    if(!fs.exists(gens)){fs.mkdir_all(gens);}
+    if(!FileSystem.exists(dir)){FileSystem.mkdir_all(dir);}
+    const pages=FileSystem.join(dir,"pages");const gens=FileSystem.join(dir,"generations");
+    if(!FileSystem.exists(pages)){FileSystem.mkdir_all(pages);}
+    if(!FileSystem.exists(gens)){FileSystem.mkdir_all(gens);}
     var limit=cacheBytes;if(limit<0){limit=0;}
     return new Store{Dir:dir,CacheLimit:limit,Cache:[],Resident:0,Peak:0,Touched:0,Loads:0,Hits:0,Writes:0,Fault:""};
 }
@@ -193,16 +193,16 @@ pub fn ReadHeadRaw(store:Store)->HeadRaw{
     const text=Json.AsString(Json.Get(read,"value"));
     if(!text.EndsWith("\n")){return new HeadRaw{Ok:false,Code:"head_malformed",Exists:true,Generation:0,Root:""};}
     const f=text.Split("\n")[0].Split("\t");
-    if(f.Len()!=3||f[0]!="generation"||!mf.ValidHex64(f[2])){return new HeadRaw{Ok:false,Code:"head_malformed",Exists:true,Generation:0,Root:""};}
-    const g=mf.ParseNat(f[1]);if(g<1){return new HeadRaw{Ok:false,Code:"head_malformed",Exists:true,Generation:0,Root:""};}
+    if(f.Len()!=3||f[0]!="generation"||!Mf.ValidHex64(f[2])){return new HeadRaw{Ok:false,Code:"head_malformed",Exists:true,Generation:0,Root:""};}
+    const g=Mf.ParseNat(f[1]);if(g<1){return new HeadRaw{Ok:false,Code:"head_malformed",Exists:true,Generation:0,Root:""};}
     return new HeadRaw{Ok:true,Code:"",Exists:true,Generation:g,Root:f[2]};
 }
 
 pub fn LoadGeneration(store:Store,gen:int64,root:string)->RootResult{
-    if(gen<1||!mf.ValidHex64(root)){return FailRoot("invalid_generation_identity");}
+    if(gen<1||!Mf.ValidHex64(root)){return FailRoot("invalid_generation_identity");}
     const path=GenPath(store,gen,root);const read=Sys.FsReadText(path);
     if(!Json.AsBool(Json.Get(read,"ok"))){return FailRoot("manifest_missing");}
-    const dec=mf.Decode(Json.AsString(Json.Get(read,"value")));
+    const dec=Mf.Decode(Json.AsString(Json.Get(read,"value")));
     if(!dec.Ok){return FailRoot(dec.Code);}
     if(dec.M.Generation!=gen||dec.M.Root!=root){return FailRoot("generation_identity_mismatch");}
     return new RootResult{Ok:true,Code:"",M:dec.M};
@@ -210,14 +210,14 @@ pub fn LoadGeneration(store:Store,gen:int64,root:string)->RootResult{
 
 pub fn LoadHead(store:Store)->RootResult{
     const h=ReadHeadRaw(store);if(!h.Ok){return FailRoot(h.Code);}
-    if(!h.Exists){return new RootResult{Ok:true,Code:"",M:mf.BlankManifest()};}
+    if(!h.Exists){return new RootResult{Ok:true,Code:"",M:Mf.BlankManifest()};}
     return LoadGeneration(store,h.Generation,h.Root);
 }
 
 // ---- chunk reads ----------------------------------------------------------
 fn ExtraPage(extra:[PageData],sha:string)->int32{for i in 0..extra.Len(){if(extra[i].Sha==sha){return i;}}return -1;}
 
-pub fn ReadChunkRange(store:Store,extra:[PageData],chunk:mf.Chunk,offset:int64,length:int64)->ReadResult{
+pub fn ReadChunkRange(store:Store,extra:[PageData],chunk:Mf.Chunk,offset:int64,length:int64)->ReadResult{
     if(offset<0||length<0){return FailRead("negative_range");}
     if(offset>chunk.Length){return FailRead("range_offset_out_of_bounds");}
     if(length>chunk.Length-offset){return FailRead("range_length_out_of_bounds");}
@@ -234,7 +234,7 @@ pub fn ReadChunkRange(store:Store,extra:[PageData],chunk:mf.Chunk,offset:int64,l
                 if(ex>=0){data=extra[ex].Data;}else{const load=store.LoadPage(seg.Sha);if(!load.Ok){return FailRead(load.Code);}data=load.Data;}
                 const srcStart=seg.Start+shift;
                 if(srcStart<0||srcStart+take>data.Len()){return FailRead("page_range_out_of_bounds");}
-                binary.copy(out,pos,data,srcStart,take);
+                Binary.copy(out,pos,data,srcStart,take);
             }
             pos+=take;
         }
@@ -244,57 +244,57 @@ pub fn ReadChunkRange(store:Store,extra:[PageData],chunk:mf.Chunk,offset:int64,l
     return new ReadResult{Ok:true,Code:"",Data:out};
 }
 
-pub fn ReadRange(store:Store,base:mf.Manifest,chunkId:string,offset:int64,length:int64)->ReadResult{
-    const ci=mf.FindChunk(base,chunkId);if(ci<0){return FailRead("unknown_chunk");}
+pub fn ReadRange(store:Store,base:Mf.Manifest,chunkId:string,offset:int64,length:int64)->ReadResult{
+    const ci=Mf.FindChunk(base,chunkId);if(ci<0){return FailRead("unknown_chunk");}
     return ReadChunkRange(store,[],base.Chunks[ci],offset,length);
 }
 
-fn DigestBefore(store:Store,chunk:mf.Chunk,offset:int64)->string{
+fn DigestBefore(store:Store,chunk:Mf.Chunk,offset:int64)->string{
     if(offset<=0){return "";}
     const start=Max64(0,offset-32);const r=ReadChunkRange(store,[],chunk,start,offset-start);
     if(!r.Ok){return "";}
     return ShaText(r.Data.AsString());
 }
-fn DigestAfter(store:Store,chunk:mf.Chunk,offset:int64)->string{
+fn DigestAfter(store:Store,chunk:Mf.Chunk,offset:int64)->string{
     if(offset>=chunk.Length){return "";}
     const n=Min64(32,chunk.Length-offset);const r=ReadChunkRange(store,[],chunk,offset,n);
     if(!r.Ok){return "";}
     return ShaText(r.Data.AsString());
 }
-pub fn Neighbors(store:Store,base:mf.Manifest,chunkId:string,offset:int64)->NeighborResult{
-    const ci=mf.FindChunk(base,chunkId);if(ci<0){return new NeighborResult{Ok:false,Code:"unknown_chunk",LeftSha:"",RightSha:""};}
+pub fn Neighbors(store:Store,base:Mf.Manifest,chunkId:string,offset:int64)->NeighborResult{
+    const ci=Mf.FindChunk(base,chunkId);if(ci<0){return new NeighborResult{Ok:false,Code:"unknown_chunk",LeftSha:"",RightSha:""};}
     const chunk=base.Chunks[ci];if(offset<0||offset>chunk.Length){return new NeighborResult{Ok:false,Code:"offset_out_of_bounds",LeftSha:"",RightSha:""};}
     return new NeighborResult{Ok:true,Code:"",LeftSha:DigestBefore(store,chunk,offset),RightSha:DigestAfter(store,chunk,offset)};
 }
 
 // ---- draft builders -------------------------------------------------------
 pub class Draft {
-    Ok:bool; Code:string; M:mf.Manifest; Pages:[PageData];
+    Ok:bool; Code:string; M:Mf.Manifest; Pages:[PageData];
 
     fn Fail(code:string){self.Ok=false;self.Code=code;}
 
     pub fn PutText(id:string,kind:string,text:string)->bool{
         if(!self.Ok){return false;}
-        if(!mf.ValidToken(id,128)||!mf.ValidToken(kind,32)){self.Fail("invalid_chunk_identity");return false;}
-        if(mf.FindChunk(self.M,id)>=0){self.Fail("duplicate_chunk");return false;}
-        const bytes=text.AsBytes();const len=bytes.Len();var segs:[mf.Segment]=[];var pos:int32=0;
+        if(!Mf.ValidToken(id,128)||!Mf.ValidToken(kind,32)){self.Fail("invalid_chunk_identity");return false;}
+        if(Mf.FindChunk(self.M,id)>=0){self.Fail("duplicate_chunk");return false;}
+        const bytes=text.AsBytes();const len=bytes.Len();var segs:[Mf.Segment]=[];var pos:int32=0;
         while(pos<len){
             const take=(Min64(self.M.PageSize as int64,len as int64-(pos as int64))) as int32;const part=bytes.Slice(pos,pos+take);
             const sha=ShaBytes(part);self.Pages.Push(new PageData{Sha:sha,Data:part});
-            segs.Push(new mf.Segment{Kind:0,Sha:sha,Start:0,Length:take as int64});pos+=take;
+            segs.Push(new Mf.Segment{Kind:0,Sha:sha,Start:0,Length:take as int64});pos+=take;
         }
-        const chunkRoot=mf.ChunkRoot(kind,len as int64,segs);
-        self.M.Chunks.Push(new mf.Chunk{Id:id,Kind:kind,Length:len as int64,Segments:segs,Root:chunkRoot});
-        self.M=mf.Seal(self.M);
+        const chunkRoot=Mf.ChunkRoot(kind,len as int64,segs);
+        self.M.Chunks.Push(new Mf.Chunk{Id:id,Kind:kind,Length:len as int64,Segments:segs,Root:chunkRoot});
+        self.M=Mf.Seal(self.M);
         return true;
     }
 
     // Low-level sparse fixture support: caller supplies explicit hole/data segments.
-    pub fn PutChunkRaw(id:string,kind:string,length:int64,segs:[mf.Segment],blobs:[PageData])->bool{
+    pub fn PutChunkRaw(id:string,kind:string,length:int64,segs:[Mf.Segment],blobs:[PageData])->bool{
         if(!self.Ok){return false;}
-        if(!mf.ValidToken(id,128)||!mf.ValidToken(kind,32)){self.Fail("invalid_chunk_identity");return false;}
-        if(mf.FindChunk(self.M,id)>=0){self.Fail("duplicate_chunk");return false;}
-        const total=mf.SegmentsLength(segs);if(total<0||total!=length){self.Fail("invalid_chunk_segments");return false;}
+        if(!Mf.ValidToken(id,128)||!Mf.ValidToken(kind,32)){self.Fail("invalid_chunk_identity");return false;}
+        if(Mf.FindChunk(self.M,id)>=0){self.Fail("duplicate_chunk");return false;}
+        const total=Mf.SegmentsLength(segs);if(total<0||total!=length){self.Fail("invalid_chunk_segments");return false;}
         for i in 0..segs.Len(){const seg=segs[i];if(seg.Kind==0){
             var found=false;for j in 0..blobs.Len(){if(blobs[j].Sha==seg.Sha){
                 if(ShaBytes(blobs[j].Data)!=seg.Sha){self.Fail("blob_digest_mismatch");return false;}
@@ -304,44 +304,44 @@ pub class Draft {
             if(!found){self.Fail("missing_blob");return false;}
         }}
         for j in 0..blobs.Len(){self.Pages.Push(ClonePageData(blobs[j]));}
-        const chunkRoot=mf.ChunkRoot(kind,length,segs);
-        self.M.Chunks.Push(new mf.Chunk{Id:id,Kind:kind,Length:length,Segments:mf.CloneSegments(segs),Root:chunkRoot});
-        self.M=mf.Seal(self.M);
+        const chunkRoot=Mf.ChunkRoot(kind,length,segs);
+        self.M.Chunks.Push(new Mf.Chunk{Id:id,Kind:kind,Length:length,Segments:Mf.CloneSegments(segs),Root:chunkRoot});
+        self.M=Mf.Seal(self.M);
         return true;
     }
 
     pub fn AddAsset(guid:string,revision:int64,digest:string,size:int64,kind:string,locator:string)->bool{
         if(!self.Ok){return false;}
-        if(!mf.ValidHex64(guid)||revision<0||!mf.ValidHex64(digest)||size<0||!mf.ValidToken(kind,32)||!mf.ValidLocator(locator)){self.Fail("invalid_asset");return false;}
-        if(mf.FindAsset(self.M,guid,revision)>=0){self.Fail("duplicate_asset");return false;}
-        self.M.Assets.Push(new mf.Asset{Guid:guid,Revision:revision,Digest:digest,Size:size,Type:kind,Locator:locator});
-        self.M=mf.Seal(self.M);
+        if(!Mf.ValidHex64(guid)||revision<0||!Mf.ValidHex64(digest)||size<0||!Mf.ValidToken(kind,32)||!Mf.ValidLocator(locator)){self.Fail("invalid_asset");return false;}
+        if(Mf.FindAsset(self.M,guid,revision)>=0){self.Fail("duplicate_asset");return false;}
+        self.M.Assets.Push(new Mf.Asset{Guid:guid,Revision:revision,Digest:digest,Size:size,Type:kind,Locator:locator});
+        self.M=Mf.Seal(self.M);
         return true;
     }
 
     pub fn AddId(id:string,chunkId:string,offset:int64,length:int64,tokenSha:string)->bool{
         if(!self.Ok){return false;}
-        if(!mf.ValidToken(id,256)||!mf.ValidHex64(tokenSha)){self.Fail("invalid_id_entry");return false;}
-        const ci=mf.FindChunk(self.M,chunkId);if(ci<0){self.Fail("unknown_chunk");return false;}
-        if(offset<0||length<0||!mf.CheckedAdd(offset,length)||offset+length>self.M.Chunks[ci].Length){self.Fail("id_range_out_of_bounds");return false;}
-        if(mf.FindId(self.M,id)>=0){self.Fail("duplicate_id");return false;}
-        self.M.Ids.Push(new mf.IdEntry{Id:id,ChunkId:chunkId,Offset:offset,Length:length,TokenSha:tokenSha});
-        self.M=mf.Seal(self.M);
+        if(!Mf.ValidToken(id,256)||!Mf.ValidHex64(tokenSha)){self.Fail("invalid_id_entry");return false;}
+        const ci=Mf.FindChunk(self.M,chunkId);if(ci<0){self.Fail("unknown_chunk");return false;}
+        if(offset<0||length<0||!Mf.CheckedAdd(offset,length)||offset+length>self.M.Chunks[ci].Length){self.Fail("id_range_out_of_bounds");return false;}
+        if(Mf.FindId(self.M,id)>=0){self.Fail("duplicate_id");return false;}
+        self.M.Ids.Push(new Mf.IdEntry{Id:id,ChunkId:chunkId,Offset:offset,Length:length,TokenSha:tokenSha});
+        self.M=Mf.Seal(self.M);
         return true;
     }
 }
 
 pub fn EmptyDraft(pageSize:int32)->Draft{
-    if(pageSize<1||pageSize>1048576){return new Draft{Ok:false,Code:"invalid_pagesize",M:mf.BlankManifest(),Pages:[]};}
-    var m=new mf.Manifest{Generation:0,PageSize:pageSize,Parent:"",Chunks:[],Assets:[],Ids:[],Root:""};
-    m=mf.Seal(m);
+    if(pageSize<1||pageSize>1048576){return new Draft{Ok:false,Code:"invalid_pagesize",M:Mf.BlankManifest(),Pages:[]};}
+    var m=new Mf.Manifest{Generation:0,PageSize:pageSize,Parent:"",Chunks:[],Assets:[],Ids:[],Root:""};
+    m=Mf.Seal(m);
     return new Draft{Ok:true,Code:"",M:m,Pages:[]};
 }
 
-fn CopyManifest(m:mf.Manifest)->mf.Manifest{return mf.CopyOwned(m);}
+fn CopyManifest(m:Mf.Manifest)->Mf.Manifest{return Mf.CopyOwned(m);}
 fn PageIndexIn(pages:[PageData],sha:string)->int32{for i in 0..pages.Len(){if(pages[i].Sha==sha){return i;}}return -1;}
 
-fn ReferencedPresent(store:Store,m:mf.Manifest,pages:[PageData])->bool{
+fn ReferencedPresent(store:Store,m:Mf.Manifest,pages:[PageData])->bool{
     for i in 0..m.Chunks.Len(){const segs=m.Chunks[i].Segments;for j in 0..segs.Len(){if(segs[j].Kind==0){
         if(PageIndexIn(pages,segs[j].Sha)>=0){continue;}
         const stat=Sys.FsStat(PagePath(store,segs[j].Sha),false);if(!Json.AsBool(Json.Get(stat,"ok"))){return false;}
@@ -362,33 +362,33 @@ pub fn InsertRequest(chunkId:string,offset:int64,leftSha:string,rightSha:string,
     return new EditRequest{Kind:"insert",Id:newId,ChunkId:chunkId,Offset:offset,ExpectedTokenSha:"",ExpectedLeftSha:leftSha,ExpectedRightSha:rightSha,Replacement:replacement};
 }
 
-fn SliceSegs(segs:[mf.Segment],from:int64,to:int64)->[mf.Segment]{
-    var out:[mf.Segment]=[];if(from>=to){return out;}
+fn SliceSegs(segs:[Mf.Segment],from:int64,to:int64)->[Mf.Segment]{
+    var out:[Mf.Segment]=[];if(from>=to){return out;}
     var base:int64=0;
     for i in 0..segs.Len(){
         const s=segs[i];const end=base+s.Length;const lo=Max64(base,from);const hi=Min64(end,to);
-        if(lo<hi){var start=s.Start;if(s.Kind==0){start=s.Start+((lo-base) as int32);}out.Push(new mf.Segment{Kind:s.Kind,Sha:s.Sha,Start:start,Length:hi-lo});}
+        if(lo<hi){var start=s.Start;if(s.Kind==0){start=s.Start+((lo-base) as int32);}out.Push(new Mf.Segment{Kind:s.Kind,Sha:s.Sha,Start:start,Length:hi-lo});}
         base=end;if(base>=to){break;}
     }
     return out;
 }
 
-fn ChunkOldToken(base:mf.Manifest,chunkId:string,id:string)->string{
+fn ChunkOldToken(base:Mf.Manifest,chunkId:string,id:string)->string{
     for i in 0..base.Ids.Len(){const e=base.Ids[i];if(e.Id==id&&e.ChunkId==chunkId){return e.TokenSha;}}
     return "";
 }
 
-pub fn PlanEdit(store:Store,base:mf.Manifest,theReq:EditRequest)->EditPlan{
+pub fn PlanEdit(store:Store,base:Mf.Manifest,theReq:EditRequest)->EditPlan{
     store.ResetCounters();
     if(base.PageSize<1||base.Root==""){return FailPlan("invalid_base_manifest");}
     const kind=theReq.Kind;if(kind!="replace"&&kind!="remove"&&kind!="insert"){return FailPlan("unknown_operation");}
     var chunkIdx:int32=-1;var offset:int64=0;var oldLen:int64=0;var repl="";var newTokenSha="";const targetId=theReq.Id;var oldText="";
     if(kind=="replace"||kind=="remove"){
-        const ii=mf.FindId(base,theReq.Id);if(ii<0){return FailPlan("unknown_id");}
+        const ii=Mf.FindId(base,theReq.Id);if(ii<0){return FailPlan("unknown_id");}
         const entry=base.Ids[ii];
         if(theReq.ChunkId!=""&&theReq.ChunkId!=entry.ChunkId){return FailPlan("id_chunk_mismatch");}
         if(theReq.ExpectedTokenSha!=entry.TokenSha){return FailPlan("stale_token");}
-        chunkIdx=mf.FindChunk(base,entry.ChunkId);if(chunkIdx<0){return FailPlan("missing_chunk");}
+        chunkIdx=Mf.FindChunk(base,entry.ChunkId);if(chunkIdx<0){return FailPlan("missing_chunk");}
         offset=entry.Offset;oldLen=entry.Length;
         if(kind=="replace"){repl=theReq.Replacement;if(repl==""){return FailPlan("empty_replacement");}newTokenSha=ShaText(repl);}else{repl="";newTokenSha="";}
         const old=ReadChunkRange(store,[],base.Chunks[chunkIdx],offset,oldLen);
@@ -396,10 +396,10 @@ pub fn PlanEdit(store:Store,base:mf.Manifest,theReq:EditRequest)->EditPlan{
         oldText=old.Data.AsString();
         if(ShaText(oldText)!=entry.TokenSha){return FailPlan("stale_token_bytes");}
     }else{
-        chunkIdx=mf.FindChunk(base,theReq.ChunkId);if(chunkIdx<0){return FailPlan("unknown_chunk");}
+        chunkIdx=Mf.FindChunk(base,theReq.ChunkId);if(chunkIdx<0){return FailPlan("unknown_chunk");}
         if(theReq.Offset<0||theReq.Offset>base.Chunks[chunkIdx].Length){return FailPlan("offset_out_of_bounds");}
-        if(!mf.ValidToken(theReq.Id,256)){return FailPlan("insert_requires_id");}
-        if(mf.FindId(base,theReq.Id)>=0){return FailPlan("duplicate_id");}
+        if(!Mf.ValidToken(theReq.Id,256)){return FailPlan("insert_requires_id");}
+        if(Mf.FindId(base,theReq.Id)>=0){return FailPlan("duplicate_id");}
         if(theReq.Replacement==""){return FailPlan("empty_replacement");}
         const chunk=base.Chunks[chunkIdx];offset=theReq.Offset;oldLen=0;repl=theReq.Replacement;newTokenSha=ShaText(repl);
         const left=DigestBefore(store,chunk,offset);const right=DigestAfter(store,chunk,offset);
@@ -410,7 +410,7 @@ pub fn PlanEdit(store:Store,base:mf.Manifest,theReq:EditRequest)->EditPlan{
     const replBytes=repl.AsBytes();const replLen=replBytes.Len() as int64;
     if(replLen>ReadLimit()){return FailPlan("replacement_too_large");}
     const editEnd=offset+oldLen;const delta=replLen-oldLen;
-    if(!mf.CheckedAdd(chunk.Length-oldLen,replLen)){return FailPlan("length_overflow");}
+    if(!Mf.CheckedAdd(chunk.Length-oldLen,replLen)){return FailPlan("length_overflow");}
     const newLen=chunk.Length-oldLen+replLen;
     if(kind!="insert"){
         for i in 0..base.Ids.Len(){const e=base.Ids[i];if(e.ChunkId!=chunk.Id){continue;}
@@ -418,44 +418,44 @@ pub fn PlanEdit(store:Store,base:mf.Manifest,theReq:EditRequest)->EditPlan{
             if(e.Offset>=offset&&e.Offset<editEnd){return FailPlan("overlaps_other_id");}
         }
     }
-    var newBlobs:[PageData]=[];var replSegs:[mf.Segment]=[];
+    var newBlobs:[PageData]=[];var replSegs:[Mf.Segment]=[];
     const pageSize=base.PageSize as int64;var pos:int32=0;
     while(pos<replBytes.Len()){
         const take=(Min64(pageSize,replBytes.Len() as int64-(pos as int64))) as int32;
         const part=replBytes.Slice(pos,pos+take);const sha=ShaBytes(part);
         newBlobs.Push(new PageData{Sha:sha,Data:part});
-        replSegs.Push(new mf.Segment{Kind:0,Sha:sha,Start:0,Length:take as int64});pos+=take;
+        replSegs.Push(new Mf.Segment{Kind:0,Sha:sha,Start:0,Length:take as int64});pos+=take;
     }
-    var segs:[mf.Segment]=SliceSegs(chunk.Segments,0,offset);
+    var segs:[Mf.Segment]=SliceSegs(chunk.Segments,0,offset);
     for i in 0..replSegs.Len(){segs.Push(replSegs[i]);}
     const suffix=SliceSegs(chunk.Segments,editEnd,chunk.Length);
     for i in 0..suffix.Len(){segs.Push(suffix[i]);}
-    const newRoot=mf.ChunkRoot(chunk.Kind,newLen,segs);
-    const newChunk=new mf.Chunk{Id:chunk.Id,Kind:chunk.Kind,Length:newLen,Segments:segs,Root:newRoot};
-    var newIds:[mf.IdEntry]=[];
+    const newRoot=Mf.ChunkRoot(chunk.Kind,newLen,segs);
+    const newChunk=new Mf.Chunk{Id:chunk.Id,Kind:chunk.Kind,Length:newLen,Segments:segs,Root:newRoot};
+    var newIds:[Mf.IdEntry]=[];
     for i in 0..base.Ids.Len(){
         const e=base.Ids[i];
         if(e.ChunkId==chunk.Id&&e.Id==targetId&&(kind=="replace"||kind=="remove")){
-            if(kind=="replace"){newIds.Push(new mf.IdEntry{Id:e.Id,ChunkId:e.ChunkId,Offset:offset,Length:replLen,TokenSha:newTokenSha});}
+            if(kind=="replace"){newIds.Push(new Mf.IdEntry{Id:e.Id,ChunkId:e.ChunkId,Offset:offset,Length:replLen,TokenSha:newTokenSha});}
             continue;
         }
         var off=e.Offset;
         if(e.ChunkId==chunk.Id&&e.Offset>=editEnd){off=e.Offset+delta;}
-        newIds.Push(new mf.IdEntry{Id:e.Id,ChunkId:e.ChunkId,Offset:off,Length:e.Length,TokenSha:e.TokenSha});
+        newIds.Push(new Mf.IdEntry{Id:e.Id,ChunkId:e.ChunkId,Offset:off,Length:e.Length,TokenSha:e.TokenSha});
     }
-    if(kind=="insert"){newIds.Push(new mf.IdEntry{Id:targetId,ChunkId:chunk.Id,Offset:offset,Length:replLen,TokenSha:newTokenSha});}
+    if(kind=="insert"){newIds.Push(new Mf.IdEntry{Id:targetId,ChunkId:chunk.Id,Offset:offset,Length:replLen,TokenSha:newTokenSha});}
     // Validate the canonical evaluator on the candidate before it is moved into the manifest.
     var canonical=false;
     if(chunk.Kind=="spx"&&newLen<=1048576){
-        const mat=ReadChunkRange(store,newBlobs,mf.CloneChunk(newChunk),0,newLen);
+        const mat=ReadChunkRange(store,newBlobs,Mf.CloneChunk(newChunk),0,newLen);
         if(!mat.Ok){return FailPlan("candidate_read_failed");}
-        const decoded=project.Decode(mat.Data.AsString());
+        const decoded=Project.Decode(mat.Data.AsString());
         if(!decoded.Ok){return FailPlan("canonical_document_invalid");}
         canonical=true;
     }
-    var next=CopyManifest(base);if(!mf.CheckedAdd(base.Generation,1)){return FailPlan("generation_overflow");}
+    var next=CopyManifest(base);if(!Mf.CheckedAdd(base.Generation,1)){return FailPlan("generation_overflow");}
     next.Generation=base.Generation+1;
-    next.Chunks[chunkIdx]=newChunk;next.Ids=newIds;next.Root="";next=mf.Seal(next);
+    next.Chunks[chunkIdx]=newChunk;next.Ids=newIds;next.Root="";next=Mf.Seal(next);
     const oldLeft=DigestBefore(store,chunk,offset);
     const oldRight=DigestAfter(store,chunk,editEnd);
     if((offset>0&&oldLeft=="")||(editEnd<chunk.Length&&oldRight=="")){return FailPlan("neighbor_read_failed");}
@@ -463,7 +463,7 @@ pub fn PlanEdit(store:Store,base:mf.Manifest,theReq:EditRequest)->EditPlan{
     return new EditPlan{Ok:true,Code:"",Op:kind,Id:targetId,ChunkId:chunk.Id,ExpectedGeneration:base.Generation,ExpectedRootSha:base.Root,ResultRootSha:next.Root,PlanSha:planSha,Offset:offset,OldLength:oldLen,NewLength:replLen,OldTokenSha:ChunkOldToken(base,chunk.Id,targetId),NewTokenSha:newTokenSha,OldBytes:oldText,NewBytes:repl,OldLeftSha:oldLeft,OldRightSha:oldRight,OldChunkRoot:chunk.Root,NewChunkRoot:newRoot,Touched:store.Touched,Canonical:canonical,Pages:newBlobs,Result:next};
 }
 
-fn DraftFromManifest(m:mf.Manifest,pages:[PageData])->Draft{
+fn DraftFromManifest(m:Mf.Manifest,pages:[PageData])->Draft{
     return new Draft{Ok:true,Code:"",M:CopyManifest(m),Pages:ClonePages(pages)};
 }
 
@@ -522,7 +522,7 @@ pub fn Pending(store:Store)->PendingInfo{
     for i in 0..lines.Len(){if(lines[i]!=""){last=lines[i];}}
     if(last==""){return new PendingInfo{Ok:true,Code:"",Pending:false,Generation:0,RootSha:""};}
     const f=last.Split("\t");if(f.Len()!=3){return new PendingInfo{Ok:false,Code:"journal_malformed",Pending:false,Generation:0,RootSha:""};}
-    const gen=mf.ParseNat(f[0]);if(gen<1||!mf.ValidHex64(f[1])){return new PendingInfo{Ok:false,Code:"journal_malformed",Pending:false,Generation:0,RootSha:""};}
+    const gen=Mf.ParseNat(f[0]);if(gen<1||!Mf.ValidHex64(f[1])){return new PendingInfo{Ok:false,Code:"journal_malformed",Pending:false,Generation:0,RootSha:""};}
     const head=ReadHeadRaw(store);if(!head.Ok){return new PendingInfo{Ok:false,Code:head.Code,Pending:false,Generation:0,RootSha:""};}
     if(head.Exists&&head.Generation>=gen){return new PendingInfo{Ok:true,Code:"",Pending:false,Generation:gen,RootSha:f[1]};}
     const loaded=LoadGeneration(store,gen,f[1]);if(!loaded.Ok){return new PendingInfo{Ok:false,Code:"journal_manifest_invalid",Pending:false,Generation:gen,RootSha:f[1]};}
@@ -548,39 +548,39 @@ fn LastSegment(name:string)->string{
 }
 fn InList(list:[string],value:string)->bool{for i in 0..list.Len(){if(list[i]==value){return true;}}return false;}
 
-pub fn Collect(store:Store,protect:[mf.Manifest])->GcResult{
+pub fn Collect(store:Store,protect:[Mf.Manifest])->GcResult{
     var keptRoots:[string]=[];var keptPages:[string]=[];
     for i in 0..protect.Len(){const m=protect[i];if(m.Generation<1||m.Root==""){continue;}keptRoots.Push(m.Root);
         for j in 0..m.Chunks.Len(){const segs=m.Chunks[j].Segments;for k in 0..segs.Len(){if(segs[k].Kind==0&&!InList(keptPages,segs[k].Sha)){keptPages.Push(segs[k].Sha);}}}}
     var removedPages:int32=0;var removedGens:int32=0;var removedBytes:int64=0;
-    fs.grant("delete");
-    const genFiles=fs.walk(GensDir(store));
+    FileSystem.grant("delete");
+    const genFiles=FileSystem.walk(GensDir(store));
     for i in 0..genFiles.Len(){const name=LastSegment(genFiles[i]);if(!name.EndsWith(".mft")){continue;}
         const stem=name.Substr(0,name.Len()-4);const cut=stem.IndexOf("-");
         if(cut<0){continue;}
         const root=stem.Substr(cut+1,stem.Len()-cut-1);
         if(InList(keptRoots,root)){continue;}
-        const full=fs.join(GensDir(store),genFiles[i]);
+        const full=FileSystem.join(GensDir(store),genFiles[i]);
         const stat=Sys.FsStat(full,false);if(Json.AsBool(Json.Get(stat,"ok"))){removedBytes+=Json.AsI64(Json.Get(Json.Get(stat,"value"),"size"));}
-        fs.remove(full);removedGens+=1;
+        FileSystem.remove(full);removedGens+=1;
     }
-    const pageFiles=fs.walk(PagesDir(store));
+    const pageFiles=FileSystem.walk(PagesDir(store));
     for i in 0..pageFiles.Len(){const name=LastSegment(pageFiles[i]);if(!name.EndsWith(".bin")){continue;}
         const sha=name.Substr(0,name.Len()-4);
         if(InList(keptPages,sha)){continue;}
-        const full=fs.join(PagesDir(store),pageFiles[i]);
+        const full=FileSystem.join(PagesDir(store),pageFiles[i]);
         const stat=Sys.FsStat(full,false);if(Json.AsBool(Json.Get(stat,"ok"))){removedBytes+=Json.AsI64(Json.Get(Json.Get(stat,"value"),"size"));}
-        fs.remove(full);removedPages+=1;
+        FileSystem.remove(full);removedPages+=1;
     }
-    fs.revoke("delete");
+    FileSystem.revoke("delete");
     return new GcResult{Ok:true,Code:"",RemovedPages:removedPages,RemovedGenerations:removedGens,KeptPages:keptPages.Len() as int32,KeptGenerations:keptRoots.Len() as int32,ReclaimedBytes:removedBytes};
 }
 
 // ---- bounded streaming publication ---------------------------------------
-pub fn ExportChunk(store:Store,base:mf.Manifest,chunkId:string,outPath:string)->ExportResult{
-    const ci=mf.FindChunk(base,chunkId);if(ci<0){return FailExport("unknown_chunk");}
+pub fn ExportChunk(store:Store,base:Mf.Manifest,chunkId:string,outPath:string)->ExportResult{
+    const ci=Mf.FindChunk(base,chunkId);if(ci<0){return FailExport("unknown_chunk");}
     const chunk=base.Chunks[ci];
-    const wr=fs.open_writer(outPath);
+    const wr=FileSystem.open_writer(outPath);
     var h="openspine-stream-root/1";var total:int64=0;var code="";var failed=false;
     for i in 0..chunk.Segments.Len(){
         const seg=chunk.Segments[i];

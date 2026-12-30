@@ -1,55 +1,55 @@
-import "../runtime/src/Project.wang" as project;
-import "../src/Edit.wang" as edit;
-fn Sample()->project.Model{
-    var m=project.NewEmpty("Cubic");
-    m.Bones.Push(new project.Bone{Name:"Root",Parent:-1,X:0.0,Y:3.0,Rotation:0.0,Length:10.0});
-    var clip=new project.Clip{Name:"Move",Duration:2.0,Keys:[]};
-    clip.Keys.Push(new project.Key{BoneIndex:0,Time:0.0,X:0.0,Y:3.0,Rotation:0.0,StepMask:0});
-    clip.Keys.Push(new project.Key{BoneIndex:0,Time:1.0,X:10.0,Y:3.0,Rotation:40.0,StepMask:0});
-    clip.Keys.Push(new project.Key{BoneIndex:0,Time:2.0,X:20.0,Y:3.0,Rotation:60.0,StepMask:0});m.Clips.Push(clip);return m;
+import "../runtime/src/Project.wang" as Project;
+import "../src/Edit.wang" as Edit;
+fn Sample()->Project.Model{
+    var m=Project.NewEmpty("Cubic");
+    m.Bones.Push(new Project.Bone{Name:"Root",Parent:-1,X:0.0,Y:3.0,Rotation:0.0,Length:10.0});
+    var clip=new Project.Clip{Name:"Move",Duration:2.0,Keys:[]};
+    clip.Keys.Push(new Project.Key{BoneIndex:0,Time:0.0,X:0.0,Y:3.0,Rotation:0.0,StepMask:0});
+    clip.Keys.Push(new Project.Key{BoneIndex:0,Time:1.0,X:10.0,Y:3.0,Rotation:40.0,StepMask:0});
+    clip.Keys.Push(new Project.Key{BoneIndex:0,Time:2.0,X:20.0,Y:3.0,Rotation:60.0,StepMask:0});m.Clips.Push(clip);return m;
 }
 @Test
 fn ExactCubicMidpointEndpointsAndMixedChannels(){
-    const m=Sample();const old=project.Encode(m);
-    const x=edit.SetCurve(m,0,0,0.0,0,0.25,0.0,0.75,10.0);Assert(x.Ok);
-    const y=edit.SetCurve(x.Value,0,0,0.0,1,0.3333333333333333,9.0,0.6666666666666666,9.0);Assert(y.Ok);
-    const step=edit.SetStepMask(y.Value,0,0,0.0,4);Assert(step.Ok);const text=project.Encode(step.Value);Assert(text.StartsWith("SPX\t9\n"));
-    const read=project.Decode(text);Assert(read.Ok);AssertEq(project.Encode(read.Value),text);
-    const middle=project.LocalPose(read.Value,0,0.5,0);
+    const m=Sample();const old=Project.Encode(m);
+    const x=Edit.SetCurve(m,0,0,0.0,0,0.25,0.0,0.75,10.0);Assert(x.Ok);
+    const y=Edit.SetCurve(x.Value,0,0,0.0,1,0.3333333333333333,9.0,0.6666666666666666,9.0);Assert(y.Ok);
+    const step=Edit.SetStepMask(y.Value,0,0,0.0,4);Assert(step.Ok);const text=Project.Encode(step.Value);Assert(text.StartsWith("SPX\t9\n"));
+    const read=Project.Decode(text);Assert(read.Ok);AssertEq(Project.Encode(read.Value),text);
+    const middle=Project.LocalPose(read.Value,0,0.5,0);
     Assert(Math.Abs(middle.X-5.0)<0.0000001);Assert(Math.Abs(middle.Y-7.5)<0.0000001);AssertEq(middle.Rotation,0.0);
-    const quarter=project.LocalPose(read.Value,0,0.25,0);Assert(quarter.X<2.5 && quarter.X>0.0);
-    const a=project.LocalPose(read.Value,0,0.0,0);const b=project.LocalPose(read.Value,0,1.0,0);
+    const quarter=Project.LocalPose(read.Value,0,0.25,0);Assert(quarter.X<2.5 && quarter.X>0.0);
+    const a=Project.LocalPose(read.Value,0,0.0,0);const b=Project.LocalPose(read.Value,0,1.0,0);
     AssertEq(a.X,0.0);AssertEq(a.Y,3.0);AssertEq(b.X,10.0);AssertEq(b.Y,3.0);AssertEq(b.Rotation,40.0);
-    AssertEq(project.Encode(m),old);
+    AssertEq(Project.Encode(m),old);
 }
 @Test
 fn AdjacencyMonotonicIdentityAndTransactionalMove(){
-    const m=Sample();const original=project.Encode(m);
-    Assert(!edit.SetCurve(m,0,0,0.0,0,0.8,0.0,0.2,10.0).Ok);
-    Assert(!edit.SetCurve(m,0,0,0.0,0,-0.1,0.0,1.0,10.0).Ok);
-    Assert(!edit.SetCurve(m,0,0,2.0,0,0.0,0.0,1.0,10.0).Ok);
-    const a=edit.SetCurve(m,0,0,0.0,0,0.25,0.0,0.75,10.0);Assert(a.Ok);const text=project.Encode(a.Value);
-    Assert(!edit.SetStepMask(a.Value,0,0,0.0,1).Ok);
-    Assert(!edit.SetKey(a.Value,0,0,0.5,5.0,3.0,20.0).Ok);
-    Assert(!edit.RemoveKey(a.Value,0,0,1.0).Ok);
-    Assert(!edit.MoveKey(a.Value,0,0,0.0,1.5).Ok);
-    const moved=edit.MoveKey(a.Value,0,0,1.0,0.8);Assert(moved.Ok);AssertEq(moved.Value.Curves[0].End,0.8);AssertEq(moved.Value.Curves[0].Start,0.0);
-    const movedStart=edit.MoveKey(moved.Value,0,0,0.0,0.1);Assert(movedStart.Ok);AssertEq(movedStart.Value.Curves[0].Start,0.1);
-    const history=edit.BeginHistory(a.Value);AssertEq(edit.Record(history,movedStart.Value),"");AssertEq(project.Encode(edit.Undo(history).Value),text);
-    AssertEq(project.Encode(edit.RemoveCurve(a.Value,0,0,0.0,0).Value),original);
-    Assert(!project.Decode(text.Replace("SPX\t9","SPX\t8")).Ok);
+    const m=Sample();const original=Project.Encode(m);
+    Assert(!Edit.SetCurve(m,0,0,0.0,0,0.8,0.0,0.2,10.0).Ok);
+    Assert(!Edit.SetCurve(m,0,0,0.0,0,-0.1,0.0,1.0,10.0).Ok);
+    Assert(!Edit.SetCurve(m,0,0,2.0,0,0.0,0.0,1.0,10.0).Ok);
+    const a=Edit.SetCurve(m,0,0,0.0,0,0.25,0.0,0.75,10.0);Assert(a.Ok);const text=Project.Encode(a.Value);
+    Assert(!Edit.SetStepMask(a.Value,0,0,0.0,1).Ok);
+    Assert(!Edit.SetKey(a.Value,0,0,0.5,5.0,3.0,20.0).Ok);
+    Assert(!Edit.RemoveKey(a.Value,0,0,1.0).Ok);
+    Assert(!Edit.MoveKey(a.Value,0,0,0.0,1.5).Ok);
+    const moved=Edit.MoveKey(a.Value,0,0,1.0,0.8);Assert(moved.Ok);AssertEq(moved.Value.Curves[0].End,0.8);AssertEq(moved.Value.Curves[0].Start,0.0);
+    const movedStart=Edit.MoveKey(moved.Value,0,0,0.0,0.1);Assert(movedStart.Ok);AssertEq(movedStart.Value.Curves[0].Start,0.1);
+    const history=Edit.BeginHistory(a.Value);AssertEq(Edit.Record(history,movedStart.Value),"");AssertEq(Project.Encode(Edit.Undo(history).Value),text);
+    AssertEq(Project.Encode(Edit.RemoveCurve(a.Value,0,0,0.0,0).Value),original);
+    Assert(!Project.Decode(text.Replace("SPX\t9","SPX\t8")).Ok);
     const last="curve\t0\t0";
-    Assert(!project.Decode(text.Replace(last,"curve\t-1\t0")).Ok);
-    AssertEq(project.Encode(m),original);
+    Assert(!Project.Decode(text.Replace(last,"curve\t-1\t0")).Ok);
+    AssertEq(Project.Encode(m),original);
 }
 @Test
 fn CurvesPreservePriorAtlasAndExplicitDrawOrder(){
-    const base=edit.SetRegion(Sample(),"A","A",0,"Art/A.png",0.0,0.0,0.0,5.0,5.0);Assert(base.Ok);
-    const ordered=edit.SetDrawOrder(base.Value,["A"]);Assert(ordered.Ok);
-    const atlas=edit.SetAtlasRect(ordered.Value,"A",2000,0,5,5);Assert(atlas.Ok);const old=project.Encode(atlas.Value);Assert(old.StartsWith("SPX\t8\n"));
-    const curve=edit.SetCurve(atlas.Value,0,0,0.0,2,0.0,0.0,1.0,40.0);Assert(curve.Ok);
-    const text=project.Encode(curve.Value);const read=project.Decode(text);Assert(read.Ok);AssertEq(project.Encode(read.Value),text);
+    const base=Edit.SetRegion(Sample(),"A","A",0,"Art/A.png",0.0,0.0,0.0,5.0,5.0);Assert(base.Ok);
+    const ordered=Edit.SetDrawOrder(base.Value,["A"]);Assert(ordered.Ok);
+    const atlas=Edit.SetAtlasRect(ordered.Value,"A",2000,0,5,5);Assert(atlas.Ok);const old=Project.Encode(atlas.Value);Assert(old.StartsWith("SPX\t8\n"));
+    const curve=Edit.SetCurve(atlas.Value,0,0,0.0,2,0.0,0.0,1.0,40.0);Assert(curve.Ok);
+    const text=Project.Encode(curve.Value);const read=Project.Decode(text);Assert(read.Ok);AssertEq(Project.Encode(read.Value),text);
     AssertEq(read.Value.Atlas[0].X,2000);AssertEq(read.Value.DrawOrder[0],"A");
-    AssertEq(project.Encode(edit.RemoveCurve(read.Value,0,0,0.0,2).Value),old);
-    const removed=edit.RemoveClip(read.Value,0);Assert(removed.Ok);AssertEq(removed.Value.Curves.Len(),0);
+    AssertEq(Project.Encode(Edit.RemoveCurve(read.Value,0,0,0.0,2).Value),old);
+    const removed=Edit.RemoveClip(read.Value,0);Assert(removed.Ok);AssertEq(removed.Value.Curves.Len(),0);
 }

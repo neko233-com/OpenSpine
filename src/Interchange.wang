@@ -1,8 +1,8 @@
 // Self-contained interchange exporters: Spine-compatible skeleton JSON and
 // standalone offline HTML canvas viewer. Pure Wang, deterministic output.
-import "../runtime/src/Project.wang" as project;
-import jsonwire;
-import "./JsonFields.wang" as sf;
+import "../runtime/src/Project.wang" as Project;
+import JsonWire;
+import "./JsonFields.wang" as Sf;
 
 pub fn Escape(text:string)->string {
     var out="";const raw=text.AsBytes();for i in 0..raw.Len(){const c=raw[i];
@@ -18,15 +18,15 @@ pub fn Escape(text:string)->string {
 pub fn Quote(text:string)->string { return r#"""#+Escape(text)+r#"""#; }
 fn Num(v:float64)->string { if(v!=v||v>1000000.0||v<-1000000.0){return "0";} return ToString(Math.Round(v*1000000.0)/1000000.0); }
 fn HexByte(v:float64)->string { var n=(v*255.0+0.5) as int32;if(n<0){n=0;}if(n>255){n=255;}const d="0123456789abcdef";return d.Substr(n/16,1)+d.Substr(n%16,1);}
-fn TintHex(v:project.TintColor)->string { return HexByte(v.R)+HexByte(v.G)+HexByte(v.B)+HexByte(v.A); }
-fn LogicalGroupNames(m:project.Model)->[string] { var names:[string]=[];const order=project.AttachmentOrder(m);for i in 0..order.Len(){const gi=project.AttachmentGroupIndex(m,order[i].Id);var name=order[i].Id;if(gi>=0){name=m.SlotGroups[gi].Id;}var seen=false;for j in 0..names.Len(){if(names[j]==name){seen=true;}}if(!seen){names.Push(name);}}return names;}
+fn TintHex(v:Project.TintColor)->string { return HexByte(v.R)+HexByte(v.G)+HexByte(v.B)+HexByte(v.A); }
+fn LogicalGroupNames(m:Project.Model)->[string] { var names:[string]=[];const order=Project.AttachmentOrder(m);for i in 0..order.Len(){const gi=Project.AttachmentGroupIndex(m,order[i].Id);var name=order[i].Id;if(gi>=0){name=m.SlotGroups[gi].Id;}var seen=false;for j in 0..names.Len(){if(names[j]==name){seen=true;}}if(!seen){names.Push(name);}}return names;}
 
-fn FirstBoneForMember(m:project.Model,id:string)->int32 {
+fn FirstBoneForMember(m:Project.Model,id:string)->int32 {
     for i in 0..m.Slots.Len(){if(m.Slots[i].Id==id){return m.Slots[i].BoneIndex;}}
     for i in 0..m.Meshes.Len(){if(m.Meshes[i].Id==id && m.Meshes[i].Vertices.Len()>0 && m.Meshes[i].Vertices[0].Influences.Len()>0){return m.Meshes[i].Vertices[0].Influences[0].BoneIndex;}}
     return -1;
 }
-fn AppendMeshAttachment(m:project.Model,mesh:project.MeshSlot)->string {
+fn AppendMeshAttachment(m:Project.Model,mesh:Project.MeshSlot)->string {
     var out=r#"{"type":"mesh","path":"#+Quote(mesh.AssetPath)+r#","uvs":["#;
     for i in 0..mesh.Vertices.Len(){if(i>0){out+=",";}out+=Num(mesh.Vertices[i].U)+","+Num(mesh.Vertices[i].V);}
     out+=r#"],"triangles":["#;
@@ -43,7 +43,7 @@ fn AppendMeshAttachment(m:project.Model,mesh:project.MeshSlot)->string {
         }
     }
     out+="]";
-    const meta=project.MeshMetadataIndex(m,mesh.Id);
+    const meta=Project.MeshMetadataIndex(m,mesh.Id);
     if(meta>=0){
         const md=m.MeshMetadata[meta];
         if(md.Mask%2>=1){out+=",\"hull\":"+ToString(md.Hull);}
@@ -53,35 +53,35 @@ fn AppendMeshAttachment(m:project.Model,mesh:project.MeshSlot)->string {
     }
     out+="}";return out;
 }
-fn UniqueTimes(m:project.Model,clip:int32,bone:int32,kind:int32)->[float64] {
+fn UniqueTimes(m:Project.Model,clip:int32,bone:int32,kind:int32)->[float64] {
     var ts:[float64]=[];
     if(kind==0){for i in 0..m.ScaleKeys.Len(){const k=m.ScaleKeys[i];if(k.ClipIndex==clip&&k.BoneIndex==bone){var has=false;for j in 0..ts.Len(){if(ts[j]==k.Time){has=true;}}if(!has){ts.Push(k.Time);}}}}
     else{for i in 0..m.ShearKeys.Len(){const k=m.ShearKeys[i];if(k.ClipIndex==clip&&k.BoneIndex==bone){var has=false;for j in 0..ts.Len(){if(ts[j]==k.Time){has=true;}}if(!has){ts.Push(k.Time);}}}}
     for i in 0..ts.Len(){for j in i+1..ts.Len(){if(ts[j]<ts[i]){const tmp=ts[i];ts[i]=ts[j];ts[j]=tmp;}}}
     return ts;
 }
-fn StepAt(m:project.Model,clip:int32,bone:int32,time:float64,kind:int32)->bool {
+fn StepAt(m:Project.Model,clip:int32,bone:int32,time:float64,kind:int32)->bool {
     if(kind==0){for i in 0..m.ScaleKeys.Len(){const k=m.ScaleKeys[i];if(k.ClipIndex==clip&&k.BoneIndex==bone&&k.Time==time&&k.Step){return true;}}}
     else{for i in 0..m.ShearKeys.Len(){const k=m.ShearKeys[i];if(k.ClipIndex==clip&&k.BoneIndex==bone&&k.Time==time&&k.Step){return true;}}}
     return false;
 }
-fn ScaleJsonValue(m:project.Model,clip:int32,bone:int32,axis:int32,time:float64)->float64 {
-    const value=project.SampleScale(m,clip,bone,axis,time);
-    const setup=project.SetupScale(m,bone,axis);if(setup==0.0){return value;}return value/setup;
+fn ScaleJsonValue(m:Project.Model,clip:int32,bone:int32,axis:int32,time:float64)->float64 {
+    const value=Project.SampleScale(m,clip,bone,axis,time);
+    const setup=Project.SetupScale(m,bone,axis);if(setup==0.0){return value;}return value/setup;
 }
-fn BoneCurveIndex(m:project.Model,clip:int32,bone:int32,channel:int32,start:float64)->int32{
+fn BoneCurveIndex(m:Project.Model,clip:int32,bone:int32,channel:int32,start:float64)->int32{
     for i in 0..m.Curves.Len(){const c=m.Curves[i];if(c.ClipIndex==clip&&c.BoneIndex==bone&&c.Channel==channel&&c.Start==start&&c.Source.Len()==0){return i;}}return -1;
 }
-fn Curve4(c:project.Curve)->string{return Num(c.X1)+","+Num(c.Y1)+","+Num(c.X2)+","+Num(c.Y2);}
-fn ScaleCurve4(m:project.Model,clip:int32,bone:int32,axis:int32,start:float64)->string{
-    const at=project.ScaleCurveIndex(m,clip,bone,axis,start);if(at<0){return "0,0,1,1";}const c=m.ScaleCurves[at];return Num(c.X1)+","+Num(c.Y1)+","+Num(c.X2)+","+Num(c.Y2);
+fn Curve4(c:Project.Curve)->string{return Num(c.X1)+","+Num(c.Y1)+","+Num(c.X2)+","+Num(c.Y2);}
+fn ScaleCurve4(m:Project.Model,clip:int32,bone:int32,axis:int32,start:float64)->string{
+    const at=Project.ScaleCurveIndex(m,clip,bone,axis,start);if(at<0){return "0,0,1,1";}const c=m.ScaleCurves[at];return Num(c.X1)+","+Num(c.Y1)+","+Num(c.X2)+","+Num(c.Y2);
 }
-fn ShearCurve4(m:project.Model,clip:int32,bone:int32,axis:int32,start:float64)->string{
-    const at=project.ShearCurveIndex(m,clip,bone,axis,start);if(at<0){return "0,0,1,1";}const c=m.ShearCurves[at];return Num(c.X1)+","+Num(c.Y1)+","+Num(c.X2)+","+Num(c.Y2);
+fn ShearCurve4(m:Project.Model,clip:int32,bone:int32,axis:int32,start:float64)->string{
+    const at=Project.ShearCurveIndex(m,clip,bone,axis,start);if(at<0){return "0,0,1,1";}const c=m.ShearCurves[at];return Num(c.X1)+","+Num(c.Y1)+","+Num(c.X2)+","+Num(c.Y2);
 }
-fn ScaleCurveAny(m:project.Model,clip:int32,bone:int32,start:float64)->bool{return project.ScaleCurveIndex(m,clip,bone,0,start)>=0||project.ScaleCurveIndex(m,clip,bone,1,start)>=0;}
-fn ShearCurveAny(m:project.Model,clip:int32,bone:int32,start:float64)->bool{return project.ShearCurveIndex(m,clip,bone,0,start)>=0||project.ShearCurveIndex(m,clip,bone,1,start)>=0;}
-fn PathSlotName(m:project.Model,c:project.PathConstraint)->string{
+fn ScaleCurveAny(m:Project.Model,clip:int32,bone:int32,start:float64)->bool{return Project.ScaleCurveIndex(m,clip,bone,0,start)>=0||Project.ScaleCurveIndex(m,clip,bone,1,start)>=0;}
+fn ShearCurveAny(m:Project.Model,clip:int32,bone:int32,start:float64)->bool{return Project.ShearCurveIndex(m,clip,bone,0,start)>=0||Project.ShearCurveIndex(m,clip,bone,1,start)>=0;}
+fn PathSlotName(m:Project.Model,c:Project.PathConstraint)->string{
     if(c.SlotName!=""){return c.SlotName;}
     if(c.Slot>=0&&c.Slot<m.Slots.Len()){return m.Slots[c.Slot].Name;}
     for i in 0..m.PathAttachments.Len(){const a=m.PathAttachments[i];if(a.Points.Len()!=c.Points.Len()){continue;}var same=true;for j in 0..a.Points.Len(){if(a.Points[j]!=c.Points[j]){same=false;}}if(same){return a.Slot;}}
@@ -90,33 +90,33 @@ fn PathSlotName(m:project.Model,c:project.PathConstraint)->string{
 fn ModePosition(v:int32)->string{if(v==1){return "fixed";}if(v==2){return "proportional";}return "percent";}
 fn ModeSpacing(v:int32)->string{if(v==1){return "fixed";}if(v==2){return "percent";}return "length";}
 fn ModeRotate(v:int32)->string{if(v==1){return "chain";}if(v==2){return "chainScale";}return "tangent";}
-fn HasAnimationSlotData(m:project.Model,c:int32)->bool{
+fn HasAnimationSlotData(m:Project.Model,c:int32)->bool{
     for k in 0..m.SkinKeys.Len(){if(m.SkinKeys[k].ClipIndex==c){return true;}}
     for k in 0..m.AttachmentKeys.Len(){if(m.AttachmentKeys[k].ClipIndex==c){return true;}}
     for k in 0..m.TintKeys.Len(){if(m.TintKeys[k].ClipIndex==c){return true;}}
     return false;
 }
-fn ShearJsonValue(m:project.Model,clip:int32,bone:int32,axis:int32,time:float64)->float64 {
-    const value=project.SampleShear(m,clip,bone,axis,time);
-    return value-project.SetupShear(m,bone,axis);
+fn ShearJsonValue(m:Project.Model,clip:int32,bone:int32,axis:int32,time:float64)->float64 {
+    const value=Project.SampleShear(m,clip,bone,axis,time);
+    return value-Project.SetupShear(m,bone,axis);
 }
-pub fn ExportSpineJson(m:project.Model)->string {
+pub fn ExportSpineJson(m:Project.Model)->string {
     var out=r#"{"skeleton":{"hash":"","spine":"4.3.26","x":0,"y":0,"width":0,"height":0},"bones":["#;
     for i in 0..m.Bones.Len(){
         const b=m.Bones[i];if(i>0){out+=",";}
         out+=r#"{"name":"#+Quote(b.Name);
         if(b.Parent>=0&&b.Parent<m.Bones.Len()){out+=r#","parent":"#+Quote(m.Bones[b.Parent].Name);}
         out+=r#","x":"#+Num(b.X)+r#","y":"#+Num(b.Y)+r#","rotation":"#+Num(b.Rotation)+r#","length":"#+Num(b.Length);
-        const si=project.ScaleIndex(m,i);if(si>=0){out+=r#","scaleX":"#+Num(m.BoneScales[si].X)+r#","scaleY":"#+Num(m.BoneScales[si].Y);}
-        const hi=project.ShearIndex(m,i);if(hi>=0){out+=r#","shearX":"#+Num(m.BoneShears[hi].X)+r#","shearY":"#+Num(m.BoneShears[hi].Y);}
+        const si=Project.ScaleIndex(m,i);if(si>=0){out+=r#","scaleX":"#+Num(m.BoneScales[si].X)+r#","scaleY":"#+Num(m.BoneScales[si].Y);}
+        const hi=Project.ShearIndex(m,i);if(hi>=0){out+=r#","shearX":"#+Num(m.BoneShears[hi].X)+r#","shearY":"#+Num(m.BoneShears[hi].Y);}
         out+="}";
     }
     out+=r#"],"slots":["#;
     var seenSlots: Map<string,bool> = Map.New();var firstSlot=true;
-    const order=project.AttachmentOrder(m);
+    const order=Project.AttachmentOrder(m);
     for oi in 0..order.Len(){
         const item=order[oi];if(seenSlots.Has(item.Id)){continue;}seenSlots.Set(item.Id,true);
-        const gi=project.AttachmentGroupIndex(m,item.Id);
+        const gi=Project.AttachmentGroupIndex(m,item.Id);
         if(gi>=0){
             const g=m.SlotGroups[gi];if(seenSlots.Has("g:"+g.Id)){continue;}seenSlots.Set("g:"+g.Id,true);
             var boneName="";var setupId="";if(g.Setup!=""){setupId=g.Setup.AsBytes().AsString();}else if(g.Members.Len()>0){setupId=g.Members[0].AsBytes().AsString();}
@@ -125,10 +125,10 @@ pub fn ExportSpineJson(m:project.Model)->string {
             if(bidx>=0&&bidx<m.Bones.Len()){boneName=m.Bones[bidx].Name;}
             if(!firstSlot){out+=",";}firstSlot=false;
             out+=r#"{"name":"#+Quote(g.Id)+r#","bone":"#+Quote(boneName);
-            var setupName=g.Setup;if(m.Skins.Len()>1){const ssidx=project.SkinSlotIndex(m,g.Id);if(ssidx>=0){const spid=m.SkinSlots[ssidx].SetupPlaceholder;setupName="";for pi in 0..m.SkinPlaceholders.Len(){if(m.SkinPlaceholders[pi].Id==spid){setupName=m.SkinPlaceholders[pi].Name;}}}}if(setupName!=""){out+=r#","attachment":"#+Quote(setupName);}
+            var setupName=g.Setup;if(m.Skins.Len()>1){const ssidx=Project.SkinSlotIndex(m,g.Id);if(ssidx>=0){const spid=m.SkinSlots[ssidx].SetupPlaceholder;setupName="";for pi in 0..m.SkinPlaceholders.Len(){if(m.SkinPlaceholders[pi].Id==spid){setupName=m.SkinPlaceholders[pi].Name;}}}}if(setupName!=""){out+=r#","attachment":"#+Quote(setupName);}
             out+="}";
         }else if(item.Mask){
-            const ci=project.ClippingIndex(m,item.Id);if(ci<0){continue;}const clip=m.Clippings[ci];
+            const ci=Project.ClippingIndex(m,item.Id);if(ci<0){continue;}const clip=m.Clippings[ci];
             var boneName="";if(clip.BoneIndex>=0&&clip.BoneIndex<m.Bones.Len()){boneName=m.Bones[clip.BoneIndex].Name;}
             if(!firstSlot){out+=",";}firstSlot=false;
             out+=r#"{"name":"#+Quote(item.Id)+r#","bone":"#+Quote(boneName)+r#","attachment":"#+Quote(clip.Name)+"}";
@@ -151,8 +151,8 @@ pub fn ExportSpineJson(m:project.Model)->string {
     var constraintCount=m.Ik.Len()+m.TransformConstraints.Len()+m.PathConstraints.Len()+m.PhysicsConstraints.Len();if(m.ConstraintsRaw!=""){constraintCount+=1;}
     if(constraintCount>0){
         out+=r#","constraints":["#;var firstConstraint=true;
-        for i in 0..m.Ik.Len(){const chain=m.Ik[i];var targetName="";const tb=project.IkTargetBone(m,chain.Id);if(tb>=0&&tb<m.Bones.Len()){targetName=m.Bones[tb].Name;}else{
-                const poses=project.Evaluate(m,-1,0.0);var best:float64=1e18;for b in 0..poses.Len(){const d=(poses[b].X-chain.TargetX)*(poses[b].X-chain.TargetX)+(poses[b].Y-chain.TargetY)*(poses[b].Y-chain.TargetY);if(d<best){best=d;targetName=m.Bones[b].Name;}}
+        for i in 0..m.Ik.Len(){const chain=m.Ik[i];var targetName="";const tb=Project.IkTargetBone(m,chain.Id);if(tb>=0&&tb<m.Bones.Len()){targetName=m.Bones[tb].Name;}else{
+                const poses=Project.Evaluate(m,-1,0.0);var best:float64=1e18;for b in 0..poses.Len(){const d=(poses[b].X-chain.TargetX)*(poses[b].X-chain.TargetX)+(poses[b].Y-chain.TargetY)*(poses[b].Y-chain.TargetY);if(d<best){best=d;targetName=m.Bones[b].Name;}}
             }
             if(!firstConstraint){out+=",";}firstConstraint=false;
             out+=r#"{"type":"ik","name":"#+Quote(chain.Id)+r#","bones":["#+Quote(m.Bones[chain.Root].Name)+","+Quote(m.Bones[chain.Child].Name)+r#"],"target":"#+Quote(targetName);
@@ -195,7 +195,7 @@ pub fn ExportSpineJson(m:project.Model)->string {
     }else{    out+=r#","skins":[{"name":"default","attachments":{"#;
     var firstSkin=true;var usedGroups: Map<string,bool> = Map.New();
     seenSlots=Map.New();for oi in 0..order.Len(){const item=order[oi];if(seenSlots.Has(item.Id)){continue;}seenSlots.Set(item.Id,true);
-        const gi=project.AttachmentGroupIndex(m,item.Id);
+        const gi=Project.AttachmentGroupIndex(m,item.Id);
         if(gi>=0){const g=m.SlotGroups[gi];if(usedGroups.Has(g.Id)){continue;}usedGroups.Set(g.Id,true);
             if(!firstSkin){out+=",";}firstSkin=false;out+=Quote(g.Id)+r#":{"#;var firstMem=true;
             for k in 0..g.Members.Len(){const mid=g.Members[k];var rAt: int32 = -1;for q in 0..m.Slots.Len(){if(m.Slots[q].Id==mid){rAt=q;}}var mAt: int32 = -1;for q in 0..m.Meshes.Len(){if(m.Meshes[q].Id==mid){mAt=q;}}
@@ -203,7 +203,7 @@ pub fn ExportSpineJson(m:project.Model)->string {
                 else if(mAt>=0){if(!firstMem){out+=",";}firstMem=false;out+=Quote(mid)+":"+AppendMeshAttachment(m,m.Meshes[mAt]);}
             }
             out+="}";
-        }else if(item.Mask){const ci=project.ClippingIndex(m,item.Id);if(ci<0){continue;}const clip=m.Clippings[ci];
+        }else if(item.Mask){const ci=Project.ClippingIndex(m,item.Id);if(ci<0){continue;}const clip=m.Clippings[ci];
             if(!firstSkin){out+=",";}firstSkin=false;out+=Quote(clip.Id)+r#":{"#+Quote(clip.Name)+r#":{"type":"clipping","vertexCount":"#+ToString(clip.Points.Len()/2)+r#","vertices":["#;
             for q in 0..clip.Points.Len(){if(q>0){out+=",";}out+=Num(clip.Points[q]);}
             out+="]";if(clip.EndKind!=0&&clip.EndId!=""){out+=r#","end":"#+Quote(clip.EndId);}if(clip.Color!=""){out+=r#","color":"#+Quote(clip.Color);}out+=",\"convex\":true,\"inverse\":false}}";
@@ -251,7 +251,7 @@ pub fn ExportSpineJson(m:project.Model)->string {
             var slotNames:[string]=[];
             for k in 0..m.SkinKeys.Len(){const sk=m.SkinKeys[k];if(sk.ClipIndex!=c){continue;}var seen=false;for q in 0..slotNames.Len(){if(slotNames[q]==sk.GroupId){seen=true;}}if(!seen){slotNames.Push(sk.GroupId);}}
             for k in 0..m.AttachmentKeys.Len(){const ak=m.AttachmentKeys[k];if(ak.ClipIndex!=c){continue;}var seen=false;for q in 0..slotNames.Len(){if(slotNames[q]==ak.GroupId){seen=true;}}if(!seen){slotNames.Push(ak.GroupId);}}
-            for k in 0..m.TintKeys.Len(){const tk=m.TintKeys[k];if(tk.ClipIndex!=c){continue;}var tn=tk.TargetId;if(tk.Kind==2){const gi=project.AttachmentGroupIndex(m,tk.TargetId);if(gi>=0){tn=m.SlotGroups[gi].Id;}}var seen=false;for q in 0..slotNames.Len(){if(slotNames[q]==tn){seen=true;}}if(!seen){slotNames.Push(tn);}}
+            for k in 0..m.TintKeys.Len(){const tk=m.TintKeys[k];if(tk.ClipIndex!=c){continue;}var tn=tk.TargetId;if(tk.Kind==2){const gi=Project.AttachmentGroupIndex(m,tk.TargetId);if(gi>=0){tn=m.SlotGroups[gi].Id;}}var seen=false;for q in 0..slotNames.Len(){if(slotNames[q]==tn){seen=true;}}if(!seen){slotNames.Push(tn);}}
             var firstSlotRow=true;
             for si in 0..slotNames.Len(){const slotName=slotNames[si];if(!firstSlotRow){out+=",";}firstSlotRow=false;out+=Quote(slotName)+r#":{"#;var firstSlotField=true;
                 var hasSkinKeys=false;for k in 0..m.SkinKeys.Len(){if(m.SkinKeys[k].ClipIndex==c&&m.SkinKeys[k].GroupId==slotName){hasSkinKeys=true;}}
@@ -266,22 +266,22 @@ pub fn ExportSpineJson(m:project.Model)->string {
                     }
                     if(hasAttKeys){
                         for k in 0..m.AttachmentKeys.Len(){const ak=m.AttachmentKeys[k];if(ak.ClipIndex!=c||ak.GroupId!=slotName){continue;}if(!firstAK){out+=",";}firstAK=false;
-                            var pname=ak.Active;if(pname!=""){const gi=project.AttachmentGroupIndex(m,pname);if(gi>=0){for mm in 0..m.SlotGroups[gi].Members.Len(){if(m.SlotGroups[gi].Members[mm]==pname){pname=m.SlotGroups[gi].Members[mm];}}}}
+                            var pname=ak.Active;if(pname!=""){const gi=Project.AttachmentGroupIndex(m,pname);if(gi>=0){for mm in 0..m.SlotGroups[gi].Members.Len(){if(m.SlotGroups[gi].Members[mm]==pname){pname=m.SlotGroups[gi].Members[mm];}}}}
                             out+=r#"{"time":"#+Num(ak.Time)+r#","name":"#;if(ak.Active==""){out+="null";}else{out+=Quote(pname);}out+="}";
                         }
                     }
                     out+="]";firstSlotField=false;
                 }
                 const masks:[int32]=[1,2,3];const maskNames:[string]=["rgb","alpha","rgba"];
-                for mi in 0..3{const mask=masks[mi];var hasTintMask=false;for k in 0..m.TintKeys.Len(){const tk=m.TintKeys[k];if(tk.ClipIndex!=c||tk.Mask!=mask){continue;}var tn=tk.TargetId;if(tk.Kind==2){const gi=project.AttachmentGroupIndex(m,tk.TargetId);if(gi>=0){tn=m.SlotGroups[gi].Id;}}if(tn==slotName){hasTintMask=true;}}
+                for mi in 0..3{const mask=masks[mi];var hasTintMask=false;for k in 0..m.TintKeys.Len(){const tk=m.TintKeys[k];if(tk.ClipIndex!=c||tk.Mask!=mask){continue;}var tn=tk.TargetId;if(tk.Kind==2){const gi=Project.AttachmentGroupIndex(m,tk.TargetId);if(gi>=0){tn=m.SlotGroups[gi].Id;}}if(tn==slotName){hasTintMask=true;}}
                     if(!hasTintMask){continue;}if(!firstSlotField){out+=",";}firstSlotField=false;
                     out+=Quote(maskNames[mi])+r#":["#;var ft=true;
-                    for k in 0..m.TintKeys.Len(){const tk=m.TintKeys[k];if(tk.ClipIndex!=c||tk.Mask!=mask){continue;}var tn=tk.TargetId;if(tk.Kind==2){const gi=project.AttachmentGroupIndex(m,tk.TargetId);if(gi>=0){tn=m.SlotGroups[gi].Id;}}if(tn!=slotName){continue;}
+                    for k in 0..m.TintKeys.Len(){const tk=m.TintKeys[k];if(tk.ClipIndex!=c||tk.Mask!=mask){continue;}var tn=tk.TargetId;if(tk.Kind==2){const gi=Project.AttachmentGroupIndex(m,tk.TargetId);if(gi>=0){tn=m.SlotGroups[gi].Id;}}if(tn!=slotName){continue;}
                         if(!ft){out+=",";}ft=false;
                         if(mask==2){out+=r#"{"time":"#+Num(tk.Time)+r#","value":"#+Num(tk.Value.A);}
                         else{out+=r#"{"time":"#+Num(tk.Time)+r#","color":"#+Quote(TintHex(tk.Value));}
                         var curveWritten=false;if(tk.Step){out+=r#","curve":"stepped""#;curveWritten=true;}
-                        else{for cv in 0..m.TintCurves.Len(){const tc=m.TintCurves[cv];if(tc.ClipIndex==c&&tc.Mask==mask&&tc.Start==tk.Time&&tc.TargetId==slotName){out+=r#","curve":["#;var fc=true;const chans=project.TintChannels(mask);for ch in 0..chans{for q in 2..6{if(!fc){out+=",";}fc=false;out+=Num(tc.Channels[ch*6+q]);}}out+="]";curveWritten=true;break;}}}
+                        else{for cv in 0..m.TintCurves.Len(){const tc=m.TintCurves[cv];if(tc.ClipIndex==c&&tc.Mask==mask&&tc.Start==tk.Time&&tc.TargetId==slotName){out+=r#","curve":["#;var fc=true;const chans=Project.TintChannels(mask);for ch in 0..chans{for q in 2..6{if(!fc){out+=",";}fc=false;out+=Num(tc.Channels[ch*6+q]);}}out+="]";curveWritten=true;break;}}}
                         out+="}";
                     }
                     out+="]";
@@ -293,7 +293,7 @@ pub fn ExportSpineJson(m:project.Model)->string {
         var hasDraw=false;for dk in 0..m.DrawKeys.Len(){if(m.DrawKeys[dk].ClipIndex==c){hasDraw=true;}}
         if(hasDraw){out+=r#","drawOrder":["#;const logicalNames=LogicalGroupNames(m);var fdk=true;
             for dk in 0..m.DrawKeys.Len(){const dkey=m.DrawKeys[dk];if(dkey.ClipIndex!=c){continue;}if(!fdk){out+=",";}fdk=false;out+=r#"{"time":"#+Num(dkey.Time)+r#","offsets":["#;var foff=true;
-                var targetNames:[string]=[];for ii in 0..dkey.Ids.Len(){const gi3=project.AttachmentGroupIndex(m,dkey.Ids[ii]);var name=dkey.Ids[ii];if(gi3>=0){name=m.SlotGroups[gi3].Id;}var seen2=false;for jj in 0..targetNames.Len(){if(targetNames[jj]==name){seen2=true;}}if(!seen2){targetNames.Push(name);}}
+                var targetNames:[string]=[];for ii in 0..dkey.Ids.Len(){const gi3=Project.AttachmentGroupIndex(m,dkey.Ids[ii]);var name=dkey.Ids[ii];if(gi3>=0){name=m.SlotGroups[gi3].Id;}var seen2=false;for jj in 0..targetNames.Len(){if(targetNames[jj]==name){seen2=true;}}if(!seen2){targetNames.Push(name);}}
                 for bi in 0..logicalNames.Len(){var ti=-1;for jj in 0..targetNames.Len(){if(targetNames[jj]==logicalNames[bi]){ti=jj;}}if(ti<0||ti==bi){continue;}if(!foff){out+=",";}foff=false;out+=r#"{"slot":"#+Quote(logicalNames[bi])+r#","offset":"#+ToString(ti-bi)+"}";}
                 out+="]}";
             }
@@ -310,11 +310,11 @@ pub fn ExportSpineJson(m:project.Model)->string {
                 if(m.Skins.Len()>0){
                     var found=false;for v in 0..m.SkinVariants.Len(){const vr=m.SkinVariants[v];if(vr.GeometryId.AsBytes().AsString()!=mesh.Id){continue;}for sk in 0..m.Skins.Len(){if(m.Skins[sk].Id==vr.SkinId){skinName=m.Skins[sk].Name;}}for ph in 0..m.SkinPlaceholders.Len(){if(m.SkinPlaceholders[ph].Id==vr.PlaceholderId){slotName=m.SkinPlaceholders[ph].GroupId;attName=m.SkinPlaceholders[ph].Name;found=true;}}}
                     if(!found){continue;}
-                }else{const gi2=project.AttachmentGroupIndex(m,mesh.Id);if(gi2>=0){slotName=m.SlotGroups[gi2].Id;}}
+                }else{const gi2=Project.AttachmentGroupIndex(m,mesh.Id);if(gi2>=0){slotName=m.SlotGroups[gi2].Id;}}
                 if(!firstMesh){out+=",";}firstMesh=false;
                 out+=Quote(skinName)+r#":{"#+Quote(slotName)+r#":{"#+Quote(attName)+r#":{"deform":["#;var fk=true;
                 for dk in 0..m.DeformKeys.Len(){const key=m.DeformKeys[dk];if(key.ClipIndex!=c||key.MeshId!=mesh.Id){continue;}if(!fk){out+=",";}fk=false;
-                    out+=r#"{"time":"#+Num(key.Time);const neutral=project.DeformNeutral(mesh,key.Mode);
+                    out+=r#"{"time":"#+Num(key.Time);const neutral=Project.DeformNeutral(mesh,key.Mode);
                     if(key.Step){out+=r#","curve":"stepped""#;}else{var curveWritten=false;for cv in 0..m.DeformCurves.Len(){const dc=m.DeformCurves[cv];if(dc.ClipIndex==c&&dc.MeshId==mesh.Id&&Math.Abs(dc.Start-key.Time)<0.0001){out+=r#","curve":["#+Num(dc.X1)+","+Num(dc.Y1)+","+Num(dc.X2)+","+Num(dc.Y2)+"]";curveWritten=true;break;}}}
                     out+=r#","vertices":["#;for vi in 0..key.Values.Len(){if(vi>0){out+=",";}var dv=key.Values[vi];if(key.Mode==1&&vi<neutral.Len()){dv=dv-neutral[vi];}out+=Num(dv);}out+="]}";
                 }
@@ -328,17 +328,17 @@ pub fn ExportSpineJson(m:project.Model)->string {
     return out;
 }
 
-fn RawConstraintFields(m:project.Model,clipName:string)->string{
+fn RawConstraintFields(m:Project.Model,clipName:string)->string{
     if(m.ExtraAnimationsRaw==""){return "";}
-    const data=m.ExtraAnimationsRaw.AsBytes();const scan=jsonwire.scan_window(data,0,data.Len(),65536,64,8192);
-    if(!scan.ok||scan.tokens.Len()==0||sf.Kind(scan,0)!="object_start"){return "";}
-    const root=sf.Object(scan,0,"*");if(!root.Ok){return "";}
-    const at=sf.FieldAt(root,clipName);if(at<0){return "";}
-    const fields=sf.Object(scan,at,"*");if(!fields.Ok){return "";}
-    var out="";for i in 0..fields.Value.Len(){out+=","+Quote(fields.Value[i].Name)+":"+sf.RawSubtree(scan,fields.Value[i].Value);}
+    const data=m.ExtraAnimationsRaw.AsBytes();const scan=JsonWire.scan_window(data,0,data.Len(),65536,64,8192);
+    if(!scan.ok||scan.tokens.Len()==0||Sf.Kind(scan,0)!="object_start"){return "";}
+    const root=Sf.Object(scan,0,"*");if(!root.Ok){return "";}
+    const at=Sf.FieldAt(root,clipName);if(at<0){return "";}
+    const fields=Sf.Object(scan,at,"*");if(!fields.Ok){return "";}
+    var out="";for i in 0..fields.Value.Len(){out+=","+Quote(fields.Value[i].Name)+":"+Sf.RawSubtree(scan,fields.Value[i].Value);}
     return out;
 }
-pub fn ExportOfflineHtml(m:project.Model,clipName:string)->string {
+pub fn ExportOfflineHtml(m:Project.Model,clipName:string)->string {
     const json=ExportSpineJson(m);
     var title=m.Name;if(title.Len()==0){title="OpenSpine";}
     var out=r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><title>"#+Escape(title)+r#"</title><style>html,body{margin:0;background:#111;color:#eee;font-family:sans-serif;overflow:hidden}canvas{display:block;width:100vw;height:100vh}#bar{position:fixed;left:12px;top:12px;background:#0008;padding:8px 12px;border-radius:8px}button{background:#333;color:#fff;border:1px solid #666;border-radius:6px;padding:4px 10px}</style></head><body><div id="bar"><button id="play">Play</button> <span id="label"></span></div><canvas id="view"></canvas><script>const DATA="#+json.Replace("</",r#"<\/"#)+r#";"#;

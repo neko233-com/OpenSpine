@@ -1,49 +1,49 @@
 // Small self-drawn editor consumer: same checked runtime scene adapter,
-// owned stable semantic rows + viewport overlay, actual hinted font atlas.
-import rig;
-import paint;
-import font;
-import atlas;
-import "Preview.wang" as preview;
-import "EditorSession.wang" as editor;
-import "KeyTimeline.wang" as keyvalues;
+// owned stable semantic rows + viewport overlay, actual hinted font Atlas.
+import Rig;
+import Paint;
+import Font;
+import Atlas;
+import "Preview.wang" as Preview;
+import "EditorSession.wang" as Editor;
+import "KeyTimeline.wang" as Keyvalues;
 @Version("1")
 pub class Label { Text:string;Script:string;X:int32;Y:int32;W:int32;H:int32;RGB:int64; }
 pub class TextGlyph { Key:string;Id:int32;PhaseX:int32;PhaseY:int32;X:int64;Y:int64;W:int32;H:int32;Row:int32; }
-pub class LabelAtlas { Selection:paint.GlyphFontSelection;PlanSha:string;Page:atlas.PageData;Glyphs:[paint.GlyphAtlasDraw];Rows:[int32]; }
-pub class RenderPlan { View:editor.View;Scene:rig.Frame;Underlay:paint.DrawList;Overlay:paint.DrawList;Labels:[Label];Text:LabelAtlas; }
-pub class Rendered { Ok:bool;Code:string;SourceSha:string;ViewRevision:int64;Draw:paint.TextureFrame;Packet:paint.DrawPacket; }
+pub class LabelAtlas { Selection:Paint.GlyphFontSelection;PlanSha:string;Page:Atlas.PageData;Glyphs:[Paint.GlyphAtlasDraw];Rows:[int32]; }
+pub class RenderPlan { View:Editor.View;Scene:Rig.Frame;Underlay:Paint.DrawList;Overlay:Paint.DrawList;Labels:[Label];Text:LabelAtlas; }
+pub class Rendered { Ok:bool;Code:string;SourceSha:string;ViewRevision:int64;Draw:Paint.TextureFrame;Packet:Paint.DrawPacket; }
 fn Script(text:string)->string{const b=text.AsBytes();for i in 0..b.Len(){if(b[i]>=128){return "Hani";}}return "Latn";}
 // Explicit Latin/Han fixture labels only. General mixed-script segmentation
 // is intentionally separate (see Wang GUI declared-run font proof).
 fn LabelAt(text:string,x:int32,y:int32,w:int32,h:int32,rgb:int64)->Label{return new Label{Text:text,Script:Script(text),X:x,Y:y,W:w,H:h,RGB:rgb};}
-fn Box(p:paint.DrawList,x:int64,y:int64,w:int64,h:int64,color:int64){Assert(p.Rectangle(x,y,w,h,color,255));}
-fn Round(p:paint.DrawList,x:int64,y:int64,w:int64,h:int64,r:int64,color:int64){Assert(p.RoundedRect(x,y,w,h,r,color,255));}
-fn Row(p:paint.DrawList,id:string,x:int64,y:int64,w:int64,h:int64,selected:bool){if(selected){Round(p,x,y,w,h,5,0x324a70);}Assert(p.Hit(id,x,y,w,h));}
-fn Depth(frame:rig.Frame,index:int32)->int32{var parent=frame.Bones[index].Parent;var depth:int32=0;while(parent>=0){Assert(parent<index&&depth<8);depth+=1;parent=frame.Bones[parent].Parent;}return depth;}
-fn BoneLine(p:paint.DrawList,x:int64,y:int64,a:int64,b:int64,color:int64){
+fn Box(p:Paint.DrawList,x:int64,y:int64,w:int64,h:int64,color:int64){Assert(p.Rectangle(x,y,w,h,color,255));}
+fn Round(p:Paint.DrawList,x:int64,y:int64,w:int64,h:int64,r:int64,color:int64){Assert(p.RoundedRect(x,y,w,h,r,color,255));}
+fn Row(p:Paint.DrawList,id:string,x:int64,y:int64,w:int64,h:int64,selected:bool){if(selected){Round(p,x,y,w,h,5,0x324a70);}Assert(p.Hit(id,x,y,w,h));}
+fn Depth(frame:Rig.Frame,index:int32)->int32{var parent=frame.Bones[index].Parent;var depth:int32=0;while(parent>=0){Assert(parent<index&&depth<8);depth+=1;parent=frame.Bones[parent].Parent;}return depth;}
+fn BoneLine(p:Paint.DrawList,x:int64,y:int64,a:int64,b:int64,color:int64){
     // Two triangles form a readable physical 3px bone link. Small marker
     // rectangle remains visible even for zero-length local bone.
     const dx=(a-x) as float64;const dy=(b-y) as float64;const length=Math.Sqrt(dx*dx+dy*dy);if(length>0.0){const nx=Math.Floor(-dy*2.0/length+0.5) as int64;const ny=Math.Floor(dx*2.0/length+0.5) as int64;
         Assert(p.Triangle(x+nx,y+ny,a+nx,b+ny,x-nx,y-ny,color,255));Assert(p.Triangle(x-nx,y-ny,a+nx,b+ny,a-nx,b-ny,color,255));}
     Round(p,x-4,y-4,9,9,3,color);
 }
-fn BuildLabels(labels:[Label],cache:font.CachedFont)->LabelAtlas{
-    const info=cache.Info();Assert(info.Ok);const ppem=font.PhysicalPpemQuarter(12,100);const selection=new paint.GlyphFontSelection{ContentSha256:info.Digest,FaceIndex:info.FaceIndex,DevicePpemQuarter:ppem,HintMode:"NativeNormal",StyleKey:"Regular",VariationSha256:"",FallbackSha256:""};
-    var specs:[atlas.TileSpec]=[];var payloads:[atlas.Payload]=[];var glyphs:[TextGlyph]=[];
-    for row in 0..labels.Len(){const l=labels[row];if(l.Text==""){continue;}var language="en";if(l.Script=="Hani"){language="zh-cn";}const shaped=cache.Shape(l.Text,ppem,font.DirectionLeftToRight(),font.ScriptTag(l.Script),language,Bytes.New(0),font.HintNativeNormal());Assert(shaped.Ok&&shaped.Missing==0);
-        var x=(l.X as int64)*64;var y=((l.Y+14) as int64)*64;for i in 0..shaped.Glyphs.Len(){const g=shaped.Glyphs[i];const px=font.PositionFromQ6(x+g.XOffsetQ6 as int64);const py=font.PositionFromQ6(y-g.YOffsetQ6 as int64);Assert(px.Ok&&py.Ok);x+=g.XAdvanceQ6 as int64;y-=g.YAdvanceQ6 as int64;const mask=cache.Raster(g.Glyph,ppem,px.Phase,py.Phase,font.HintNativeNormal());Assert(mask.Ok);if(mask.Width==0||mask.Height==0){continue;}
-            const key=paint.GlyphAtlasKey(selection,g.Glyph,px.Phase,py.Phase);Assert(key!="");var found=false;for j in 0..specs.Len(){if(specs[j].Id==key){found=true;break;}}
-            if(!found){specs.Push(new atlas.TileSpec{Id:key,Width:mask.Width,Height:mask.Height});const tile=atlas.MakeGlyphTile(key,mask.Width,mask.Height,mask.Alpha);Assert(tile.Ok);payloads.Push(tile);}
+fn BuildLabels(labels:[Label],cache:Font.CachedFont)->LabelAtlas{
+    const info=cache.Info();Assert(info.Ok);const ppem=Font.PhysicalPpemQuarter(12,100);const selection=new Paint.GlyphFontSelection{ContentSha256:info.Digest,FaceIndex:info.FaceIndex,DevicePpemQuarter:ppem,HintMode:"NativeNormal",StyleKey:"Regular",VariationSha256:"",FallbackSha256:""};
+    var specs:[Atlas.TileSpec]=[];var payloads:[Atlas.Payload]=[];var glyphs:[TextGlyph]=[];
+    for row in 0..labels.Len(){const l=labels[row];if(l.Text==""){continue;}var language="en";if(l.Script=="Hani"){language="zh-cn";}const shaped=cache.Shape(l.Text,ppem,Font.DirectionLeftToRight(),Font.ScriptTag(l.Script),language,Bytes.New(0),Font.HintNativeNormal());Assert(shaped.Ok&&shaped.Missing==0);
+        var x=(l.X as int64)*64;var y=((l.Y+14) as int64)*64;for i in 0..shaped.Glyphs.Len(){const g=shaped.Glyphs[i];const px=Font.PositionFromQ6(x+g.XOffsetQ6 as int64);const py=Font.PositionFromQ6(y-g.YOffsetQ6 as int64);Assert(px.Ok&&py.Ok);x+=g.XAdvanceQ6 as int64;y-=g.YAdvanceQ6 as int64;const mask=cache.Raster(g.Glyph,ppem,px.Phase,py.Phase,Font.HintNativeNormal());Assert(mask.Ok);if(mask.Width==0||mask.Height==0){continue;}
+            const key=Paint.GlyphAtlasKey(selection,g.Glyph,px.Phase,py.Phase);Assert(key!="");var found=false;for j in 0..specs.Len(){if(specs[j].Id==key){found=true;break;}}
+            if(!found){specs.Push(new Atlas.TileSpec{Id:key,Width:mask.Width,Height:mask.Height});const tile=Atlas.MakeGlyphTile(key,mask.Width,mask.Height,mask.Alpha);Assert(tile.Ok);payloads.Push(tile);}
             glyphs.Push(new TextGlyph{Key:key,Id:g.Glyph,PhaseX:px.Phase,PhaseY:py.Phase,X:px.Pixel+mask.OffsetX,Y:py.Pixel+mask.OffsetY,W:mask.Width,H:mask.Height,Row:row});}}
-    const packed=atlas.BuildAtlas(specs,256,256,1,1);Assert(packed.Ok&&packed.Pages.Len()==1);const page=atlas.MaterializePage(packed,0,payloads);Assert(page.Ok);var output:[paint.GlyphAtlasDraw]=[];var rows:[int32]=[];
+    const packed=Atlas.BuildAtlas(specs,256,256,1,1);Assert(packed.Ok&&packed.Pages.Len()==1);const page=Atlas.MaterializePage(packed,0,payloads);Assert(page.Ok);var output:[Paint.GlyphAtlasDraw]=[];var rows:[int32]=[];
     for i in 0..glyphs.Len(){const g=glyphs[i];var found:int32=-1;for j in 0..packed.Placements.Len(){if(packed.Placements[j].Id==g.Key){found=j;break;}}Assert(found>=0);const loc=packed.Placements[found];
-        output.Push(new paint.GlyphAtlasDraw{Key:g.Key,GlyphId:g.Id,PhaseX:g.PhaseX,PhaseY:g.PhaseY,PageIndex:0,AtlasX:loc.X,AtlasY:loc.Y,Width:g.W,Height:g.H,ScreenX:g.X,ScreenY:g.Y,RGB:labels[g.Row].RGB,Opacity:255});rows.Push(g.Row);}
+        output.Push(new Paint.GlyphAtlasDraw{Key:g.Key,GlyphId:g.Id,PhaseX:g.PhaseX,PhaseY:g.PhaseY,PageIndex:0,AtlasX:loc.X,AtlasY:loc.Y,Width:g.W,Height:g.H,ScreenX:g.X,ScreenY:g.Y,RGB:labels[g.Row].RGB,Opacity:255});rows.Push(g.Row);}
     return new LabelAtlas{Selection:selection,PlanSha:packed.Fingerprint,Page:page,Glyphs:output,Rows:rows};
 }
-fn BuildCore(session:editor.Session,cache:font.CachedFont,agent:bool,reviewedPlan:string)->RenderPlan{
+fn BuildCore(session:Editor.Session,cache:Font.CachedFont,agent:bool,reviewedPlan:string)->RenderPlan{
     const view=session.State();Assert(view.Ok);const model=session.Rig();const clips=model.Clips();const frame=session.RenderFrame();Assert(frame.Ok&&frame.Bones.Len()<=8&&model.Resources().Len()<=4&&clips.Len()<=4&&(view.Stage!="Animation"||frame.Bones.Len()<=4));
-    var base=paint.Create(800,480,0x202126,4096,256);var overlay=paint.Create(800,480,0x202126,4096,256);var labels:[Label]=[];
+    var base=Paint.Create(800,480,0x202126,4096,256);var overlay=Paint.Create(800,480,0x202126,4096,256);var labels:[Label]=[];
     Box(base,0,0,800,48,0x303238);Box(base,0,48,180,432,0x292b31);Box(base,622,48,178,432,0x292b31);Box(base,180,364,442,116,0x292b31);
     Box(base,179,48,1,432,0x111217);Box(base,621,48,1,432,0x111217);Box(base,180,363,442,1,0x111217);
     if(view.Stage=="Modeling"){Round(base,10,9,86,30,6,0x3d587d);labels.Push(LabelAt("Modeling",23,15,65,20,0xf4f6fa));Round(base,100,9,92,30,6,0x363941);labels.Push(LabelAt("Animation",113,15,75,20,0xa5a9b2));if(clips.Len()>0){Assert(base.Hit("stage:Animation",100,9,92,30));}}
@@ -53,7 +53,7 @@ fn BuildCore(session:editor.Session,cache:font.CachedFont,agent:bool,reviewedPla
     if(view.RedoCount>0&&!view.Playing){Round(base,718,9,70,30,5,0x414650);Assert(base.Hit("redo",718,9,70,30));}else{Round(base,718,9,70,30,5,0x33363d);}labels.Push(LabelAt("Redo",731,15,50,20,0xdbe0e7));
     labels.Push(LabelAt("Hierarchy",14,57,152,20,0xe6e8eb));Box(base,12,79,156,1,0x41444e);
     for i in 0..frame.Bones.Len(){const b=frame.Bones[i];const yy=86+i*25;const id="boneGuid:"+b.Guid;Row(base,id,8,yy,162,23,view.SelectedBone==b.Guid);const indent=14+Depth(frame,i)*12;Round(base,indent,yy+6,11,11,3,0xc6ab6e);labels.Push(LabelAt(b.Name,indent+20,yy+2,148-indent,21,0xf0f1f4));}
-    if(view.Stage=="Animation"){labels.Push(LabelAt("Clips",14,190,150,20,0xe6e8eb));Box(base,12,210,156,1,0x41444e);for i in 0..clips.Len(){const c=clips[i];const yy=216+i*20;const id=editor.ClipId(c.Name);Row(base,id,8,yy,162,19,id==view.ClipId);labels.Push(LabelAt(c.Name,17,yy,145,19,0xe6e8eb));}}
+    if(view.Stage=="Animation"){labels.Push(LabelAt("Clips",14,190,150,20,0xe6e8eb));Box(base,12,210,156,1,0x41444e);for i in 0..clips.Len(){const c=clips[i];const yy=216+i*20;const id=Editor.ClipId(c.Name);Row(base,id,8,yy,162,19,id==view.ClipId);labels.Push(LabelAt(c.Name,17,yy,145,19,0xe6e8eb));}}
     labels.Push(LabelAt("Assets",14,300,150,20,0xe6e8eb));Box(base,12,321,156,1,0x41444e);const resources=model.Resources();
     for i in 0..resources.Len(){const r=resources[i];const yy=328+i*26;Row(base,"asset:"+r.Guid,8,yy,162,23,view.SelectedAsset==r.Guid);Round(base,14,yy+4,15,15,3,0x78a2cb);labels.Push(LabelAt(r.Path,36,yy+2,130,21,0xd3d7df));}
     // Real runtime triangle viewport, clipped to this self-drawn pane.
@@ -94,10 +94,10 @@ fn BuildCore(session:editor.Session,cache:font.CachedFont,agent:bool,reviewedPla
                 // Three explicit fixed-point transform fields. The central
                 // numeric control is semantic-only; human click +/- one unit
                 // or degree via its actual adjacent registered buttons.
-                const axes=["x","y","rotation"];for a in 0..axes.Len(){const axis=axes[a];const fixed=keyvalues.Fixed(k,axis);const y=320+a*28;var short="R";if(axis=="x"){short="X";}else if(axis=="y"){short="Y";}
+                const axes=["x","y","rotation"];for a in 0..axes.Len(){const axis=axes[a];const fixed=Keyvalues.Fixed(k,axis);const y=320+a*28;var short="R";if(axis=="x"){short="X";}else if(axis=="y"){short="Y";}
                     labels.Push(LabelAt(short,636,y+3,18,20,0xb6bdc8));var shade:int64=0x30343b;var value="read-only";if(fixed.Ok){var milli=fixed.Value;if(view.KeyDraft&&view.KeyDraftAxis==axis){milli=view.KeyDraftValueMilli;shade=0x385a77;}value=ToString((milli as float64)/1000.0);}
                     Round(base,656,y,89,24,5,shade);labels.Push(LabelAt(value,661,y+3,79,20,0xe8ecf3));Round(base,749,y,18,24,4,0x414650);Round(base,770,y,18,24,4,0x414650);labels.Push(LabelAt("-",754,y+3,12,20,0xe9edf3));labels.Push(LabelAt("+",774,y+3,12,20,0xe9edf3));
-                    if(fixed.Ok&&!view.Playing&&!(view.KeyDraft&&(view.KeyDraftAxis=="insert"||view.KeyDraftAxis=="remove"))){Assert(base.Hit(keyvalues.ValueControlId(k.Id,axis),656,y,89,24));Assert(base.Hit(keyvalues.StepControlId(k.Id,axis,"minus"),749,y,18,24));Assert(base.Hit(keyvalues.StepControlId(k.Id,axis,"plus"),770,y,18,24));}
+                    if(fixed.Ok&&!view.Playing&&!(view.KeyDraft&&(view.KeyDraftAxis=="insert"||view.KeyDraftAxis=="remove"))){Assert(base.Hit(Keyvalues.ValueControlId(k.Id,axis),656,y,89,24));Assert(base.Hit(Keyvalues.StepControlId(k.Id,axis,"minus"),749,y,18,24));Assert(base.Hit(Keyvalues.StepControlId(k.Id,axis,"plus"),770,y,18,24));}
                 }
                 break;}
                 if(view.KeyDraft){var draftLabel="Draft "+view.KeyDraftAxis+" preview";if(reviewedPlan!=""){draftLabel="Plan "+reviewedPlan.Substr(0,8);}labels.Push(LabelAt(draftLabel,636,223,151,20,0x8bc6ff));if(agent){Round(base,634,250,72,25,5,0x414650);Assert(base.Hit("agent:review-key",634,250,72,25));labels.Push(LabelAt("Review",644,252,60,20,0xe9edf3));if(reviewedPlan!=""){Round(base,714,250,74,25,5,0x3d587d);Assert(base.Hit("agent:apply-key",714,250,74,25));labels.Push(LabelAt("Apply",727,252,60,20,0xf4f6fa));}
@@ -108,19 +108,19 @@ fn BuildCore(session:editor.Session,cache:font.CachedFont,agent:bool,reviewedPla
     else{for i in 0..10{Box(base,194+i*42,397,1,65,0x41444e);labels.Push(LabelAt(ToString(i),197+i*42,398,35,20,0x9da3ae));}}
     const text=BuildLabels(labels,cache);return new RenderPlan{View:view,Scene:frame,Underlay:base,Overlay:overlay,Labels:labels,Text:text};
 }
-pub fn Build(session:editor.Session,cache:font.CachedFont)->RenderPlan{return BuildCore(session,cache,false,"");}
+pub fn Build(session:Editor.Session,cache:Font.CachedFont)->RenderPlan{return BuildCore(session,cache,false,"");}
 // Only explicit Dev entry uses this review overlay; no transport import
 // or debug listener is introduced into normal editor/animation proof.
-pub fn BuildForAgent(session:editor.Session,cache:font.CachedFont,reviewedPlan:string)->RenderPlan{Assert(reviewedPlan==""||reviewedPlan.Len()==64);return BuildCore(session,cache,true,reviewedPlan);}
-fn Failure(code:string)->Rendered{return new Rendered{Ok:false,Code:code,SourceSha:"",ViewRevision:0,Draw:paint.CreateTextureFrame(1,1,0,1,0),Packet:new paint.DrawPacket{Ok:false,Error:code,Data:Bytes.New(0),Sha256:"",HitSha256:"",Commands:0,Hits:0}};}
-pub fn Draw(plan:RenderPlan,bindings:[preview.ResourceBinding],surface:int64,fontHandle:int64)->Rendered{
-    const canvas=preview.PrepareCanvas(plan.Scene,bindings,surface,800,480,391.0,205.0,3.0,0x202126,0,4096,256,plan.Underlay,188,54,426,302);if(!canvas.Ok){return Failure(canvas.Code);}var frame=canvas.Draw;if(!frame.AppendPaint(plan.Overlay)){return Failure("overlay");}
-    const page=plan.Text.Page;const binding=new paint.GlyphPageBinding{PageIndex:0,Width:page.Width,Height:page.Height,ContentSha256:Crypto.Sha256Hex(Crypto.HexEncode(page.Data)),Handle:fontHandle};
-    for r in 0..plan.Labels.Len(){var glyphs:[paint.GlyphAtlasDraw]=[];for i in 0..plan.Text.Glyphs.Len(){if(plan.Text.Rows[i]==r){const g=plan.Text.Glyphs[i];glyphs.Push(new paint.GlyphAtlasDraw{Key:g.Key,GlyphId:g.GlyphId,PhaseX:g.PhaseX,PhaseY:g.PhaseY,PageIndex:g.PageIndex,AtlasX:g.AtlasX,AtlasY:g.AtlasY,Width:g.Width,Height:g.Height,ScreenX:g.ScreenX,ScreenY:g.ScreenY,RGB:g.RGB,Opacity:g.Opacity});}}
+pub fn BuildForAgent(session:Editor.Session,cache:Font.CachedFont,reviewedPlan:string)->RenderPlan{Assert(reviewedPlan==""||reviewedPlan.Len()==64);return BuildCore(session,cache,true,reviewedPlan);}
+fn Failure(code:string)->Rendered{return new Rendered{Ok:false,Code:code,SourceSha:"",ViewRevision:0,Draw:Paint.CreateTextureFrame(1,1,0,1,0),Packet:new Paint.DrawPacket{Ok:false,Error:code,Data:Bytes.New(0),Sha256:"",HitSha256:"",Commands:0,Hits:0}};}
+pub fn Draw(plan:RenderPlan,bindings:[Preview.ResourceBinding],surface:int64,fontHandle:int64)->Rendered{
+    const canvas=Preview.PrepareCanvas(plan.Scene,bindings,surface,800,480,391.0,205.0,3.0,0x202126,0,4096,256,plan.Underlay,188,54,426,302);if(!canvas.Ok){return Failure(canvas.Code);}var frame=canvas.Draw;if(!frame.AppendPaint(plan.Overlay)){return Failure("overlay");}
+    const page=plan.Text.Page;const binding=new Paint.GlyphPageBinding{PageIndex:0,Width:page.Width,Height:page.Height,ContentSha256:Crypto.Sha256Hex(Crypto.HexEncode(page.Data)),Handle:fontHandle};
+    for r in 0..plan.Labels.Len(){var glyphs:[Paint.GlyphAtlasDraw]=[];for i in 0..plan.Text.Glyphs.Len(){if(plan.Text.Rows[i]==r){const g=plan.Text.Glyphs[i];glyphs.Push(new Paint.GlyphAtlasDraw{Key:g.Key,GlyphId:g.GlyphId,PhaseX:g.PhaseX,PhaseY:g.PhaseY,PageIndex:g.PageIndex,AtlasX:g.AtlasX,AtlasY:g.AtlasY,Width:g.Width,Height:g.Height,ScreenX:g.ScreenX,ScreenY:g.ScreenY,RGB:g.RGB,Opacity:g.Opacity});}}
         if(glyphs.Len()==0){continue;}const l=plan.Labels[r];if(!frame.PushClip(l.X,l.Y,l.W,l.H)){return Failure("text_clip");}const receipt=frame.AppendGlyphAtlas(plan.Text.Selection,plan.Text.PlanSha,[binding],glyphs);if(!receipt.Ok||!frame.PopClip()){return Failure("text_atlas");}}
     const packet=frame.PacketV2();if(!packet.Ok){return Failure(packet.Error);}return new Rendered{Ok:true,Code:"",SourceSha:plan.View.SourceSha,ViewRevision:plan.View.ViewRevision,Draw:frame,Packet:packet};
 }
-pub fn Activate(session:editor.Session,frame:Rendered,id:string,ordinal:int32,x:int64,y:int64)->bool{
+pub fn Activate(session:Editor.Session,frame:Rendered,id:string,ordinal:int32,x:int64,y:int64)->bool{
     const view=session.State();if(!frame.Ok||frame.SourceSha!=view.SourceSha||frame.ViewRevision!=view.ViewRevision){return false;}const hit=frame.Draw.TopHit(x,y);if(hit.Id!=id||hit.Ordinal!=ordinal){return false;}
     if(id=="stage:Modeling"){return session.SetStage(view.SourceSha,view.ViewRevision,"Modeling");}
     if(id=="stage:Animation"){return session.SetStage(view.SourceSha,view.ViewRevision,"Animation");}
@@ -130,7 +130,7 @@ pub fn Activate(session:editor.Session,frame:Rendered,id:string,ordinal:int32,x:
     if(id=="keyRemove"){return session.BeginRemoveKey(view.SourceSha,view.ViewRevision);}
     if(id.StartsWith("key:")){return session.SelectKey(view.SourceSha,view.ViewRevision,id);}
     if(id=="keyPrev"||id=="keyNext"){var delta:int32=1;if(id=="keyPrev"){delta=-1;}return session.CycleKey(view.SourceSha,view.ViewRevision,delta);}
-    if(id.StartsWith("key-step:")&&view.SelectedKey!=""){const axes=["x","y","rotation"];for i in 0..axes.Len(){const axis=axes[i];if(id==keyvalues.StepControlId(view.SelectedKey,axis,"minus")){return session.StepKeyValue(view.SourceSha,view.ViewRevision,axis,-1000);}if(id==keyvalues.StepControlId(view.SelectedKey,axis,"plus")){return session.StepKeyValue(view.SourceSha,view.ViewRevision,axis,1000);}}return false;}
+    if(id.StartsWith("key-step:")&&view.SelectedKey!=""){const axes=["x","y","rotation"];for i in 0..axes.Len(){const axis=axes[i];if(id==Keyvalues.StepControlId(view.SelectedKey,axis,"minus")){return session.StepKeyValue(view.SourceSha,view.ViewRevision,axis,-1000);}if(id==Keyvalues.StepControlId(view.SelectedKey,axis,"plus")){return session.StepKeyValue(view.SourceSha,view.ViewRevision,axis,1000);}}return false;}
     if(id=="key-time:"+view.SelectedKey&&view.SelectedKey!=""&&view.Duration>0.0){const target=Math.Floor(((x-634) as float64)*view.Duration*1000000.0/153.0+0.5) as int64;return session.SetKeyDraft(view.SourceSha,view.ViewRevision,target);}
     if(id=="play"){return session.SetPlaying(view.SourceSha,view.ViewRevision,!view.Playing);}
     if(id.StartsWith("boneGuid:")){return session.SelectBone(view.SourceSha,view.ViewRevision,id.Substr(9,id.Len()-9));}

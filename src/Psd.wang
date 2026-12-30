@@ -1,8 +1,8 @@
 // Bounded Adobe Photoshop PSD metadata reader and native SPX layer importer.
 // Reads 8BPS v1 layer records (bounds, opacity, blend key, visibility, ids,
 // Unicode/Pascal names, folder sections) without decoding pixel channels.
-import utf8;
-import "../runtime/src/Project.wang" as project;
+import Utf8;
+import "../runtime/src/Project.wang" as Project;
 
 pub class PsdLayer {
     Id:int32;
@@ -49,7 +49,7 @@ fn PascalName(data:bytes,start:int32,limit:int32)->string {
 fn UnicodeName(data:bytes,start:int32,length:int32)->string {
     if(length<4||start+4>start+length){return "";}
     const count=U32(data,start);if(count<0||start+4+count*2>start+length){return "";}
-    const decoded=utf8.from_utf16_be(data,start+4,count*2,4096);
+    const decoded=Utf8.from_utf16_be(data,start+4,count*2,4096);
     if(!decoded.ok){return "";}
     return CleanName(decoded.data.AsString());
 }
@@ -151,11 +151,11 @@ fn BuildAssetPath(layer:PsdLayer,prefix:string)->string {
 // Builds a native SPX model: one root bone at the PSD bottom-left origin and one
 // region per non-empty visible pixel layer; folder sections are encoded in the
 // layer name (`Group/Layer`) and layer ids stay stable from PSD lyid records.
-pub fn BuildModel(doc:PsdDocument,name:string,assetPrefix:string)->project.Model {
-    const m=project.NewEmpty(name);
+pub fn BuildModel(doc:PsdDocument,name:string,assetPrefix:string)->Project.Model {
+    const m=Project.NewEmpty(name);
     var rootName="Root";var count=0;for i in 0..m.Bones.Len(){if(m.Bones[i].Name==rootName){count+=1;}}
     if(count>0){rootName="RootPSD";}
-    m.Bones.Push(new project.Bone{Name:rootName,Parent:-1,X:0.0,Y:0.0,Rotation:0.0,Length:32.0});
+    m.Bones.Push(new Project.Bone{Name:rootName,Parent:-1,X:0.0,Y:0.0,Rotation:0.0,Length:32.0});
     for i in 0..doc.Layers.Len(){
         const layer=doc.Layers[i];if(layer.Section!=0||!layer.Visible){continue;}
         const w=layer.Right-layer.Left;const h=layer.Bottom-layer.Top;if(w<=0||h<=0){continue;}
@@ -163,14 +163,14 @@ pub fn BuildModel(doc:PsdDocument,name:string,assetPrefix:string)->project.Model
         const id=BuildLayerId(layer);var exists=false;for j in 0..m.Slots.Len(){if(m.Slots[j].Id==id){exists=true;}}if(exists){continue;}
         const cx=((layer.Left+layer.Right) as float64)*0.5;const cy=(doc.Height as float64)-((layer.Top+layer.Bottom) as float64)*0.5;
         const asset=BuildAssetPath(layer,assetPrefix);
-        m.Slots.Push(new project.RegionSlot{Id:id.AsBytes().AsString(),Name:BuildLayerName(layer).AsBytes().AsString(),BoneIndex:0,AssetPath:asset.AsBytes().AsString(),X:cx,Y:cy,Rotation:0.0,Width:w as float64,Height:h as float64});
+        m.Slots.Push(new Project.RegionSlot{Id:id.AsBytes().AsString(),Name:BuildLayerName(layer).AsBytes().AsString(),BoneIndex:0,AssetPath:asset.AsBytes().AsString(),X:cx,Y:cy,Rotation:0.0,Width:w as float64,Height:h as float64});
         m.DrawOrder.Push(id.AsBytes().AsString());
-        if(layer.Opacity<255&&layer.Opacity>=0){m.Tints.Push(new project.TintRecord{Kind:2,TargetId:id.AsBytes().AsString(),Value:new project.TintColor{R:1.0,G:1.0,B:1.0,A:(layer.Opacity as float64)/255.0}});}
+        if(layer.Opacity<255&&layer.Opacity>=0){m.Tints.Push(new Project.TintRecord{Kind:2,TargetId:id.AsBytes().AsString(),Value:new Project.TintColor{R:1.0,G:1.0,B:1.0,A:(layer.Opacity as float64)/255.0}});}
     }
     return m;
 }
-pub fn EncodeModel(m:project.Model)->string { return project.Encode(m); }
-pub fn ImportSummary(doc:PsdDocument,m:project.Model)->string {
+pub fn EncodeModel(m:Project.Model)->string { return Project.Encode(m); }
+pub fn ImportSummary(doc:PsdDocument,m:Project.Model)->string {
     var text="psd\t"+ToString(doc.Width)+"\t"+ToString(doc.Height)+"\t"+ToString(doc.Layers.Len())+"\n";
     for i in 0..m.Slots.Len(){const s=m.Slots[i];text+="slot\t"+s.Id+"\t"+s.Name+"\t"+ToString(s.X)+"\t"+ToString(s.Y)+"\t"+ToString(s.Width)+"\t"+ToString(s.Height)+"\t"+s.AssetPath+"\n";}
     return text;

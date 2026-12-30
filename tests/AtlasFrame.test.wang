@@ -1,30 +1,30 @@
-import "../runtime/src/Project.wang" as project;
-import "../runtime/src/Geometry.wang" as geometry;
-import "../runtime/src/Skinning.wang" as skin;
-import "../runtime/src/Runtime.wang" as runtime;
-import "../src/Edit.wang" as edit;
+import "../runtime/src/Project.wang" as Project;
+import "../runtime/src/Geometry.wang" as Geometry;
+import "../runtime/src/Skinning.wang" as Skin;
+import "../runtime/src/Runtime.wang" as RuntimeLib;
+import "../src/Edit.wang" as Edit;
 fn Near(a:float64,b:float64){Assert(Math.Abs(a-b)<0.000001);}
-fn Make()->project.Model{const m=edit.SetRegion(project.NewSample(),"R","Region",0,"Art/A.png",0.0,0.0,0.0,100.0,100.0);Assert(m.Ok);return m.Value;}
+fn Make()->Project.Model{const m=Edit.SetRegion(Project.NewSample(),"R","Region",0,"Art/A.png",0.0,0.0,0.0,100.0,100.0);Assert(m.Ok);return m.Value;}
 @Test
 fn AtlasFrameAllOrientationsRoundtripRuntimeAndConversion(){
     const degrees:[int32]=[0,90,180,270];const us:[float64]=[0.0,0.0,1.0,1.0];const vs:[float64]=[0.0,1.0,1.0,0.0];
     for i in 0..4{var w:int32=2;var h:int32=3;if(i==1||i==3){w=3;h=2;}
-        const edited=edit.BindAtlasFrame(Make(),"R","Art/A.png",1,2,w,h,4,5,1,1,degrees[i]);Assert(edited.Ok);
-        const exact=project.Encode(edited.Value);Assert(exact.StartsWith("SPX\t23\n"));const read=project.Decode(exact);Assert(read.Ok);AssertEq(project.Encode(read.Value),exact);
-        const pack=runtime.PackProject(exact);Assert(pack.Ok);const rig=runtime.Parse(pack.Data);Assert(rig.Ok);const frame=rig.Sample("",0.0,"");Assert(frame.Ok);AssertEq(frame.Surfaces.Len(),1);const v=frame.Surfaces[0].Vertices;
+        const edited=Edit.BindAtlasFrame(Make(),"R","Art/A.png",1,2,w,h,4,5,1,1,degrees[i]);Assert(edited.Ok);
+        const exact=Project.Encode(edited.Value);Assert(exact.StartsWith("SPX\t23\n"));const read=Project.Decode(exact);Assert(read.Ok);AssertEq(Project.Encode(read.Value),exact);
+        const pack=RuntimeLib.PackProject(exact);Assert(pack.Ok);const rig=RuntimeLib.Parse(pack.Data);Assert(rig.Ok);const frame=rig.Sample("",0.0,"");Assert(frame.Ok);AssertEq(frame.Surfaces.Len(),1);const v=frame.Surfaces[0].Vertices;
         AssertEq(frame.Surfaces[0].CropWidth,w);AssertEq(frame.Surfaces[0].CropHeight,h);var matched=false;var area=0.0;
         for j in 0..v.Len(){Near(Math.Max(-25.0,Math.Min(25.0,v[j].X)),v[j].X);Near(Math.Max(-30.0,Math.Min(30.0,v[j].Y)),v[j].Y);if(Math.Abs(v[j].X+25.0)<0.000001&&Math.Abs(v[j].Y-30.0)<0.000001){Near(v[j].U,us[i]);Near(v[j].V,vs[i]);matched=true;}}
         for j in 0..v.Len()/3{const a=v[j*3];const b=v[j*3+1];const c=v[j*3+2];area+=Math.Abs((b.X-a.X)*(c.Y-a.Y)-(b.Y-a.Y)*(c.X-a.X))*0.5;}Assert(matched);Near(area,3000.0);
-        const converted=edit.ConvertRegionToMesh(read.Value,"R");Assert(converted.Ok);const m=converted.Value;AssertEq(m.Atlas[0].Rotation,degrees[i]);AssertEq(m.Atlas[0].OriginalHeight,5);const packedMesh=runtime.PackProject(project.Encode(m));Assert(packedMesh.Ok);const meshRig=runtime.Parse(packedMesh.Data);const mf=meshRig.Sample("",0.0,"");Assert(mf.Ok);const mv=mf.Surfaces[0].Vertices;var meshArea=0.0;for j in 0..mv.Len(){const u=(mv[j].X+25.0)/50.0;const t=(30.0-mv[j].Y)/60.0;var pu=u;var pv=t;if(i==1){pu=t;pv=1.0-u;}else if(i==2){pu=1.0-u;pv=1.0-t;}else if(i==3){pu=1.0-t;pv=u;}Near(mv[j].U,pu);Near(mv[j].V,pv);}
+        const converted=Edit.ConvertRegionToMesh(read.Value,"R");Assert(converted.Ok);const m=converted.Value;AssertEq(m.Atlas[0].Rotation,degrees[i]);AssertEq(m.Atlas[0].OriginalHeight,5);const packedMesh=RuntimeLib.PackProject(Project.Encode(m));Assert(packedMesh.Ok);const meshRig=RuntimeLib.Parse(packedMesh.Data);const mf=meshRig.Sample("",0.0,"");Assert(mf.Ok);const mv=mf.Surfaces[0].Vertices;var meshArea=0.0;for j in 0..mv.Len(){const u=(mv[j].X+25.0)/50.0;const t=(30.0-mv[j].Y)/60.0;var pu=u;var pv=t;if(i==1){pu=t;pv=1.0-u;}else if(i==2){pu=1.0-u;pv=1.0-t;}else if(i==3){pu=1.0-t;pv=u;}Near(mv[j].U,pu);Near(mv[j].V,pv);}
         for j in 0..mv.Len()/3{const a=mv[j*3];const b=mv[j*3+1];const c=mv[j*3+2];meshArea+=Math.Abs((b.X-a.X)*(c.Y-a.Y)-(b.Y-a.Y)*(c.X-a.X))*0.5;}Near(meshArea,3000.0);
     }
 }
 @Test
 fn AtlasFrameClipBoundsInvalidAndLegacy(){
-    const m=Make();const legacy=edit.SetAtlasRect(m,"R",0,0,2,3);Assert(legacy.Ok);const old=project.Encode(legacy.Value);Assert(old.StartsWith("SPX\t8\n"));AssertEq(project.Encode(project.Decode(old).Value),old);
-    Assert(!edit.BindAtlasFrame(m,"R","Art/A.png",0,0,2,3,3,3,2,0,0).Ok);Assert(!edit.BindAtlasFrame(m,"R","Art/A.png",0,0,2,3,4,5,0,0,45).Ok);
-    const edited=edit.BindAtlasFrame(m,"R","Art/A.png",1,2,3,2,4,5,1,1,90);Assert(edited.Ok);
-    const clipped=edit.SetClipping(edited.Value,"Mask","Mask",0,0,"","","R",[0.0,-100.0,100.0,-100.0,100.0,100.0,0.0,100.0]);Assert(clipped.Ok);const exact=project.Encode(clipped.Value);AssertEq(project.Encode(project.Decode(exact).Value),exact);
-    const pack=runtime.PackProject(exact);Assert(pack.Ok);const frame=runtime.Parse(pack.Data).Sample("",0.0,"");Assert(frame.Ok);var border=false;const v=frame.Surfaces[0].Vertices;
+    const m=Make();const legacy=Edit.SetAtlasRect(m,"R",0,0,2,3);Assert(legacy.Ok);const old=Project.Encode(legacy.Value);Assert(old.StartsWith("SPX\t8\n"));AssertEq(Project.Encode(Project.Decode(old).Value),old);
+    Assert(!Edit.BindAtlasFrame(m,"R","Art/A.png",0,0,2,3,3,3,2,0,0).Ok);Assert(!Edit.BindAtlasFrame(m,"R","Art/A.png",0,0,2,3,4,5,0,0,45).Ok);
+    const edited=Edit.BindAtlasFrame(m,"R","Art/A.png",1,2,3,2,4,5,1,1,90);Assert(edited.Ok);
+    const clipped=Edit.SetClipping(edited.Value,"Mask","Mask",0,0,"","","R",[0.0,-100.0,100.0,-100.0,100.0,100.0,0.0,100.0]);Assert(clipped.Ok);const exact=Project.Encode(clipped.Value);AssertEq(Project.Encode(Project.Decode(exact).Value),exact);
+    const pack=RuntimeLib.PackProject(exact);Assert(pack.Ok);const frame=RuntimeLib.Parse(pack.Data).Sample("",0.0,"");Assert(frame.Ok);var border=false;const v=frame.Surfaces[0].Vertices;
     for i in 0..v.Len(){Assert(v[i].X>=-0.000001);if(Math.Abs(v[i].X)<0.000001){Near(v[i].V,0.5);border=true;}}Assert(border);
 }
