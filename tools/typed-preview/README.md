@@ -100,9 +100,10 @@ SHA256 `5bdbdd77269d4c17bebd41866a507b8eb7fc9296f0262798b14b9ccfd27d2dfd`,
 actual ARM64 native SHA256
 `e3a49b4e3c56c742342cf3198713bfc764ee6ee6419bdf854ed653a077b72b66`.
 The exact same installed lock was retained; bad digest/clip/range/transparency,
-EOF and close controls also passed. No WBC/other-platform, codec, full editor or
-actual physical-device claim. Future JPEG/WebP/MOV integration must consume
-exact independently qualified public codec packages, never private drafts.
+EOF and close controls also passed. No WBC/other-platform, full editor or actual
+physical-device claim. For the separately qualified headless JPEG, WebP and MOV
+export profile, see [Media](profiles/Media/README.md). Its six-package lock is
+independent of this CPU/GPU root lock; no codec dependencies are added here.
 
 Historical Mac stock0 pure source strict15 modules/613 funcs/120 types ownership0,
 VM and native exact same real runtime→WGDL packet output:

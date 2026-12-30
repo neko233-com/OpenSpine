@@ -1,0 +1,81 @@
+// Bounded opaque scene frames, explicit public codec dependencies.
+import "SceneExport.wang" as Scene;
+import Image;
+import Av;
+
+pub class MediaBytes {
+    Ok:bool;Code:string;Format:string;Width:int32;Height:int32;FrameCount:int32;
+    FirstClipFrame:int64;FpsNumerator:int32;FpsDenominator:int32;
+    AlphaMode:string;Data:bytes;
+}
+fn Failed(code:string)->MediaBytes{
+    return new MediaBytes{Ok:false,Code:code,Format:"",Width:0,Height:0,FrameCount:0,FirstClipFrame:0,FpsNumerator:0,FpsDenominator:0,AlphaMode:"",Data:Bytes.New(0)};
+}
+fn FrameSize(width:int32,height:int32)->int64{
+    if(width<1||height<1||width>4096||height>4096){return 0;}
+    const pixels=(width as int64)*(height as int64);if(pixels>2097152){return 0;}return pixels*4;
+}
+fn Gcd(a:int32,b:int32)->int32{var x=a;var y=b;while(y!=0){const r=x%y;x=y;y=r;}return x;}
+fn Timeline(first:int64,count:int32,fpsNumerator:int32,fpsDenominator:int32)->bool{
+    return first>=0&&first<=1000000&&count>=1&&(count as int64)<=1000001-first&&
+        fpsNumerator>=1&&fpsNumerator<=1000000&&fpsDenominator>=1&&fpsDenominator<=1000000&&Gcd(fpsNumerator,fpsDenominator)==1;
+}
+fn ValidFrame(frame:Scene.FramePixels,width:int32,height:int32,index:int64,fpsNumerator:int32,fpsDenominator:int32)->bool{
+    const size=FrameSize(width,height);
+    if(size==0||!Timeline(index,1,fpsNumerator,fpsDenominator)||!frame.Ok||frame.Code!=""||
+        frame.Index!=index||frame.TimeNumerator!=index*(fpsDenominator as int64)||frame.TimeDenominator!=fpsNumerator||
+        frame.Width!=width||frame.Height!=height||frame.Stride!=width*4||frame.Data.Len() as int64!=size||
+        frame.PixelFormat!="RGBA8"||frame.RowOrder!="TopDown"||frame.ColorEncoding!="EncodedRgb8"||frame.AlphaMode!="OpaqueMatte"){return false;}
+    // The owned scene readback is already opaque over its selected matte.
+    // Do not silently composite a transparent or different pixel contract.
+    for i in 0..frame.Data.Len()/4{if(frame.Data[i*4+3]!=255){return false;}}
+    return true;
+}
+// Single-frame format: Source clip PTS is metadata only, not a time track.
+// The codec matte argument is irrelevant after alpha255 prevalidation.
+pub fn EncodeJpegFrame(frame:Scene.FramePixels,fpsNumerator:int32,fpsDenominator:int32,quality:int32,maxOutputBytes:int32,maxMcus:int32)->MediaBytes{
+    if(quality<1||quality>100||maxOutputBytes<609||maxMcus<1||!ValidFrame(frame,frame.Width,frame.Height,frame.Index,fpsNumerator,fpsDenominator)){return Failed("jpeg_frame_bounds");}
+    const result=Image.EncodeJpegRgb24(frame.Data,frame.Width,frame.Height,quality,0,maxOutputBytes,maxMcus);
+    if(!result.Ok){return Failed("jpeg:"+result.Error);}
+    if(result.Width!=frame.Width||result.Height!=frame.Height||result.Quality!=quality||result.Data.Len()<2||result.Data.Len()>maxOutputBytes){return Failed("jpeg_receipt");}
+    return new MediaBytes{Ok:true,Code:"",Format:"JPEG",Width:frame.Width,Height:frame.Height,FrameCount:1,FirstClipFrame:frame.Index,FpsNumerator:fpsNumerator,FpsDenominator:fpsDenominator,AlphaMode:"OpaqueMatte",Data:result.Data};
+}
+pub fn EncodeWebpFrame(frame:Scene.FramePixels,fpsNumerator:int32,fpsDenominator:int32,maxPixels:int64,maxOutputBytes:int32)->MediaBytes{
+    const size=FrameSize(frame.Width,frame.Height);
+    if(size==0||maxPixels<1||size/4>maxPixels||maxOutputBytes<1||178+size>maxOutputBytes as int64||
+        !ValidFrame(frame,frame.Width,frame.Height,frame.Index,fpsNumerator,fpsDenominator)){return Failed("webp_frame_bounds");}
+    const result=Image.EncodeWebpLosslessRgba8(frame.Data,frame.Width,frame.Height,maxPixels,maxOutputBytes);
+    if(!result.Ok){return Failed("webp:"+result.Error);}
+    if(result.Width!=frame.Width||result.Height!=frame.Height||result.HasAlpha||result.Data.Len() as int64!=178+size){return Failed("webp_receipt");}
+    return new MediaBytes{Ok:true,Code:"",Format:"WebP",Width:frame.Width,Height:frame.Height,FrameCount:1,FirstClipFrame:frame.Index,FpsNumerator:fpsNumerator,FpsDenominator:fpsDenominator,AlphaMode:"OpaqueMatte",Data:result.Data};
+}
+// Cursor remains caller-owned and explicitly closed on EVERY exit. This
+// batch encoder retains only requested owned RGBA frame buffers and final
+// container; maxPayloadBytes bounds input+output byte payload, not all process
+// RSS. No output publication on error. A failed mid-stream read may consume
+// prior frames; discard cursor, never imply rewind or partial movie.
+pub fn EncodeMovSequence(cursor:Scene.SceneCursor,width:int32,height:int32,first:int64,count:int32,fpsNumerator:int32,fpsDenominator:int32,maxFrames:int32,maxPayloadBytes:int64,maxOutputBytes:int32)->MediaBytes{
+    const frameSize=FrameSize(width,height);
+    if(!cursor.Ready()||frameSize==0||!Timeline(first,count,fpsNumerator,fpsDenominator)||maxFrames<1||count>maxFrames||maxOutputBytes<635||maxPayloadBytes<635){return Failed("mov_request_bounds");}
+    if(!cursor.CanRead(width,height,first,count as int64,fpsNumerator,fpsDenominator)){return Failed("mov_scene_range");}
+    // Exact raw sample extent and duration are checked BEFORE reading any
+    // frame; existing MOV encoder has no streaming sink or audio path.
+    if((count as int64)>(maxOutputBytes as int64-635)/frameSize||
+        (count as int64)>4294967295/(fpsDenominator as int64)){return Failed("mov_output_limit");}
+    const inputBytes=(count as int64)*frameSize;
+    const expected=635+inputBytes;
+    if(inputBytes>maxPayloadBytes-635||expected>maxPayloadBytes-inputBytes){return Failed("mov_payload_limit");}
+    var frames:[bytes]=[];
+    for i in 0..count{
+        const frame=cursor.Next();
+        if(!ValidFrame(frame,width,height,first+(i as int64),fpsNumerator,fpsDenominator)){return Failed("mov_frame:"+frame.Code);}
+        // Scene.Next promises each independently owned top-down buffer; no
+        // extra wrapper copy. Retain until the raw container completes.
+        frames.Push(frame.Data);
+    }
+    const result=Av.EncodeMovArgb32(frames,width,height,fpsNumerator,fpsDenominator,0,maxOutputBytes);
+    if(!result.Ok){return Failed("mov:"+result.Error);}
+    if(result.Width!=width||result.Height!=height||result.FrameCount!=count||result.FpsNumerator!=fpsNumerator||result.FpsDenominator!=fpsDenominator||
+        result.Data.Len() as int64!=expected){return Failed("mov_receipt");}
+    return new MediaBytes{Ok:true,Code:"",Format:"MOV-ARGB32",Width:width,Height:height,FrameCount:count,FirstClipFrame:first,FpsNumerator:fpsNumerator,FpsDenominator:fpsDenominator,AlphaMode:"OpaqueMatte",Data:result.Data};
+}

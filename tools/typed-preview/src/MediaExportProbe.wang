@@ -1,0 +1,59 @@
+// Synthetic scene-only fixture. No file output, device, audio or user assets.
+import "SceneExport.wang" as Scene;
+import "MediaExport.wang" as Media;
+import "EditorAssets.wang" as Assets;
+fn Open(source:string,first:int64,count:int64)->Scene.SceneCursor {
+    return Scene.Open(source,"a4af3d64659df50a33f6f2f222a257a67ba1df85b06986280567551171664b71","fixture",
+        [new Assets.ExpectedImage{Guid:"1234567890abcdef1234567890abcdef",Path:"Art/Scene.png",
+            EncodedSha:"ef72435971adf56b2cac9758121b47df84552741825b1a51c529fabd90fa0fb7"}],
+        "Move","",7,5,1.0,4.0,1.0,"OpaqueMatte",0x204060,0,32,81,30000,1001,first,count);
+}
+fn main(){
+    const read=Sys.FsReadText("fixture/Scene.spx");Assert(Json.AsBool(Json.Get(read,"ok")));
+    const source=Json.AsString(Json.Get(read,"value"));const expected=["99ffb9158c9a5ea58974e24eb795afa7b729a0cc236f4640c3735e0c9f90b4ed",
+        "d0346749f8b0b4b0432f08bf4e15debb376e2fae8e18504c96b637ae5c1c6891","510d78a7334b43e57da01b270142d1cccc299598295a2071d37db5d3fc2342f8"];
+    const scene=Open(source,0,3);Assert(scene.Ready());
+    for i in 0..3{
+        const frame=scene.Next();Assert(frame.Ok);const hex=Crypto.HexEncode(frame.Data);AssertEq(Crypto.Sha256Hex(hex),expected[i]);
+        Io.Println("RGBA"+ToString(i)+":"+hex);
+        if(i==0){
+            const jpeg=Media.EncodeJpegFrame(frame,30000,1001,100,4096,1);Assert(jpeg.Ok);
+            Assert(!Media.EncodeJpegFrame(frame,30000,1001,100,608,1).Ok);
+            Assert(!Media.EncodeJpegFrame(frame,30000,1001,100,4096,0).Ok);
+            Assert(!Media.EncodeJpegFrame(frame,30001,1001,100,4096,1).Ok);
+            const webp=Media.EncodeWebpFrame(frame,30000,1001,35,318);Assert(webp.Ok);AssertEq(webp.Data.Len(),318);
+            Assert(!Media.EncodeWebpFrame(frame,30000,1001,34,318).Ok);
+            Assert(!Media.EncodeWebpFrame(frame,30000,1001,35,317).Ok);
+            const changed=new Scene.FramePixels{Ok:true,Code:"",Index:frame.Index,TimeNumerator:frame.TimeNumerator,TimeDenominator:frame.TimeDenominator,
+                Width:7,Height:5,Stride:28,PixelFormat:"RGBA8",RowOrder:"BottomUp",ColorEncoding:"EncodedRgb8",AlphaMode:"OpaqueMatte",Data:frame.Data.Slice(0,frame.Data.Len())};
+            Assert(!Media.EncodeWebpFrame(changed,30000,1001,35,318).Ok);changed.RowOrder="TopDown";changed.Data[3]=0;
+            Assert(!Media.EncodeWebpFrame(changed,30000,1001,35,318).Ok);Assert(!Media.EncodeJpegFrame(changed,30000,1001,100,4096,1).Ok);
+            Io.Println("JPEG:"+Crypto.HexEncode(jpeg.Data));Io.Println("WEBP:"+Crypto.HexEncode(webp.Data));
+        }
+    }
+    Assert(scene.Close());
+    const movie=Open(source,0,3);Assert(movie.Ready());
+    // Exact frame-count/output/payload limits reject before cursor advances.
+    Assert(!Media.EncodeMovSequence(movie,7,5,0,3,30000,1001,2,1475,1055).Ok);
+    Assert(!Media.EncodeMovSequence(movie,7,5,0,3,30000,1001,3,1475,1054).Ok);
+    Assert(!Media.EncodeMovSequence(movie,7,5,0,3,30000,1001,3,1474,1055).Ok);
+    const result=Media.EncodeMovSequence(movie,7,5,0,3,30000,1001,3,1475,1055);Assert(result.Ok);
+    AssertEq(result.Data.Len(),1055);AssertEq(result.FirstClipFrame,0);AssertEq(result.FrameCount,3);AssertEq(result.FpsNumerator,30000);AssertEq(result.FpsDenominator,1001);
+    Assert(!movie.Next().Ok);Assert(movie.Close());Io.Println("MOV:"+Crypto.HexEncode(result.Data));
+    // Nonzero first frame is retained as explicit clip metadata; MOV starts
+    // a new timeline at PTS0. A mismatched source index cannot publish.
+    const subset=Open(source,1,1);Assert(subset.Ready());const sub=Media.EncodeMovSequence(subset,7,5,1,1,30000,1001,1,915,775);
+    Assert(sub.Ok);AssertEq(sub.FirstClipFrame,1);AssertEq(sub.FrameCount,1);AssertEq(sub.Data.Len(),775);Assert(subset.Close());
+    Io.Println("SUBMOV:"+Crypto.HexEncode(sub.Data));
+    const wrong=Open(source,1,1);Assert(wrong.Ready());
+    Assert(!wrong.CanRead(7,5,0,1,30000,1001));Assert(!wrong.CanRead(7,5,1,2,30000,1001));
+    Assert(!wrong.CanRead(6,5,1,1,30000,1001));Assert(!wrong.CanRead(7,5,1,1,30001,1001));
+    const refused=Media.EncodeMovSequence(wrong,7,5,0,1,30000,1001,1,915,775);
+    Assert(!refused.Ok&&refused.Code=="mov_scene_range"&&refused.Data.Len()==0);
+    Assert(!Media.EncodeMovSequence(wrong,7,5,1,2,30000,1001,2,1195,915).Ok);
+    Assert(!Media.EncodeMovSequence(wrong,6,5,1,1,30000,1001,1,875,755).Ok);
+    Assert(!Media.EncodeMovSequence(wrong,7,5,1,1,30001,1001,1,915,775).Ok);
+    Assert(wrong.CanRead(7,5,1,1,30000,1001));const stillNext=wrong.Next();Assert(stillNext.Ok);AssertEq(stillNext.Index,1);
+    AssertEq(Crypto.Sha256Hex(Crypto.HexEncode(stillNext.Data)),expected[1]);Assert(wrong.Close());
+    Io.Println("SceneMedia exact synthetic fixture");
+}
