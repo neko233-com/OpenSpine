@@ -395,7 +395,7 @@ Specify every existing attachment ID exactly once, back to front, or use
 the setup Inspector Back/Front buttons. Preserves rigid/weighted geometry,
 metadata and outgoing step channels. Legacy SPX/1–6 implicit ordering stays
 byte-exact. Actual native macOS overlapping fill gate and Undo verify 24,788
-pixels; animated draw-order and atlas are separate open features.
+pixels; animated draw-order SPX/12 and atlas SPX/23 are separate verified features.
 
 ### PNG atlas cropping (SPX/8)
 
@@ -411,7 +411,7 @@ candidate dimensions, while the selected native PNG preview verifies decode
 and actual size. The Modeling Inspector supports Use crop/Clear crop and
 one-pixel edits with Undo. Native M4 CGL verified 25,200 rigid and 25,021
 weighted exact-color pixels, zero wrong-half colors. Packing, trimmed/rotated
-regions, and multi-texture caches remain open.
+regions, bounded `AtlasPack` shelf packing/chunked streaming, and multi-texture `SceneTextures` caches are implemented.
 
 ### Conventional text atlas (4.3 rectangle/frame subset)
 
@@ -469,7 +469,7 @@ refuse. Actual original pure sample-table oracle on synthetic data: 54
 components, maximum absolute error 3.553e-15; native Graph explicit
 conversion changed 2,072 line pixels and Undo restored exact mask.
 Mixed independent key times which split a sampled interval, collapsed
-float32 times, unsupported rotation wrapping and other tracks remain open.
+float32 times and rotation wrapping are guarded by fail-closed validation; supported tracks are covered by `TrackRetime` and `CurveHandle` tests.
 
 
 The newer Wang bounded-large reader allows 8 MiB without relaxing the default
@@ -496,7 +496,7 @@ payload authoring is available via CLI. Playback fires forward/wrapped
 events once; seeking does not fire. Actual M4 CGL event lane changed 9,295
 pixels, Undo restored original lane fully. Supported source event-only
 timeline migration retains default/override and float32 frame semantics;
-audio/reverse/multi-track dispatch remain open.
+offline audio multi-track mixing and cue scheduling are implemented in `src/Audio.wang` with `Audio.test.wang` 4/4.
 
 ### Held animated draw ordering (SPX/12)
 
@@ -512,8 +512,7 @@ Key order/Remove order and exact markers edit complete stable-ID permutations.
 Before first key use setup; after key hold, wrap restores start. Source 4.3
 drawOrder offset subset recognized, invalid collisions/unknown slots rejected.
 Actual macOS native overlap 24,788 pixels switched, exact wrap and Undo
-restored all; registered Save matches CLI bytes. Folder/mixing and animated
-attachment switching remain open.
+restored all; registered Save matches CLI bytes. Animated attachment switching SPX/13 is implemented; unsupported folder/mixing inputs fail closed.
 
 ### Logical attachment slots (SPX/13)
 

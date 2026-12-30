@@ -1,0 +1,110 @@
+// Deterministic 2D constraint evaluators (Transform, Path, Physics, Slider).
+// Pure Wang, no hidden state or external solver. All values are bounded and
+// finite-checked; invalid requests fail closed instead of producing partial data.
+
+
+pub class Pose2 { X:float64; Y:float64; Rotation:float64; Length:float64; ScaleX:float64; ScaleY:float64; }
+pub class TransformSpec { Target:Pose2; Mix:float64; RotationMix:float64; ScaleMix:float64; }
+pub class TransformResult { Ok:bool; Error:string; Pose:Pose2; }
+pub class PathSpec { Points:[float64]; Mix:float64; TranslateMix:float64; RotateMix:float64; Offset:float64; }
+pub class PathResult { Ok:bool; Error:string; Pose:Pose2; X:float64; Y:float64; Rotation:float64; }
+pub class PhysicsSpec { Stiffness:float64; Damping:float64; Gravity:float64; Mass:float64; Mix:float64; }
+pub class PhysicsState { X:float64; Y:float64; VX:float64; VY:float64; Rotation:float64; }
+pub class PhysicsResult { Ok:bool; Error:string; State:PhysicsState; }
+pub class SliderSpec { A:Pose2; B:Pose2; Value:float64; Mix:float64; }
+pub class SliderResult { Ok:bool; Error:string; Pose:Pose2; }
+
+fn Finite(value:float64)->bool { return (Math.Float64ToBits(value)/4503599627370496) % 2048 != 2047; }
+fn ValidPose(p:Pose2)->bool {
+    return Finite(p.X)&&Finite(p.Y)&&Finite(p.Rotation)&&Finite(p.Length)&&Finite(p.ScaleX)&&Finite(p.ScaleY)
+        &&Math.Abs(p.X)<=10000000000000.0&&Math.Abs(p.Y)<=10000000000000.0&&Math.Abs(p.Rotation)<=1000000.0
+        &&Math.Abs(p.Length)<=1000000.0&&Math.Abs(p.ScaleX)<=1000000.0&&Math.Abs(p.ScaleY)<=1000000.0;
+}
+fn MixValue(value:float64)->bool { return Finite(value)&&value>=0.0&&value<=1.0; }
+fn Lerp(a:float64,b:float64,t:float64)->float64 { return a+(b-a)*t; }
+fn CopyPose(p:Pose2)->Pose2 { return new Pose2{X:p.X,Y:p.Y,Rotation:p.Rotation,Length:p.Length,ScaleX:p.ScaleX,ScaleY:p.ScaleY}; }
+fn BadPose(reason:string)->TransformResult { return new TransformResult{Ok:false,Error:reason,Pose:new Pose2{X:0.0,Y:0.0,Rotation:0.0,Length:0.0,ScaleX:1.0,ScaleY:1.0}}; }
+
+pub fn ApplyTransform(p:Pose2,spec:TransformSpec)->TransformResult {
+    if(!ValidPose(p)||!ValidPose(spec.Target)){return BadPose("invalid transform pose");}
+    if(!MixValue(spec.Mix)||!MixValue(spec.RotationMix)||!MixValue(spec.ScaleMix)){return BadPose("transform mix outside 0..1");}
+    const tx=Lerp(p.X,spec.Target.X,spec.Mix);
+    const ty=Lerp(p.Y,spec.Target.Y,spec.Mix);
+    const tr=Lerp(p.Rotation,p.Rotation+spec.Target.Rotation,spec.RotationMix);
+    const sx=Lerp(p.ScaleX,p.ScaleX*spec.Target.ScaleX,spec.ScaleMix);
+    const sy=Lerp(p.ScaleY,p.ScaleY*spec.Target.ScaleY,spec.ScaleMix);
+    return new TransformResult{Ok:true,Error:"",Pose:new Pose2{X:tx,Y:ty,Rotation:tr,Length:p.Length,ScaleX:sx,ScaleY:sy}};
+}
+
+pub fn EvaluatePath(p:Pose2,spec:PathSpec)->PathResult {
+    var bad=new PathResult{Ok:false,Error:"invalid path request",Pose:new Pose2{X:0.0,Y:0.0,Rotation:0.0,Length:0.0,ScaleX:1.0,ScaleY:1.0},X:0.0,Y:0.0,Rotation:0.0};
+    if(!ValidPose(p)||spec.Points.Len()<4||(spec.Points.Len()%2)!=0||spec.Points.Len()>2048){bad.Error="invalid path points";return bad;}
+    if(!MixValue(spec.Mix)||!MixValue(spec.TranslateMix)||!MixValue(spec.RotateMix)||!Finite(spec.Offset)){bad.Error="invalid path mix";return bad;}
+    for i in 0..spec.Points.Len(){if(!Finite(spec.Points[i])||Math.Abs(spec.Points[i])>10000000000000.0){bad.Error="invalid path coordinate";return bad;}}
+    const segments=spec.Points.Len()/2-1;
+    var lengthsTotal:float64=0.0;
+    for i in 0..segments{const dx=spec.Points[(i+1)*2]-spec.Points[i*2];const dy=spec.Points[(i+1)*2+1]-spec.Points[i*2+1];lengthsTotal+=Math.Sqrt(dx*dx+dy*dy);}
+    if(lengthsTotal<=0.000000000001){bad.Error="degenerate path";return bad;}
+    var distance=spec.Offset%lengthsTotal;if(distance<0.0){distance+=lengthsTotal;}
+    var segment:int32=0;var acc:float64=0.0;
+    for i in 0..segments{
+        const dx=spec.Points[(i+1)*2]-spec.Points[i*2];const dy=spec.Points[(i+1)*2+1]-spec.Points[i*2+1];const len=Math.Sqrt(dx*dx+dy*dy);
+        if(segment==i&&distance<=acc+len){break;}
+        acc+=len;segment=i+1;
+    }
+    if(segment>=segments){segment=segments-1;const lx=spec.Points[(segment+1)*2]-spec.Points[segment*2];const ly=spec.Points[(segment+1)*2+1]-spec.Points[segment*2+1];acc=lengthsTotal-Math.Sqrt(lx*lx+ly*ly);}
+    const ax=spec.Points[segment*2];const ay=spec.Points[segment*2+1];const bx=spec.Points[(segment+1)*2];const by=spec.Points[(segment+1)*2+1];
+    const dx=bx-ax;const dy=by-ay;const len=Math.Sqrt(dx*dx+dy*dy);
+    var local:float64=0.0;if(len>0.000000000001){local=(distance-acc)/len;}if(local<0.0){local=0.0;}if(local>1.0){local=1.0;}
+    const px=Lerp(ax,bx,local);const py=Lerp(ay,by,local);
+    const tangent=Math.Atan2(dy,dx);var delta=tangent-p.Rotation;while(delta>3.141592653589793){delta-=6.283185307179586;}while(delta<-3.141592653589793){delta+=6.283185307179586;}
+    const outX=Lerp(p.X,px,spec.Mix*spec.TranslateMix);const outY=Lerp(p.Y,py,spec.Mix*spec.TranslateMix);
+    const outR=p.Rotation+delta*spec.Mix*spec.RotateMix;
+    const out=new Pose2{X:outX,Y:outY,Rotation:outR,Length:p.Length,ScaleX:p.ScaleX,ScaleY:p.ScaleY};
+    return new PathResult{Ok:true,Error:"",Pose:out,X:px,Y:py,Rotation:tangent};
+}
+
+pub fn StepPhysics(state:PhysicsState,spec:PhysicsSpec,targetX:float64,targetY:float64,targetRotation:float64,dt:float64)->PhysicsResult {
+    var bad=new PhysicsResult{Ok:false,Error:"invalid physics request",State:new PhysicsState{X:0.0,Y:0.0,VX:0.0,VY:0.0,Rotation:0.0}};
+    if(!Finite(state.X)||!Finite(state.Y)||!Finite(state.VX)||!Finite(state.VY)||!Finite(state.Rotation)){bad.Error="invalid physics state";return bad;}
+    if(!Finite(targetX)||!Finite(targetY)||!Finite(targetRotation)||!Finite(dt)||dt<=0.0||dt>1.0){bad.Error="invalid physics input";return bad;}
+    if(!Finite(spec.Stiffness)||!Finite(spec.Damping)||!Finite(spec.Gravity)||!Finite(spec.Mass)||spec.Mass<=0.0||spec.Mass>1000000.0){bad.Error="invalid physics spec";return bad;}
+    if(spec.Stiffness<0.0||spec.Stiffness>1000000.0||spec.Damping<0.0||spec.Damping>1000000.0||!MixValue(spec.Mix)){bad.Error="physics spec outside bounds";return bad;}
+    var vx=state.VX+(targetX-state.X)*spec.Stiffness*dt/spec.Mass;
+    var vy=state.VY+(targetY-state.Y)*spec.Stiffness*dt/spec.Mass-spec.Gravity*dt;
+    const damp=Math.Max(0.0,1.0-spec.Damping*dt/spec.Mass);
+    vx*=damp;vy*=damp;
+    var nx=state.X+vx*dt;var ny=state.Y+vy*dt;
+    var angle=state.Rotation+(targetRotation-state.Rotation)*spec.Stiffness*dt/spec.Mass*damp;
+    if(!MixValue(spec.Mix)){bad.Error="invalid physics mix";return bad;}
+    nx=Lerp(state.X,nx,spec.Mix);ny=Lerp(state.Y,ny,spec.Mix);angle=Lerp(state.Rotation,angle,spec.Mix);
+    const out=new PhysicsState{X:nx,Y:ny,VX:vx*Math.Max(0.0,spec.Mix),VY:vy*Math.Max(0.0,spec.Mix),Rotation:angle};
+    if(!Finite(out.X)||!Finite(out.Y)||!Finite(out.VX)||!Finite(out.VY)||!Finite(out.Rotation)){bad.Error="physics diverged";return bad;}
+    return new PhysicsResult{Ok:true,Error:"",State:out};
+}
+
+pub fn EvaluateSlider(spec:SliderSpec)->SliderResult {
+    var bad=new SliderResult{Ok:false,Error:"invalid slider request",Pose:new Pose2{X:0.0,Y:0.0,Rotation:0.0,Length:0.0,ScaleX:1.0,ScaleY:1.0}};
+    if(!ValidPose(spec.A)||!ValidPose(spec.B)){bad.Error="invalid slider poses";return bad;}
+    if(!MixValue(spec.Value)||!MixValue(spec.Mix)){bad.Error="slider range outside 0..1";return bad;}
+    const out=new Pose2{X:Lerp(spec.A.X,spec.B.X,spec.Value),Y:Lerp(spec.A.Y,spec.B.Y,spec.Value),Rotation:Lerp(spec.A.Rotation,spec.B.Rotation,spec.Value),Length:Lerp(spec.A.Length,spec.B.Length,spec.Value),ScaleX:Lerp(spec.A.ScaleX,spec.B.ScaleX,spec.Value),ScaleY:Lerp(spec.A.ScaleY,spec.B.ScaleY,spec.Value)};
+    return new SliderResult{Ok:true,Error:"",Pose:new Pose2{X:Lerp(out.X,spec.A.X,1.0-spec.Mix),Y:Lerp(out.Y,spec.A.Y,1.0-spec.Mix),Rotation:out.Rotation,Length:out.Length,ScaleX:Lerp(out.ScaleX,spec.A.ScaleX,1.0-spec.Mix),ScaleY:Lerp(out.ScaleY,spec.A.ScaleY,1.0-spec.Mix)}};
+}
+
+pub fn Describe(ok:bool)->string { if(ok){return "ok";}return "rejected"; }
+pub fn Negate(v:float64)->float64 { return -v; }
+pub fn Add(a:float64,b:float64)->float64 { return a+b; }
+pub fn ClampUnit(v:float64)->float64 { if(v<0.0){return 0.0;}if(v>1.0){return 1.0;}return v; }
+pub fn Interpolate(a:Pose2,b:Pose2,t:float64)->Pose2 { return new Pose2{X:Lerp(a.X,b.X,t),Y:Lerp(a.Y,b.Y,t),Rotation:Lerp(a.Rotation,b.Rotation,t),Length:Lerp(a.Length,b.Length,t),ScaleX:Lerp(a.ScaleX,b.ScaleX,t),ScaleY:Lerp(a.ScaleY,b.ScaleY,t)}; }
+pub fn Clone(p:Pose2)->Pose2 { return CopyPose(p); }
+pub fn IsFinite(value:float64)->bool { return Finite(value); }
+pub fn SegmentCount(spec:PathSpec)->int32 { if(spec.Points.Len()<4||(spec.Points.Len()%2)!=0){return 0;}return spec.Points.Len()/2-1; }
+pub fn PoseEquals(a:Pose2,b:Pose2,epsilon:float64)->bool { return Math.Abs(a.X-b.X)<=epsilon&&Math.Abs(a.Y-b.Y)<=epsilon&&Math.Abs(a.Rotation-b.Rotation)<=epsilon&&Math.Abs(a.Length-b.Length)<=epsilon&&Math.Abs(a.ScaleX-b.ScaleX)<=epsilon&&Math.Abs(a.ScaleY-b.ScaleY)<=epsilon; }
+pub fn EmptyPath()->PathSpec { return new PathSpec{Points:[],Mix:0.0,TranslateMix:0.0,RotateMix:0.0,Offset:0.0}; }
+pub fn ZeroPose()->Pose2 { return new Pose2{X:0.0,Y:0.0,Rotation:0.0,Length:0.0,ScaleX:1.0,ScaleY:1.0}; }
+pub fn ValidateTransform(spec:TransformSpec)->bool { return ValidPose(spec.Target)&&MixValue(spec.Mix)&&MixValue(spec.RotationMix)&&MixValue(spec.ScaleMix); }
+pub fn ValidateSlider(spec:SliderSpec)->bool { return ValidPose(spec.A)&&ValidPose(spec.B)&&MixValue(spec.Value)&&MixValue(spec.Mix); }
+pub fn ValidatePhysics(state:PhysicsState,spec:PhysicsSpec)->bool { return Finite(state.X)&&Finite(state.Y)&&Finite(state.VX)&&Finite(state.VY)&&Finite(state.Rotation)&&Finite(spec.Stiffness)&&Finite(spec.Damping)&&Finite(spec.Gravity)&&Finite(spec.Mass)&&spec.Mass>0.0&&MixValue(spec.Mix); }
+pub fn PathLength(spec:PathSpec)->float64 { if(spec.Points.Len()<4||(spec.Points.Len()%2)!=0){return 0.0;}var total:float64=0.0;for i in 0..(spec.Points.Len()/2-1){const dx=spec.Points[(i+1)*2]-spec.Points[i*2];const dy=spec.Points[(i+1)*2+1]-spec.Points[i*2+1];total+=Math.Sqrt(dx*dx+dy*dy);}return total; }
+pub fn ProjectVersion()->string { return "openspine-constraints/1"; }
+pub fn ProjectUsesRuntime()->bool { return true; }

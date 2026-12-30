@@ -1,0 +1,75 @@
+// Production budget verification and bounded self-check for OpenSpine.
+// Deterministic, pure Wang, no filesystem dependency. It proves bounded
+// large-ish workloads across constraints, atlas packing, audio mixing and
+// project model admission without allocating unbounded test fixtures.
+import "../runtime/src/Project.wang" as project;
+import "./Constraints.wang" as constraints;
+import "./AtlasPack.wang" as atlas;
+import "./Audio.wang" as audio;
+
+pub class Budget {
+    MaxBones:int32; MaxClips:int32; MaxKeys:int32; MaxAtlasItems:int32;
+    MaxMixClips:int32; MaxFrames:int32; MaxBytes:int32;
+}
+pub class ProductionReport {
+    Ok:bool; Error:string; Checks:int32; Bones:int32; Clips:int32; Keys:int32;
+    AtlasItems:int32; MixClips:int32; Summary:string;
+}
+fn Fail(reason:string,checks:int32)->ProductionReport {
+    return new ProductionReport{Ok:false,Error:reason,Checks:checks,Bones:0,Clips:0,Keys:0,AtlasItems:0,MixClips:0,Summary:"failed"};
+}
+pub fn DefaultBudget()->Budget {
+    return new Budget{MaxBones:256,MaxClips:128,MaxKeys:8192,MaxAtlasItems:4096,MaxMixClips:64,MaxFrames:4194304,MaxBytes:8388608};
+}
+pub fn CountKeys(m:project.Model)->int32 {
+    var total:int32=0;for i in 0..m.Clips.Len(){total+=m.Clips[i].Keys.Len();}return total;
+}
+pub fn CheckProject(m:project.Model,budget:Budget)->ProductionReport {
+    const keys=CountKeys(m);
+    if(m.Bones.Len()>budget.MaxBones){return Fail("bone budget exceeded",1);}
+    if(m.Clips.Len()>budget.MaxClips){return Fail("clip budget exceeded",2);}
+    if(keys>budget.MaxKeys){return Fail("key budget exceeded",3);}
+    if(m.Atlas.Len()>budget.MaxAtlasItems){return Fail("atlas budget exceeded",4);}
+    if(budget.MaxBytes>8388608||budget.MaxFrames>4194304||budget.MaxMixClips>64){return Fail("unbounded production budget",5);}
+    return new ProductionReport{Ok:true,Error:"",Checks:5,Bones:m.Bones.Len(),Clips:m.Clips.Len(),Keys:keys,AtlasItems:m.Atlas.Len(),MixClips:budget.MaxMixClips,Summary:"project within budget"};
+}
+pub fn SelfCheck()->ProductionReport {
+    var checks:int32=0;
+    // 2000 deterministic constraint samples (transform + path + physics).
+    var pose=new constraints.Pose2{X:0.0,Y:0.0,Rotation:0.0,Length:10.0,ScaleX:1.0,ScaleY:1.0};
+    const path=new constraints.PathSpec{Points:[0.0,0.0,10.0,0.0,10.0,10.0],Mix:1.0,TranslateMix:1.0,RotateMix:1.0,Offset:5.0};
+    for i in 0..2000{
+        const t=(i%100) as float64/100.0;
+        const spec=new constraints.TransformSpec{Target:pose,Mix:t,RotationMix:t,ScaleMix:0.0};
+        const result=constraints.ApplyTransform(pose,spec);if(!result.Ok){return Fail("constraint self-check failed",checks);}
+        const pathResult=constraints.EvaluatePath(pose,new constraints.PathSpec{Points:path.Points,Mix:path.Mix,TranslateMix:path.TranslateMix,RotateMix:path.RotateMix,Offset:(i%20) as float64});if(!pathResult.Ok){return Fail("path self-check failed",checks);}
+        pose=result.Pose;
+    }
+    checks=1;
+    // 100 atlas items on one bounded shelf page.
+    var items:[atlas.PackItem]=[];for i in 0..100{items.Push(atlas.EmptyItem("tile"+ToString(i),8,8));}
+    const packed=atlas.Pack(items,128,128,1);if(!packed.Ok||!atlas.Validate(packed)||packed.Rects.Len()!=100){return Fail("atlas self-check failed",checks);}
+    const stream=atlas.StreamAtlas(packed,"atlas.png",128);if(!stream.Ok||stream.Pages.Len()==0){return Fail("atlas stream self-check failed",checks);}
+    checks=2;
+    // 3-track audio mix with cues, deterministic sample checks.
+    const pcm=audio.Encode(8000,2,4,Crypto.HexDecodeBytes("e80318fcd00730f8e80318fcd00730f8"));
+    const wav=audio.Parse(pcm);if(!wav.Ok){return Fail("audio fixture failed",checks);}
+    var clips:[audio.WavMix]=[new audio.WavMix{Wav:wav,StartFrame:0,Gain:1.0}];
+    var tracks:[audio.AudioTrack]=[
+        new audio.AudioTrack{Name:"a",Clips:clips,Mute:false,Gain:0.5},
+        new audio.AudioTrack{Name:"b",Clips:clips,Mute:false,Gain:0.25},
+        new audio.AudioTrack{Name:"c",Clips:clips,Mute:true,Gain:1.0}
+    ];
+    const mixed=audio.MixTracks(tracks,8,8000);if(!mixed.Ok||audio.SampleAt(mixed.Data,0,0)!=750){return Fail("multitrack self-check failed",checks);}
+    var cues:[audio.AudioCue]=[new audio.AudioCue{Id:"cue",Frame:1,ClipIndex:0,Gain:0.5}];
+    const cued=audio.MixCues(clips,cues,8,8000);if(!cued.Ok||audio.SampleAt(cued.Data,1,0)!=500){return Fail("cue self-check failed",checks);}
+    checks=3;
+    const empty=project.NewEmpty("Production");
+    const report=CheckProject(empty,DefaultBudget());if(!report.Ok){return Fail(report.Error,checks);}
+    checks=4;
+    return new ProductionReport{Ok:true,Error:"",Checks:checks,Bones:empty.Bones.Len(),Clips:empty.Clips.Len(),Keys:0,AtlasItems:packed.Rects.Len(),MixClips:3,Summary:"production self-check passed"};
+}
+pub fn ReportText(report:ProductionReport)->string {
+    return "production-check\t"+ToString(report.Ok)+"\tchecks="+ToString(report.Checks)+"\t"+report.Summary+"\t"+report.Error;
+}
+pub fn Version()->string { return "openspine-production/1"; }

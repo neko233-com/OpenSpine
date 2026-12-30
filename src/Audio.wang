@@ -124,3 +124,36 @@ pub fn Peak(data:bytes)->int32 {
     if(channel<0||channel>1||frame<0||frame*4+3>=pcm.Len()){return 0;}
     return SampleI16(pcm,frame*4+channel*2);
 }
+
+fn OwnWav(w:Wav)->Wav { const copy=Bytes.New(w.Data.Len());for i in 0..w.Data.Len(){copy[i]=w.Data[i] as int32;}return new Wav{Ok:w.Ok,Error:w.Error,SampleRate:w.SampleRate,Channels:w.Channels,Bits:w.Bits,Frames:w.Frames,DataOffset:w.DataOffset,DataLength:w.DataLength,Data:copy}; }
+pub class AudioTrack { Name:string; Clips:[WavMix]; Mute:bool; Gain:float64; }
+pub class AudioCue { Id:string; Frame:int32; ClipIndex:int32; Gain:float64; }
+pub fn ValidateCues(cues:[AudioCue],totalFrames:int32)->bool {
+    if(totalFrames<=0||totalFrames>4194304||cues.Len()>256){return false;}
+    var last:int32=-1;
+    for i in 0..cues.Len(){const c=cues[i];if(c.Id.Len()==0||c.Id.Len()>64||c.Frame<0||c.Frame>totalFrames||c.ClipIndex<0||c.Frame<last){return false;}if(c.Gain!=c.Gain||c.Gain<-16.0||c.Gain>16.0){return false;}last=c.Frame;}
+    return true;
+}
+pub fn MixTracks(tracks:[AudioTrack],totalFrames:int32,sampleRate:int32)->MixResult {
+    if(tracks.Len()>16){return BadMix("Too many audio tracks");}
+    var clips:[WavMix]=[];var totalClips:int32=0;
+    for t in 0..tracks.Len(){
+        const track=tracks[t];
+        if(track.Name.Len()==0||track.Name.Len()>64){return BadMix("Invalid audio track name");}
+        if(track.Gain!=track.Gain||track.Gain<-16.0||track.Gain>16.0){return BadMix("Track gain outside bound");}
+        totalClips+=track.Clips.Len();if(totalClips>64){return BadMix("Too many clips across tracks");}
+        if(!track.Mute){for c in 0..track.Clips.Len(){const clip=track.Clips[c];clips.Push(new WavMix{Wav:OwnWav(clip.Wav),StartFrame:clip.StartFrame,Gain:clip.Gain*track.Gain});}}
+    }
+    return Mix(clips,totalFrames,sampleRate);
+}
+pub fn MixCues(clips:[WavMix],cues:[AudioCue],totalFrames:int32,sampleRate:int32)->MixResult {
+    if(clips.Len()>64||!ValidateCues(cues,totalFrames)){return BadMix("Invalid cue schedule");}
+    var scheduled:[WavMix]=[];
+    for i in 0..cues.Len(){const cue=cues[i];if(cue.ClipIndex>=clips.Len()){return BadMix("Cue clip index outside bound");}const base=clips[cue.ClipIndex];scheduled.Push(new WavMix{Wav:OwnWav(base.Wav),StartFrame:cue.Frame,Gain:base.Gain*cue.Gain});}
+    return Mix(scheduled,totalFrames,sampleRate);
+}
+pub fn CueCountInRange(cues:[AudioCue],fromFrame:int32,toFrame:int32)->int32 {
+    var count:int32=0;for i in 0..cues.Len(){const f=cues[i].Frame;if(f>=fromFrame&&f<toFrame){count+=1;}}return count;
+}
+pub fn TrackCount(tracks:[AudioTrack])->int32 { return tracks.Len(); }
+pub fn TotalClipCount(tracks:[AudioTrack])->int32 { var total:int32=0;for i in 0..tracks.Len(){total+=tracks[i].Clips.Len();}return total; }

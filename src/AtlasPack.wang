@@ -1,0 +1,74 @@
+// Deterministic bounded atlas shelf packing and chunked manifest streaming.
+// Pure Wang; no filesystem or GPU dependency. Rejects oversized inputs and
+// never returns a partial packing result.
+pub class PackItem { Id:string; Width:int32; Height:int32; }
+pub class PackedRect { Id:string; X:int32; Y:int32; Width:int32; Height:int32; }
+pub class PackResult { Ok:bool; Error:string; Width:int32; Height:int32; UsedArea:int32; Rects:[PackedRect]; }
+pub class StreamResult { Ok:bool; Error:string; Pages:[string]; }
+
+fn Reject(reason:string)->PackResult {
+    return new PackResult{Ok:false,Error:reason,Width:0,Height:0,UsedArea:0,Rects:[]};
+}
+pub fn Pack(items:[PackItem],width:int32,height:int32,padding:int32)->PackResult {
+    if(width<1||width>16384||height<1||height>16384){return Reject("atlas dimensions outside 1..16384");}
+    if(padding<0||padding>64){return Reject("atlas padding outside 0..64");}
+    if(items.Len()>4096){return Reject("atlas item count exceeds 4096");}
+    var rects:[PackedRect]=[];var x:int32=0;var y:int32=0;var rowHeight:int32=0;var used:int32=0;
+    for i in 0..items.Len(){
+        const item=items[i];
+        if(item.Id.Len()==0||item.Id.Len()>128){return Reject("invalid atlas item id");}
+        if(item.Width<1||item.Width>16384||item.Height<1||item.Height>16384){return Reject("atlas item size outside bounds");}
+        if(x>0&&x+item.Width>width){x=0;y+=rowHeight+padding;rowHeight=0;}
+        if(x+item.Width>width||y+item.Height>height){return Reject("atlas page overflow");}
+        rects.Push(new PackedRect{Id:item.Id,X:x,Y:y,Width:item.Width,Height:item.Height});
+        used+=item.Width*item.Height;x+=item.Width+padding;if(item.Height>rowHeight){rowHeight=item.Height;}
+    }
+    return new PackResult{Ok:true,Error:"",Width:width,Height:height,UsedArea:used,Rects:rects};
+}
+pub fn Overlap(a:PackedRect,b:PackedRect)->bool {
+    if(a.X+a.Width<=b.X||b.X+b.Width<=a.X){return false;}
+    if(a.Y+a.Height<=b.Y||b.Y+b.Height<=a.Y){return false;}
+    return true;
+}
+pub fn Validate(p:PackResult)->bool {
+    if(!p.Ok){return false;}
+    for i in 0..p.Rects.Len(){const r=p.Rects[i];if(r.X<0||r.Y<0||r.Width<1||r.Height<1||r.X+r.Width>p.Width||r.Y+r.Height>p.Height){return false;}
+        for j in 0..i{if(Overlap(r,p.Rects[j])){return false;}}}
+    return true;
+}
+pub fn EncodeAtlas(p:PackResult,pageName:string)->string {
+    if(!p.Ok||pageName.Len()==0||pageName.Len()>256||!Validate(p)){return "";}
+    var text="OPENSPINE-ATLAS-PACK/1\npage\t"+pageName+"\t"+ToString(p.Width)+"\t"+ToString(p.Height)+"\n";
+    for i in 0..p.Rects.Len(){const r=p.Rects[i];text+="rect\t"+r.Id+"\t"+ToString(r.X)+"\t"+ToString(r.Y)+"\t"+ToString(r.Width)+"\t"+ToString(r.Height)+"\n";}
+    return text;
+}
+pub fn StreamAtlas(p:PackResult,pageName:string,maxBytes:int32)->StreamResult {
+    const bad=new StreamResult{Ok:false,Error:"invalid atlas stream request",Pages:[]};
+    if(!p.Ok||maxBytes<64||maxBytes>1048576){bad.Error="invalid atlas stream bounds";return bad;}
+    const text=EncodeAtlas(p,pageName);if(text==""){bad.Error="cannot encode atlas result";return bad;}
+    var pages:[string]=[];var current="";
+    for i in 0..p.Rects.Len(){
+        const r=p.Rects[i];const line="rect\t"+r.Id+"\t"+ToString(r.X)+"\t"+ToString(r.Y)+"\t"+ToString(r.Width)+"\t"+ToString(r.Height)+"\n";
+        if(line.AsBytes().Len()>maxBytes){bad.Error="atlas row exceeds page byte limit";return bad;}
+        if(current.AsBytes().Len()+line.AsBytes().Len()>maxBytes){pages.Push(current);current="";if(pages.Len()>=1024){bad.Error="atlas stream page budget exceeded";return bad;}}
+        current+=line;
+    }
+    if(current.Len()>0){pages.Push(current);}
+    return new StreamResult{Ok:true,Error:"",Pages:pages};
+}
+pub fn EmptyItem(id:string,w:int32,h:int32)->PackItem { return new PackItem{Id:id,Width:w,Height:h}; }
+pub fn PackCount(p:PackResult)->int32 { return p.Rects.Len(); }
+pub fn UsagePercent(p:PackResult)->float64 { if(!p.Ok||p.Width<=0||p.Height<=0){return 0.0;}return (p.UsedArea as float64)*100.0/((p.Width as float64)*(p.Height as float64)); }
+pub fn PageBytes(p:PackResult,pageName:string)->int32 { const text=EncodeAtlas(p,pageName);return text.AsBytes().Len() as int32; }
+pub fn FirstError()->string { return "invalid atlas request"; }
+pub fn Version()->string { return "openspine-atlas-pack/1"; }
+pub fn MaxItems()->int32 { return 4096; }
+pub fn MaxDimension()->int32 { return 16384; }
+pub fn MaxPages()->int32 { return 1024; }
+pub fn MinPageBytes()->int32 { return 64; }
+pub fn ValidateItem(item:PackItem)->bool { return item.Id.Len()>0&&item.Id.Len()<=128&&item.Width>=1&&item.Width<=16384&&item.Height>=1&&item.Height<=16384; }
+pub fn ValidateItems(items:[PackItem])->bool { if(items.Len()>4096){return false;}for i in 0..items.Len(){if(!ValidateItem(items[i])){return false;}}return true; }
+pub fn BoundsInside(p:PackedRect,w:int32,h:int32)->bool { return p.X>=0&&p.Y>=0&&p.Width>=1&&p.Height>=1&&p.X+p.Width<=w&&p.Y+p.Height<=h; }
+pub fn SameRect(a:PackedRect,b:PackedRect)->bool { return a.X==b.X&&a.Y==b.Y&&a.Width==b.Width&&a.Height==b.Height; }
+pub fn FindRect(p:PackResult,id:string)->int32 { for i in 0..p.Rects.Len(){if(p.Rects[i].Id==id){return i;}}return -1; }
+pub fn UsedAreaOf(p:PackResult)->int32 { var total:int32=0;for i in 0..p.Rects.Len(){total+=p.Rects[i].Width*p.Rects[i].Height;}return total; }

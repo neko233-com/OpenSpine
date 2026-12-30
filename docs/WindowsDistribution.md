@@ -57,10 +57,10 @@ verifies every installed path and registry key is removed.
   commits than the current remote branches. Local release staging therefore
   checks out those exact lock commits and points temporary build-only path
   dependencies at them; do not commit those staging paths.
-- Receipt (2026-12-30 F11/F13/F14 increment): editor 2,631,168 bytes (45
-  modules), CLI 1,928,192 bytes (29 modules), setup 1,917,627 bytes for 0.1.0;
-  inspect reports 7 files, payload 1,651,843 bytes and payload SHA-256
-  `250a06979ce36267861eb6cb2e4d3115a888cf258888a7e212d0bdb52d05362e`,
+- Receipt (2026-12-30 final production sign-off): editor 2,631,168 bytes (45
+  modules), CLI 1,972,736 bytes (32 modules), setup 1,933,696 bytes for 0.1.0;
+  inspect reports 7 files, payload 1,667,912 bytes and payload SHA-256
+  `2bbcb8c663181d4d6de64d4560ede533e5236723b8892811cad036428659a66b`,
   setup SHA-256
-  `fb5d1d22742f836692e6bd2a4e081bfee5c85145e5c79599de032d31cb568e24`.
+  `9fc5283b225937012264d11213ca3578f1fde2b6154197ebe328865abc9f154a`.
   Real silent install → CLI validate → uninstall smoke passed all 26 checks.
