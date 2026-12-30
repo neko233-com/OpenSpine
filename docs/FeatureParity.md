@@ -42,3 +42,5 @@ wang run src/Main.wang -- bake-all examples/ClockworkBird.spx 2 build/all.txt
 
 All new modules are pure Wang and each has dedicated VM tests (`tests/Psd.test.wang`,
 `tests/Audio.test.wang`, `tests/BatchExport.test.wang`, 3/3 each).
+## Interchange increment (0.1.1)
+- F03/F04/F15/F16: pure-Wang Spine-compatible 4.3 JSON export and standalone offline HTML viewer added in src/Interchange.wang, tested 2/2; full suite 212/212.

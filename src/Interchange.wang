@@ -1,0 +1,79 @@
+// Self-contained interchange exporters: Spine-compatible skeleton JSON and
+// standalone offline HTML canvas viewer. Pure Wang, deterministic output.
+import "../runtime/src/Project.wang" as project;
+
+pub fn Escape(text:string)->string {
+    var out="";const raw=text.AsBytes();for i in 0..raw.Len(){const c=raw[i];
+        if(c==34){out+=r#"\"#+r#"""#;}
+        else if(c==92){out+=r#"\\"#;}
+        else if(c==10){out+=r#"\n"#;}
+        else if(c==13){out+=r#"\r"#;}
+        else if(c==9){out+=r#"\t"#;}
+        else if(c<32){out+="?";}
+        else{out+=text.Substr(i,1);}}
+    return out;
+}
+pub fn Quote(text:string)->string { return r#"""#+Escape(text)+r#"""#; }
+fn Num(v:float64)->string { return ToString(v); }
+
+pub fn ExportSpineJson(m:project.Model)->string {
+    var out=r#"{"skeleton":{"hash":"","spine":"4.3.26","x":0,"y":0,"width":0,"height":0},"bones":["#;
+    for i in 0..m.Bones.Len(){
+        const b=m.Bones[i];if(i>0){out+=",";}
+        out+=r#"{"name":"#+Quote(b.Name);
+        if(b.Parent>=0&&b.Parent<m.Bones.Len()){out+=r#","parent":"#+Quote(m.Bones[b.Parent].Name);}
+        out+=r#","x":"#+Num(b.X)+r#","y":"#+Num(b.Y)+r#","rotation":"#+Num(b.Rotation)+r#","length":"#+Num(b.Length)+"}";
+    }
+    out+=r#"],"slots":["#;
+    for i in 0..m.Slots.Len(){
+        const s=m.Slots[i];if(i>0){out+=",";}
+        var boneName="";if(s.BoneIndex>=0&&s.BoneIndex<m.Bones.Len()){boneName=m.Bones[s.BoneIndex].Name;}
+        out+=r#"{"name":"#+Quote(s.Id)+r#","bone":"#+Quote(boneName)+r#","attachment":"#+Quote(s.Id)+r#","path":"#+Quote(s.AssetPath)+r#","x":"#+Num(s.X)+r#","y":"#+Num(s.Y)+r#","rotation":"#+Num(s.Rotation)+r#","width":"#+Num(s.Width)+r#","height":"#+Num(s.Height)+"}";
+    }
+    out+=r#"],"skins":[{"name":"default","attachments":{}}],"animations":{"#;
+    for c in 0..m.Clips.Len(){
+        const clip=m.Clips[c];if(c>0){out+=",";}
+        out+=Quote(clip.Name)+r#":{"bones":{"#;
+        var firstBone=true;
+        for b in 0..m.Bones.Len(){
+            var has=false;for k in 0..clip.Keys.Len(){if(clip.Keys[k].BoneIndex==b){has=true;}}
+            if(!has){continue;}
+            if(!firstBone){out+=",";}firstBone=false;
+            out+=Quote(m.Bones[b].Name)+r#":{"translate":["#;
+            var firstKey=true;for k in 0..clip.Keys.Len(){const key=clip.Keys[k];if(key.BoneIndex!=b){continue;}if(!firstKey){out+=",";}firstKey=false;out+=r#"{"time":"#+Num(key.Time)+r#","x":"#+Num(key.X)+r#","y":"#+Num(key.Y)+"}";}
+            out+=r#"],"rotate":["#;
+            firstKey=true;for k in 0..clip.Keys.Len(){const key=clip.Keys[k];if(key.BoneIndex!=b){continue;}if(!firstKey){out+=",";}firstKey=false;out+=r#"{"time":"#+Num(key.Time)+r#","angle":"#+Num(key.Rotation)+"}";}
+            out+=r#"]}"#;
+        }
+        out+="}}";
+    }
+    out+="}}";
+    return out;
+}
+
+pub fn ExportOfflineHtml(m:project.Model,clipName:string)->string {
+    const json=ExportSpineJson(m);
+    var title=m.Name;if(title.Len()==0){title="OpenSpine";}
+    var out=r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><title>"#+Escape(title)+r#"</title><style>html,body{margin:0;background:#111;color:#eee;font-family:sans-serif}canvas{display:block;width:100vw;height:100vh}#bar{position:fixed;left:12px;top:12px;background:#0008;padding:8px 12px;border-radius:8px}button{background:#333;color:#fff;border:1px solid #666;border-radius:6px;padding:4px 10px}</style></head><body><div id="bar"><button id="play">Play</button> <span id="label"></span></div><canvas id="view"></canvas><script>const DATA="#+json.Replace("</",r#"<\/"#)+r#";"#;
+    out+=r#"const canvas=document.getElementById('view');const ctx=canvas.getContext('2d');let playing=false;let start=0;"#;
+    out+="let clipName="+Quote(clipName)+";";
+    out+=r#"function resize(){canvas.width=canvas.clientWidth;canvas.height=canvas.clientHeight;}window.addEventListener('resize',resize);resize();"#;
+    out+=r#"function interp(keys,t,prop){if(!keys||keys.length===0)return 0;if(t<=keys[0].time)return keys[0][prop];for(let i=1;i<keys.length;i++){if(t<=keys[i].time){const a=keys[i-1],b=keys[i];const u=(t-a.time)/(b.time-a.time);return a[prop]+(b[prop]-a[prop])*u;}}return keys[keys.length-1][prop];}"#;
+    out+=r#"function firstAnimation(){if(DATA.animations[clipName])return DATA.animations[clipName];for(const k in DATA.animations){return DATA.animations[k];}return {bones:{}};}"#;
+    out+=r#"function draw(t){ctx.fillStyle='#111';ctx.fillRect(0,0,canvas.width,canvas.height);const anim=firstAnimation();const scale=Math.min(canvas.width,canvas.height)/300;ctx.save();ctx.translate(canvas.width/2,canvas.height/2);ctx.strokeStyle='#8be9fd';ctx.fillStyle='#8be9fd';ctx.lineWidth=2;const world={};"#;
+    out+=r#"for(const b of DATA.bones){const track=(anim.bones&&anim.bones[b.name])||{};const x=(b.x||0)+interp(track.translate,t,'x');const y=(b.y||0)+interp(track.translate,t,'y');const r=(b.rotation||0)+interp(track.rotate,t,'angle');const len=b.length||10;const par=b.parent&&world[b.parent]?world[b.parent]:{x:0,y:0,r:0};const rad=(par.r||0)*Math.PI/180;const wx=par.x+x*Math.cos(rad)-y*Math.sin(rad);const wy=par.y+x*Math.sin(rad)+y*Math.cos(rad);world[b.name]={x:wx,y:wy,r:(par.r||0)+r};ctx.beginPath();ctx.moveTo(wx*scale,-wy*scale);ctx.lineTo((wx+len*Math.cos(world[b.name].r*Math.PI/180))*scale,-(wy+len*Math.sin(world[b.name].r*Math.PI/180))*scale);ctx.stroke();ctx.beginPath();ctx.arc(wx*scale,-wy*scale,3,0,Math.PI*2);ctx.fill();}"#;
+    out+=r#"ctx.restore();document.getElementById('label').textContent=clipName+' t='+t.toFixed(2);}"#;
+    out+=r#"function duration(){const anim=firstAnimation();let d=0;for(const b of Object.values(anim.bones||{})){for(const k of (b.translate||[])){if(k.time>d)d=k.time;}for(const k of (b.rotate||[])){if(k.time>d)d=k.time;}}return d>0?d:1;}"#;
+    out+=r#"document.getElementById('play').onclick=()=>{playing=!playing;start=performance.now();if(playing){requestAnimationFrame(loop);}document.getElementById('play').textContent=playing?'Pause':'Play';};"#;
+    out+=r#"function loop(now){if(!playing)return;const t=((now-start)/1000)%duration();draw(t);requestAnimationFrame(loop);}draw(0);</script></body></html>"#;
+    return out;
+}
+
+pub fn Extension(path:string)->string {
+    var at:int32=-1;const raw=path.AsBytes();for i in 0..raw.Len(){if(raw[i]==46){at=i;}}
+    if(at<0){return "";}return path.Substr(at+1,path.Len()-at-1);
+}
+pub fn IsSupportedExport(path:string,kind:string)->bool {
+    const ext=Extension(path).ToLower();if(kind=="json"){return ext=="json";}if(kind=="html"){return ext=="html"||ext=="htm";}return false;
+}
+pub fn Version()->string { return "openspine-interchange/1"; }

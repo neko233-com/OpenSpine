@@ -40,13 +40,16 @@ fixtures are original synthetic bounded data.
   overflow/overlap, audio gain/frame/cue overflow, stale edit tokens and atomic
   new-only publication conflicts return explicit errors without partial output.
 - Full VM/native test gate (staged lock dependencies, explicit `CWANG=0`):
-  `wang test tests --strict -j 1` → **210 passed, 0 failed, 0 skipped**.
+  `wang test tests --strict -j 1` → **212 passed, 0 failed, 0 skipped**.
 - Native builds (Wang 1.0.10, `CWANG=0`): editor `build/appstage/build/openspine.exe`
   2,631,168 bytes (45 modules), CLI `build/appstage/build/cli/openspine.exe`
   1,972,736 bytes (32 modules).
-- Windows per-user setup (`wang-pc-installer/setup`): `dist/OpenSpine-0.1.0-setup.exe`
+- Windows per-user setup (`wang-pc-installer/setup`): `dist/OpenSpine-0.1.1-setup.exe`
   1,933,696 bytes, 7 payload files, payload 1,667,912 bytes, payload SHA-256
   `2bbcb8c663181d4d6de64d4560ede533e5236723b8892811cad036428659a66b`,
   setup SHA-256
   `9fc5283b225937012264d11213ca3578f1fde2b6154197ebe328865abc9f154a`.
   Real silent install/CLI validate/uninstall smoke passed 26/26 checks.
+## 0.1.1 Interchange increment
+- Added pure-Wang src/Interchange.wang: Spine-compatible 4.3 JSON export (xport-spine-json) and standalone offline HTML canvas viewer (xport-offline-html), both fail-closed new-file outputs.
+- 	ests/Interchange.test.wang 2/2; full suite 212/212; setup 1.85 MB, editor 2.51 MB, CLI 1.90 MB.
