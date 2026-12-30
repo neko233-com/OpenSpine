@@ -183,6 +183,9 @@ pub class MeshMetadata { Id:string; Mask:int32; Hull:int32; EdgeScale:int32; Edg
 pub class DeformKey { ClipIndex:int32; MeshId:string; Time:float64; Mode:int32; Step:bool; Values:[float64]; }
 pub class DeformCurve { ClipIndex:int32; MeshId:string; Start:float64; End:float64; RawStart:float64; RawEnd:float64; X1:float64; Y1:float64; X2:float64; Y2:float64; }
 pub class DeformValue { Mode:int32; Values:[float64]; }
+pub class MeshDeformTrack { MeshIndex:int32; KeyIndices:[int32]; }
+pub class SlotDeforms { SlotId:string; Tracks:[MeshDeformTrack]; }
+pub class SkinDeforms { SkinId:string; Slots:[SlotDeforms]; }
 pub class MeshVertex {
     U: float64;
     V: float64;
@@ -300,8 +303,8 @@ fn OrderFromIds(m:Model,ids:[string])->[AttachmentRef] {
     var result:[AttachmentRef]=[];
     if(ids.Len()==0){
         for i in 0..m.Slots.Len(){result.Push(new AttachmentRef{Id:m.Slots[i].Id,Index:i,Mesh:false,Mask:false});}
-        for i in 0..m.Meshes.Len(){result.Push(new AttachmentRef{Id:m.Meshes[i].Id,Index:i,Mesh:true,Mask:false});
-        for i in 0..m.Clippings.Len(){result.Push(new AttachmentRef{Id:m.Clippings[i].Id,Index:i,Mesh:false,Mask:true});}}
+        for i in 0..m.Meshes.Len(){result.Push(new AttachmentRef{Id:m.Meshes[i].Id,Index:i,Mesh:true,Mask:false});}
+        for i in 0..m.Clippings.Len(){result.Push(new AttachmentRef{Id:m.Clippings[i].Id,Index:i,Mesh:false,Mask:true});}
     }else{
         var indices:Map<string,int32> = Map.New();
         for i in 0..m.Slots.Len(){indices.Set(m.Slots[i].Id,i);}
@@ -634,6 +637,33 @@ fn ValidateMeshMetadata(m:Model)->string{
 }
 pub fn DeformSize(mesh:MeshSlot)->int32{
     var n:int32=0;for i in 0..mesh.Vertices.Len(){n+=mesh.Vertices[i].Influences.Len()*2;}return n;
+}
+// Group references into the current model only, without copying deform arrays.
+// Attachment names are local to their slot and skin, never track identities.
+pub fn GroupDeformTracks(m:Model,clip:int32)->[SkinDeforms]{
+    var result:[SkinDeforms]=[];
+    if(clip<0||clip>=m.Clips.Len()||m.DeformKeys.Len()==0){return result;}
+    for mi in 0..m.Meshes.Len(){
+        const id=m.Meshes[mi].Id;var indices:[int32]=[];
+        for k in 0..m.DeformKeys.Len(){
+            const key=m.DeformKeys[k];
+            if(key.ClipIndex==clip&&key.MeshId==id){indices.Push(k);}
+        }
+        if(indices.Len()==0){continue;}
+        var skinId="default";var slotId=id;
+        const gi=AttachmentGroupIndex(m,id);
+        if(gi>=0){slotId=m.SlotGroups[gi].Id;}
+        for v in 0..m.SkinVariants.Len(){
+            if(m.SkinVariants[v].GeometryId==id){skinId=m.SkinVariants[v].SkinId;break;}
+        }
+        var si=0;while(si<result.Len()&&result[si].SkinId!=skinId){si+=1;}
+        if(si==result.Len()){result.Push(new SkinDeforms{SkinId:skinId,Slots:[]});}
+        var row=0;
+        while(row<result[si].Slots.Len()&&result[si].Slots[row].SlotId!=slotId){row+=1;}
+        if(row==result[si].Slots.Len()){result[si].Slots.Push(new SlotDeforms{SlotId:slotId,Tracks:[]});}
+        result[si].Slots[row].Tracks.Push(new MeshDeformTrack{MeshIndex:mi,KeyIndices:indices});
+    }
+    return result;
 }
 pub fn DeformKeyIdentity(m:Model,index:int32)->string{
     if(index<0 || index>=m.DeformKeys.Len()){return "";}const k=m.DeformKeys[index];return "deformKey:"+k.MeshId+":"+ToString(k.ClipIndex)+":"+FloatHex(k.Time);
@@ -1146,7 +1176,13 @@ fn NativeConstraintIdUsed(m:Model,id:string)->bool{
 fn ConstraintMix(v:float64)->bool{return IsFinite(v)&&v>=0.0&&v<=1.0;}
 fn ValidateNativeConstraints(m:Model)->string{
     if(m.PathAttachments.Len()>64){return "path attachment count limit";}
-    for i in 0..m.PathAttachments.Len(){const a=m.PathAttachments[i];if(a.Slot==""||a.Name==""||a.Points.Len()<6||a.Points.Len()>128||a.Points.Len()%2!=0){return "invalid path attachment";}for j in 0..a.Points.Len(){if(!ValidNumber(a.Points[j])){return "invalid path attachment point";}}
+    for i in 0..m.PathAttachments.Len(){
+        const a=m.PathAttachments[i];
+        if(!ValidName(a.Slot)||!ValidName(a.Name)||a.Points.Len()<6||a.Points.Len()>128||a.Points.Len()%2!=0){return "invalid path attachment";}
+        if(FindSlotGroup(m,a.Slot)>=0||ClippingIndex(m,a.Slot)>=0){return "path slot collides with a drawable slot";}
+        for j in 0..m.Slots.Len(){if(m.Slots[j].Id==a.Slot){return "path slot collides with a region";}}
+        for j in 0..m.Meshes.Len(){if(m.Meshes[j].Id==a.Slot){return "path slot collides with a mesh";}}
+        for j in 0..a.Points.Len(){if(!ValidNumber(a.Points[j])){return "invalid path attachment point";}}
         for j in 0..i{if(m.PathAttachments[j].Slot==a.Slot&&m.PathAttachments[j].Name==a.Name){return "duplicate path attachment";}}
     }
     if(m.TransformConstraints.Len()>32||m.PathConstraints.Len()>32||m.PhysicsConstraints.Len()>32){return "native constraint count limit";}

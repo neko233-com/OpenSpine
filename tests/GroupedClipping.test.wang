@@ -1,0 +1,218 @@
+import "../runtime/src/Project.wang" as Project;
+import "../src/SpineBinary.wang" as Bin;
+import "../src/Interchange.wang" as Interchange;
+import "../src/SpineJson.wang" as SpineJson;
+
+// A path is not a drawable slot. The static mask is drawable but must never
+// become a skin variant. Body's setup references its second placeholder.
+fn Fixture()->Project.Model {
+    const parsed=SpineJson.Import(r#"{"skeleton":{"spine":"4.3"},"bones":[{"name":"Root"},{"name":"Child","parent":"Root"}],"slots":[{"name":"Body","bone":"Root","attachment":"Idle"},{"name":"End","bone":"Root","attachment":null},{"name":"Outside","bone":"Root","attachment":"Outside"}],"skins":[{"name":"default","attachments":{"Body":{"Turn":{"path":"Turn.png","width":8,"height":8},"Idle":{"path":"Idle.png","width":8,"height":8}},"End":{"End":{"path":"End.png","width":8,"height":8}},"Outside":{"Outside":{"path":"Outside.png","width":8,"height":8}}}},{"name":"Night","attachments":{"Body":{"Idle":{"path":"Night.png","width":8,"height":8}}}}],"animations":{"Play":{"slots":{"End":{"attachment":[{"time":0.5,"name":"End"},{"time":1,"name":null}]}}}}}"#,"Grouped");
+    AssertEq(parsed.Error,"");
+    const m=parsed.Value;
+    m.Clippings.Push(new Project.Clipping{Id:"Mask",Name:"Triangle",BoneIndex:1,EndKind:2,EndId:"End",Color:"FF8800FF",Points:[-10.0,-10.0,10.0,-10.0,0.0,10.0]});
+    m.PathAttachments.Push(new Project.PathAttachment{Slot:"Rail",Name:"Guide",Closed:true,Points:[0.0,0.0,10.0,0.0,20.0,10.0,30.0,0.0,40.0,10.0,50.0,0.0]});
+    m.PathConstraints.Push(new Project.PathConstraint{Id:"Follow",Slot:-1,SlotName:"Rail",Bones:[1],TargetOffsetX:0.0,TargetOffsetY:0.0,Position:0.25,Spacing:4.0,MixRotate:0.5,MixX:0.25,MixY:0.75,PositionMode:1,SpacingMode:2,RotateMode:1,Closed:true,Points:[0.0,0.0,10.0,0.0,20.0,10.0,30.0,0.0,40.0,10.0,50.0,0.0]});
+    const body=m.SlotGroups[0].Members;
+    m.DrawOrder=["Mask",body[0],body[1],body[2],"End","Outside"];
+    m.DrawKeys.Push(new Project.DrawKey{ClipIndex:0,Time:0.25,Ids:["Mask","Outside",body[0],body[1],body[2],"End"]});
+    m.DrawKeys.Push(new Project.DrawKey{ClipIndex:0,Time:1.0,Ids:["Mask",body[0],body[1],body[2],"End","Outside"]});
+    AssertEq(Project.Validate(m),"");
+    return m;
+}
+
+fn CheckGrouped(m:Project.Model) {
+    AssertEq(Project.Validate(m),"");
+    AssertEq(m.Skins.Len(),2);
+    AssertEq(m.SkinVariants.Len(),5);
+    AssertEq(m.SkinSlots.Len(),3);
+    AssertEq(m.SlotGroups.Len(),3);
+    AssertEq(Project.FindSlotGroup(m,"Rail"),-1);
+    AssertEq(Project.FindSlotGroup(m,"Mask"),-1);
+    AssertEq(m.Clippings.Len(),1);
+    const mask=m.Clippings[0];
+    AssertEq(mask.Id,"Mask");AssertEq(mask.Name,"Triangle");AssertEq(mask.BoneIndex,1);
+    AssertEq(mask.Color,"FF8800FF");AssertEq(mask.EndId,"End");AssertEq(mask.EndKind,2);
+    AssertEq(m.PathAttachments.Len(),1);AssertEq(m.PathAttachments[0].Slot,"Rail");
+    AssertEq(m.PathAttachments[0].Name,"Guide");Assert(m.PathAttachments[0].Closed);
+    AssertEq(m.PathConstraints.Len(),1);AssertEq(m.PathConstraints[0].SlotName,"Rail");
+    AssertEq(m.PathConstraints[0].Points.Len(),12);AssertEq(m.PathConstraints[0].Points[4],20.0);
+    const setup=Project.AttachmentOrder(m);AssertEq(setup.Len(),6);Assert(setup[0].Mask);
+    Assert(Project.ClippingEndsAt(m,mask,setup,4));
+    const played=Project.AttachmentOrderAt(m,0,0.5);AssertEq(played.Len(),6);Assert(played[0].Mask);
+    Assert(Project.ClippingEndsAt(m,mask,played,5));
+    Assert(Project.ClippingEndsAt(m,mask,Project.AttachmentOrderAt(m,0,1.0),4));
+    const base=Project.VisibleAttachmentOrderAt(m,0,0.0);AssertEq(base.Len(),3);
+    AssertEq(m.Slots[base[1].Index].AssetPath,"Idle.png");
+    const night=Project.VisibleAttachmentOrderAtSkin(m,m.Skins[1].Id,0,0.5);AssertEq(night.Len(),4);
+    AssertEq(m.Slots[night[1].Index].AssetPath,"Outside.png");
+    AssertEq(m.Slots[night[2].Index].AssetPath,"Night.png");
+    AssertEq(Project.VisibleAttachmentOrderAt(m,0,1.0).Len(),3);
+    const wire=Project.Encode(m);const loaded=Project.Decode(wire);
+    AssertEq(loaded.Error,"");AssertEq(Project.Encode(loaded.Value),wire);
+}
+
+@Test
+fn GroupedMaskPathBinaryCoreRoundTrip(){
+    const m=Fixture();CheckGrouped(m);
+    const encoded=Bin.Encode(m,"4.3.00");AssertEq(encoded.Error,"");
+    const decoded=Bin.DecodeCore(encoded.Data,"Grouped");AssertEq(decoded.Error,"");
+    CheckGrouped(decoded.Value);
+    const next=Bin.Encode(decoded.Value,"4.3.00");AssertEq(next.Error,"");
+    const again=Bin.DecodeCore(next.Data,"Grouped");AssertEq(again.Error,"");
+    CheckGrouped(again.Value);
+}
+
+@Test
+fn GroupedMaskPathJsonRoundTrip(){
+    const text=Interchange.ExportSpineJson(Fixture());
+    Assert(text.Contains(r#""type":"clipping""#));Assert(text.Contains(r#""type":"path""#));
+    const imported=SpineJson.Import(text,"Grouped");AssertEq(imported.Error,"");
+    CheckGrouped(imported.Value);
+}
+
+@Test
+fn GroupedMaskPathRejectsUnsupportedOverridesAndInvalidBounds(){
+    const m=Fixture();
+    const text=Interchange.ExportSpineJson(m);
+    Assert(!SpineJson.Import(text.Replace(r#""end":"End""#,r#""end":"Rail""#),"Bad").Ok);
+    Assert(!SpineJson.Import(text.Replace(r#""inverse":false"#,r#""inverse":true"#),"Bad").Ok);
+    Assert(!SpineJson.Import(text.Replace(r#""attachment":"Triangle""#,r#""attachment":null"#),"Bad").Ok);
+    Assert(!SpineJson.Import(text.Replace(r#""attachment":"Guide""#,r#""attachment":"Other""#),"Bad").Ok);
+    const night=r#""name":"Night","attachments":{"#;
+    Assert(!SpineJson.Import(text.Replace(night,night+r#""Mask":{"Triangle":{"type":"region","path":"Wrong.png","width":4,"height":4}},"#),"Bad").Ok);
+    Assert(!SpineJson.Import(text.Replace(night,night+r#""Rail":{"Guide":{"type":"path","vertexCount":3,"vertices":[1,1,2,2,3,3]}},"#),"Bad").Ok);
+    const encoded=Bin.Encode(m,"4.3.00");AssertEq(encoded.Error,"");
+    const raw=encoded.Data;
+    var pos=-1;
+    // Convex, end-slot index 2, three vertices, then first coordinate -10.
+    for i in 0..raw.Len()-7{
+        if(raw[i]==38&&raw[i+1]==2&&raw[i+2]==3&&raw[i+3]==193&&raw[i+4]==32&&raw[i+5]==0&&raw[i+6]==0){pos=i;break;}
+    }
+    Assert(pos>0);
+    raw[pos+1]=63;Assert(!Bin.DecodeCore(raw,"Bad").Ok);
+    raw[pos+1]=2;raw[pos]=102;Assert(!Bin.DecodeCore(raw,"Bad").Ok);
+    raw[pos]=38;
+    // First draw key at .25 seconds moves setup slots 1, 2, 3 by +1,+1,-2.
+    var draw=-1;
+    for i in 0..raw.Len()-12{
+        if(raw[i]==62&&raw[i+1]==128&&raw[i+2]==0&&raw[i+3]==0&&raw[i+4]==3&&raw[i+5]==1&&raw[i+6]==1&&raw[i+7]==2&&raw[i+8]==1&&raw[i+9]==3&&raw[i+10]==254){draw=i;break;}
+    }
+    Assert(draw>0);
+    raw[draw+8]=0;AssertEq(Bin.DecodeCore(raw,"Bad").Error,"invalid draw order destination");
+    raw[draw+8]=1;raw[draw+7]=1;AssertEq(Bin.DecodeCore(raw,"Bad").Error,"invalid draw order source");
+    raw[draw+4]=100;AssertEq(Bin.DecodeCore(raw,"Bad").Error,"invalid draw order offset count");
+    m.PathAttachments[0].Slot="Mask";m.PathConstraints[0].SlotName="Mask";
+    Assert(!Bin.Encode(m,"4.3.00").Ok);
+    Assert(Project.Validate(m)!="");
+    m.PathAttachments[0].Slot="Rail";m.PathConstraints[0].SlotName="Rail";
+    m.PathAttachments[0].Name="Guide\tBad";Assert(Project.Validate(m)!="");
+}
+
+fn CheckPaths(m:Project.Model){
+    AssertEq(m.PathAttachments.Len(),2);
+    AssertEq(m.PathAttachments[0].Name,"Guide");AssertEq(m.PathAttachments[1].Name,"Spare");
+    AssertEq(m.PathConstraints[0].Points[0],0.0);AssertEq(m.PathAttachments[1].Points[0],1.0);
+    AssertEq(m.DrawOrder.Len(),6);AssertEq(m.DrawKeys[0].Ids.Len(),6);
+}
+
+@Test
+fn GroupedStaticPathsShareAnIndependentSlot(){
+    const m=Fixture();
+    m.PathAttachments.Push(new Project.PathAttachment{Slot:"Rail",Name:"Spare",Closed:false,Points:[1.0,0.0,10.0,0.0,20.0,10.0,30.0,0.0,40.0,10.0,50.0,0.0]});
+    const encoded=Bin.Encode(m,"4.3.00");AssertEq(encoded.Error,"");
+    const decoded=Bin.DecodeCore(encoded.Data,"Paths");AssertEq(decoded.Error,"");
+    CheckPaths(decoded.Value);
+    const imported=SpineJson.Import(Interchange.ExportSpineJson(m),"Paths");AssertEq(imported.Error,"");
+    CheckPaths(imported.Value);
+}
+
+@Test
+fn GroupedDrawOffsetsCountInterleavedPathSlots(){
+    const text=Interchange.ExportSpineJson(Fixture());
+    const rail=r#"{"name":"Rail","bone":"Root","attachment":"Guide"}"#;
+    const end=r#"{"name":"End","bone":"Root"}"#;
+    const offsets=r#"{"slot":"Body","offset":1},{"slot":"End","offset":1},{"slot":"Outside","offset":-2}"#;
+    Assert(text.Contains(","+rail));Assert(text.Contains(end));Assert(text.Contains(offsets));
+    const moved=text.Replace(","+rail,"").Replace(end,rail+","+end).Replace(offsets,r#"{"slot":"Outside","offset":-3}"#);
+    const imported=SpineJson.Import(moved,"Interleaved");AssertEq(imported.Error,"");
+    CheckGrouped(imported.Value);
+}
+
+fn DeformingSkins()->Project.Model{
+    // Default follows the override. Two skins share Idle, and two default
+    // placeholders deform in the same slot. Each mesh has a nonzero bind X.
+    const parsed=SpineJson.Import(r#"{"skeleton":{"spine":"4.3"},"bones":[{"name":"Root"}],"slots":[{"name":"Mask","bone":"Root","attachment":"Triangle"},{"name":"Body","bone":"Root","attachment":"Idle"}],"skins":[{"name":"Night","attachments":{"Body":{"Idle":{"type":"mesh","path":"Night.png","uvs":[0,0,1,0,0,1],"triangles":[0,1,2],"vertices":[-10,0,10,0,0,10]}}}},{"name":"default","attachments":{"Mask":{"Triangle":{"type":"clipping","end":"Body","vertexCount":3,"vertices":[-10,-10,10,-10,0,10]}},"Body":{"Idle":{"type":"mesh","path":"Idle.png","uvs":[0,0,1,0,0,1],"triangles":[0,1,2],"vertices":[-20,0,20,0,0,20]},"Turn":{"type":"mesh","path":"Turn.png","uvs":[0,0,1,0,0,1],"triangles":[0,1,2],"vertices":[-30,0,30,0,0,30]}}}}],"animations":{"Play":{"attachments":{"Night":{"Body":{"Idle":{"deform":[{"time":1,"vertices":[1]}]}}},"default":{"Body":{"Idle":{"deform":[{"time":1,"vertices":[2]}]},"Turn":{"deform":[{"time":1,"vertices":[3]}]}}}}}}}"#,"Deform");
+    AssertEq(parsed.Error,"");
+    return parsed.Value;
+}
+
+fn CheckDeforms(m:Project.Model){
+    AssertEq(m.DeformKeys.Len(),3);AssertEq(m.Meshes.Len(),3);AssertEq(m.Clippings.Len(),1);
+    for i in 0..m.Meshes.Len(){
+        const mesh=m.Meshes[i];const key=Project.SampleDeform(m,mesh.Id,0,1.0);
+        AssertEq(key.Values.Len(),6);
+        var delta=key.Values[0];
+        if(key.Mode==1){delta-=mesh.Vertices[0].Influences[0].X;}
+        if(mesh.AssetPath=="Night.png"){AssertEq(delta,1.0);AssertEq(Project.SkinVariantNameForGeometry(m,mesh.Id),"Night");}
+        else if(mesh.AssetPath=="Idle.png"){AssertEq(delta,2.0);AssertEq(Project.SkinVariantNameForGeometry(m,mesh.Id),"default");}
+        else{AssertEq(mesh.AssetPath,"Turn.png");AssertEq(delta,3.0);}
+    }
+}
+
+@Test
+fn GroupedMaskBinarySeparatesDeformsBySkinSlotAndMesh(){
+    const m=DeformingSkins();CheckDeforms(m);
+    const encoded=Bin.Encode(m,"4.3.00");AssertEq(encoded.Error,"");
+    const decoded=Bin.DecodeCore(encoded.Data,"Deform");AssertEq(decoded.Error,"");
+    CheckDeforms(decoded.Value);
+}
+
+@Test
+fn GroupedMaskJsonSeparatesDeformsBySkinSlotAndMesh(){
+    const text=Interchange.ExportSpineJson(DeformingSkins());
+    const imported=SpineJson.Import(text,"Deform");AssertEq(imported.Error,"");
+    CheckDeforms(imported.Value);
+}
+
+@Test
+fn GroupedMaskBinaryChecksSparseDeformOffsets(){
+    const encoded=Bin.Encode(DeformingSkins(),"4.3.00");AssertEq(encoded.Error,"");
+    const raw=encoded.Data;
+    // One key at 1.0, six offsets starting at 0, first value 1.0 (Night).
+    var count=-1;
+    for i in 0..raw.Len()-30{
+        if(raw[i]==63&&raw[i+1]==128&&raw[i+2]==0&&raw[i+3]==0&&raw[i+4]==6&&raw[i+5]==0&&raw[i+6]==63&&raw[i+7]==128&&raw[i+8]==0&&raw[i+9]==0){count=i+4;break;}
+    }
+    Assert(count>0);
+    raw[count+1]=1;AssertEq(Bin.DecodeCore(raw,"Bad").Error,"invalid deform range");
+    // Shorten the sample to just the final coordinate and omit five zeros.
+    raw[count]=1;raw[count+1]=5;
+    const sparse=Bytes.New(raw.Len()-20);
+    for i in 0..count+6{sparse[i]=raw[i] as int32;}
+    for i in count+6..sparse.Len(){sparse[i]=raw[i+20] as int32;}
+    const decoded=Bin.DecodeCore(sparse,"Sparse");AssertEq(decoded.Error,"");
+    const m=decoded.Value;
+    var checked=false;
+    for i in 0..m.Meshes.Len(){
+        if(m.Meshes[i].AssetPath!="Night.png"){continue;}
+        const values=Project.SampleDeform(m,m.Meshes[i].Id,0,1.0).Values;
+        AssertEq(values.Len(),6);AssertEq(values[0],0.0);AssertEq(values[5],1.0);checked=true;
+    }
+    Assert(checked);
+}
+
+@Test
+fn GroupedBinaryRejectsTruncatedAnimationAndExcessDrawFrames(){
+    const encoded=Bin.Encode(Fixture(),"4.3.00");AssertEq(encoded.Error,"");
+    const raw=encoded.Data;
+    var core=-1;var frames=-1;
+    for i in 1..raw.Len()-9{
+        if(raw[i]==79&&raw[i+1]==83&&raw[i+2]==80&&raw[i+3]==88){core=i;break;}
+        if(raw[i-1]==2&&raw[i]==62&&raw[i+1]==128&&raw[i+2]==0&&raw[i+3]==0&&raw[i+4]==3&&raw[i+5]==1&&raw[i+6]==1&&raw[i+7]==2){frames=i-1;}
+    }
+    Assert(core>0&&frames>0);
+    Assert(Bin.DecodeCore(raw.Slice(0,core),"Complete").Ok);
+    Assert(!Bin.DecodeCore(raw.Slice(0,core-1),"Truncated").Ok);
+    raw[frames]=129;raw[frames+1]=8;
+    AssertEq(Bin.DecodeCore(raw,"Over").Error,"invalid draw order frames");
+}

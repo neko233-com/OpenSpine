@@ -27,7 +27,8 @@ fn SourceAnimatedSlots(scan:JsonWire.Scan,index:int32)->AnimatedSlots{
 }
 class SourceMeshLayout{Id:string;Weighted:bool;Map:[int32];}
 class RegionImport { Clippings:[Project.Clipping]; Error:string; Slots:[Project.RegionSlot]; Meshes:[Project.MeshSlot]; Metadata:[Project.MeshMetadata]; Layouts:[SourceMeshLayout]; Groups:[Project.SlotGroup]; Order:[string]; Skins:[Project.SkinRecord]; SkinSlots:[Project.SkinSlot]; Placeholders:[Project.SkinPlaceholder]; Variants:[Project.SkinVariant]; PathAttachments:[Project.PathAttachment]; }
-fn RegionFailure(message:string)->RegionImport{return new RegionImport{Clippings:[],Error:message,Slots:[],Meshes:[],Metadata:[],Layouts:[],Groups:[],Order:[],Skins:[],SkinSlots:[],Placeholders:[],Variants:[],PathAttachments:[]};}
+fn EmptyRegions()->RegionImport{return new RegionImport{Clippings:[],Error:"",Slots:[],Meshes:[],Metadata:[],Layouts:[],Groups:[],Order:[],Skins:[],SkinSlots:[],Placeholders:[],Variants:[],PathAttachments:[]};}
+fn RegionFailure(message:string)->RegionImport{var result=EmptyRegions();result.Error=message;return result;}
 fn AlternateId(slot:string,attachment:string,salt:int32)->string{
     const hash=Crypto.Sha256(ToString(slot.AsBytes().Len())+":"+slot+":"+attachment+":"+ToString(salt));
     return "A"+hash.AsBytes().Slice(0,63).AsString();
@@ -122,8 +123,59 @@ fn MultiGeometryId(skin:string,slot:string,name:string)->string{
     return "A"+Crypto.Sha256(ToString(skin.AsBytes().Len())+":"+skin+ToString(slot.AsBytes().Len())+":"+slot+":"+name).AsBytes().Slice(0,63).AsString();
 }
 fn EmptySkinArray(scan:JsonWire.Scan,index:int32)->bool{return index<0 || Strictjson.Kind(scan,index)=="null" || Strictjson.EmptyOrAbsent(scan,index,"array");}
-fn ImportMultiSkins(scan:JsonWire.Scan,slots:int32,skins:int32,model:Project.Model,prefix:string)->RegionImport{
-    var result=new RegionImport{Clippings:[],Error:"",Slots:[],Meshes:[],Metadata:[],Layouts:[],Groups:[],Order:[],Skins:[],SkinSlots:[],Placeholders:[],Variants:[],PathAttachments:[]};
+// A path carrier and a static mask are separate from skin-managed geometry.
+// Both the single and multi-skin adapters share the same bounded parser.
+fn ReadPathAttachments(scan:JsonWire.Scan,row:Strictjson.Fields,name:string,setup:string)->RegionImport{
+    var result=EmptyRegions();
+    if(row.Value.Len()>64||setup==""||Strictjson.FieldAt(row,setup)<0){return RegionFailure("invalid path setup or count");}
+    // Native constraints resolve the first path on the slot. Preserve every
+    // other static path in source order after the explicitly selected one.
+    for pass in 0..2{
+        for j in 0..row.Value.Len(){
+            const entry=row.Value[j];
+            if((entry.Name==setup)!=(pass==0)){continue;}
+            const fields=Strictjson.Object(scan,entry.Value,"type|vertexCount|vertices|lengths|closed");
+            const count=Project.ParseEventInteger(Strictjson.Raw(scan,Strictjson.FieldAt(fields,"vertexCount")));
+            const raw=MeshArray(scan,Strictjson.FieldAt(fields,"vertices"),128);
+            if(!fields.Ok||Strictjson.Text(scan,Strictjson.FieldAt(fields,"type"))!="path"||!count.Ok||count.Value<3||count.Value>64||!raw.Ok||raw.Values.Len()!=count.Value*2){
+                return RegionFailure("unsupported or invalid path attachment");
+            }
+            const closed=Strictjson.FieldAt(fields,"closed");
+            if(closed>=0&&Strictjson.Raw(scan,closed)!="true"&&Strictjson.Raw(scan,closed)!="false"){
+                return RegionFailure("invalid path attachment closed flag");
+            }
+            var pathPoints:[float64]=[];for k in 0..raw.Values.Len(){pathPoints.Push((raw.Values[k] as float32) as float64);}
+            result.PathAttachments.Push(new Project.PathAttachment{Slot:name.AsBytes().AsString(),Name:entry.Name.AsBytes().AsString(),Points:pathPoints,Closed:closed>=0&&Strictjson.Raw(scan,closed)=="true"});
+        }
+    }
+    return result;
+}
+fn ReadClipping(scan:JsonWire.Scan,entry:Strictjson.Field,name:string,bone:int32,managed:bool)->RegionImport{
+    var result=EmptyRegions();
+    const fields=Strictjson.Object(scan,entry.Value,"type|vertexCount|vertices|end|convex|inverse|color");
+    const count=Project.ParseEventInteger(Strictjson.Raw(scan,Strictjson.FieldAt(fields,"vertexCount")));
+    const raw=MeshArray(scan,Strictjson.FieldAt(fields,"vertices"),128);
+    if(!fields.Ok||!count.Ok||count.Value<3||count.Value>64||!raw.Ok||raw.Values.Len()!=count.Value*2){
+        return RegionFailure("unsupported weighted or invalid clipping polygon");
+    }
+    const inverse=Strictjson.FieldAt(fields,"inverse");const convex=Strictjson.FieldAt(fields,"convex");
+    if((inverse>=0&&Strictjson.Raw(scan,inverse)!="false")||(convex>=0&&Strictjson.Raw(scan,convex)!="false"&&Strictjson.Raw(scan,convex)!="true")){
+        return RegionFailure("inverse or invalid clipping flag unsupported");
+    }
+    var ending="";const endAt=Strictjson.FieldAt(fields,"end");
+    if(endAt>=0){
+        if(Strictjson.Kind(scan,endAt)!="string"){return RegionFailure("invalid clipping end slot");}
+        ending=Strictjson.Text(scan,endAt);
+    }
+    var color="";const colorAt=Strictjson.FieldAt(fields,"color");
+    if(colorAt>=0){color=Strictjson.Text(scan,colorAt);if(!Project.ParseTintHex(color).Ok){return RegionFailure("invalid clipping author color");}}
+    var points:[float64]=[];for k in 0..raw.Values.Len(){points.Push((raw.Values[k] as float32) as float64);}
+    var endKind:int32=0;if(ending!=""){endKind=1;if(managed){endKind=2;}}
+    result.Clippings.Push(new Project.Clipping{Id:name.AsBytes().AsString(),Name:entry.Name.AsBytes().AsString(),BoneIndex:bone,EndKind:endKind,EndId:ending.AsBytes().AsString(),Color:color.AsBytes().AsString(),Points:points});
+    return result;
+}
+fn ImportMultiSkins(scan:JsonWire.Scan,slots:int32,skins:int32,model:Project.Model,prefix:string,animated:[string])->RegionImport{
+    var result=EmptyRegions();
     if(Strictjson.Kind(scan,slots)!="array_start" || Strictjson.Kind(scan,skins)!="array_start"){return RegionFailure("missing source skin slots");}
     var reserved:Map<string,bool> = Map.New();var i=slots+1;
     while(Strictjson.Kind(scan,i)!="array_end"){
@@ -153,20 +205,39 @@ fn ImportMultiSkins(scan:JsonWire.Scan,slots:int32,skins:int32,model:Project.Mod
         const boneName=Strictjson.Text(scan,Strictjson.FieldAt(slot,"bone"));var bone:int32=-1;
         for b in 0..model.Bones.Len(){if(model.Bones[b].Name==boneName){bone=b;}}
         if(bone<0){return RegionFailure("unknown skin slot bone");}
-        var members:[string]=[];var placeholderNames:Map<string,string> = Map.New();var setup="";
+        var members:[string]=[];var placeholderNames:Map<string,string> = Map.New();var setup="";var special=false;
         for s in 0..sourceSkins.Len(){
             const source=sourceSkins[s];const rowAt=Strictjson.FieldAt(source.Attachments,name);if(rowAt<0){continue;}
             const row=Strictjson.Object(scan,rowAt,"*");if(!row.Ok){return RegionFailure("invalid source per-slot skin row");}
             for j in 0..row.Value.Len(){
-                const entry=row.Value[j];if(result.Slots.Len()+result.Meshes.Len()>=288){return RegionFailure("native attachment limit");}
+                const entry=row.Value[j];
+                if(special){return RegionFailure("clipping/path cannot share a slot with skin variants");}
+                const general=Strictjson.Object(scan,entry.Value,"*");if(!general.Ok){return RegionFailure("invalid skin attachment");}
+                const typeName=Strictjson.Text(scan,Strictjson.FieldAt(general,"type"));
+                if(typeName=="path"||typeName=="clipping"){
+                    if(source.Record.Id!="default"||members.Len()!=0||used.Has(name)){
+                        return RegionFailure("mixed or skin-specific clipping/path unsupported");
+                    }
+                    for a in 0..animated.Len(){if(animated[a]==name){return RegionFailure("animated clipping/path attachment unsupported");}}
+                    if(typeName=="path"){
+                        if(bone!=0||result.PathAttachments.Len()+row.Value.Len()>64){return RegionFailure("unsupported path bone or count");}
+                        const parsed=ReadPathAttachments(scan,row,name,reference);if(parsed.Error!=""){return parsed;}
+                        for p in 0..parsed.PathAttachments.Len(){result.PathAttachments.Push(parsed.PathAttachments[p]);}
+                    }else{
+                        if(result.Clippings.Len()!=0||row.Value.Len()!=1||entry.Name!=reference){return RegionFailure("nested, alternative or inactive clipping unsupported");}
+                        const parsed=ReadClipping(scan,entry,name,bone,true);if(parsed.Error!=""){return parsed;}
+                        result.Clippings.Push(parsed.Clippings[0]);result.Order.Push(name);
+                    }
+                    special=true;used.Set(name,true);break;
+                }
+                if(result.Slots.Len()+result.Meshes.Len()>=288){return RegionFailure("native attachment limit");}
                 var placeholder="";if(placeholderNames.Has(entry.Name)){placeholder=placeholderNames.Get(entry.Name);}
                 else{placeholder=SourcePlaceholderId(name,entry.Name);placeholderNames.Set(entry.Name,placeholder);
                     result.Placeholders.Push(new Project.SkinPlaceholder{Id:placeholder,GroupId:name,Name:entry.Name});}
                 if(entry.Name==reference){setup=placeholder;}
                 const id=MultiGeometryId(source.Record.Name,name,entry.Name);
                 if(used.Has(id) || (id!=name && reserved.Has(id))){return RegionFailure("skin geometry identity collision");}used.Set(id,true);
-                const general=Strictjson.Object(scan,entry.Value,"*");if(!general.Ok){return RegionFailure("invalid skin attachment");}
-                if(Strictjson.Text(scan,Strictjson.FieldAt(general,"type"))=="mesh"){
+                if(typeName=="mesh"){
                     const mesh=ImportMesh(scan,entry,id,bone,model.Bones.Len(),prefix);if(!mesh.Ok || result.Meshes.Len()>=32){return RegionFailure("unsupported skin mesh");}
                     result.Meshes.Push(mesh.Value);result.Layouts.Push(mesh.Layout);if(mesh.Metadata.Mask>0){result.Metadata.Push(mesh.Metadata);}
                 }else{
@@ -181,15 +252,17 @@ fn ImportMultiSkins(scan:JsonWire.Scan,slots:int32,skins:int32,model:Project.Mod
                 members.Push(id);result.Order.Push(id);result.Variants.Push(new Project.SkinVariant{SkinId:source.Record.Id,PlaceholderId:placeholder,GeometryId:id});
             }
         }
-        if(members.Len()==0 || (reference!="" && setup=="")){return RegionFailure("source skin slot has no supported variants or setup placeholder");}
-        result.Groups.Push(new Project.SlotGroup{Id:name,Setup:"",Members:members});result.SkinSlots.Push(new Project.SkinSlot{GroupId:name,SetupPlaceholder:setup});
+        if(!special){
+            if(members.Len()==0 || (reference!="" && setup=="")){return RegionFailure("source skin slot has no supported variants or setup placeholder");}
+            result.Groups.Push(new Project.SlotGroup{Id:name,Setup:"",Members:members});result.SkinSlots.Push(new Project.SkinSlot{GroupId:name,SetupPlaceholder:setup});
+        }
         i=Strictjson.Next(scan,i);if(Strictjson.Kind(scan,i)=="comma"){i+=1;}else if(Strictjson.Kind(scan,i)!="array_end"){return RegionFailure("invalid source slot array");}
     }return result;
 }
 fn ImportRegions(scan:JsonWire.Scan,slots:int32,skins:int32,model:Project.Model,prefix:string,animated:[string])->RegionImport{
     var pathAttachments:[Project.PathAttachment]=[];var regions:[Project.RegionSlot]=[];var groups:[Project.SlotGroup]=[];var meshes:[Project.MeshSlot]=[];var metadata:[Project.MeshMetadata]=[];var layouts:[SourceMeshLayout]=[];var order:[string]=[];var clippings:[Project.Clipping]=[];
     if(Strictjson.EmptyOrAbsent(scan,slots,"array") && Strictjson.EmptyOrAbsent(scan,skins,"array")){return new RegionImport{Clippings:[],Error:"",Slots:regions,Meshes:meshes,Metadata:metadata,Layouts:layouts,Groups:groups,Order:order,Skins:[],SkinSlots:[],Placeholders:[],Variants:[],PathAttachments:pathAttachments};}
-    if(Strictjson.Kind(scan,skins)=="array_start" && Strictjson.Kind(scan,skins+1)=="object_start" && Strictjson.Kind(scan,Strictjson.Next(scan,skins+1))=="comma"){return ImportMultiSkins(scan,slots,skins,model,prefix);}
+    if(Strictjson.Kind(scan,skins)=="array_start" && Strictjson.Kind(scan,skins+1)=="object_start" && Strictjson.Kind(scan,Strictjson.Next(scan,skins+1))=="comma"){return ImportMultiSkins(scan,slots,skins,model,prefix,animated);}
     if(Strictjson.Kind(scan,slots)!="array_start" || Strictjson.Kind(scan,skins)!="array_start" || Strictjson.Kind(scan,skins+1)!="object_start" || Strictjson.Kind(scan,Strictjson.Next(scan,skins+1))!="array_end"){return RegionFailure("exactly one default skin required");}
     const skin=Strictjson.Object(scan,skins+1,"name|attachments");
     const attachments=Strictjson.Object(scan,Strictjson.FieldAt(skin,"attachments"),"*");
@@ -221,24 +294,19 @@ fn ImportRegions(scan:JsonWire.Scan,slots:int32,skins:int32,model:Project.Model,
         for j in 0..row.Value.Len(){
             if(regions.Len()+meshes.Len()>=288){return RegionFailure("native attachment count limit");}
             const entry=row.Value[j];const general=Strictjson.Object(scan,entry.Value,"*");if(!general.Ok){return RegionFailure("invalid attachment fields");}
-            if(Strictjson.Text(scan,Strictjson.FieldAt(general,"type"))=="path"){
-                const fields=Strictjson.Object(scan,entry.Value,"type|vertexCount|vertices|lengths|closed");const count=Project.ParseEventInteger(Strictjson.Raw(scan,Strictjson.FieldAt(fields,"vertexCount")));const raw=MeshArray(scan,Strictjson.FieldAt(fields,"vertices"),256);
-                if(!fields.Ok||!count.Ok||count.Value<6||count.Value>64||count.Value%2!=0||!raw.Ok||raw.Values.Len()!=count.Value*2||model.PathAttachments.Len()+pathAttachments.Len()>=64){return RegionFailure("unsupported or invalid path attachment");}
-                const closed=Strictjson.FieldAt(fields,"closed");if(closed>=0&&Strictjson.Raw(scan,closed)!="true"&&Strictjson.Raw(scan,closed)!="false"){return RegionFailure("invalid path attachment closed flag");}
-                var pathPoints:[float64]=[];for k in 0..raw.Values.Len(){pathPoints.Push((raw.Values[k] as float32) as float64);}
-                pathAttachments.Push(new Project.PathAttachment{Slot:name.AsBytes().AsString(),Name:entry.Name.AsBytes().AsString(),Points:pathPoints,Closed:closed>=0&&Strictjson.Raw(scan,closed)=="true"});hasPath=true;continue;
+            const typeName=Strictjson.Text(scan,Strictjson.FieldAt(general,"type"));
+            if(typeName=="path"){
+                if(j!=0||bone!=0||pathAttachments.Len()+row.Value.Len()>64){return RegionFailure("mixed or unsupported path slot");}
+                for a in 0..animated.Len(){if(animated[a]==name){return RegionFailure("animated path attachment unsupported");}}
+                const parsed=ReadPathAttachments(scan,row,name,reference);if(parsed.Error!=""){return parsed;}
+                for p in 0..parsed.PathAttachments.Len(){pathAttachments.Push(parsed.PathAttachments[p]);}
+                hasPath=true;break;
             }
-            if(Strictjson.Text(scan,Strictjson.FieldAt(general,"type"))=="clipping"){
+            if(typeName=="clipping"){
                 if(clippings.Len()>0||row.Value.Len()!=1||reference!=entry.Name||used.Has(name)){return RegionFailure("nested, alternative or inactive clipping unsupported");}
                 for a in 0..animated.Len(){if(animated[a]==name){return RegionFailure("animated clipping attachment unsupported");}}
-                const fields=Strictjson.Object(scan,entry.Value,"type|vertexCount|vertices|end|convex|inverse|color");const count=Project.ParseEventInteger(Strictjson.Raw(scan,Strictjson.FieldAt(fields,"vertexCount")));const raw=MeshArray(scan,Strictjson.FieldAt(fields,"vertices"),128);
-                if(!fields.Ok||!count.Ok||count.Value<3||count.Value>64||!raw.Ok||raw.Values.Len()!=count.Value*2){return RegionFailure("unsupported weighted or invalid clipping polygon");}
-                const inverse=Strictjson.FieldAt(fields,"inverse");const convex=Strictjson.FieldAt(fields,"convex");if((inverse>=0&&Strictjson.Raw(scan,inverse)!="false")||(convex>=0&&Strictjson.Raw(scan,convex)!="false"&&Strictjson.Raw(scan,convex)!="true")){return RegionFailure("inverse or invalid clipping flag unsupported");}
-                var ending="";const endAt=Strictjson.FieldAt(fields,"end");if(endAt>=0){if(Strictjson.Kind(scan,endAt)!="string"){return RegionFailure("invalid clipping end slot");}ending=Strictjson.Text(scan,endAt);}
-                var color="";const colorAt=Strictjson.FieldAt(fields,"color");if(colorAt>=0){color=Strictjson.Text(scan,colorAt);if(!Project.ParseTintHex(color).Ok){return RegionFailure("invalid clipping author color");}}
-                var points:[float64]=[];for k in 0..raw.Values.Len(){points.Push((raw.Values[k] as float32) as float64);}
-                var endKind:int32=0;if(ending!=""){endKind=1;}
-                clippings.Push(new Project.Clipping{Id:name.AsBytes().AsString(),Name:entry.Name.AsBytes().AsString(),BoneIndex:bone,EndKind:endKind,EndId:ending.AsBytes().AsString(),Color:color.AsBytes().AsString(),Points:points});
+                const parsed=ReadClipping(scan,entry,name,bone,false);if(parsed.Error!=""){return parsed;}
+                clippings.Push(parsed.Clippings[0]);
                 used.Set(name,true);members.Push(name);order.Push(name);setup=name;groupNeeded=false;continue;
             }
             var id=name;
@@ -409,8 +477,22 @@ fn LogicalSlots(model:Project.Model)->[SourceLogicalSlot]{
     }return slots;
 }
 class SourceOrder { Ok:bool; Ids:[string]; }
-fn ImportDrawOrder(scan:JsonWire.Scan,index:int32,model:Project.Model)->SourceOrder{
-    var failed=new SourceOrder{Ok:false,Ids:[]};const logical=LogicalSlots(model);const count=logical.Len();
+// Draw offsets include non-rendering path slots. Expand to geometry IDs only
+// after resolving the permutation, keeping setup order from the source array.
+fn SourceDrawSlots(scan:JsonWire.Scan,slots:int32,model:Project.Model)->[SourceLogicalSlot]{
+    const geometry=LogicalSlots(model);
+    if(model.PathAttachments.Len()==0){return geometry;}
+    var result:[SourceLogicalSlot]=[];var i=slots+1;var next=0;
+    while(Strictjson.Kind(scan,i)!="array_end"){
+        const row=Strictjson.Object(scan,i,"*");const name=Strictjson.Text(scan,Strictjson.FieldAt(row,"name"));
+        if(next<geometry.Len()&&geometry[next].Name==name){result.Push(geometry[next]);next+=1;}
+        else{result.Push(new SourceLogicalSlot{Name:name,Members:[]});}
+        i=Strictjson.Next(scan,i);if(Strictjson.Kind(scan,i)=="comma"){i+=1;}
+    }
+    return result;
+}
+fn ImportDrawOrder(scan:JsonWire.Scan,index:int32,logical:[SourceLogicalSlot])->SourceOrder{
+    var failed=new SourceOrder{Ok:false,Ids:[]};const count=logical.Len();
     if(count==0){return failed;}
     var positions:[int32]=[];var moved:[bool]=[];
     for i in 0..count{positions.Push(-1);moved.Push(false);}
@@ -740,11 +822,12 @@ fn SourceShears(scan:JsonWire.Scan,animations:int32,m:Project.Model)->SourceShea
         }result.Durations.Push(duration);
     }return result;
 }
-fn ImportAnimations(scan: JsonWire.Scan,index: int32,model: Project.Model,allowSampled:bool,deformDurations:[float64],skinDurations:[float64],tintDurations:[float64],scaleDurations:[float64],shearDurations:[float64]) -> AnimationImport {
+fn ImportAnimations(scan: JsonWire.Scan,index: int32,sourceSlots:int32,model: Project.Model,allowSampled:bool,deformDurations:[float64],skinDurations:[float64],tintDurations:[float64],scaleDurations:[float64],shearDurations:[float64]) -> AnimationImport {
     var clips:[Project.Clip]=[];var curves:[Project.Curve]=[];var eventKeys:[Project.EventKey]=[];var drawKeys:[Project.DrawKey]=[];var drawRefs:int32=0;var attachmentKeys:List<Project.AttachmentKey> = List.New();
     if (index < 0) { return new AnimationImport{Error:"",Clips:clips,Curves:curves,EventKeys:eventKeys,DrawKeys:drawKeys,AttachmentKeys:OwnedAttachmentKeys(attachmentKeys)}; }
     const animations = Strictjson.Object(scan,index,"*");
     if (!animations.Ok || animations.Value.Len() > 32) { return new AnimationImport{Error:"invalid or oversized animations",Clips:[],Curves:[],EventKeys:[],DrawKeys:[],AttachmentKeys:[]}; }
+    const drawSlots=SourceDrawSlots(scan,sourceSlots,model);
     var total: int32 = 0;
     for a in 0..animations.Value.Len() {
         const animation = animations.Value[a];
@@ -848,7 +931,7 @@ fn ImportAnimations(scan: JsonWire.Scan,index: int32,model: Project.Model,allowS
             while(Strictjson.Kind(scan,i)!="array_end"){
                 if(drawKeys.Len()>=1024){return new AnimationImport{Error:"source draw key limit",Clips:[],Curves:[],EventKeys:[],DrawKeys:[],AttachmentKeys:[]};}
                 const key=Strictjson.Object(scan,i,"time|offsets");const rawTime=Strictjson.Numeric(scan,Strictjson.FieldAt(key,"time"),0.0);
-                const frame=(rawTime.Value as float32) as float64;const order=ImportDrawOrder(scan,Strictjson.FieldAt(key,"offsets"),model);
+                const frame=(rawTime.Value as float32) as float64;const order=ImportDrawOrder(scan,Strictjson.FieldAt(key,"offsets"),drawSlots);
                 if(!key.Ok || !rawTime.Ok || rawTime.Value<0.0 || frame<=previous || !order.Ok){return new AnimationImport{Error:"invalid source draw order frame/offsets",Clips:[],Curves:[],EventKeys:[],DrawKeys:[],AttachmentKeys:[]};}
                 drawRefs+=order.Ids.Len();if(drawRefs>16384){return new AnimationImport{Error:"source draw key reference limit",Clips:[],Curves:[],EventKeys:[],DrawKeys:[],AttachmentKeys:[]};}
                 previous=frame;drawKeys.Push(new Project.DrawKey{ClipIndex:a,Time:frame,Ids:order.Ids});
@@ -1086,6 +1169,7 @@ pub fn ConvertLegacy(text: string) -> ImportResult {
     // Only record an explicit order when source order differs from native
     // implicit region-then-mesh storage, keeping old import bytes unchanged.
     const implicit=Project.AttachmentOrder(model);var explicit=false;
+    if(implicit.Len()!=regions.Order.Len()){return Error("incomplete attachment order");}
     for j in 0..implicit.Len(){if(implicit[j].Id!=regions.Order[j]){explicit=true;}}
     if(explicit){model.DrawOrder=regions.Order;}
     const definitions=ImportEventDefinitions(scan,Strictjson.FieldAt(doc,"events"));if(definitions.Error!=""){return Error(definitions.Error);}
@@ -1102,7 +1186,7 @@ pub fn ConvertLegacy(text: string) -> ImportResult {
     if(!shears.Ok||((model.BoneShears.Len()>0||shears.Keys.Len()>0||shears.Curves.Len()>0)&&version!="4.3"&&!version.StartsWith("4.3."))){return Error("unsupported source affine shear timeline or version");}
     const rawAnim=SourceConstraintTimelines(scan,Strictjson.FieldAt(doc,"animations"));if(!rawAnim.Ok){return Error("invalid constraint timeline section");}
     model.ExtraAnimationsRaw=rawAnim.Text;
-    const animations = ImportAnimations(scan,Strictjson.FieldAt(doc,"animations"),model,version=="4.3" || version.StartsWith("4.3."),deforms.Durations,skinTracks.Durations,tints.Durations,scales.Durations,shears.Durations);
+    const animations = ImportAnimations(scan,Strictjson.FieldAt(doc,"animations"),Strictjson.FieldAt(doc,"slots"),model,version=="4.3" || version.StartsWith("4.3."),deforms.Durations,skinTracks.Durations,tints.Durations,scales.Durations,shears.Durations);
     if (animations.Error != "") { return Error(animations.Error); }
     model.Clips=animations.Clips;model.Curves=animations.Curves;model.EventKeys=animations.EventKeys;model.DrawKeys=animations.DrawKeys;model.AttachmentKeys=animations.AttachmentKeys;model.DeformKeys=deforms.Keys;model.DeformCurves=deforms.Curves;model.SkinKeys=skinTracks.Keys;model.Tints=tints.Tints;model.TintKeys=tints.Keys;model.TintCurves=tints.Curves;model.ScaleKeys=scales.Keys;model.ScaleCurves=scales.Curves;model.ShearKeys=shears.Keys;model.ShearCurves=shears.Curves;
     const constraints=SourceIkConstraints(scan,Strictjson.FieldAt(doc,"constraints"),model,version);if(!constraints.Ok){return Error("unsupported source 4.3 IK constraint setup, flags, target or mix");}

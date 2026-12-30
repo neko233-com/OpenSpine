@@ -77,3 +77,13 @@ All new modules are pure Wang and each has dedicated VM tests (`tests/Psd.test.w
 - Verification: staged full suite under Wang 1.0.11 + explicit `CWANG=0`: **229 passed, 0 skipped, 0 failed** (48 s, 67 files). Current stock0 native CLI build `src/Main.wang`: **2.99 MB**. External `ffprobe`/`ffmpeg` decode exit 0 on 64x64 exports: WebP `webp` RGBA 16384 bytes with **0 RGB mismatches vs PSD** across 4096 pixels (alpha 255); WebM `vp8` 18432 bytes = **3 frames**; AVI `rawvideo` 3 frames; MOV `mjpeg` 3 frames; JPEG `mjpeg` 64x64.
 - Open platform gate: `wang build-bin src/EditorMain.wang --mode server --no-plugins -o build` under `CWANG=0` fails with `Ptr.CallVoid external C FFI requires CWANG=1` in wang-gui legacy `Windows.wang`/`Dx12Host.wang`; Wang 1.0.11 has no typed visible-window/present/input stock0 provider (only offscreen `Sys.GuiSurface*`), and hybrid/VM `build-bin` is rejected/incomplete. Per AGENTS, no `CWANG=1` fallback; unified GUI exe build, packaging, and idempotent silent-install verification are NOT claimed in this batch. Old 4.24 MB exe and 1.76 MB verification setup remain historical Wang 1.0.10 artifacts. No Release/tag/new installer published.
 - Still open / not claimed: full 219-item SpineEditorX parity; grouped multi-skin clipping/path validation; bounded pure-Wang WebP/WebM codecs (WebM fixed 25/1 fps intra); AVI/MOV external ffprobe/ffmpeg verification rather than desktop media player; unified stock0 visible Windows GUI provider gate in Wang 1.0.11.
+
+## Grouped skin interchange with independent masks and paths
+
+`tests/GroupedClipping.test.wang` passed 9/9 in the source VM and Windows
+x64 stock0 native runner. It checks binary and JSON re-entry, draw-order
+permutations with a hidden end slot, same-name deform tracks in separate
+skins, static path slots and malformed cases. The SPX geometry order remains
+distinct from the logical interchange slot table. Independent convex masks
+and static root-bone paths are supported. Skin-specific masks and path
+variants are refused. This addresses the grouped combination in follow-up 4.

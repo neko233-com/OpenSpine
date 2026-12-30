@@ -11,8 +11,7 @@ pub class SlotInfo { Id:string; BoneIndex:int32; Setup:string; Kind:int32; Group
 class RawTrack2 { ClipIndex:int32; BoneIndex:int32; Kind:int32; Times:[float64]; VA:[float64]; VB:[float64]; Steps:[bool]; }
 class RawSlotAtt { ClipIndex:int32; SlotIndex:int32; Times:[float64]; Names:[string]; }
 class RawTint { ClipIndex:int32; SlotIndex:int32; Kind:int32; Mask:int32; Times:[float64]; R:[float64]; G:[float64]; B:[float64]; A:[float64]; Steps:[bool]; Bez:[[float64]]; }
-class RawDeform { ClipIndex:int32; SkinIndex:int32; SlotIndex:int32; Name:string; Times:[float64]; Values:[[float64]]; Steps:[bool]; Curves:[[float64]]; StepMasks:[int32]; }
-class RawDraw { ClipIndex:int32; Time:float64; Offsets:[int32]; Order:[int32]; }
+class RawDraw { ClipIndex:int32; Time:float64; Order:[int32]; }
 class RawIk { ClipIndex:int32; ConstraintIndex:int32; Times:[float64]; Mix:[float64]; Bend:[bool]; Compress:[bool]; Stretch:[bool]; Steps:[bool]; }
 class RawEvent { ClipIndex:int32; Time:float64; EventIndex:int32; Integer:int32; Number:float64; Text:string; }
 class ReadCtx { M:Project.Model; Strs:[string]; Slots:[SlotInfo]; Clips:[Project.Clip]; Duration:[float64]; MaxTime:[float64]; }
@@ -66,10 +65,17 @@ fn MeshGeomId(m:Project.Model,id:string)->int32{for i in 0..m.Meshes.Len(){if(m.
 fn RegionGeomId(m:Project.Model,id:string)->int32{for i in 0..m.Slots.Len(){if(m.Slots[i].Id==id){return i;}}return -1;}
 fn ClipGeomId(m:Project.Model,id:string)->int32{for i in 0..m.Clippings.Len(){if(m.Clippings[i].Id==id){return i;}}return -1;}
 fn PlaceholderById(m:Project.Model,id:string)->int32{for i in 0..m.SkinPlaceholders.Len(){if(m.SkinPlaceholders[i].Id==id){return i;}}return -1;}
-fn SkinIndexById(m:Project.Model,id:string)->int32{for i in 0..m.Skins.Len(){if(m.Skins[i].Id==id){return i;}}return -1;}
-fn PathCountForSlot(m:Project.Model,slotId:string)->int32{var n=0;for i in 0..m.PathAttachments.Len(){if(m.PathAttachments[i].Slot==slotId){n+=1;}}return n;}
-fn IsSkinGrouped(m:Project.Model)->bool{return m.SkinVariants.Len()>0||m.Skins.Len()>0;}
-fn DefaultSkinId(m:Project.Model)->string{if(m.Skins.Len()>0){return m.Skins[0].Id;}return "default";}
+// Wire skin 0 is always the default, irrespective of native storage order.
+fn WireSkinIndex(m:Project.Model,id:string)->int32 {
+    if(id=="default"){return 0;}
+    var index=1;
+    for i in 0..m.Skins.Len(){
+        if(m.Skins[i].Id=="default"){continue;}
+        if(m.Skins[i].Id==id){return index;}
+        index+=1;
+    }
+    return -1;
+}
 fn GroupIndexForGeometry(m:Project.Model,id:string)->int32{for i in 0..m.SlotGroups.Len(){for j in 0..m.SlotGroups[i].Members.Len(){if(m.SlotGroups[i].Members[j]==id){return i;}}}return -1;}
 fn BoneOfGeometry(m:Project.Model,id:string)->int32{
     const r=RegionGeomId(m,id);if(r>=0){return m.Slots[r].BoneIndex;}
@@ -78,37 +84,37 @@ fn BoneOfGeometry(m:Project.Model,id:string)->int32{
     return -1;
 }
 fn SlotIndexById(slots:[SlotInfo],id:string)->int32{for i in 0..slots.Len(){if(slots[i].Id==id){return i;}}return -1;}
-fn AddSlotIfMissing(slots:[SlotInfo],s:SlotInfo)->[SlotInfo]{var out:[SlotInfo]=[];for i in 0..slots.Len(){if(slots[i].Id==s.Id){return out;}}
-    return [];
-}
-fn PushSlot(slots:[SlotInfo],s:SlotInfo)->[SlotInfo]{var out:[SlotInfo]=[];if(SlotIndexById(slots,s.Id)>=0){return out;}return out;}
-
-// Build official logical slot list. Multi-skin mode uses one slot per SlotGroup;
-// otherwise region/mesh/clipping geometries become their own slots in draw order.
+// Collapse geometry blocks in setup draw order. Mask slots remain independent.
+// Path carriers are not drawable and are appended after all drawable slots.
 fn BuildSlots(m:Project.Model)->[SlotInfo]{
     var out:[SlotInfo]=[];
-    if(IsSkinGrouped(m)){
-        for gi in 0..m.SlotGroups.Len(){const g=m.SlotGroups[gi];var bone=-1;var setup="";
-            for j in 0..g.Members.Len(){const id=g.Members[j];if(bone<0){bone=BoneOfGeometry(m,id);}if(setup==""){const r=RegionGeomId(m,id);if(r>=0&&m.Slots[r].Name!=""){setup=m.Slots[r].Name;}else{const me=MeshGeomId(m,id);if(me>=0&&m.Meshes[me].Name!=""){setup=m.Meshes[me].Name;}}}}
-            if(setup==""){const ph=Project.SkinPlaceholderForGeometry(m,g.Setup);const pi=PlaceholderById(m,ph);if(pi>=0){setup=m.SkinPlaceholders[pi].Name;}}
-            if(setup==""){setup=g.Id;}
-            if(bone<0){bone=0;}
-            out.Push(new SlotInfo{Id:g.Id,BoneIndex:bone,Setup:setup,Kind:1,Group:gi});
+    var seen:Map<string,bool> = Map.New();
+    const order=Project.AttachmentOrder(m);
+    for i in 0..order.Len(){
+        const id=order[i].Id;
+        const gi=GroupIndexForGeometry(m,id);
+        if(gi>=0){
+            const group=m.SlotGroups[gi];
+            if(seen.Has(group.Id)){continue;}
+            seen.Set(group.Id,true);
+            var setup="";
+            const skinSlot=Project.SkinSlotIndex(m,group.Id);
+            if(skinSlot>=0){
+                const pi=PlaceholderById(m,m.SkinSlots[skinSlot].SetupPlaceholder);
+                if(pi>=0){setup=m.SkinPlaceholders[pi].Name;}
+            }else if(group.Setup!=""){setup=AttachmentPlaceholderName(m,group.Id,group.Setup);}
+            out.Push(new SlotInfo{Id:group.Id,BoneIndex:BoneOfGeometry(m,id),Setup:setup,Kind:1,Group:gi});
+            continue;
         }
-        for pa in 0..m.PathAttachments.Len(){const a=m.PathAttachments[pa];if(SlotIndexById(out,a.Slot)>=0){continue;}var b=0;for ci in 0..m.PathConstraints.Len(){const pc=m.PathConstraints[ci];if(pc.SlotName==a.Slot&&pc.Bones.Len()>0&&pc.Bones[0]>=0&&pc.Bones[0]<m.Bones.Len()){b=pc.Bones[0];break;}}out.Push(new SlotInfo{Id:a.Slot,BoneIndex:b,Setup:a.Name,Kind:5,Group:-1});}
-        const ord=Project.AttachmentOrder(m);
-        for k in 0..ord.Len(){const id=ord[k].Id;if(GroupIndexForGeometry(m,id)>=0){continue;}const r=RegionGeomId(m,id);if(r>=0){out.Push(new SlotInfo{Id:id,BoneIndex:m.Slots[r].BoneIndex,Setup:m.Slots[r].Name,Kind:2,Group:-1});continue;}const me=MeshGeomId(m,id);if(me>=0){var b=0;if(m.Meshes[me].Vertices.Len()>0&&m.Meshes[me].Vertices[0].Influences.Len()>0){b=m.Meshes[me].Vertices[0].Influences[0].BoneIndex;}out.Push(new SlotInfo{Id:id,BoneIndex:b,Setup:m.Meshes[me].Name,Kind:3,Group:-1});continue;}const ci=ClipGeomId(m,id);if(ci>=0){out.Push(new SlotInfo{Id:id,BoneIndex:m.Clippings[ci].BoneIndex,Setup:m.Clippings[ci].Name,Kind:4,Group:-1});}}
-        return out;
+        var kind=2;if(order[i].Mesh){kind=3;}else if(order[i].Mask){kind=4;}
+        out.Push(new SlotInfo{Id:id,BoneIndex:BoneOfGeometry(m,id),Setup:AttachmentPlaceholderName(m,id,id),Kind:kind,Group:-1});
     }
-    const ord=Project.AttachmentOrder(m);
-    var seenGroups:[int32]=[];
-    for k in 0..ord.Len(){const id=ord[k].Id;const gi=GroupIndexForGeometry(m,id);
-        if(gi>=0){var seen=false;for q in 0..seenGroups.Len(){if(seenGroups[q]==gi){seen=true;}}if(seen){continue;}seenGroups.Push(gi);}
-        const gidName=id;var slotId=id;if(gi>=0){slotId=m.SlotGroups[gi].Id;}
-        const r=RegionGeomId(m,id);if(r>=0){out.Push(new SlotInfo{Id:slotId,BoneIndex:m.Slots[r].BoneIndex,Setup:m.Slots[r].Name,Kind:2,Group:gi});continue;}
-        const me=MeshGeomId(m,id);if(me>=0){var b=0;if(m.Meshes[me].Vertices.Len()>0&&m.Meshes[me].Vertices[0].Influences.Len()>0){b=m.Meshes[me].Vertices[0].Influences[0].BoneIndex;}out.Push(new SlotInfo{Id:slotId,BoneIndex:b,Setup:m.Meshes[me].Name,Kind:3,Group:gi});continue;}
-        const ci=ClipGeomId(m,id);if(ci>=0){out.Push(new SlotInfo{Id:slotId,BoneIndex:m.Clippings[ci].BoneIndex,Setup:m.Clippings[ci].Name,Kind:4,Group:gi});}}
-    for pa in 0..m.PathAttachments.Len(){const a=m.PathAttachments[pa];if(SlotIndexById(out,a.Slot)>=0){continue;}var b=0;for ci in 0..m.PathConstraints.Len(){const pc=m.PathConstraints[ci];if(pc.SlotName==a.Slot&&pc.Bones.Len()>0&&pc.Bones[0]>=0&&pc.Bones[0]<m.Bones.Len()){b=pc.Bones[0];break;}}out.Push(new SlotInfo{Id:a.Slot,BoneIndex:b,Setup:a.Name,Kind:5,Group:-1});}
+    var paths:Map<string,bool> = Map.New();
+    for pa in 0..m.PathAttachments.Len(){
+        const a=m.PathAttachments[pa];if(paths.Has(a.Slot)){continue;}
+        paths.Set(a.Slot,true);
+        out.Push(new SlotInfo{Id:a.Slot,BoneIndex:0,Setup:a.Name,Kind:5,Group:-1});
+    }
     return out;
 }
 fn WritePathAttachment(out:bytes,placeholder:string,a:Project.PathAttachment,strs:[string])->CoreResult{
@@ -120,16 +126,68 @@ fn WritePathAttachment(out:bytes,placeholder:string,a:Project.PathAttachment,str
     const lens=count/3;o=CatBytes(o,VarInt(lens as int64));for i in 0..lens{o=CatBytes(o,F32(0.0));}
     return new CoreResult{Ok:true,Error:"",Data:o};
 }
-fn SlotGeomId(m:Project.Model,s:SlotInfo)->string{
-    if(s.Group>=0&&s.Group<m.SlotGroups.Len()){const g=m.SlotGroups[s.Group];if(g.Setup!=""){return g.Setup;}if(g.Members.Len()>0){return g.Members[0];}}
-    return s.Id;
+// Keep the count and payload derived from the same selected attachments.
+class SkinEntry { Name:string; Geometry:string; }
+class SkinRow { Slot:int32; Entries:[SkinEntry]; }
+fn SkinRows(m:Project.Model,slots:[SlotInfo],skin:string)->[SkinRow]{
+    var rows:[SkinRow]=[];
+    for si in 0..slots.Len(){
+        const s=slots[si];var entries:[SkinEntry]=[];
+        if(s.Group>=0&&Project.SkinSlotIndex(m,s.Id)>=0){
+            for vi in 0..m.SkinVariants.Len(){
+                const v=m.SkinVariants[vi];if(v.SkinId!=skin){continue;}
+                const pi=PlaceholderById(m,v.PlaceholderId);
+                if(pi>=0&&m.SkinPlaceholders[pi].GroupId==s.Id){
+                    entries.Push(new SkinEntry{Name:m.SkinPlaceholders[pi].Name,Geometry:v.GeometryId});
+                }
+            }
+        }else if(skin=="default"){
+            if(s.Group>=0){
+                const group=m.SlotGroups[s.Group];
+                for j in 0..group.Members.Len(){
+                    const id=group.Members[j];
+                    entries.Push(new SkinEntry{Name:AttachmentPlaceholderName(m,s.Id,id),Geometry:id});
+                }
+            }else if(s.Kind==5){
+                for j in 0..m.PathAttachments.Len(){
+                    const path=m.PathAttachments[j];if(path.Slot==s.Id){entries.Push(new SkinEntry{Name:path.Name,Geometry:s.Id});}
+                }
+            }else{entries.Push(new SkinEntry{Name:s.Setup,Geometry:s.Id});}
+        }
+        if(entries.Len()>0){rows.Push(new SkinRow{Slot:si,Entries:entries});}
+    }
+    return rows;
 }
-fn SlotMatchesGeometry(m:Project.Model,s:SlotInfo,geomId:string)->bool{
-    if(s.Group>=0&&s.Group<m.SlotGroups.Len()){const g=m.SlotGroups[s.Group];for q in 0..g.Members.Len(){if(g.Members[q]==geomId){return true;}}return false;}
-    return s.Id==geomId;
+fn WriteSkinRows(out:bytes,m:Project.Model,slots:[SlotInfo],skin:string,strs:[string])->CoreResult{
+    const rows=SkinRows(m,slots,skin);
+    var data=CatBytes(out,VarInt(rows.Len() as int64));
+    for i in 0..rows.Len(){
+        const row=rows[i];const s=slots[row.Slot];
+        data=CatBytes(data,VarInt(row.Slot as int64));
+        data=CatBytes(data,VarInt(row.Entries.Len() as int64));
+        var seen:Map<string,bool> = Map.New();
+        for j in 0..row.Entries.Len(){
+            const entry=row.Entries[j];const ph=entry.Name;const id=entry.Geometry;
+            if(ph==""||seen.Has(ph)){return new CoreResult{Ok:false,Error:"missing or duplicate binary attachment placeholder",Data:Bytes.New(0)};}
+            seen.Set(ph,true);data=CatBytes(data,StrRef(strs,ph));
+            if(s.Kind==5){
+                for pa in 0..m.PathAttachments.Len(){
+                    const a=m.PathAttachments[pa];if(a.Slot!=s.Id||a.Name!=ph){continue;}
+                    const r=WritePathAttachment(data,ph,a,strs);if(!r.Ok){return r;}data=r.Data;break;
+                }
+                continue;
+            }
+            const ri=RegionGeomId(m,id);
+            if(ri>=0){data=WriteRegionAttachment(data,ph,m.Slots[ri],strs);continue;}
+            const mi=MeshGeomId(m,id);
+            if(mi>=0){const r=WriteMeshAttachment(data,m,ph,m.Meshes[mi],strs);if(!r.Ok){return r;}data=r.Data;continue;}
+            const ci=ClipGeomId(m,id);
+            if(ci>=0){const r=WriteClippingAttachment(data,m,ph,m.Clippings[ci],strs,slots);if(!r.Ok){return r;}data=r.Data;continue;}
+            return new CoreResult{Ok:false,Error:"unsupported binary attachment geometry",Data:Bytes.New(0)};
+        }
+    }
+    return new CoreResult{Ok:true,Error:"",Data:data};
 }
-fn GeometryIdForVariant(v:Project.SkinVariant)->string{return v.GeometryId;}
-
 fn WriteRegionAttachment(out:bytes,placeholder:string,r:Project.RegionSlot,strs:[string])->bytes{
     var o=CopyBytes(out);const name=r.Name;const path=r.AssetPath;var flags=0;
     if(name!=""&&name!=placeholder){flags+=8;}
@@ -335,7 +393,7 @@ fn WriteSlotAttachmentTrack(out:bytes,m:Project.Model,ci:int32,slotInfo:SlotInfo
     out2=CatBytes(out2,B8(0));out2=CatBytes(out2,VarInt(count as int64));
     var first=true;var pStep=false;
     for k in 0..m.AttachmentKeys.Len(){const ak=m.AttachmentKeys[k];if(ak.ClipIndex!=ci||ak.GroupId!=slotInfo.Id){continue;}
-        var name="";if(ak.Active!=""){const pi=PlaceholderById(m,ak.Active);if(pi>=0){name=m.SkinPlaceholders[pi].Name;}else{name=ak.Active;}}
+        var name="";if(ak.Active!=""){name=AttachmentPlaceholderName(m,slotInfo.Id,ak.Active);}
         out2=CatBytes(out2,F32(ak.Time));out2=CatBytes(out2,StrRef_bin(name));
     }
     for k in 0..m.SkinKeys.Len(){const sk=m.SkinKeys[k];if(sk.ClipIndex!=ci||sk.GroupId!=slotInfo.Id){continue;}var name="";const pi=PlaceholderById(m,sk.PlaceholderId);if(pi>=0){name=m.SkinPlaceholders[pi].Name;}out2=CatBytes(out2,F32(sk.Time));out2=CatBytes(out2,StrRef_bin(name));}
@@ -363,48 +421,65 @@ fn WriteIkTimeline(out:bytes,m:Project.Model,ci:int32,ikIndex:int32)->bytes{
     }
     return o;
 }
-fn WriteAttachmentTimelineSection(out:bytes,m:Project.Model,ci:int32,slots:[SlotInfo])->bytes{
-    var o=CopyBytes(out);var skinCount=0;var activeSkins:[int32]=[];
-    for si in 0..m.Skins.Len(){var used=false;for k in 0..m.DeformKeys.Len(){const dk=m.DeformKeys[k];if(dk.ClipIndex!=ci){continue;}const vi=Project.SkinVariantNameForGeometry(m,dk.MeshId);var sid=0;if(m.Skins.Len()>0){if(vi==m.Skins[0].Name){sid=0;}else{for q in 1..m.Skins.Len(){if(m.Skins[q].Name==vi){sid=q;}}}}if(sid==si){used=true;}}if(used){skinCount+=1;activeSkins.Push(si);}}
-    if(skinCount==0){o=CatBytes(o,VarInt(0));return o;}
-    o=CatBytes(o,VarInt(skinCount as int64));
-    for q in 0..activeSkins.Len(){const skinIdx=activeSkins[q];o=CatBytes(o,VarInt(skinIdx as int64));
-        var slotList:[int32]=[];
-        for si in 0..slots.Len(){if(slots[si].Kind==4){continue;}var used=false;for k in 0..m.DeformKeys.Len(){const dk=m.DeformKeys[k];if(dk.ClipIndex!=ci){continue;}const vi=Project.SkinVariantNameForGeometry(m,dk.MeshId);var sid=0;if(m.Skins.Len()>0){if(vi==m.Skins[0].Name){sid=0;}else{for z in 1..m.Skins.Len(){if(m.Skins[z].Name==vi){sid=z;}}}}if(sid==skinIdx){const gi=GroupIndexForGeometry(m,dk.MeshId);if(gi>=0&&m.SlotGroups[gi].Id==slots[si].Id){used=true;}}else if(m.SkinVariants.Len()==0&&slots[si].Kind==3&&slots[si].Id==dk.MeshId){used=true;}}if(used){slotList.Push(si);}}
-        o=CatBytes(o,VarInt(slotList.Len() as int64));
-        for z in 0..slotList.Len(){const si=slotList[z];o=CatBytes(o,VarInt(si as int64));var entries=0;for k in 0..m.DeformKeys.Len(){const dk=m.DeformKeys[k];if(dk.ClipIndex!=ci){continue;}/* count distinct later */} 
-            // entries are per distinct mesh attachment in this slot
-            var names:[string]=[];for k in 0..m.DeformKeys.Len(){const dk=m.DeformKeys[k];if(dk.ClipIndex!=ci){continue;}const vi=Project.SkinVariantNameForGeometry(m,dk.MeshId);var sid=0;if(m.Skins.Len()>0){if(vi==m.Skins[0].Name){sid=0;}else{for w in 1..m.Skins.Len(){if(m.Skins[w].Name==vi){sid=w;}}}}if(sid!=skinIdx){continue;}const gi=GroupIndexForGeometry(m,dk.MeshId);var belongs=false;if(gi>=0&&m.SlotGroups[gi].Id==slots[si].Id){belongs=true;}if(m.SkinVariants.Len()==0&&slots[si].Kind==3&&slots[si].Id==dk.MeshId){belongs=true;}if(!belongs){continue;}const nm=AttachmentPlaceholderName(m,slots[si].Id,dk.MeshId);if(!ListHas(names,nm)){names.Push(nm);}}
-            o=CatBytes(o,VarInt(names.Len() as int64));
-            for ni in 0..names.Len(){const nm=names[ni];o=CatBytes(o,StrRef_bin(nm));o=CatBytes(o,B8(0));
-                var fcount=0;for k in 0..m.DeformKeys.Len(){const dk=m.DeformKeys[k];if(dk.ClipIndex==ci){const nm2=AttachmentPlaceholderName(m,slots[si].Id,dk.MeshId);if(nm2==nm){fcount+=1;}}}
-                o=CatBytes(o,VarInt(fcount as int64));
-                var idxs:[int32]=[];for k in 0..m.DeformKeys.Len(){const dk=m.DeformKeys[k];if(dk.ClipIndex==ci&&AttachmentPlaceholderName(m,slots[si].Id,dk.MeshId)==nm){idxs.Push(k);}}
-                var bezC=0;for qi in 0..idxs.Len(){if(qi+1>=idxs.Len()){continue;}const dk=m.DeformKeys[idxs[qi]];if(!dk.Step&&Project.DeformCurveIndex(m,ci,dk.MeshId,dk.Time)>=0){bezC+=1;}}
-                o=CatBytes(o,VarInt(bezC as int64));
-                var firstKey=true;var pStep=false;var pTime=0.0;
-                // write first time then spans/frame with next times
-                if(fcount>0){o=CatBytes(o,F32(m.DeformKeys[idxs[0]].Time));}
-                for fi in 0..idxs.Len(){const dk=m.DeformKeys[idxs[fi]];o=CatBytes(o,VarInt(dk.Values.Len() as int64));if(dk.Values.Len()>0){o=CatBytes(o,VarInt(0));for v in 0..dk.Values.Len(){o=CatBytes(o,F32(dk.Values[v]));}}
-                    if(fi+1<idxs.Len()){o=CatBytes(o,F32(m.DeformKeys[idxs[fi+1]].Time));
-                        if(dk.Step){o=CatBytes(o,B8(1));}
-                        else{const ciCurve=Project.DeformCurveIndex(m,ci,dk.MeshId,dk.Time);if(ciCurve>=0){const dc=m.DeformCurves[ciCurve];o=CatBytes(o,B8(2));o=CatBytes(o,F32(dc.X1));o=CatBytes(o,F32(dc.Y1));o=CatBytes(o,F32(dc.X2));o=CatBytes(o,F32(dc.Y2));}else{o=CatBytes(o,B8(0));}}
-                    }
+fn WriteAttachmentTimelineSection(out:bytes,m:Project.Model,ci:int32,slots:[SlotInfo],groups:[Project.SkinDeforms])->bytes{
+    var data=CatBytes(out,VarInt(groups.Len() as int64));
+    for si in 0..groups.Len(){
+        const skin=groups[si];
+        data=CatBytes(data,VarInt(WireSkinIndex(m,skin.SkinId) as int64));
+        data=CatBytes(data,VarInt(skin.Slots.Len() as int64));
+        for row in 0..skin.Slots.Len(){
+            const slot=skin.Slots[row];
+            data=CatBytes(data,VarInt(SlotIndexById(slots,slot.SlotId) as int64));
+            data=CatBytes(data,VarInt(slot.Tracks.Len() as int64));
+            for i in 0..slot.Tracks.Len(){
+                const track=slot.Tracks[i];const mesh=m.Meshes[track.MeshIndex];
+                const keys=track.KeyIndices;
+                data=CatBytes(data,StrRef_bin(AttachmentPlaceholderName(m,slot.SlotId,mesh.Id)));
+                data=CatBytes(data,B8(0));data=CatBytes(data,VarInt(keys.Len() as int64));
+                var curves=0;
+                for k in 0..keys.Len()-1{
+                    const key=m.DeformKeys[keys[k]];
+                    if(!key.Step&&Project.DeformCurveIndex(m,ci,mesh.Id,key.Time)>=0){curves+=1;}
+                }
+                data=CatBytes(data,VarInt(curves as int64));
+                data=CatBytes(data,F32(m.DeformKeys[keys[0]].Time));
+                const neutral=Project.DeformNeutral(mesh,m.DeformKeys[keys[0]].Mode);
+                for k in 0..keys.Len(){
+                    const key=m.DeformKeys[keys[k]];
+                    data=CatBytes(data,VarInt(key.Values.Len() as int64));data=CatBytes(data,VarInt(0));
+                    for j in 0..key.Values.Len(){data=CatBytes(data,F32(key.Values[j]-neutral[j]));}
+                    if(k+1==keys.Len()){continue;}
+                    data=CatBytes(data,F32(m.DeformKeys[keys[k+1]].Time));
+                    if(key.Step){data=CatBytes(data,B8(1));continue;}
+                    const cv=Project.DeformCurveIndex(m,ci,mesh.Id,key.Time);
+                    if(cv<0){data=CatBytes(data,B8(0));continue;}
+                    const curve=m.DeformCurves[cv];data=CatBytes(data,B8(2));
+                    data=CatBytes(data,F32(curve.X1));data=CatBytes(data,F32(curve.Y1));
+                    data=CatBytes(data,F32(curve.X2));data=CatBytes(data,F32(curve.Y2));
                 }
             }
         }
     }
-    return o;
+    return data;
 }
 fn WriteDrawOrderSection(out:bytes,m:Project.Model,ci:int32,slots:[SlotInfo])->bytes{
     var o=CopyBytes(out);var keys:[int32]=[];for k in 0..m.DrawKeys.Len(){if(m.DrawKeys[k].ClipIndex==ci){keys.Push(k);}}
     // verify strictly increasing times
     o=CatBytes(o,VarInt(keys.Len() as int64));
     for q in 0..keys.Len(){const dk=m.DrawKeys[keys[q]];o=CatBytes(o,F32(dk.Time));
-        o=CatBytes(o,VarInt(slots.Len() as int64));
-        for si in 0..slots.Len(){var targetPos=-1;for ti in 0..dk.Ids.Len(){if(dk.Ids[ti]==slots[si].Id||SlotMatchesGeometry(m,slots[si],dk.Ids[ti])){targetPos=ti;break;}}
-            if(targetPos<0){targetPos=si;}
-            o=CatBytes(o,VarInt(si as int64));const off=targetPos-si;o=CatBytes(o,VarU32Bits(off));
+        var positions:Map<string,int32> = Map.New();
+        for i in 0..dk.Ids.Len(){
+            const name=GroupOrSelfId(m,dk.Ids[i]);
+            if(!positions.Has(name)){positions.Set(name,positions.Len());}
+        }
+        var moves=0;
+        for si in 0..slots.Len(){if(positions.Has(slots[si].Id)&&positions.Get(slots[si].Id)!=si){moves+=1;}}
+        o=CatBytes(o,VarInt(moves as int64));
+        for si in 0..slots.Len(){
+            const name=slots[si].Id;
+            if(!positions.Has(name)||positions.Get(name)==si){continue;}
+            o=CatBytes(o,VarInt(si as int64));
+            o=CatBytes(o,VarU32Bits(positions.Get(name)-si));
         }
     }
     return o;
@@ -673,6 +748,11 @@ pub fn EncodeFull(m:Project.Model,version:string)->CoreResult{
     for i in 1..m.Bones.Len(){if(m.Bones[i].Parent<0){return new CoreResult{Ok:false,Error:"binary requires a single root bone",Data:Bytes.New(0)};}}
     const sliderCount=SliderCount(m);if(sliderCount<0||(m.ConstraintsRaw!=""&&sliderCount==0)){return new CoreResult{Ok:false,Error:"slider constraints are not representable in binary core",Data:Bytes.New(0)};}
     const slots=BuildSlots(m);if(slots.Len()>256){return new CoreResult{Ok:false,Error:"binary slot limit",Data:Bytes.New(0)};}
+    var seenSlots:Map<string,bool> = Map.New();
+    for i in 0..slots.Len(){
+        if(seenSlots.Has(slots[i].Id)){return new CoreResult{Ok:false,Error:"ambiguous binary slot identity",Data:Bytes.New(0)};}
+        seenSlots.Set(slots[i].Id,true);
+    }
     // strings
     gStrs=[];
     for i in 0..m.Bones.Len(){gStrs=AddStr(gStrs,m.Bones[i].Name);}
@@ -681,7 +761,7 @@ pub fn EncodeFull(m:Project.Model,version:string)->CoreResult{
     for i in 0..m.Meshes.Len(){gStrs=AddStr(gStrs,m.Meshes[i].Id);gStrs=AddStr(gStrs,m.Meshes[i].Name);gStrs=AddStr(gStrs,m.Meshes[i].AssetPath);}
     for i in 0..m.Clippings.Len(){gStrs=AddStr(gStrs,m.Clippings[i].Id);gStrs=AddStr(gStrs,m.Clippings[i].Name);}
     for i in 0..m.PathAttachments.Len(){gStrs=AddStr(gStrs,m.PathAttachments[i].Slot);gStrs=AddStr(gStrs,m.PathAttachments[i].Name);}
-    for i in 0..m.Skins.Len(){if(i>0){gStrs=AddStr(gStrs,m.Skins[i].Name);}}
+    for i in 0..m.Skins.Len(){if(m.Skins[i].Id!="default"){gStrs=AddStr(gStrs,m.Skins[i].Name);}}
     for i in 0..m.SkinPlaceholders.Len(){gStrs=AddStr(gStrs,m.SkinPlaceholders[i].Name);}
     for i in 0..m.Ik.Len(){gStrs=AddStr(gStrs,m.Ik[i].Id);}for i in 0..m.TransformConstraints.Len(){gStrs=AddStr(gStrs,m.TransformConstraints[i].Id);}for i in 0..m.PathConstraints.Len(){gStrs=AddStr(gStrs,m.PathConstraints[i].Id);}for i in 0..m.PhysicsConstraints.Len(){gStrs=AddStr(gStrs,m.PhysicsConstraints[i].Id);}for i in 0..sliderCount{gStrs=AddStr(gStrs,SliderIdAt(m,i));}
     for i in 0..m.EventDefinitions.Len(){gStrs=AddStr(gStrs,m.EventDefinitions[i].Name);}
@@ -712,50 +792,14 @@ pub fn EncodeFull(m:Project.Model,version:string)->CoreResult{
     for i in 0..m.PathConstraints.Len(){const r=WritePathConstraint(out,m,m.PathConstraints[i],gStrs,slots);if(!r.Ok){return r;}out=r.Data;}
     for i in 0..m.PhysicsConstraints.Len(){out=WritePhysicsConstraint(out,m,m.PhysicsConstraints[i],gStrs);}
     for i in 0..sliderCount{const sr=WriteSliderConstraint(out,m,i);if(!sr.Ok){return sr;}out=sr.Data;}
-    // default skin
-    if(IsSkinGrouped(m)){
-        var defGroups=0;for si in 0..slots.Len(){if(slots[si].Kind!=1){continue;}var n=0;const defId=DefaultSkinId(m);for vi in 0..m.SkinVariants.Len(){if(m.SkinVariants[vi].SkinId==defId){const pi=PlaceholderById(m,m.SkinVariants[vi].PlaceholderId);if(pi>=0&&m.SkinPlaceholders[pi].GroupId==slots[si].Id){n+=1;}}}if(n+PathCountForSlot(m,slots[si].Id)>0){defGroups+=1;}}
-        out=CatBytes(out,VarInt(defGroups as int64));
-        const defId=DefaultSkinId(m);
-        for si in 0..slots.Len(){if(slots[si].Kind!=1){continue;}
-            var vars:[int32]=[];for vi in 0..m.SkinVariants.Len(){const v=m.SkinVariants[vi];if(v.SkinId==defId){const pi=PlaceholderById(m,v.PlaceholderId);if(pi>=0&&m.SkinPlaceholders[pi].GroupId==slots[si].Id){vars.Push(vi);}}}
-            const pcount=PathCountForSlot(m,slots[si].Id);if(vars.Len()==0&&pcount==0){continue;}
-            out=CatBytes(out,VarInt(si as int64));out=CatBytes(out,VarInt((vars.Len()+pcount) as int64));
-            for q in 0..vars.Len(){const v=m.SkinVariants[vars[q]];const pi=PlaceholderById(m,v.PlaceholderId);const ph=m.SkinPlaceholders[pi].Name;out=CatBytes(out,StrRef(gStrs,ph));
-                const ri=RegionGeomId(m,v.GeometryId);if(ri>=0){out=WriteRegionAttachment(out,ph,m.Slots[ri],gStrs);continue;}
-                const mi=MeshGeomId(m,v.GeometryId);if(mi>=0){const r=WriteMeshAttachment(out,m,ph,m.Meshes[mi],gStrs);if(!r.Ok){return r;}out=r.Data;continue;}
-                const ci0=ClipGeomId(m,v.GeometryId);if(ci0>=0){const r=WriteClippingAttachment(out,m,ph,m.Clippings[ci0],gStrs,slots);if(!r.Ok){return r;}out=r.Data;continue;}
-                return new CoreResult{Ok:false,Error:"unsupported grouped skin attachment geometry",Data:Bytes.New(0)};
-            }
-            for pa in 0..m.PathAttachments.Len(){const a=m.PathAttachments[pa];if(a.Slot!=slots[si].Id){continue;}const ph=a.Name;out=CatBytes(out,StrRef(gStrs,ph));const pr=WritePathAttachment(out,ph,a,gStrs);if(!pr.Ok){return pr;}out=pr.Data;}
-        }
-    }else{
-        out=CatBytes(out,VarInt(slots.Len() as int64));
-        for si in 0..slots.Len(){const s=slots[si];out=CatBytes(out,VarInt(si as int64));out=CatBytes(out,VarInt(1 as int64));out=CatBytes(out,StrRef(gStrs,s.Setup));
-            if(s.Kind==2){const gid=SlotGeomId(m,s);out=WriteRegionAttachment(out,s.Setup,m.Slots[RegionGeomId(m,gid)],gStrs);}
-            else if(s.Kind==3){const me=MeshGeomId(m,SlotGeomId(m,s));const r=WriteMeshAttachment(out,m,s.Setup,m.Meshes[me],gStrs);if(!r.Ok){return r;}out=r.Data;}
-            else if(s.Kind==4){const ci=ClipGeomId(m,SlotGeomId(m,s));const r=WriteClippingAttachment(out,m,s.Setup,m.Clippings[ci],gStrs,slots);if(!r.Ok){return r;}out=r.Data;}
-            else if(s.Kind==5){var pa=-1;for q in 0..m.PathAttachments.Len(){if(m.PathAttachments[q].Slot==s.Id&&m.PathAttachments[q].Name==s.Setup){pa=q;}}if(pa<0){return new CoreResult{Ok:false,Error:"path attachment not found",Data:Bytes.New(0)};}const r=WritePathAttachment(out,s.Setup,m.PathAttachments[pa],gStrs);if(!r.Ok){return r;}out=r.Data;}
-            else{return new CoreResult{Ok:false,Error:"unsupported slot kind",Data:Bytes.New(0)};}
-        }
-    }
-    // extra skins
+    const base=WriteSkinRows(out,m,slots,"default",gStrs);if(!base.Ok){return base;}out=base.Data;
     var extra=0;if(m.Skins.Len()>1){extra=m.Skins.Len()-1;}
     out=CatBytes(out,VarInt(extra as int64));
-    for sk in 1..m.Skins.Len(){const skid=m.Skins[sk].Id;const skname=m.Skins[sk].Name;out=CatBytes(out,WStr(skname));out=CatBytes(out,B32(4294967295));
+    for i in 0..m.Skins.Len(){
+        const skin=m.Skins[i];if(skin.Id=="default"){continue;}
+        out=CatBytes(out,WStr(skin.Name));out=CatBytes(out,B32(4294967295));
         out=CatBytes(out,VarInt(0));out=CatBytes(out,VarInt(0));
-        var groups=0;for si in 0..slots.Len(){if(slots[si].Kind!=1){continue;}var n=0;for vi in 0..m.SkinVariants.Len(){const v=m.SkinVariants[vi];if(v.SkinId==skid){const pi=PlaceholderById(m,v.PlaceholderId);if(pi>=0&&m.SkinPlaceholders[pi].GroupId==slots[si].Id){n+=1;}}}if(n>0){groups+=1;}}
-        out=CatBytes(out,VarInt(groups as int64));
-        for si in 0..slots.Len(){if(slots[si].Kind!=1){continue;}
-            var vars:[int32]=[];for vi in 0..m.SkinVariants.Len(){const v=m.SkinVariants[vi];if(v.SkinId==skid){const pi=PlaceholderById(m,v.PlaceholderId);if(pi>=0&&m.SkinPlaceholders[pi].GroupId==slots[si].Id){vars.Push(vi);}}}
-            if(vars.Len()==0){continue;}
-            out=CatBytes(out,VarInt(si as int64));out=CatBytes(out,VarInt(vars.Len() as int64));
-            for q in 0..vars.Len(){const v=m.SkinVariants[vars[q]];const pi=PlaceholderById(m,v.PlaceholderId);const ph=m.SkinPlaceholders[pi].Name;out=CatBytes(out,StrRef(gStrs,ph));
-                const ri=RegionGeomId(m,v.GeometryId);if(ri>=0){out=WriteRegionAttachment(out,ph,m.Slots[ri],gStrs);continue;}
-                const mi=MeshGeomId(m,v.GeometryId);if(mi>=0){const r=WriteMeshAttachment(out,m,ph,m.Meshes[mi],gStrs);if(!r.Ok){return r;}out=r.Data;continue;}
-                const cix=ClipGeomId(m,v.GeometryId);if(cix>=0){const r=WriteClippingAttachment(out,m,ph,m.Clippings[cix],gStrs,slots);if(!r.Ok){return r;}out=r.Data;continue;}
-            }
-        }
+        const r=WriteSkinRows(out,m,slots,skin.Id,gStrs);if(!r.Ok){return r;}out=r.Data;
     }
     // events
     out=CatBytes(out,VarInt(m.EventDefinitions.Len() as int64));for i in 0..m.EventDefinitions.Len(){const e=m.EventDefinitions[i];out=CatBytes(out,WStr(e.Name));out=CatBytes(out,VarInt(ZigZag(e.Integer)));out=CatBytes(out,F32(e.Number));out=CatBytes(out,WStrNonNull(e.Text));out=CatBytes(out,VarInt(0));}
@@ -772,8 +816,11 @@ pub fn EncodeFull(m:Project.Model,version:string)->CoreResult{
         var ikN=0;if(!rawHasIk){for ii in 0..m.Ik.Len(){for k in 0..m.IkKeys.Len(){const ik=m.IkKeys[k];if(ik.ClipIndex==ci&&ik.Id==m.Ik[ii].Id&&ik.Channel==2){ikN+=1;break;}}}}
         const rawW=WriteRawSections(m,ci,rawHasIk);if(!rawW.Ok){return new CoreResult{Ok:false,Error:rawW.Error,Data:Bytes.New(0)};}
         total+=ikN+rawW.TotalCount;
-        var attN=0;for k in 0..m.DeformKeys.Len(){if(m.DeformKeys[k].ClipIndex==ci){attN+=1;break;}}
-        if(attN>0){total+=1;}
+        const deformGroups=Project.GroupDeformTracks(m,ci);
+        for ds in 0..deformGroups.Len(){
+            const skin=deformGroups[ds];
+            for row in 0..skin.Slots.Len(){total+=skin.Slots[row].Tracks.Len();}
+        }
         var doN=0;for k in 0..m.DrawKeys.Len(){if(m.DrawKeys[k].ClipIndex==ci){doN+=1;}}if(doN>0){total+=1;}
         var evN=0;for k in 0..m.EventKeys.Len(){if(m.EventKeys[k].ClipIndex==ci){evN+=1;}}if(evN>0){total+=1;}
         out=CatBytes(out,VarInt(total as int64));
@@ -791,7 +838,7 @@ pub fn EncodeFull(m:Project.Model,version:string)->CoreResult{
         if(!rawHasIk){out=CatBytes(out,VarInt(ikN as int64));for ii in 0..m.Ik.Len(){const before=out.Len();out=WriteIkTimeline(out,m,ci,ii);}}
         out=CatBytes(out,rawW.Data);
         // attachment section
-        out=WriteAttachmentTimelineSection(out,m,ci,slots);
+        out=WriteAttachmentTimelineSection(out,m,ci,slots,deformGroups);
         // draw order
         out=WriteDrawOrderSection(out,m,ci,slots);
         out=CatBytes(out,VarInt(0)); // folders
@@ -819,7 +866,7 @@ pub class BinCursor2 {
 }
 class RawV2 {X:float64;Y:float64;B:[int32];Xs:[float64];Ys:[float64];W:[int32];}
 class DecAtt { Slot:int32; Skin:int32; Placeholder:string; Kind:int32; Name:string; Path:string; X:float64; Y:float64; Rot:float64; Width:float64; Height:float64; Mesh:Project.MeshSlot; Hull:int32; Edges:[int32]; MW:float64; MH:float64; Points:[float64]; EndSlot:int32; Color:string; Closed:bool; }
-class DecTmp { Strs:[string]; SlotIds:[string]; SlotBones:[int32]; SlotSetups:[string]; SlotKinds:[int32]; Atts:[DecAtt]; SkinNames:[string]; DefaultSkinIdx:int32; ExtraCount:int32; }
+class DecTmp { Strs:[string]; SlotIds:[string]; SlotBones:[int32]; SlotSetups:[string]; BoneCount:int32; Atts:[DecAtt]; SkinNames:[string]; ExtraCount:int32; }
 
 fn RawV2Add(v:RawV2,bone:int32,x:float64,y:float64,w:int32)->RawV2{
     var at=v.B.Len();for i in 0..v.B.Len(){if(v.B[i]>bone){at=i;break;}}
@@ -847,12 +894,15 @@ class SkinRead { HasName:bool; Name:string; Atts:[DecAtt]; }
 fn AttFail()->DecAttRead{return new DecAttRead{Ok:false,Value:new DecAtt{Slot:-1,Skin:-1,Placeholder:"",Kind:-1,Name:"",Path:"",X:0.0,Y:0.0,Rot:0.0,Width:0.0,Height:0.0,Mesh:new Project.MeshSlot{Id:"",Name:"",AssetPath:"",Vertices:[],Indices:[]},Hull:0,Edges:[],MW:0.0,MH:0.0,Points:[],EndSlot:-1,Color:"",Closed:false}};}
 fn DecodeReadOneAtt(r:BinCursor2,t:DecTmp,skin:int32,si:int32)->DecAttRead{
     const ph=r.StrRef(t.Strs);if(!r.Ok){return AttFail();}const flags=r.Byte() as int32;const kind=flags%8;
+    if(ph==""){r.Fail("empty binary attachment placeholder");return AttFail();}
+    if(kind==6&&(flags/16%2==1||flags/64%2==1)){r.Fail("weighted or inverse clipping unsupported");return AttFail();}
+    if(kind==4&&flags/64%2==1){r.Fail("weighted path unsupported");return AttFail();}
     var aname=ph;if((flags/8)%2==1){aname=r.StrRef(t.Strs);}var path=aname;if(kind!=4&&(flags/16)%2==1){path=r.StrRef(t.Strs);}var attColor="ffffffff";if(kind!=6&&kind!=4&&(flags/32)%2==1){attColor=ColorHexFrom32(r.U32());}if((flags/64)%2==1){for q in 0..4{const sv=r.Var();}}
     if(kind==0){var rotation:float64=0.0;if((flags/128)%2==1){rotation=r.F64();}const rx=r.F64();const ry=r.F64();const sx=r.F64();const sy=r.F64();const rw=r.F64();const rh=r.F64();if(!r.Ok){return AttFail();}
         return new DecAttRead{Ok:true,Value:new DecAtt{Slot:si,Skin:skin,Placeholder:ph,Kind:0,Name:aname,Path:path,X:rx,Y:ry,Rot:rotation,Width:rw,Height:rh,Mesh:new Project.MeshSlot{Id:"",Name:"",AssetPath:"",Vertices:[],Indices:[]},Hull:0,Edges:[],MW:0.0,MH:0.0,Points:[],EndSlot:-1,Color:attColor,Closed:false}};
     }else if(kind==2){const weighted=(flags/128)%2==1;const hull=r.Var() as int32;const vc=r.Var() as int32;if(!r.Ok||vc<3||vc>1024||hull<0||hull>vc){r.Fail("invalid binary mesh header");return AttFail();}
         var rv:[RawV2]=[];
-        if(weighted){const total=r.Var() as int32;var consumed:int32=0;for v in 0..vc{const cnt=r.Var() as int32;if(!r.Ok||cnt<1||cnt>8){r.Fail("invalid influence count");return AttFail();}consumed+=1;var vert=new RawV2{X:0.0,Y:0.0,B:[],Xs:[],Ys:[],W:[]};var sumW:int32=0;for k in 0..cnt{const bone=r.Var() as int32;if(!r.Ok||bone<0||bone>=t.SlotBones.Len()){r.Fail("invalid mesh bone");return AttFail();}const ix=r.F64();const iy=r.F64();const iw=r.F64();var units=((iw*1000000.0)+0.5) as int32;if(k==cnt-1){units=1000000-sumW;}if(units<0){r.Fail("invalid weight");return AttFail();}sumW+=units;vert=RawV2Add(vert,bone,ix,iy,units);consumed+=1;}rv.Push(vert);}if(consumed!=total){r.Fail("weighted total mismatch");return AttFail();}}
+        if(weighted){const total=r.Var() as int32;var consumed:int32=0;for v in 0..vc{const cnt=r.Var() as int32;if(!r.Ok||cnt<1||cnt>8){r.Fail("invalid influence count");return AttFail();}consumed+=1;var vert=new RawV2{X:0.0,Y:0.0,B:[],Xs:[],Ys:[],W:[]};var sumW:int32=0;for k in 0..cnt{const bone=r.Var() as int32;if(!r.Ok||bone<0||bone>=t.BoneCount){r.Fail("invalid mesh bone");return AttFail();}const ix=r.F64();const iy=r.F64();const iw=r.F64();var units=((iw*1000000.0)+0.5) as int32;if(k==cnt-1){units=1000000-sumW;}if(units<0){r.Fail("invalid weight");return AttFail();}sumW+=units;vert=RawV2Add(vert,bone,ix,iy,units);consumed+=1;}rv.Push(vert);}if(consumed!=total){r.Fail("weighted total mismatch");return AttFail();}}
         else{const bone=t.SlotBones[si];for v in 0..vc{const ix=r.F64();const iy=r.F64();rv.Push(RawV2Add(new RawV2{X:0.0,Y:0.0,B:[],Xs:[],Ys:[],W:[]},bone,ix,iy,1000000));}}
         const tris=(vc*2-hull-2)*3;if(tris<0){r.Fail("invalid mesh hull");return AttFail();}
         var uvs:[float64]=[];for v in 0..vc*2{uvs.Push(r.F64());}
@@ -864,9 +914,8 @@ fn DecodeReadOneAtt(r:BinCursor2,t:DecTmp,skin:int32,si:int32)->DecAttRead{
         if(!r.Ok){return AttFail();}
         return new DecAttRead{Ok:true,Value:new DecAtt{Slot:si,Skin:skin,Placeholder:ph,Kind:2,Name:aname,Path:path,X:0.0,Y:0.0,Rot:0.0,Width:0.0,Height:0.0,Mesh:new Project.MeshSlot{Id:"",Name:aname,AssetPath:path,Vertices:verts,Indices:indices},Hull:hull,Edges:edges,MW:mw,MH:mh,Points:[],EndSlot:-1,Color:attColor,Closed:false}};
     }else if(kind==6){
-        const weighted=(flags/16)%2==1;const convex=(flags/32)%2==1;const inverse=(flags/64)%2==1;
         const endSlot=r.Var() as int32;const vc=r.Var() as int32;var pts:[float64]=[];
-        if(weighted){r.Fail("weighted clipping not supported");return AttFail();}
+        if(endSlot<0||endSlot>=t.SlotIds.Len()){r.Fail("invalid clipping end slot");return AttFail();}
         if(vc<3||vc>64){r.Fail("invalid clipping vertex count");return AttFail();}
         for v in 0..vc*2{pts.Push(r.F64());}
         const colHex=ColorHexFrom32(r.U32());
@@ -876,16 +925,27 @@ fn DecodeReadOneAtt(r:BinCursor2,t:DecTmp,skin:int32,si:int32)->DecAttRead{
         const closed=(flags/16)%2==1;
         const vc=r.Var() as int32;if(!r.Ok||vc<2||vc>128){r.Fail("invalid path attachment vertex count "+ToString(vc)+" flags="+ToString(flags)+" pos="+ToString(r.Pos));return AttFail();}
         var pp:[float64]=[];for v in 0..vc*2{pp.Push(r.F64());}
-        if(vc%3==0){const lc=r.Var() as int32;if(!r.Ok||lc<0||lc>128){r.Fail("invalid path attachment length count");return AttFail();}for q in 0..lc{r.F64();}}
+        const lc=r.Var() as int32;if(!r.Ok||lc!=vc/3){r.Fail("invalid path attachment length count");return AttFail();}
+        for q in 0..lc{r.F64();}
         if(!r.Ok){return AttFail();}
         return new DecAttRead{Ok:true,Value:new DecAtt{Slot:si,Skin:skin,Placeholder:ph,Kind:4,Name:aname,Path:path,X:0.0,Y:0.0,Rot:0.0,Width:0.0,Height:0.0,Mesh:new Project.MeshSlot{Id:"",Name:"",AssetPath:"",Vertices:[],Indices:[]},Hull:0,Edges:[],MW:0.0,MH:0.0,Points:pp,EndSlot:-1,Color:"ffffffff",Closed:closed}};
     }else{r.Fail("unsupported binary attachment kind");return AttFail();}
 }
 fn DecodeReadSkin(r:BinCursor2,t:DecTmp,skin:int32)->SkinRead{
     var out=new SkinRead{HasName:false,Name:"",Atts:[]};
-    if(skin>0){const name=r.Str();const col=r.U32();out.HasName=true;out.Name=name;const bones=r.Var() as int32;for i in 0..bones{r.Var();}const cons=r.Var() as int32;for i in 0..cons{r.Var();}}
-    const groups=r.Var() as int32;if(!r.Ok||groups<0||groups>256){r.Fail("invalid skin groups");return out;}
-    for g in 0..groups{const si=r.Var() as int32;const items=r.Var() as int32;if(!r.Ok||si<0||si>=t.SlotIds.Len()||items<0||items>64){r.Fail("invalid skin slot group");return out;}
+    if(skin>0){
+        const name=r.Str();r.U32();out.HasName=true;out.Name=name;
+        if(r.Var()!=0||r.Var()!=0){r.Fail("skin-required bones or constraints unsupported");return out;}
+    }
+    const groups=r.Var() as int32;
+    if(!r.Ok||groups<0||groups>t.SlotIds.Len()){r.Fail("invalid skin groups");return out;}
+    var seen:[bool]=[];for i in 0..t.SlotIds.Len(){seen.Push(false);}
+    for g in 0..groups{
+        const si=r.Var() as int32;const items=r.Var() as int32;
+        if(!r.Ok||si<0||si>=t.SlotIds.Len()||seen[si]||items<1||items>288||t.Atts.Len()+out.Atts.Len()+items>353){
+            r.Fail("invalid skin slot group");return out;
+        }
+        seen[si]=true;
         for it in 0..items{const one=DecodeReadOneAtt(r,t,skin,si);if(!r.Ok){return out;}out.Atts.Push(one.Value);}
     }
     return out;
@@ -941,7 +1001,6 @@ fn ReadConstraints(r:BinCursor2,m:Project.Model,slotIds:[string])->ConstraintRea
     if(sliderDefs.Len()>0){var raw="[";for i in 0..sliderDefs.Len(){if(i>0){raw+=",";}raw+=sliderDefs[i];}out.ConstraintsRaw=raw+"]";}
 return out;
 }
-fn SlotBoneForGeom(g:DecAtt,slotBone:int32)->int32{if(g.Kind==2&&g.Mesh.Vertices.Len()>0&&g.Mesh.Vertices[0].Influences.Len()>0){return g.Mesh.Vertices[0].Influences[0].BoneIndex;}return slotBone;}
 fn CloneFloats(src:[float64])->[float64]{var out:[float64]=[];for i in 0..src.Len(){out.Push(src[i]);}return out;}
 fn CloneInts(src:[int32])->[int32]{var out:[int32]=[];for i in 0..src.Len(){out.Push(src[i]);}return out;}
 fn CloneMesh(src:Project.MeshSlot)->Project.MeshSlot{
@@ -979,71 +1038,213 @@ fn FixDecodedPathConstraints(m:Project.Model)->[Project.PathConstraint]{
     return out;
 }
 fn BuildModelFromAtts(t:DecTmp,pre:Project.Model)->Project.DecodeResult{
-    var m=CloneModelBase(pre);const nSlots=t.SlotIds.Len();
-    // decide grouped mode
-    var grouped=false;if(t.ExtraCount>0){grouped=true;}
-    if(!grouped){var counts:[int32]=[];for i in 0..nSlots{counts.Push(0);}for i in 0..t.Atts.Len(){if(t.Atts[i].Skin==0){counts[t.Atts[i].Slot]+=1;}}for i in 0..nSlots{if(counts[i]>1){grouped=true;}}}
+    var m=CloneModelBase(pre);const n=t.SlotIds.Len();
+    // Only regions and meshes can be skin variants. A special slot has one
+    // active default-skin attachment. Mixing or overriding it would lose data.
+    var reserved:Map<string,bool> = Map.New();
+    var counts:[int32]=[];var special:[int32]=[];var groupIndex:[int32]=[];
+    for i in 0..n{
+        const id=t.SlotIds[i];
+        if(id==""||reserved.Has(id)){return new Project.DecodeResult{Ok:false,Value:m,Error:"invalid or duplicate binary slot name"};}
+        reserved.Set(id,true);counts.Push(0);special.Push(0);groupIndex.Push(-1);
+    }
+    var grouped=t.ExtraCount>0;
+    for i in 0..t.Atts.Len(){
+        const a=t.Atts[i];const si=a.Slot;counts[si]+=1;
+        if(a.Kind==4||a.Kind==6){
+            if(a.Skin!=0||a.Name!=a.Placeholder||(a.Kind==6&&a.Placeholder!=t.SlotSetups[si])){
+                return new Project.DecodeResult{Ok:false,Value:m,Error:"unsupported inactive, aliased or skin-specific clipping/path"};
+            }
+            special[si]=a.Kind;
+        }else if(counts[si]>1||t.SlotSetups[si]==""){grouped=true;}
+    }
     if(grouped){
         m.Skins.Push(new Project.SkinRecord{Id:"default",Name:"default"});m.ActiveSkin="default";
-        for i in 1..t.SkinNames.Len()+1{m.Skins.Push(new Project.SkinRecord{Id:"skin-"+ToString(i),Name:t.SkinNames[i-1]});}
-        for si in 0..nSlots{m.SlotGroups.Push(new Project.SlotGroup{Id:t.SlotIds[si],Setup:"",Members:[]});m.SkinSlots.Push(new Project.SkinSlot{GroupId:t.SlotIds[si],SetupPlaceholder:""});}
-        var phCount=0;var geomCount=0;
-        for ai in 0..t.Atts.Len(){const a=t.Atts[ai];const groupId=t.SlotIds[a.Slot];
-            if(a.Kind==4){m.PathAttachments.Push(new Project.PathAttachment{Slot:groupId,Name:a.Name,Points:CloneFloats(a.Points),Closed:a.Closed});continue;}
-            var phId="";for pi in 0..m.SkinPlaceholders.Len(){if(m.SkinPlaceholders[pi].GroupId==groupId&&m.SkinPlaceholders[pi].Name==a.Placeholder){phId=m.SkinPlaceholders[pi].Id;}}
-            if(phId==""){phId="ph-"+ToString(phCount);phCount+=1;m.SkinPlaceholders.Push(new Project.SkinPlaceholder{Id:phId,GroupId:groupId,Name:a.Placeholder});}
-            if(m.SkinSlots[a.Slot].SetupPlaceholder==""&&a.Placeholder==t.SlotSetups[a.Slot]){m.SkinSlots[a.Slot].SetupPlaceholder=phId;}
-            const gid="g-"+ToString(geomCount);geomCount+=1;
-            if(a.Kind==0){m.Slots.Push(new Project.RegionSlot{Id:gid,Name:a.Name,AssetPath:a.Path,BoneIndex:SlotBoneForGeom(a,t.SlotBones[a.Slot]),X:a.X,Y:a.Y,Rotation:a.Rot,Width:a.Width,Height:a.Height});}
-            else if(a.Kind==2){var mesh=CloneMesh(a.Mesh);mesh.Id=gid;mesh.Name=a.Name;mesh.AssetPath=a.Path;m.Meshes.Push(mesh);var dflt=mesh.Vertices.Len()*2-mesh.Indices.Len()/3-2;if(a.Edges.Len()>0||a.MW!=0.0||a.MH!=0.0||a.Hull!=dflt){var mask=0;if(a.Hull>0){mask+=1;}if(a.Edges.Len()>0){mask+=2;}if(a.MW!=0.0){mask+=4;}if(a.MH!=0.0){mask+=8;}if(mask==0){mask=1;}m.MeshMetadata.Push(new Project.MeshMetadata{Id:gid,Mask:mask,Hull:a.Hull,EdgeScale:EdgeScaleOf(a),Edges:CloneInts(a.Edges),Width:a.MW,Height:a.MH});}}
-            else if(a.Kind==6){var pts:[float64]=[];for q in 0..a.Points.Len(){pts.Push(a.Points[q]);}var ek=0;var eid="";if(a.EndSlot>=0&&a.EndSlot<nSlots){ek=2;eid=t.SlotIds[a.EndSlot];}m.Clippings.Push(new Project.Clipping{Id:gid,Name:a.Name,BoneIndex:t.SlotBones[a.Slot],EndKind:ek,EndId:eid,Color:a.Color,Points:pts});}
-            m.SlotGroups[a.Slot].Members.Push(gid.AsBytes().AsString());
-            var skinRef="default";if(a.Skin>0){skinRef="skin-"+ToString(a.Skin);}
-            m.SkinVariants.Push(new Project.SkinVariant{SkinId:skinRef,PlaceholderId:phId,GeometryId:gid});
+        for i in 0..t.SkinNames.Len(){m.Skins.Push(new Project.SkinRecord{Id:"skin-"+ToString(i+1),Name:t.SkinNames[i]});}
+    }
+    for si in 0..n{
+        if(counts[si]==0||special[si]==6&&counts[si]!=1){
+            return new Project.DecodeResult{Ok:false,Value:m,Error:"empty or mixed clipping slot"};
         }
-        for si in 0..nSlots{if(m.SkinSlots[si].SetupPlaceholder==""){for pi in 0..m.SkinPlaceholders.Len(){if(m.SkinPlaceholders[pi].GroupId==m.SkinSlots[si].GroupId){m.SkinSlots[si].SetupPlaceholder=m.SkinPlaceholders[pi].Id;break;}}}}
-        for k in 0..nSlots{const sid=t.SlotIds[k];var groupedSlot=false;for gi in 0..m.SlotGroups.Len(){if(m.SlotGroups[gi].Id==sid){for q in 0..m.SlotGroups[gi].Members.Len(){m.DrawOrder.Push(m.SlotGroups[gi].Members[q].AsBytes().AsString());}groupedSlot=true;}}if(!groupedSlot){m.DrawOrder.Push(sid.AsBytes().AsString());}}
-        return new Project.DecodeResult{Ok:true,Value:m,Error:""};
-    }
-    // standalone mode: default skin attachments map directly to geometry IDs.
-    for i in 0..nSlots{m.DrawOrder.Push(t.SlotIds[i].AsBytes().AsString());}
-    for ai in 0..t.Atts.Len(){const a=t.Atts[ai];if(a.Skin!=0){continue;}const slotId=t.SlotIds[a.Slot];const bone=t.SlotBones[a.Slot];
-        if(a.Kind==0){m.Slots.Push(new Project.RegionSlot{Id:slotId,Name:a.Name,AssetPath:a.Path,BoneIndex:bone,X:a.X,Y:a.Y,Rotation:a.Rot,Width:a.Width,Height:a.Height});}
-        else if(a.Kind==2){var mesh=CloneMesh(a.Mesh);mesh.Id=slotId;mesh.Name=a.Name;mesh.AssetPath=a.Path;m.Meshes.Push(mesh);var dflt=mesh.Vertices.Len()*2-mesh.Indices.Len()/3-2;if(a.Edges.Len()>0||a.MW!=0.0||a.MH!=0.0||a.Hull!=dflt){var mask=0;if(a.Hull>0){mask+=1;}if(a.Edges.Len()>0){mask+=2;}if(a.MW!=0.0){mask+=4;}if(a.MH!=0.0){mask+=8;}if(mask==0){mask=1;}m.MeshMetadata.Push(new Project.MeshMetadata{Id:slotId,Mask:mask,Hull:a.Hull,EdgeScale:EdgeScaleOf(a),Edges:CloneInts(a.Edges),Width:a.MW,Height:a.MH});}}
-        else if(a.Kind==6){var pts:[float64]=[];for q in 0..a.Points.Len(){pts.Push(a.Points[q]);}var ek=0;var eid="";if(a.EndSlot>=0&&a.EndSlot<nSlots){ek=1;eid=t.SlotIds[a.EndSlot];}m.Clippings.Push(new Project.Clipping{Id:slotId,Name:a.Name,BoneIndex:bone,EndKind:ek,EndId:eid,Color:a.Color,Points:pts});}
-        else if(a.Kind==4){m.PathAttachments.Push(new Project.PathAttachment{Slot:slotId,Name:a.Name,Points:CloneFloats(a.Points),Closed:a.Closed});}
-    }
-    var kept:[string]=[];for i in 0..m.DrawOrder.Len(){const id=m.DrawOrder[i];if(m.Slots.Len()==0&&m.Meshes.Len()==0&&m.Clippings.Len()==0){kept.Push(id);continue;}for q in 0..m.Slots.Len(){if(m.Slots[q].Id==id){kept.Push(id);}}for q in 0..m.Meshes.Len(){if(m.Meshes[q].Id==id){kept.Push(id);}}for q in 0..m.Clippings.Len(){if(m.Clippings[q].Id==id){kept.Push(id);}}}
-    if(m.PathAttachments.Len()>0){m.DrawOrder=kept;}
-    return new Project.DecodeResult{Ok:true,Value:m,Error:""};
-}
-fn DecodeReadAttachmentsSection(r:BinCursor2,m:Project.Model,t:DecTmp,clipIndex:int32)->[RawDeform]{
-    var out:[RawDeform]=[];
-    const skinCount=r.Var() as int32;if(!r.Ok||skinCount<0||skinCount>64){r.Fail("invalid attachment skin count");return out;}
-    for sk in 0..skinCount{const skinIdx=r.Var() as int32;const slotCount=r.Var() as int32;if(!r.Ok||slotCount<0||slotCount>256){r.Fail("invalid attachment slot count");return out;}
-        for q in 0..slotCount{const slotIdx=r.Var() as int32;const entryCount=r.Var() as int32;if(!r.Ok||entryCount<0||entryCount>256){r.Fail("invalid attachment entry count");return out;}
-            for e in 0..entryCount{const name=r.StrRef(t.Strs);const sub=r.Byte() as int32;if(!r.Ok){return out;}
-                if(sub==1){const frames=r.Var() as int32;for z in 0..frames{r.F64();r.I32();r.F64();}continue;}
-                if(sub!=0){r.Fail("unknown attachment timeline subtype");return out;}
-                const frames=r.Var() as int32;const bez=r.Var() as int64;const firstTime=r.F64();if(!r.Ok||frames<1||frames>10000){r.Fail("invalid deform frames");return out;}
-                var times:[float64]=[];var vals:[[float64]]=[];var steps:[bool]=[];var curves:[[float64]]=[];
-                var curTime=firstTime;var bezSeen:int64=0;
-                for f in 0..frames{times.Push(curTime);const cnt=r.Var() as int32;const start=r.Var() as int32;var v:[float64]=[];for z in 0..cnt{v.Push(r.F64());}vals.Push(v);steps.Push(false);
-                    if(f<frames-1){const nextT=r.F64();const cv=r.Byte();if(cv==1){steps[steps.Len()-1]=true;curves.Push([]);}else if(cv==2){var ctl:[float64]=[];for z in 0..4{ctl.Push(r.F64());}curves.Push(ctl);bezSeen+=1;}else if(cv==0){curves.Push([]);}else{r.Fail("unknown deform curve");return out;}curTime=nextT;}
+        if(special[si]==4){
+            if(t.SlotBones[si]!=0||m.PathAttachments.Len()+counts[si]>64){
+                return new Project.DecodeResult{Ok:false,Value:m,Error:"unsupported path bone or count"};
+            }
+            var selected=false;
+            for pass in 0..2{
+                for i in 0..t.Atts.Len(){
+                    const a=t.Atts[i];if(a.Slot!=si){continue;}
+                    if(a.Kind!=4){return new Project.DecodeResult{Ok:false,Value:m,Error:"mixed path slot"};}
+                    if((a.Name==t.SlotSetups[si])!=(pass==0)){continue;}
+                    if(pass==0){selected=true;}
+                    m.PathAttachments.Push(new Project.PathAttachment{Slot:t.SlotIds[si],Name:a.Name,Points:CloneFloats(a.Points),Closed:a.Closed});
                 }
-                if(bezSeen!=bez){r.Fail("deform bezier count mismatch");return out;}
-                out.Push(new RawDeform{ClipIndex:clipIndex,SkinIndex:skinIdx,SlotIndex:slotIdx,Name:name,Times:times,Values:vals,Steps:steps,Curves:curves,StepMasks:[]});
+            }
+            if(!selected){return new Project.DecodeResult{Ok:false,Value:m,Error:"invalid path setup"};}
+        }
+        if(grouped&&special[si]==0){
+            groupIndex[si]=m.SlotGroups.Len();
+            m.SlotGroups.Push(new Project.SlotGroup{Id:t.SlotIds[si],Setup:"",Members:[]});
+            m.SkinSlots.Push(new Project.SkinSlot{GroupId:t.SlotIds[si],SetupPlaceholder:""});
+        }
+    }
+    var geomCount=0;
+    for ai in 0..t.Atts.Len(){
+        const a=t.Atts[ai];const si=a.Slot;const slotId=t.SlotIds[si];const bone=t.SlotBones[si];
+        if(a.Kind==4){continue;}
+        if(a.Kind==6){
+            var kind=1;if(grouped){kind=2;}var endId=t.SlotIds[a.EndSlot];
+            if(special[a.EndSlot]==4&&a.EndSlot==n-1){kind=0;endId="";}
+            m.Clippings.Push(new Project.Clipping{Id:slotId,Name:a.Name,BoneIndex:bone,EndKind:kind,EndId:endId,Color:a.Color,Points:CloneFloats(a.Points)});
+            continue;
+        }
+        var gid=slotId;
+        if(grouped){
+            const gi=groupIndex[si];
+            var phId="";
+            for pi in 0..m.SkinPlaceholders.Len(){
+                const p=m.SkinPlaceholders[pi];
+                if(p.GroupId==slotId&&p.Name==a.Placeholder){phId=p.Id;break;}
+            }
+            if(phId==""){
+                phId="ph-"+ToString(m.SkinPlaceholders.Len());
+                m.SkinPlaceholders.Push(new Project.SkinPlaceholder{Id:phId,GroupId:slotId,Name:a.Placeholder});
+            }
+            if(a.Placeholder==t.SlotSetups[si]){m.SkinSlots[gi].SetupPlaceholder=phId;}
+            gid="g-"+ToString(geomCount);
+            while(reserved.Has(gid)){geomCount+=1;gid="g-"+ToString(geomCount);}
+            geomCount+=1;
+            m.SlotGroups[gi].Members.Push(gid.AsBytes().AsString());
+            m.SkinVariants.Push(new Project.SkinVariant{SkinId:m.Skins[a.Skin].Id,PlaceholderId:phId,GeometryId:gid});
+        }else if(a.Placeholder!=t.SlotSetups[si]){
+            return new Project.DecodeResult{Ok:false,Value:m,Error:"invalid setup attachment"};
+        }
+        if(a.Kind==0){
+            m.Slots.Push(new Project.RegionSlot{Id:gid,Name:a.Name,AssetPath:a.Path,BoneIndex:bone,X:a.X,Y:a.Y,Rotation:a.Rot,Width:a.Width,Height:a.Height});
+        }else if(a.Kind==2){
+            var mesh=CloneMesh(a.Mesh);mesh.Id=gid;mesh.Name=a.Name;mesh.AssetPath=a.Path;m.Meshes.Push(mesh);
+            const dflt=mesh.Vertices.Len()*2-mesh.Indices.Len()/3-2;
+            if(a.Edges.Len()>0||a.MW!=0.0||a.MH!=0.0||a.Hull!=dflt){
+                var mask=0;if(a.Hull>0){mask+=1;}if(a.Edges.Len()>0){mask+=2;}if(a.MW!=0.0){mask+=4;}if(a.MH!=0.0){mask+=8;}if(mask==0){mask=1;}
+                m.MeshMetadata.Push(new Project.MeshMetadata{Id:gid,Mask:mask,Hull:a.Hull,EdgeScale:EdgeScaleOf(a),Edges:CloneInts(a.Edges),Width:a.MW,Height:a.MH});
             }
         }
     }
-return out;
+    for si in 0..n{
+        const gi=groupIndex[si];
+        if(gi>=0&&t.SlotSetups[si]!=""&&m.SkinSlots[gi].SetupPlaceholder==""){
+            return new Project.DecodeResult{Ok:false,Value:m,Error:"unknown setup placeholder"};
+        }
+        if(special[si]==4){continue;}
+        if(gi<0){m.DrawOrder.Push(t.SlotIds[si].AsBytes().AsString());continue;}
+        const group=m.SlotGroups[gi];
+        for j in 0..group.Members.Len(){m.DrawOrder.Push(group.Members[j].AsBytes().AsString());}
+    }
+    return new Project.DecodeResult{Ok:true,Value:m,Error:""};
 }
-fn RebuildDrawOrder(base:[int32],offsets:[int32],offs:[int32])->[int32]{
-    const n=base.Len();var order:[int32]=[];for i in 0..n{order.Push(-1);}var unchanged:[int32]=[];var orig=0;var ui=0;
-    for q in 0..offsets.Len(){const idx=offsets[q];while(orig<idx){unchanged.Push(orig);ui+=1;orig+=1;}const pos=orig+offs[q];if(pos>=0&&pos<n){order[pos]=orig;}orig+=1;}
-    while(orig<n){unchanged.Push(orig);orig+=1;}
-    var back=unchanged.Len()-1;for i in n-1..-1{if(order[i]<0){if(back>=0){order[i]=unchanged[back];back-=1;}}}
+fn DeformMesh(m:Project.Model,skin:int32,slot:string,placeholder:string)->int32{
+    if(m.Skins.Len()==0){
+        const index=MeshGeomId(m,slot);
+        if(skin!=0||index<0||m.Meshes[index].Name!=placeholder){return -1;}
+        return index;
+    }
+    if(skin<0||skin>=m.Skins.Len()){return -1;}
+    for pi in 0..m.SkinPlaceholders.Len(){
+        const p=m.SkinPlaceholders[pi];
+        if(p.GroupId!=slot||p.Name!=placeholder){continue;}
+        for vi in 0..m.SkinVariants.Len(){
+            const v=m.SkinVariants[vi];
+            if(v.SkinId==m.Skins[skin].Id&&v.PlaceholderId==p.Id){return MeshGeomId(m,v.GeometryId);}
+        }
+    }
+    return -1;
+}
+class DecodedDeforms { Keys:[Project.DeformKey]; Curves:[Project.DeformCurve]; Scalars:int32; }
+fn DecodeReadAttachmentsSection(r:BinCursor2,m:Project.Model,t:DecTmp,clipIndex:int32,consumed:int32)->DecodedDeforms{
+    var batch=new DecodedDeforms{Keys:[],Curves:[],Scalars:consumed};
+    const skinCount=r.Var();if(!r.Ok||skinCount>t.ExtraCount as int64+1){r.Fail("invalid attachment skin count");return batch;}
+    var seen:Map<string,bool> = Map.New();
+    for sk in 0..skinCount as int32{
+        const skin=r.Var();const slotCount=r.Var();
+        if(!r.Ok||skin>t.ExtraCount as int64||slotCount>t.SlotIds.Len() as int64){r.Fail("invalid attachment skin or slot count");return batch;}
+        for q in 0..slotCount as int32{
+            const slot=r.Var();const entries=r.Var();
+            if(!r.Ok||slot>=t.SlotIds.Len() as int64||entries>m.Meshes.Len() as int64){r.Fail("invalid attachment slot or entry count");return batch;}
+            for e in 0..entries as int32{
+                const name=r.StrRef(t.Strs);const sub=r.Byte();
+                if(!r.Ok||sub!=0){r.Fail("unsupported attachment timeline subtype");return batch;}
+                const index=DeformMesh(m,skin as int32,t.SlotIds[slot as int32],name);
+                if(index<0||seen.Has(m.Meshes[index].Id)){r.Fail("unknown or repeated deform target");return batch;}
+                const mesh=m.Meshes[index];seen.Set(mesh.Id,true);
+                const size=Project.DeformSize(mesh);const frames=r.Var();const curves=r.Var();
+                if(!r.Ok||frames<1||frames>1024-m.DeformKeys.Len()-batch.Keys.Len()||curves>=frames||frames*size>32768-batch.Scalars){
+                    r.Fail("invalid deform frames or scalar budget");return batch;
+                }
+                batch.Scalars+=(frames as int32)*size;
+                var time=r.F64();var bezierCount:int64=0;
+                for f in 0..frames as int32{
+                    const count=r.Var();var offset:int64=0;if(count>0){offset=r.Var();}
+                    if(!r.Ok||offset+count>size as int64){r.Fail("invalid deform range");return batch;}
+                    var values:[float64]=[];
+                    for j in 0..size{
+                        if(j>=offset&&j<offset+count){values.Push(r.F64());}else{values.Push(0.0);}
+                    }
+                    var step=false;var next=time;
+                    if(f+1<frames){
+                        next=r.F64();const style=r.Byte();
+                        if(style==1){step=true;}
+                        else if(style==2){
+                            const handles=ReadCurve4(r);bezierCount+=1;
+                            batch.Curves.Push(new Project.DeformCurve{ClipIndex:clipIndex,MeshId:mesh.Id.AsBytes().AsString(),Start:time,End:next,RawStart:time,RawEnd:next,X1:handles[0],Y1:handles[1],X2:handles[2],Y2:handles[3]});
+                        }else if(style!=0){r.Fail("unknown deform curve");return batch;}
+                    }
+                    if(!r.Ok){return batch;}
+                    batch.Keys.Push(new Project.DeformKey{ClipIndex:clipIndex,MeshId:mesh.Id.AsBytes().AsString(),Time:time,Mode:0,Step:step,Values:values});
+                    time=next;
+                }
+                if(curves!=bezierCount){r.Fail("deform bezier count mismatch");return batch;}
+            }
+        }
+    }
+    return batch;
+}
+// Offsets index setup slots on every frame. A target permutation is indexed
+// by destination and contains source slot indices, never the inverse.
+fn ReadDrawOrder(r:BinCursor2,n:int32)->[int32]{
+    const count=r.Var();if(!r.Ok||count<0||count>n as int64){r.Fail("invalid draw order offset count");return [];}
+    var order:[int32]=[];var moved:[bool]=[];var previous:int64=-1;
+    for i in 0..n{order.Push(-1);moved.Push(false);}
+    for i in 0..count as int32{
+        const source=r.Var();var offset=r.Var();
+        if(!r.Ok||source<=previous||source>=n as int64||offset>4294967295){r.Fail("invalid draw order source");return [];}
+        previous=source;
+        if(offset>=2147483648){offset-=4294967296;}
+        const target=source+offset;
+        if(target<0||target>=n as int64||order[target as int32]!=-1){r.Fail("invalid draw order destination");return [];}
+        order[target as int32]=source as int32;moved[source as int32]=true;
+    }
+    var next=0;
+    for i in 0..n{
+        if(order[i]>=0){continue;}
+        while(next<n&&moved[next]){next+=1;}
+        order[i]=next;next+=1;
+    }
     return order;
+}
+fn ExpandDrawOrder(m:Project.Model,slots:[string],order:[int32])->[string]{
+    var ids:[string]=[];
+    for i in 0..order.Len(){
+        const id=slots[order[i]];const gi=Project.FindSlotGroup(m,id);
+        if(gi>=0){
+            const members=m.SlotGroups[gi].Members;
+            for j in 0..members.Len(){ids.Push(members[j].AsBytes().AsString());}
+        }else{
+            var path=false;
+            for j in 0..m.PathAttachments.Len(){if(m.PathAttachments[j].Slot==id){path=true;break;}}
+            if(!path){ids.Push(id.AsBytes().AsString());}
+        }
+    }
+    return ids;
 }
 fn LookupConstraintIndex(m:Project.Model,typeName:string,id:string)->int32{
     if(typeName=="ik"){return Project.FindIk(m,id);}
@@ -1139,8 +1340,8 @@ fn ReadRawSectionsAfterIk(r:BinCursor2,m:Project.Model)->RawSectionsRead{
     const sc=r.Var() as int32;if(!r.Ok||sc<0||sc>4096){return new Project.DecodeResult{Ok:false,Value:Project.NewEmpty(name),Error:"invalid string table"};}
     var strs:[string]=[];for i in 0..sc{strs.Push(r.Str());}
     var m=Project.NewEmpty(name);
-    var t=new DecTmp{Strs:strs,SlotIds:[],SlotBones:[],SlotSetups:[],SlotKinds:[],Atts:[],SkinNames:[],DefaultSkinIdx:0,ExtraCount:0};
     const bn=r.Var() as int32;if(!r.Ok||bn<1||bn>256){return new Project.DecodeResult{Ok:false,Value:m,Error:"invalid bone count"};}
+    var t=new DecTmp{Strs:strs,SlotIds:[],SlotBones:[],SlotSetups:[],BoneCount:bn,Atts:[],SkinNames:[],ExtraCount:0};
     for i in 0..bn{const bname=r.Str();var parent:int32=-1;if(i>0){parent=r.Var() as int32;}const rot=r.F64();const x=r.F64();const y=r.F64();const sx=r.F64();const sy=r.F64();const shx=r.F64();const shy=r.F64();const inherit=r.Byte();const length=r.F64();const skin=r.Byte();
         if(nonessential!=0){r.U32();r.Str();r.F64();r.F64();r.Byte();}
         if(!r.Ok){return new Project.DecodeResult{Ok:false,Value:m,Error:r.Error};}
@@ -1151,12 +1352,12 @@ fn ReadRawSectionsAfterIk(r:BinCursor2,m:Project.Model)->RawSectionsRead{
     }
     const sn=r.Var() as int32;if(!r.Ok||sn<0||sn>256){return new Project.DecodeResult{Ok:false,Value:m,Error:"invalid slot count"};}
     for i in 0..sn{const sname=r.Str();const bi=r.Var() as int32;const col=r.I32();const dark=r.I32();const att=r.StrRef(strs);const blend=r.Var();if(nonessential!=0){r.Byte();}if(!r.Ok){return new Project.DecodeResult{Ok:false,Value:m,Error:r.Error};}if(bi<0||bi>=bn||blend!=0){return new Project.DecodeResult{Ok:false,Value:m,Error:"invalid slot bone/blend"};}
-        t.SlotIds.Push(sname);t.SlotBones.Push(bi);t.SlotSetups.Push(att);t.SlotKinds.Push(0);
+        t.SlotIds.Push(sname);t.SlotBones.Push(bi);t.SlotSetups.Push(att);
     }
     const cres=ReadConstraints(r,m,t.SlotIds);if(!r.Ok){return new Project.DecodeResult{Ok:false,Value:m,Error:r.Error};}m.Ik=cres.Ik;m.IkBindings=cres.IkBindings;m.IkMixes=cres.IkMixes;m.TransformConstraints=cres.TransformConstraints;m.PathConstraints=cres.PathConstraints;m.PhysicsConstraints=cres.PhysicsConstraints;m.ConstraintsRaw=cres.ConstraintsRaw;
     // default skin
     const sk0=DecodeReadSkin(r,t,0);if(!r.Ok){return new Project.DecodeResult{Ok:false,Value:m,Error:r.Error};}if(sk0.HasName){t.SkinNames.Push(sk0.Name);}for ai in 0..sk0.Atts.Len(){t.Atts.Push(sk0.Atts[ai]);}
-    const extra=r.Var() as int32;if(!r.Ok||extra<0||extra>128){return new Project.DecodeResult{Ok:false,Value:m,Error:"invalid extra skin count"};}
+    const extra=r.Var() as int32;if(!r.Ok||extra<0||extra>31){return new Project.DecodeResult{Ok:false,Value:m,Error:"invalid extra skin count"};}
     t.ExtraCount=extra;
     for sk in 1..extra+1{const sr=DecodeReadSkin(r,t,sk);if(!r.Ok){return new Project.DecodeResult{Ok:false,Value:m,Error:r.Error};}if(sr.HasName){t.SkinNames.Push(sr.Name);}for ai in 0..sr.Atts.Len(){t.Atts.Push(sr.Atts[ai]);}}
     const built=BuildModelFromAtts(t,m);if(!built.Ok){return built;}m=built.Value;
@@ -1165,7 +1366,8 @@ fn ReadRawSectionsAfterIk(r:BinCursor2,m:Project.Model)->RawSectionsRead{
     for i in 0..evn{const en=r.Str();const ei=r.Signed() as int32;const ef=r.F64();const et=r.Str();const au=r.Str();if(au!=""){r.F64();r.F64();}if(!r.Ok){return new Project.DecodeResult{Ok:false,Value:m,Error:r.Error};}m.EventDefinitions.Push(new Project.EventDefinition{Name:en,Integer:ei,Number:ef,Text:et});}
     // animations
     const an=r.Var() as int32;if(!r.Ok||an<0||an>128){return new Project.DecodeResult{Ok:false,Value:m,Error:"invalid animation count"};}
-    var rawTracks:[RawTrack2]=[];var rawAtts:[RawSlotAtt]=[];var rawTints:[RawTint]=[];var rawDefs:[RawDeform]=[];var rawDraws:[RawDraw]=[];var rawIks:[RawIk]=[];var rawClipTimelines:[string]=[];var eventSerial:int32=0;var deformSerial:int32=0;
+    var rawTracks:[RawTrack2]=[];var rawAtts:[RawSlotAtt]=[];var rawTints:[RawTint]=[];var rawDraws:[RawDraw]=[];var rawIks:[RawIk]=[];var rawClipTimelines:[string]=[];var eventSerial:int32=0;
+    var deformScalars:int32=0;
     for a in 0..an{const aname=r.Str();const declared=r.Var();const clipIndex=m.Clips.Len();m.Clips.Push(new Project.Clip{Name:aname,Duration:0.0,Keys:[]});
         const slotGroups=r.Var() as int32;if(!r.Ok||slotGroups<0||slotGroups>256){return new Project.DecodeResult{Ok:false,Value:m,Error:"invalid slot timeline groups"};}
         for g in 0..slotGroups{const slotIdx=r.Var() as int32;const tc=r.Var() as int32;if(!r.Ok||slotIdx<0||slotIdx>=t.SlotIds.Len()||tc<0||tc>16){return new Project.DecodeResult{Ok:false,Value:m,Error:"invalid slot timeline group"};}
@@ -1229,17 +1431,28 @@ fn ReadRawSectionsAfterIk(r:BinCursor2,m:Project.Model)->RawSectionsRead{
         if(rawRes.HasSlider){if(rawFields!=""){rawFields+=",";}rawFields+=JKey("slider")+rawRes.SliderJson;}
         rawClipTimelines.Push(rawFields);
         // attachments
-        const newDefs=DecodeReadAttachmentsSection(r,m,t,clipIndex);if(!r.Ok){return new Project.DecodeResult{Ok:false,Value:m,Error:r.Error};}for di in 0..newDefs.Len(){rawDefs.Push(newDefs[di]);}
+        const batch=DecodeReadAttachmentsSection(r,m,t,clipIndex,deformScalars);
+        if(!r.Ok){return new Project.DecodeResult{Ok:false,Value:m,Error:r.Error};}
+        for k in 0..batch.Keys.Len(){m.DeformKeys.Push(batch.Keys[k]);}
+        for k in 0..batch.Curves.Len(){m.DeformCurves.Push(batch.Curves[k]);}
+        deformScalars=batch.Scalars;
         // draw order
-        const doFrames=r.Var() as int32;if(!r.Ok||doFrames<0||doFrames>4096){return new Project.DecodeResult{Ok:false,Value:m,Error:"invalid draw order frames"};}
-        var prevOrder:[int32]=[];for i in 0..t.SlotIds.Len(){prevOrder.Push(i);}
-        for f in 0..doFrames{const tm=r.F64();const oc=r.Var() as int32;var offIdx:[int32]=[];var offVal:[int32]=[];for q in 0..oc{offIdx.Push(r.Var() as int32);const raw=r.Var();var sv=raw;if(raw>=2147483648){sv=(raw-4294967296) as int32;}offVal.Push(sv as int32);}
-            if(!r.Ok){return new Project.DecodeResult{Ok:false,Value:m,Error:r.Error};}var ord=RebuildDrawOrder(prevOrder,offIdx,offVal);rawDraws.Push(new RawDraw{ClipIndex:clipIndex,Time:tm,Offsets:offIdx,Order:ord});prevOrder=ord;}
+        const drawCount=r.Var();const emitted=rawDraws.Len();
+        if(!r.Ok||drawCount>1024-emitted||(drawCount+emitted)*Project.AttachmentCount(m)>16384){
+            return new Project.DecodeResult{Ok:false,Value:m,Error:"invalid draw order frames"};
+        }
+        const doFrames=drawCount as int32;
+        for f in 0..doFrames{
+            const tm=r.F64();const order=ReadDrawOrder(r,t.SlotIds.Len());
+            if(!r.Ok){return new Project.DecodeResult{Ok:false,Value:m,Error:r.Error};}
+            rawDraws.Push(new RawDraw{ClipIndex:clipIndex,Time:tm,Order:order});
+        }
         const folders=r.Var() as int32;if(!r.Ok||folders!=0){return new Project.DecodeResult{Ok:false,Value:m,Error:"draw order folders unsupported"};}
         // events
         const evFrames=r.Var() as int32;if(!r.Ok||evFrames<0||evFrames>4096){return new Project.DecodeResult{Ok:false,Value:m,Error:"invalid event frames"};}
         for q in 0..evFrames{const ft=r.F64();const ei=r.Var() as int32;const iv=r.Signed() as int32;const fv=r.F64();const tv=r.Str();if(!r.Ok||ei<0||ei>=m.EventDefinitions.Len()){return new Project.DecodeResult{Ok:false,Value:m,Error:"invalid binary event key"};}eventSerial+=1;m.EventKeys.Push(new Project.EventKey{Id:"evb-"+ToString(clipIndex)+"-"+ToString(eventSerial),ClipIndex:clipIndex,Time:ft,Name:m.EventDefinitions[ei].Name,OverrideMask:7,Integer:iv,Number:fv,Text:tv});}
         if(nonessential!=0){r.I32();}
+        if(!r.Ok){return new Project.DecodeResult{Ok:false,Value:m,Error:r.Error};}
     }
     // apply raw tracks/animations into model
     for ci in 0..m.Clips.Len(){
@@ -1271,26 +1484,9 @@ fn ReadRawSectionsAfterIk(r:BinCursor2,m:Project.Model)->RawSectionsRead{
         }
         // IK timelines
         for q in 0..rawIks.Len(){const ri=rawIks[q];if(ri.ClipIndex!=ci){continue;}const c=m.Ik[ri.ConstraintIndex];for f in 0..ri.Times.Len(){m.IkKeys.Push(new Project.IkKey{ClipIndex:ci,Id:c.Id,Channel:2,Time:ri.Times[f],Value:ri.Mix[f],Step:ri.Steps[f]});}}
-        // deform
-        for q in 0..rawDefs.Len(){const rd=rawDefs[q];if(rd.ClipIndex!=ci){continue;}
-            var meshIdx=-1;var skinId="default";if(rd.SkinIndex>0&&rd.SkinIndex<=t.SkinNames.Len()){skinId="skin-"+ToString(rd.SkinIndex);}
-            if(m.SlotGroups.Len()>0){var phId="";for pi in 0..m.SkinPlaceholders.Len(){if(m.SkinPlaceholders[pi].GroupId==t.SlotIds[rd.SlotIndex]&&m.SkinPlaceholders[pi].Name==rd.Name){phId=m.SkinPlaceholders[pi].Id;}}for vi in 0..m.SkinVariants.Len(){if(m.SkinVariants[vi].SkinId==skinId&&m.SkinVariants[vi].PlaceholderId==phId){meshIdx=MeshGeomId(m,m.SkinVariants[vi].GeometryId);}}}
-            else{meshIdx=MeshGeomId(m,t.SlotIds[rd.SlotIndex]);}
-            if(meshIdx<0){continue;}const mesh=m.Meshes[meshIdx];const size=Project.DeformSize(mesh);
-            for f in 0..rd.Times.Len(){var vals:[float64]=[];for z in 0..size{vals.Push(0.0);}const sparse=rd.Values[f];for z in 0..sparse.Len(){if(z<vals.Len()){vals[z]=sparse[z];}}
-                var step=false;if(f<rd.Steps.Len()){step=rd.Steps[f];}
-                m.DeformKeys.Push(new Project.DeformKey{ClipIndex:ci,MeshId:mesh.Id,Time:rd.Times[f],Mode:0,Step:step,Values:vals});}
-            for f in 0..rd.Curves.Len(){const ctl=rd.Curves[f];if(ctl.Len()!=4||f+1>=rd.Times.Len()){continue;}
-                m.DeformCurves.Push(new Project.DeformCurve{ClipIndex:ci,MeshId:mesh.Id,Start:rd.Times[f],End:rd.Times[f+1],RawStart:rd.Times[f],RawEnd:rd.Times[f+1],X1:ctl[0],Y1:ctl[1],X2:ctl[2],Y2:ctl[3]});}
-        }
-        // draw order keys -> full permutation
-        for q in 0..rawDraws.Len(){const rr=rawDraws[q];if(rr.ClipIndex!=ci){continue;}
-            var ids:[string]=[];
-            if(m.SlotGroups.Len()>0){const base=Project.AttachmentOrder(m);for bi in 0..base.Len(){ids.Push(base[bi].Id.AsBytes().AsString());}
-                // stable sort by logical rank
-                for i in 1..ids.Len(){const id=ids[i];const g=Project.AttachmentGroupIndex(m,ids[i]);var rank=0;for si in 0..t.SlotIds.Len(){const gidName=GroupOrSelfId(m,ids[i]);if(t.SlotIds[si]==gidName){rank=rr.Order[si];}}var j=i;while(j>0){const pid=ids[j-1];const pg=Project.AttachmentGroupIndex(m,pid);var pr=0;for si in 0..t.SlotIds.Len(){const pgName=GroupOrSelfId(m,pid);if(t.SlotIds[si]==pgName){pr=rr.Order[si];}}if(pr>rank){ids[j]=pid;j-=1;}else{break;}}ids[j]=id;}
-            }else{for oi in 0..rr.Order.Len(){const ord=rr.Order[oi];if(ord>=0&&ord<t.SlotIds.Len()){ids.Push(t.SlotIds[ord].AsBytes().AsString());}}}
-            if(m.DrawOrder.Len()>0&&m.DrawOrder[0].AsBytes().AsString()=="Mask"){/* noop */}
+        for q in 0..rawDraws.Len(){
+            const rr=rawDraws[q];if(rr.ClipIndex!=ci){continue;}
+            const ids=ExpandDrawOrder(m,t.SlotIds,rr.Order);
             m.DrawKeys.Push(new Project.DrawKey{ClipIndex:ci,Time:rr.Time,Ids:ids});
         }
     }
