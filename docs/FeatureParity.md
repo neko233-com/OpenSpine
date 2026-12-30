@@ -55,3 +55,10 @@ All new modules are pure Wang and each has dedicated VM tests (`tests/Psd.test.w
 - MCP adds bone/clip/key/region edit tools and binary export/import (10 tools total).
 ## 0.1.5 delta
 - Official Spine JSON core importer (src/SpineJson.wang) wired to CLI + MCP; JSON export default-skin region attachments fixed and JSON-validated.
+
+## 0.1.6 delta
+- Real baseline JPEG encoder in `src/Formats.wang` (standard DCT/quantization/Huffman + 0xFF stuffing), decoded cleanly by Windows GDI+; `export-media ... jpeg` now uses real project frames.
+- Spine JSON export covers setup affine, slot groups, default-skin region + mesh attachments (rigid/weighted, metadata), events, scale/shear/event/attachment timelines and stepped curves.
+- Spine JSON import covers the same rich subset: slot groups, weighted/rigid meshes, affine timelines, event overrides, attachment switching, explicit draw order; unsupported sections remain fail-closed.
+- MCP: `ping`, resources/prompts capability endpoints, 31 tools including affine/event/slot-group/attachment editing; inspect adds mesh/affine/event counts.
+- Honest gaps remain: binary codec still core subset (no mesh/IK/multi-skin/deform/tint/scale/shear/bezier), WebP/WebM are templates, AVI/MOV not externally played, full 219-item parity not claimed.

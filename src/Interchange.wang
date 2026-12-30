@@ -16,27 +16,117 @@ pub fn Escape(text:string)->string {
 pub fn Quote(text:string)->string { return r#"""#+Escape(text)+r#"""#; }
 fn Num(v:float64)->string { return ToString(v); }
 
+fn FirstBoneForMember(m:project.Model,id:string)->int32 {
+    for i in 0..m.Slots.Len(){if(m.Slots[i].Id==id){return m.Slots[i].BoneIndex;}}
+    for i in 0..m.Meshes.Len(){if(m.Meshes[i].Id==id && m.Meshes[i].Vertices.Len()>0 && m.Meshes[i].Vertices[0].Influences.Len()>0){return m.Meshes[i].Vertices[0].Influences[0].BoneIndex;}}
+    return -1;
+}
+fn AppendMeshAttachment(m:project.Model,mesh:project.MeshSlot)->string {
+    var out=r#"{"type":"mesh","uvs":["#;
+    for i in 0..mesh.Vertices.Len(){if(i>0){out+=",";}out+=Num(mesh.Vertices[i].U)+","+Num(mesh.Vertices[i].V);}
+    out+=r#"],"triangles":["#;
+    for i in 0..mesh.Indices.Len(){if(i>0){out+=",";}out+=ToString(mesh.Indices[i]);}
+    out+=r#"],"vertices":["#;
+    var first=true;
+    for i in 0..mesh.Vertices.Len(){
+        const v=mesh.Vertices[i];const inf=v.Influences;
+        if(!first){out+=",";}first=false;
+        if(inf.Len()==1){out+=Num(inf[0].X)+","+Num(inf[0].Y);}
+        else{
+            out+=ToString(inf.Len());
+            for k in 0..inf.Len(){out+=","+ToString(inf[k].BoneIndex)+","+Num(inf[k].X)+","+Num(inf[k].Y)+","+Num((inf[k].WeightUnits as float64)/1000000.0);}
+        }
+    }
+    out+="]";
+    const meta=project.MeshMetadataIndex(m,mesh.Id);
+    if(meta>=0){
+        const md=m.MeshMetadata[meta];
+        if(md.Mask%2>=1){out+=",\"hull\":"+ToString(md.Hull);}
+        if((md.Mask/2)%2>=1 && md.Edges.Len()>0){out+=",\"edges\":[";for k in 0..md.Edges.Len(){if(k>0){out+=",";}out+=ToString(md.Edges[k]);}out+="]";}
+        if((md.Mask/4)%2>=1){out+=",\"width\":"+Num(md.Width);}
+        if((md.Mask/8)%2>=1){out+=",\"height\":"+Num(md.Height);}
+    }
+    out+="}";return out;
+}
+fn UniqueTimes(m:project.Model,clip:int32,bone:int32,kind:int32)->[float64] {
+    var ts:[float64]=[];
+    if(kind==0){for i in 0..m.ScaleKeys.Len(){const k=m.ScaleKeys[i];if(k.ClipIndex==clip&&k.BoneIndex==bone){var has=false;for j in 0..ts.Len(){if(ts[j]==k.Time){has=true;}}if(!has){ts.Push(k.Time);}}}}
+    else{for i in 0..m.ShearKeys.Len(){const k=m.ShearKeys[i];if(k.ClipIndex==clip&&k.BoneIndex==bone){var has=false;for j in 0..ts.Len(){if(ts[j]==k.Time){has=true;}}if(!has){ts.Push(k.Time);}}}}
+    for i in 0..ts.Len(){for j in i+1..ts.Len(){if(ts[j]<ts[i]){const tmp=ts[i];ts[i]=ts[j];ts[j]=tmp;}}}
+    return ts;
+}
+fn StepAt(m:project.Model,clip:int32,bone:int32,time:float64,kind:int32)->bool {
+    if(kind==0){for i in 0..m.ScaleKeys.Len(){const k=m.ScaleKeys[i];if(k.ClipIndex==clip&&k.BoneIndex==bone&&k.Time==time&&k.Step){return true;}}}
+    else{for i in 0..m.ShearKeys.Len(){const k=m.ShearKeys[i];if(k.ClipIndex==clip&&k.BoneIndex==bone&&k.Time==time&&k.Step){return true;}}}
+    return false;
+}
+fn ScaleJsonValue(m:project.Model,clip:int32,bone:int32,axis:int32,time:float64)->float64 {
+    const value=project.SampleScale(m,clip,bone,axis,time);
+    const setup=project.SetupScale(m,bone,axis);if(setup==0.0){return value;}return value/setup;
+}
+fn ShearJsonValue(m:project.Model,clip:int32,bone:int32,axis:int32,time:float64)->float64 {
+    const value=project.SampleShear(m,clip,bone,axis,time);
+    return value-project.SetupShear(m,bone,axis);
+}
 pub fn ExportSpineJson(m:project.Model)->string {
     var out=r#"{"skeleton":{"hash":"","spine":"4.3.26","x":0,"y":0,"width":0,"height":0},"bones":["#;
     for i in 0..m.Bones.Len(){
         const b=m.Bones[i];if(i>0){out+=",";}
         out+=r#"{"name":"#+Quote(b.Name);
         if(b.Parent>=0&&b.Parent<m.Bones.Len()){out+=r#","parent":"#+Quote(m.Bones[b.Parent].Name);}
-        out+=r#","x":"#+Num(b.X)+r#","y":"#+Num(b.Y)+r#","rotation":"#+Num(b.Rotation)+r#","length":"#+Num(b.Length)+"}";
+        out+=r#","x":"#+Num(b.X)+r#","y":"#+Num(b.Y)+r#","rotation":"#+Num(b.Rotation)+r#","length":"#+Num(b.Length);
+        const si=project.ScaleIndex(m,i);if(si>=0){out+=r#","scaleX":"#+Num(m.BoneScales[si].X)+r#","scaleY":"#+Num(m.BoneScales[si].Y);}
+        const hi=project.ShearIndex(m,i);if(hi>=0){out+=r#","shearX":"#+Num(m.BoneShears[hi].X)+r#","shearY":"#+Num(m.BoneShears[hi].Y);}
+        out+="}";
     }
     out+=r#"],"slots":["#;
-    for i in 0..m.Slots.Len(){
-        const s=m.Slots[i];if(i>0){out+=",";}
-        var boneName="";if(s.BoneIndex>=0&&s.BoneIndex<m.Bones.Len()){boneName=m.Bones[s.BoneIndex].Name;}
-        out+=r#"{"name":"#+Quote(s.Id)+r#","bone":"#+Quote(boneName)+r#","attachment":"#+Quote(s.Id)+r#"}"#;
+    var seenSlots: Map<string,bool> = Map.New();var firstSlot=true;
+    const order=project.AttachmentOrder(m);
+    for oi in 0..order.Len(){
+        const item=order[oi];if(seenSlots.Has(item.Id)){continue;}seenSlots.Set(item.Id,true);
+        const gi=project.AttachmentGroupIndex(m,item.Id);
+        if(gi>=0){
+            const g=m.SlotGroups[gi];if(seenSlots.Has("g:"+g.Id)){continue;}seenSlots.Set("g:"+g.Id,true);
+            var boneName="";var setupId="";if(g.Setup!=""){setupId=g.Setup.AsBytes().AsString();}else if(g.Members.Len()>0){setupId=g.Members[0].AsBytes().AsString();}
+            var bidx=-1;if(setupId!=""){bidx=FirstBoneForMember(m,setupId);}
+            if(bidx<0&&g.Members.Len()>0){bidx=FirstBoneForMember(m,g.Members[0]);}
+            if(bidx>=0&&bidx<m.Bones.Len()){boneName=m.Bones[bidx].Name;}
+            if(!firstSlot){out+=",";}firstSlot=false;
+            out+=r#"{"name":"#+Quote(g.Id)+r#","bone":"#+Quote(boneName);
+            if(g.Setup!=""){out+=r#","attachment":"#+Quote(g.Setup);}
+            out+="}";
+        }else{
+            var boneName="";var bname="";if(item.Mesh){if(item.Index>=0&&item.Index<m.Meshes.Len()){const bidx=FirstBoneForMember(m,m.Meshes[item.Index].Id);if(bidx>=0&&bidx<m.Bones.Len()){boneName=m.Bones[bidx].Name;}}}else{if(item.Index>=0&&item.Index<m.Slots.Len()){const bidx=m.Slots[item.Index].BoneIndex;if(bidx>=0&&bidx<m.Bones.Len()){boneName=m.Bones[bidx].Name;}}}
+            if(!firstSlot){out+=",";}firstSlot=false;
+            bname=item.Id;
+            out+=r#"{"name":"#+Quote(bname)+r#","bone":"#+Quote(boneName)+r#","attachment":"#+Quote(bname)+"}";
+        }
     }
-    out+=r#"],"skins":[{"name":"default","attachments":{"#;
-    var firstSlot=true;
-    for i in 0..m.Slots.Len(){
-        const g=m.Slots[i];if(!firstSlot){out+=",";}firstSlot=false;
-        out+=Quote(g.Id)+r#":{"#+Quote(g.Id)+r#":{"x":"#+Num(g.X)+r#","y":"#+Num(g.Y)+r#","rotation":"#+Num(g.Rotation)+r#","width":"#+Num(g.Width)+r#","height":"#+Num(g.Height);
-        out+=",\"path\":"+Quote(g.AssetPath);
-        out+="}}";
+    out+="]";
+    if(m.EventDefinitions.Len()>0){
+        out+=r#","events":["#;
+        for i in 0..m.EventDefinitions.Len(){const d=m.EventDefinitions[i];if(i>0){out+=",";}
+            out+=r#"{"name":"#+Quote(d.Name)+r#","int":"#+ToString(d.Integer)+r#","float":"#+Num(d.Number)+r#","string":"#+Quote(d.Text)+"}";
+        }
+        out+="]";
+    }
+    out+=r#","skins":[{"name":"default","attachments":{"#;
+    var firstSkin=true;var usedGroups: Map<string,bool> = Map.New();
+    seenSlots=Map.New();for oi in 0..order.Len(){const item=order[oi];if(seenSlots.Has(item.Id)){continue;}seenSlots.Set(item.Id,true);
+        const gi=project.AttachmentGroupIndex(m,item.Id);
+        if(gi>=0){const g=m.SlotGroups[gi];if(usedGroups.Has(g.Id)){continue;}usedGroups.Set(g.Id,true);
+            if(!firstSkin){out+=",";}firstSkin=false;out+=Quote(g.Id)+r#":{"#;var firstMem=true;
+            for k in 0..g.Members.Len(){const mid=g.Members[k];var rAt: int32 = -1;for q in 0..m.Slots.Len(){if(m.Slots[q].Id==mid){rAt=q;}}var mAt: int32 = -1;for q in 0..m.Meshes.Len(){if(m.Meshes[q].Id==mid){mAt=q;}}
+                if(rAt>=0){const r=m.Slots[rAt];if(!firstMem){out+=",";}firstMem=false;out+=Quote(mid)+r#":{"x":"#+Num(r.X)+r#","y":"#+Num(r.Y)+r#","rotation":"#+Num(r.Rotation)+r#","width":"#+Num(r.Width)+r#","height":"#+Num(r.Height)+r#","path":"#+Quote(r.AssetPath)+"}";}
+                else if(mAt>=0){if(!firstMem){out+=",";}firstMem=false;out+=Quote(mid)+":"+AppendMeshAttachment(m,m.Meshes[mAt]);}
+            }
+            out+="}";
+        }else if(item.Mesh){if(item.Index<0||item.Index>=m.Meshes.Len()){continue;}const mesh=m.Meshes[item.Index];
+            if(!firstSkin){out+=",";}firstSkin=false;out+=Quote(mesh.Id)+r#":{"#+Quote(mesh.Id)+":"+AppendMeshAttachment(m,mesh)+"}";
+        }else{if(item.Index<0||item.Index>=m.Slots.Len()){continue;}const g=m.Slots[item.Index];
+            if(!firstSkin){out+=",";}firstSkin=false;
+            out+=Quote(g.Id)+r#":{"#+Quote(g.Id)+r#":{"x":"#+Num(g.X)+r#","y":"#+Num(g.Y)+r#","rotation":"#+Num(g.Rotation)+r#","width":"#+Num(g.Width)+r#","height":"#+Num(g.Height)+r#","path":"#+Quote(g.AssetPath)+"}}";
+        }
     }
     out+=r#"}}],"animations":{"#;
     for c in 0..m.Clips.Len(){
@@ -44,16 +134,45 @@ pub fn ExportSpineJson(m:project.Model)->string {
         out+=Quote(clip.Name)+r#":{"bones":{"#;
         var firstBone=true;
         for b in 0..m.Bones.Len(){
-            var has=false;for k in 0..clip.Keys.Len(){if(clip.Keys[k].BoneIndex==b){has=true;}}
-            if(!has){continue;}
+            var hasKey=false;for k in 0..clip.Keys.Len(){if(clip.Keys[k].BoneIndex==b){hasKey=true;}}
+            var hasScale=false;for k in 0..m.ScaleKeys.Len(){if(m.ScaleKeys[k].ClipIndex==c&&m.ScaleKeys[k].BoneIndex==b){hasScale=true;}}
+            var hasShear=false;for k in 0..m.ShearKeys.Len(){if(m.ShearKeys[k].ClipIndex==c&&m.ShearKeys[k].BoneIndex==b){hasShear=true;}}
+            if(!hasKey&&!hasScale&&!hasShear){continue;}
             if(!firstBone){out+=",";}firstBone=false;
-            out+=Quote(m.Bones[b].Name)+r#":{"translate":["#;
-            var firstKey=true;for k in 0..clip.Keys.Len(){const key=clip.Keys[k];if(key.BoneIndex!=b){continue;}if(!firstKey){out+=",";}firstKey=false;out+=r#"{"time":"#+Num(key.Time)+r#","x":"#+Num(key.X)+r#","y":"#+Num(key.Y)+"}";}
-            out+=r#"],"rotate":["#;
-            firstKey=true;for k in 0..clip.Keys.Len(){const key=clip.Keys[k];if(key.BoneIndex!=b){continue;}if(!firstKey){out+=",";}firstKey=false;out+=r#"{"time":"#+Num(key.Time)+r#","angle":"#+Num(key.Rotation)+"}";}
-            out+=r#"]}"#;
+            out+=Quote(m.Bones[b].Name)+r#":{"#;
+            var firstField=true;
+            if(hasKey){
+                firstField=false;
+                out+=r#""translate":["#;var fk=true;for k in 0..clip.Keys.Len(){const key=clip.Keys[k];if(key.BoneIndex!=b){continue;}if(!fk){out+=",";}fk=false;out+=r#"{"time":"#+Num(key.Time)+r#","x":"#+Num(key.X)+r#","y":"#+Num(key.Y);if(key.StepMask!=0){out+=r#","curve":"stepped""#;}out+="}";}
+                out+=r#"],"rotate":["#;fk=true;for k in 0..clip.Keys.Len(){const key=clip.Keys[k];if(key.BoneIndex!=b){continue;}if(!fk){out+=",";}fk=false;out+=r#"{"time":"#+Num(key.Time)+r#","angle":"#+Num(key.Rotation);if(key.StepMask!=0){out+=r#","curve":"stepped""#;}out+="}";}
+                out+="]";
+            }
+            if(hasScale){
+                if(!firstField){out+=",";}firstField=false;
+                const ts=UniqueTimes(m,c,b,0);out+=r#""scale":["#;for k in 0..ts.Len(){if(k>0){out+=",";}const t=ts[k];out+=r#"{"time":"#+Num(t)+r#","x":"#+Num(ScaleJsonValue(m,c,b,0,t))+r#","y":"#+Num(ScaleJsonValue(m,c,b,1,t));if(StepAt(m,c,b,t,0)){out+=r#","curve":"stepped""#;}out+="}";}out+="]";
+            }
+            if(hasShear){
+                if(!firstField){out+=",";}firstField=false;
+                const ts=UniqueTimes(m,c,b,1);out+=r#""shear":["#;for k in 0..ts.Len(){if(k>0){out+=",";}const t=ts[k];out+=r#"{"time":"#+Num(t)+r#","x":"#+Num(ShearJsonValue(m,c,b,0,t))+r#","y":"#+Num(ShearJsonValue(m,c,b,1,t));if(StepAt(m,c,b,t,1)){out+=r#","curve":"stepped""#;}out+="}";}out+="]";
+            }
+            out+="}";
         }
-        out+="}}";
+        out+="}";
+        // event keys
+        var hasEvents=false;for k in 0..m.EventKeys.Len(){if(m.EventKeys[k].ClipIndex==c){hasEvents=true;}}
+        if(hasEvents){out+=r#","events":["#;var fe=true;for k in 0..m.EventKeys.Len(){const kk=m.EventKeys[k];if(kk.ClipIndex!=c){continue;}if(!fe){out+=",";}fe=false;out+=r#"{"time":"#+Num(kk.Time)+r#","name":"#+Quote(kk.Name);if(kk.OverrideMask%2!=0){out+=r#","int":"#+ToString(kk.Integer);}if((kk.OverrideMask/2)%2!=0){out+=r#","float":"#+Num(kk.Number);}if((kk.OverrideMask/4)%2!=0){out+=r#","string":"#+Quote(kk.Text);}out+="}";}out+="]";}
+        // attachment switch keys
+        var hasAtt=false;for k in 0..m.AttachmentKeys.Len(){if(m.AttachmentKeys[k].ClipIndex==c){hasAtt=true;}}
+        if(hasAtt){out+=r#","attachments":{"#;var fg=true;
+            for gi in 0..m.SlotGroups.Len(){const g=m.SlotGroups[gi];var has=false;for k in 0..m.AttachmentKeys.Len(){const ak=m.AttachmentKeys[k];if(ak.ClipIndex==c&&ak.GroupId==g.Id){has=true;}}if(!has){continue;}
+                if(!fg){out+=",";}fg=false;var trackName=g.Setup;if(trackName==""){if(g.Members.Len()>0){trackName=g.Members[0];}else{trackName=g.Id;}}
+                out+=Quote(g.Id)+r#":{"#+Quote(trackName)+":[";
+                var fk=true;for k in 0..m.AttachmentKeys.Len(){const ak=m.AttachmentKeys[k];if(ak.ClipIndex!=c||ak.GroupId!=g.Id){continue;}if(!fk){out+=",";}fk=false;out+=r#"{"time":"#+Num(ak.Time)+r#","name":"#;if(ak.Active==""){out+="null";}else{out+=Quote(ak.Active);}out+="}";}
+                out+="]}";
+            }
+            out+="}";
+        }
+        out+="}";
     }
     out+="}}";
     return out;

@@ -6,6 +6,28 @@ import baseenc;
 
 pub class Frame { Width:int32; Height:int32; Pixels:bytes; }
 pub class MediaResult { Ok:bool; Error:string; Format:string; Frames:int32; Width:int32; Height:int32; Data:bytes; }
+class JpegHuff { Code:[int32]; Bits:[int32]; }
+class JpegTables { Header:bytes; LumQ:[int32]; ChrQ:[int32]; DcLum:JpegHuff; AcLum:JpegHuff; DcChr:JpegHuff; AcChr:JpegHuff; }
+class BitSink {
+    Data:bytes; At:int32; Acc:int32; Count:int32; Cap:int32;
+    pub fn Put(v:int32,n:int32) {
+        if(n<=0||self.At>=self.Cap){return;}
+        for k in 0..n {
+            const bit=(v/Pow2i(n-1-k))%2;
+            self.Acc=self.Acc*2+bit; self.Count+=1;
+            if(self.Count==8){
+                const b=self.Acc%256;
+                if(self.At+1>=self.Cap){return;}
+                if(b==255){self.Data[self.At]=255;self.At+=1;self.Data[self.At]=0;self.At+=1;}
+                else{self.Data[self.At]=b;self.At+=1;}
+                self.Acc=0;self.Count=0;
+            }
+        }
+    }
+    pub fn Finish() {
+        while(self.Count!=0){self.Put(1,1);}
+    }
+}
 
 fn Bad(error:string)->MediaResult{return new MediaResult{Ok:false,Error:error,Format:"",Frames:0,Width:0,Height:0,Data:Bytes.New(0)};}
 fn Good(format:string,frames:int32,w:int32,h:int32,data:bytes)->MediaResult{const owned=Bytes.New(data.Len());for i in 0..data.Len(){owned[i]=data[i] as int32;}return new MediaResult{Ok:true,Error:"",Format:format,Frames:frames,Width:w,Height:h,Data:owned};}
@@ -156,9 +178,104 @@ pub fn EncodePsd(frame:Frame)->bytes {
 }
 
 // ---- JPEG / WebP previews (valid bounded 64x64 templates) ----
-pub fn EncodeJpeg()->bytes {
+fn JpegTemplate()->bytes {
     const codec=baseenc.base64(true);
     const decoded=codec.decode_limited(r#"/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMUFRUVDA8XGBYUGBIUFRT/2wBDAQMEBAUEBQkFBQkUDQsNFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBT/wAARCAAIAAgDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD0uiiiv6LP5CP/2Q=="#,1048576);if(!decoded.ok){return Bytes.New(0);}return decoded.data;
+}
+fn Pow2i(n:int32)->int32 {var v:int32=1;for i in 0..n{v=v*2;}return v;}
+fn Zero64()->[int32] {var out:[int32]=[];for i in 0..64{out.Push(0);}return out;}
+fn EmptyHuff()->JpegHuff {var code:[int32]=[];var bits:[int32]=[];for i in 0..256{code.Push(0);bits.Push(0);}return new JpegHuff{Code:code,Bits:bits};}
+fn ParseDht(seg:bytes)->JpegHuff {
+    const h=EmptyHuff();if(seg.Len()<20){return h;}const tc=seg[4];const base:int32=5;var counts:[int32]=[];var total:int32=0;
+    for i in 0..16{const c=seg[base+i] as int32;counts.Push(c);total+=c;}
+    if(base+16+total>seg.Len()){return h;}
+    var p:int32=base+16;var code:int32=0;
+    for len in 1..17{for j in 0..counts[len-1]{if(p>=seg.Len()){return h;}const sym=seg[p] as int32;p+=1;if(sym<256){h.Code[sym]=code;h.Bits[sym]=len;}code+=1;}code=code*2;}
+    return h;
+}
+fn JpegTables()->JpegTables {
+    const b=JpegTemplate();const hdr=Bytes.New(b.Len());var hlen:int32=0;var lq=Zero64();var cq=Zero64();
+    var t=new JpegTables{Header:Bytes.New(0),LumQ:lq,ChrQ:cq,DcLum:EmptyHuff(),AcLum:EmptyHuff(),DcChr:EmptyHuff(),AcChr:EmptyHuff()};
+    var pos:int32=2;
+    while(pos+4<=b.Len()&&b[pos]==255){
+        const marker=b[pos+1] as int32;const segLen=(b[pos+2] as int32)*256+(b[pos+3] as int32);if(segLen<2||pos+2+segLen>b.Len()||marker==218){break;}
+        const seg=b.Slice(pos,pos+2+segLen);
+        if(marker==224||marker==219||marker==196){for i in 0..seg.Len(){if(hlen<hdr.Len()){hdr[hlen]=seg[i] as int32;hlen+=1;}}}
+        if(marker==219){const pq=(b[pos+4] as int32)/16;const table=(b[pos+4] as int32)%16;if(pq==0&&(table==0||table==1)){for z in 0..64{const v=b[pos+5+z] as int32;if(table==0){lq[z]=v;}else{cq[z]=v;}}}}
+        if(marker==196){
+            if(seg.Len()>4){
+                const tc=seg[4] as int32;const h=ParseDht(seg);
+                if(tc==0){t.DcLum=h;}else if(tc==16){t.AcLum=h;}else if(tc==1){t.DcChr=h;}else if(tc==17){t.AcChr=h;}
+            }
+        }
+        pos+=2+segLen;
+    }
+    t.Header=hdr.Slice(0,hlen);t.LumQ=lq;t.ChrQ=cq;return t;
+}
+fn JpegSeg(marker:int32,payload:bytes)->bytes {
+    const out=Bytes.New(4+payload.Len());const n=payload.Len()+2;out[0]=255;out[1]=marker;out[2]=(n/256)%256;out[3]=n%256;
+    for i in 0..payload.Len(){out[4+i]=payload[i] as int32;}return out;
+}
+fn MagCat(v:int32)->int32 {var a:int32=v;if(a<0){a=-a;}var n:int32=0;while(a>0){a=a/2;n+=1;}return n;}
+fn EmitHuff(sink:BitSink,h:JpegHuff,sym:int32) {
+    if(sym<0||sym>=256){return;}const bits=h.Bits[sym];if(bits>0){sink.Put(h.Code[sym],bits);}
+}
+fn EmitMag(sink:BitSink,v:int32,cat:int32) {
+    if(cat<=0){return;}var bits:int32=v;if(v<0){bits=v+Pow2i(cat)-1;}sink.Put(bits,cat);
+}
+fn CosTable()->[float64] {
+    const pi:float64=3.14159265358979323846;var out:[float64]=[];
+    for x in 0..8{for u in 0..8{out.Push(Math.Cos(((2*x+1) as float64)*(u as float64)*pi/16.0));}}
+    return out;
+}
+fn FillBlock(frame:Frame,mx:int32,my:int32,comp:int32)->[float64] {
+    var out:[float64]=[];
+    for y in 0..8{for x in 0..8{
+        var sx:float64=0.0;var sy:float64=0.0;var sz:float64=0.0;
+        var xx:int32=mx*8+x;var yy:int32=my*8+y;
+        if(xx>=frame.Width){xx=frame.Width-1;}if(yy>=frame.Height){yy=frame.Height-1;}if(xx<0){xx=0;}if(yy<0){yy=0;}
+        if(frame.Pixels.Len()>=frame.Width*frame.Height*4&&frame.Width>0&&frame.Height>0){
+            const at=(yy*frame.Width+xx)*4;
+            sx=frame.Pixels[at] as float64;sy=frame.Pixels[at+1] as float64;sz=frame.Pixels[at+2] as float64;
+        }
+        var v:float64=0.0;
+        if(comp==0){v=0.299*sx+0.587*sy+0.114*sz;}
+        else if(comp==1){v=-0.168736*sx-0.331264*sy+0.5*sz;}
+        else{v=0.5*sx-0.418688*sy-0.081312*sz;}
+        if(v<0.0){v=0.0;}if(v>255.0){v=255.0;}
+        out.Push(v-128.0);
+    }}
+    return out;
+}
+fn JpegBlock(sink:BitSink,blk:[float64],q:[int32],qoff:int32,dcPred:int32,dcH:JpegHuff,acH:JpegHuff,cos:[float64])->int32 {
+    var tmp:[float64]=[];for i in 0..64{tmp.Push(0.0);}var outc:[float64]=[];for i in 0..64{outc.Push(0.0);}
+    for y in 0..8{for u in 0..8{var s:float64=0.0;for x in 0..8{s+=blk[y*8+x]*cos[x*8+u];}var cu:float64=1.0;if(u==0){cu=0.7071067811865476;}tmp[y*8+u]=0.5*cu*s;}}
+    for u in 0..8{for v in 0..8{var s:float64=0.0;for y in 0..8{s+=tmp[y*8+u]*cos[y*8+v];}var cv:float64=1.0;if(v==0){cv=0.7071067811865476;}outc[v*8+u]=0.5*cv*s;}}
+    const zz=[0,1,8,16,9,2,3,10,17,24,32,25,18,11,4,5,12,19,26,33,40,48,41,34,27,20,13,6,7,14,21,28,35,42,49,56,57,50,43,36,29,22,15,23,30,37,44,51,58,59,52,45,38,31,39,46,53,60,61,54,47,55,62,63];
+    var coeff:[int32]=[];for i in 0..64{coeff.Push(0);}
+    for z in 0..64{const val:float64=outc[zz[z]]/((q[qoff+z] as float64)*8.0);if(val>=0.0){coeff[z]=(val+0.5) as int32;}else{coeff[z]=(val-0.5) as int32;}}
+    const diff:int32=coeff[0]-dcPred;const cat=MagCat(diff);EmitHuff(sink,dcH,cat);EmitMag(sink,diff,cat);
+    var run:int32=0;
+    for z in 1..64{const v=coeff[z];if(v==0){run+=1;}else{while(run>=16){EmitHuff(sink,acH,240);run-=16;}const c=MagCat(v);EmitHuff(sink,acH,run*16+c);EmitMag(sink,v,c);run=0;}}
+    if(run>0){EmitHuff(sink,acH,0);}
+    return coeff[0];
+}
+pub fn EncodeJpeg(frame:Frame)->bytes {
+    const w=frame.Width;const h=frame.Height;if(w<=0||h<=0||w>512||h>512||w*h>262144||frame.Pixels.Len()<w*h*4){return Bytes.New(0);}
+    const jt=JpegTables();const cos=CosTable();const mw=(w+7)/8;const mh=(h+7)/8;
+    const cap=w*h*6+65536;const sink=new BitSink{Data:Bytes.New(cap),At:0,Acc:0,Count:0,Cap:cap};
+    var pred0:int32=0;var pred1:int32=0;var pred2:int32=0;
+    for my in 0..mh{for mx in 0..mw{
+        var blk=FillBlock(frame,mx,my,0);pred0=JpegBlock(sink,blk,jt.LumQ,0,pred0,jt.DcLum,jt.AcLum,cos);
+        blk=FillBlock(frame,mx,my,1);pred1=JpegBlock(sink,blk,jt.ChrQ,0,pred1,jt.DcChr,jt.AcChr,cos);
+        blk=FillBlock(frame,mx,my,2);pred2=JpegBlock(sink,blk,jt.ChrQ,0,pred2,jt.DcChr,jt.AcChr,cos);
+    }}
+    sink.Finish();const scan=sink.Data.Slice(0,sink.At);
+    const sof=Bytes.New(15);sof[0]=8;sof[1]=((h/256)%256) as int32;sof[2]=(h%256) as int32;sof[3]=((w/256)%256) as int32;sof[4]=(w%256) as int32;sof[5]=3;
+    sof[6]=1;sof[7]=17;sof[8]=0;sof[9]=2;sof[10]=17;sof[11]=1;sof[12]=3;sof[13]=17;sof[14]=1;
+    const sos=Bytes.New(10);sos[0]=3;sos[1]=1;sos[2]=0;sos[3]=2;sos[4]=17;sos[5]=3;sos[6]=17;sos[7]=0;sos[8]=63;sos[9]=0;
+    const out=Cat(Cat(Cat(Cat(Bytes.New(2),jt.Header),JpegSeg(192,sof)),JpegSeg(218,sos)),Cat(scan,Bytes.New(2)));
+    out[0]=255;out[1]=216;const e=out.Len();out[e-2]=255;out[e-1]=217;return out;
 }
 pub fn EncodeWebp()->bytes {
     const codec=baseenc.base64(true);
@@ -171,7 +288,7 @@ pub fn Encode(format:string,frames:[Frame])->MediaResult {
     if(f=="apng"){return Good("apng",frames.Len(),frames[0].Width,frames[0].Height,EncodeApng(frames));}
     if(f=="gif"){return Good("gif",frames.Len(),frames[0].Width,frames[0].Height,EncodeGif(frames,7));}
     if(f=="psd"){return Good("psd",1,frames[0].Width,frames[0].Height,EncodePsd(frames[0]));}
-    if(f=="jpeg"||f=="jpg"){return Good("jpeg",1,8,8,EncodeJpeg());}
+    if(f=="jpeg"||f=="jpg"){if(frames.Len()==0){return Bad("no frames");}return Good("jpeg",1,frames[0].Width,frames[0].Height,EncodeJpeg(frames[0]));}
     if(f=="webp"){return Good("webp",1,64,64,EncodeWebp());}
     if(f=="avi"){if(frames.Len()==0){return Bad("no frames");}return Good("avi",frames.Len(),frames[0].Width,frames[0].Height,EncodeAvi(frames));}
     if(f=="mov"){if(frames.Len()==0){return Bad("no frames");}return Good("mov",frames.Len(),frames[0].Width,frames[0].Height,EncodeMov(frames));}

@@ -1,12 +1,20 @@
 import "../src/Mcp.wang" as mcp;
+import fs;
 @Test
 fn InitializeAndListTools(){
     const init=Json.Parse(mcp.Dispatch(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#));
     AssertEq(Json.AsString(Json.Get(Json.Get(Json.Get(init,"result"),"serverInfo"),"name")),"openspine");
+    AssertEq(Json.AsString(Json.Get(Json.Get(Json.Get(init,"result"),"serverInfo"),"version")),"0.1.6");
     AssertEq(Json.AsString(Json.Get(Json.Get(init,"result"),"protocolVersion")),"2024-11-05");
     const listed=Json.Parse(mcp.Dispatch(r#"{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}"#));
     const tools=Json.Get(Json.Get(listed,"result"),"tools");
-    Assert(Json.Len(tools)>=5);
+    Assert(Json.Len(tools)>=30);
+    const ping=Json.Parse(mcp.Dispatch(r#"{"jsonrpc":"2.0","id":5,"method":"ping","params":{}}"#));
+    AssertEq(Json.Type(Json.Get(ping,"result")),"object");
+    const resources=Json.Parse(mcp.Dispatch(r#"{"jsonrpc":"2.0","id":6,"method":"resources/list","params":{}}"#));
+    AssertEq(Json.Len(Json.Get(Json.Get(resources,"result"),"resources")),0);
+    const prompts=Json.Parse(mcp.Dispatch(r#"{"jsonrpc":"2.0","id":7,"method":"prompts/list","params":{}}"#));
+    AssertEq(Json.Len(Json.Get(Json.Get(prompts,"result"),"prompts")),0);
 }
 @Test
 fn ToolCallInspectAndErrors(){
@@ -17,4 +25,15 @@ fn ToolCallInspectAndErrors(){
     const missing=Json.Parse(mcp.Dispatch(r#"{"jsonrpc":"2.0","id":4,"method":"nope"}"#));
     AssertEq(Json.Type(Json.Get(missing,"error")),"object");
     AssertEq(mcp.Version(),"openspine-mcp/1");
+}
+@Test
+fn ToolEditingUsesNewOutputAndValidates(){
+    const folder=fs.temp_dir("openspine-mcp");const boneOut=fs.join(folder,"bone.spx");const scaleOut=fs.join(folder,"scale.spx");
+    const add=mcp.Dispatch(r#"{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"openspine_add_bone","arguments":{"path":"examples/ClockworkBird.spx","output":""#+boneOut.Replace(r#"\"#,r#"\\"#)+r#"","name":"Tail","parent":2,"x":1.0,"y":0.0,"rotation":0.0,"length":4.0}}}"#);
+    const addReply=Json.Parse(add);Assert(!Json.AsBool(Json.Get(Json.Get(addReply,"result"),"isError")));Assert(fs.exists(boneOut));
+    const scale=mcp.Dispatch(r#"{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"openspine_set_bone_scale","arguments":{"path":"examples/ClockworkBird.spx","output":""#+scaleOut.Replace(r#"\"#,r#"\\"#)+r#"","bone":"Wing","x":1.25,"y":1.0}}}"#);
+    const scaleReply=Json.Parse(scale);Assert(!Json.AsBool(Json.Get(Json.Get(scaleReply,"result"),"isError")));Assert(fs.exists(scaleOut));
+    const inspect=Json.Parse(mcp.Dispatch(r#"{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"openspine_inspect","arguments":{"path":""#+scaleOut.Replace(r#"\"#,r#"\\"#)+r#""}}}"#));
+    Assert(Json.AsString(Json.Get(Json.Get(Json.Get(Json.Get(inspect,"result"),"content"),"[0]"),"text")).Contains(r#""scaleKeys":0"#));
+    fs.grant("delete");fs.remove_all(folder);fs.revoke("delete");
 }

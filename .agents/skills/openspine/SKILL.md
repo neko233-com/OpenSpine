@@ -105,3 +105,11 @@ description: Develop or automate the OpenSpine Wang-native 2D skeleton editor an
 - import-spine-json INPUT.json NEW.spx and MCP openspine_import_spine_json (bones + affine setup, region slots from default skin, events, bone translate/rotate linear keys; fail-closed for rich timelines/attachments).
 - JSON export now emits valid default-skin region attachments instead of empty skin data.
 - Tests 218/218.
+
+## 0.1.6 real JPEG + rich JSON + MCP
+- `export-media ... jpeg` uses a real pure-Wang baseline JPEG encoder (3 components 4:4:4, standard tables, valid SOI/SOF0/SOS/EOI); GDI+ decodes 64x64 sample cleanly.
+- export-spine-json emits setup scale/shear, slot groups, region+mesh attachments (rigid/weighted + metadata), events and scale/shear/event/attachment timelines with stepped curves.
+- import-spine-json accepts that rich subset (slot groups, weighted/rigid meshes, affine timelines, event overrides, attachment switches) and still fails closed on unsupported sections.
+- MCP protocol: initialize/ping/resources/list/resources/templates/list/prompts/list/tools/list/tools/call; 31 tools (adds bone/region/key/clip removal, affine setup/timeline keys, event def/key, slot group, attachment key).
+- Staged full suite with vendored Wang 1.0.10 lock deps: 220/220 passed; `build\appstage\wang.toml` uses path deps `../deps/wang-gui` + `../deps/apple` for local build.
+- Still open: full official binary seam, real WebP/WebM, external AVI/MOV playback, multi-skin/IK/deform/tint binary and full Spine 4.3 JSON variants. Do not claim 219/219 parity.

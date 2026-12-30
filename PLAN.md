@@ -67,3 +67,10 @@ fixtures are original synthetic bounded data.
 
 ## 0.1.4
 - Added pure-Wang Spine 4.3 binary core codec, CLI/MCP binary import/export, AVI/MOV/WebM containers, and MCP edit tools. Full 219-item SpineEditorX parity is not yet claimed.
+
+## 0.1.6 Real JPEG + rich JSON + MCP expansion
+- `src/Formats.wang`: real baseline 4:4:4 JPEG encoder (DCT, standard quantization/Huffman, byte stuffing); 64x64 output verified by Windows GDI+ decoder. `export-media ... jpeg` now emits real project-dependent JPEG bytes.
+- `src/Interchange.wang`: Spine JSON export emits setup scale/shear, slot groups, mesh attachments (rigid/weighted + hull/edges/size metadata), event definitions, scale/shear/event/attachment timelines and stepped markers.
+- `src/SpineJson.wang`: strict rich importer for slot groups, regions + weighted/rigid meshes, affine setup/timelines, event overrides and attachment switches; explicit draw order; unsupported sections fail closed. Rich export->import roundtrip tested.
+- `src/Mcp.wang`: ping/resources/prompts protocol methods; 31 tools including bone/region/key/clip removal, affine setup/timeline keys, event definition/key, slot group and attachment key; inspect includes mesh/affine/event counts.
+- Staged full suite with vendored Wang 1.0.10 lock deps: 220/220 passed, 0 failed. Still not 100% SpineEditorX 219-feature parity: binary core subset only, WebP/WebM templates remain, AVI/MOV external playback unverified, full multi-skin/IK/deform/tint binary and all Spine JSON attachment variants open.
