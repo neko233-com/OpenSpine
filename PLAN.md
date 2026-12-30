@@ -5,6 +5,24 @@ editor's workflow and JSON envelope. This is an independently implemented
 native SPX schema, with original synthetic tests; no proprietary implementation
 or art was copied.
 
+## Windows production packaging increment (2026-12-30)
+
+- Native AOT editor and Core CLI now build on Windows x64 with Wang 1.0.10 and
+  explicit `CWANG=0`: editor 2,680,320 bytes, CLI 1,843,712 bytes. VerifiedImage
+  and Main binary export replace unsupported `Sys.FsWriteByteBufNewAtomic` with
+  pre-existence checks plus `Sys.FsWriteByteBufAtomic`.
+- Added pure-Wang tools `tools/PackageWindows.wang` (recipe + setup pack +
+  inspect/SHA check) and `tools/VerifyWindowsSetup.wang` (real silent install,
+  CLI validation, shortcut/HKCU checks, silent uninstall cleanup). See
+  `docs/WindowsDistribution.md`.
+- Packed `build/package/OpenSpine-0.1.0-setup.exe` (1,890,209 bytes, 7 files)
+  with `wang-pc-installer/setup`; payload SHA-256
+  `2a1bbddec4dc39e679567f149a7da5497e54046743b60e8388c4a1938029b254`.
+  Real install/uninstall smoke passed 26/26 checks.
+- Tests: `VerifiedImage.test.wang` 2/2, `Project.test.wang` 10/10,
+  `Storage.test.wang` 7/7 (VM). Remaining gap: full SpineEditorX F01–F16
+  parity and comprehensive Windows/native visual suites are still open.
+
 ## Current frozen macOS comprehensive receipt (SPX/28, source b5519f6)
 
 One frozen end-of-wave `tools/VerifyOpenSpine.py` run exited 0:
