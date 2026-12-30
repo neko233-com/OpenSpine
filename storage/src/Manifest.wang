@@ -1,0 +1,198 @@
+// Canonical versioned manifest for the independent paged authoring store.
+// Pure data and codec: no filesystem I/O, no runtime import, deterministic
+// byte ordering and checked 64-bit offsets.
+pub class Segment { Kind:int32; Sha:string; Start:int32; Length:int64; }
+pub class Chunk { Id:string; Kind:string; Length:int64; Segments:[Segment]; Root:string; }
+pub class Asset { Guid:string; Revision:int64; Digest:string; Size:int64; Type:string; Locator:string; }
+pub class IdEntry { Id:string; ChunkId:string; Offset:int64; Length:int64; TokenSha:string; }
+pub class Manifest { Generation:int64; PageSize:int32; Parent:string; Chunks:[Chunk]; Assets:[Asset]; Ids:[IdEntry]; Root:string; }
+pub class Decoded { Ok:bool; Code:string; M:Manifest; }
+
+pub fn Schema()->string{return "OPENSPINE-STORAGE-MANIFEST/1";}
+pub fn BlankManifest()->Manifest{return new Manifest{Generation:0,PageSize:0,Parent:"",Chunks:[],Assets:[],Ids:[],Root:""};}
+fn SegKindData()->int32{return 0;}
+fn SegKindHole()->int32{return 1;}
+pub fn DataKind()->int32{return 0;}
+pub fn HoleKind()->int32{return 1;}
+fn MaxI64()->int64{return 9223372036854775807;}
+
+// Non-negative canonical decimal: no sign, no leading zeros except 0.
+pub fn ParseNat(text:string)->int64{
+    const b=text.AsBytes();if(b.Len()<1||b.Len()>19){return -1;}
+    if(b.Len()>1&&b[0]==48){return -1;}
+    var v:int64=0;const max=MaxI64();
+    for i in 0..b.Len(){const c=b[i];if(c<48||c>57){return -1;}const d=(c-48) as int64;if(v>max/10){return -1;}v=v*10;if(v>max-d){return -1;}v=v+d;}
+    return v;
+}
+pub fn CheckedAdd(a:int64,b:int64)->bool{const max=MaxI64();if(a<0||b<0){return false;}return a<=max-b;}
+pub fn ValidHex64(s:string)->bool{
+    const b=s.AsBytes();if(b.Len()!=64){return false;}
+    for i in 0..64{const c=b[i];if(!((c>=48&&c<=57)||(c>=97&&c<=102))){return false;}}
+    return true;
+}
+pub fn ValidToken(s:string,limit:int32)->bool{
+    const b=s.AsBytes();if(b.Len()<1||b.Len()>limit){return false;}
+    for i in 0..b.Len(){const c=b[i];if(c<32||c==127){return false;}}
+    if(s=="-"){return false;}
+    return true;
+}
+pub fn ValidLocator(s:string)->bool{
+    const b=s.AsBytes();if(b.Len()<1||b.Len()>256){return false;}
+    for i in 0..b.Len(){const c=b[i];if(c<32||c==127||c==92||c==58){return false;}}
+    if(b[0]==47){return false;}
+    const parts=s.Split("/");
+    for i in 0..parts.Len(){const p=parts[i];if(p==""||p=="."||p==".."){return false;}}
+    return true;
+}
+
+// Sum of segment lengths with checked int64 overflow; -1 means invalid.
+pub fn SegmentsLength(segs:[Segment])->int64{
+    var total:int64=0;
+    for i in 0..segs.Len(){const s=segs[i];if(s.Kind!=SegKindData()&&s.Kind!=SegKindHole()){return -1;}if(s.Length<=0){return -1;}
+        if(s.Kind==SegKindData()){const start64=(s.Start as int64);const limit:int64=4294967296;if(!ValidHex64(s.Sha)||s.Start<0){return -1;}if(!CheckedAdd(start64,s.Length)){return -1;}if(start64+s.Length>limit){return -1;}}
+        else{if(s.Sha!="-"||s.Start!=0){return -1;}}
+        if(!CheckedAdd(total,s.Length)){return -1;}total=total+s.Length;
+    }
+    return total;
+}
+pub fn ChunkRoot(kind:string,length:int64,segs:[Segment])->string{
+    var s="openspine-chunk/1\n"+kind+"\n"+ToString(length)+"\n";
+    for i in 0..segs.Len(){const g=segs[i];s=s+"seg\t"+ToString(g.Kind)+"\t"+g.Sha+"\t"+ToString(g.Start)+"\t"+ToString(g.Length)+"\n";}
+    return Crypto.Sha256(s);
+}
+
+pub fn FindChunk(m:Manifest,id:string)->int32{
+    for i in 0..m.Chunks.Len(){if(m.Chunks[i].Id==id){return i;}}
+    return -1;
+}
+pub fn FindAsset(m:Manifest,guid:string,revision:int64)->int32{
+    for i in 0..m.Assets.Len(){const a=m.Assets[i];if(a.Guid==guid&&a.Revision==revision){return i;}}
+    return -1;
+}
+pub fn FindId(m:Manifest,id:string)->int32{
+    for i in 0..m.Ids.Len(){if(m.Ids[i].Id==id){return i;}}
+    return -1;
+}
+
+fn CompareAsset(a:Asset,b:Asset)->int32{
+    if(a.Guid<b.Guid){return -1;}if(a.Guid>b.Guid){return 1;}
+    if(a.Revision<b.Revision){return -1;}if(a.Revision>b.Revision){return 1;}
+    return 0;
+}
+fn SortedChunks(items:[Chunk])->[Chunk]{
+    var out:[Chunk]=[];
+    for i in 0..items.Len(){const v=CloneChunk(items[i]);var pos:int32=0;while(pos<out.Len() && out[pos].Id<v.Id){pos+=1;}out.Insert(pos,v);}
+    return out;
+}
+fn SortedAssets(items:[Asset])->[Asset]{
+    var out:[Asset]=[];
+    for i in 0..items.Len(){const v=CloneAsset(items[i]);var pos:int32=0;while(pos<out.Len() && CompareAsset(out[pos],v)<0){pos+=1;}out.Insert(pos,v);}
+    return out;
+}
+fn SortedIds(items:[IdEntry])->[IdEntry]{
+    var out:[IdEntry]=[];
+    for i in 0..items.Len(){const v=CloneIdEntry(items[i]);var pos:int32=0;while(pos<out.Len() && out[pos].Id<v.Id){pos+=1;}out.Insert(pos,v);}
+    return out;
+}
+fn Own(s:string)->string{return s.AsBytes().AsString();}
+pub fn CloneSegment(s:Segment)->Segment{return new Segment{Kind:s.Kind,Sha:Own(s.Sha),Start:s.Start,Length:s.Length};}
+pub fn CloneSegments(segs:[Segment])->[Segment]{var out:[Segment]=[];for i in 0..segs.Len(){out.Push(CloneSegment(segs[i]));}return out;}
+pub fn CloneChunk(c:Chunk)->Chunk{return new Chunk{Id:Own(c.Id),Kind:Own(c.Kind),Length:c.Length,Segments:CloneSegments(c.Segments),Root:Own(c.Root)};}
+pub fn CloneAsset(a:Asset)->Asset{return new Asset{Guid:Own(a.Guid),Revision:a.Revision,Digest:Own(a.Digest),Size:a.Size,Type:Own(a.Type),Locator:Own(a.Locator)};}
+pub fn CloneIdEntry(e:IdEntry)->IdEntry{return new IdEntry{Id:Own(e.Id),ChunkId:Own(e.ChunkId),Offset:e.Offset,Length:e.Length,TokenSha:Own(e.TokenSha)};}
+pub fn CloneChunks(items:[Chunk])->[Chunk]{var out:[Chunk]=[];for i in 0..items.Len(){out.Push(CloneChunk(items[i]));}return out;}
+pub fn CloneAssets(items:[Asset])->[Asset]{var out:[Asset]=[];for i in 0..items.Len(){out.Push(CloneAsset(items[i]));}return out;}
+pub fn CloneIds(items:[IdEntry])->[IdEntry]{var out:[IdEntry]=[];for i in 0..items.Len(){out.Push(CloneIdEntry(items[i]));}return out;}
+pub fn CopyOwned(m:Manifest)->Manifest{return new Manifest{Generation:m.Generation,PageSize:m.PageSize,Parent:Own(m.Parent),Chunks:CloneChunks(m.Chunks),Assets:CloneAssets(m.Assets),Ids:CloneIds(m.Ids),Root:Own(m.Root)};}
+
+// Sort all three tables canonically and stamp the derived root.
+pub fn Seal(m:Manifest)->Manifest{
+    var out=new Manifest{Generation:m.Generation,PageSize:m.PageSize,Parent:Own(m.Parent),Chunks:SortedChunks(m.Chunks),Assets:SortedAssets(m.Assets),Ids:SortedIds(m.Ids),Root:""};
+    out.Root=ComputeRoot(out);
+    return out;
+}
+pub fn Body(m:Manifest)->string{
+    var s=Schema()+"\n";
+    s=s+"gen\t"+ToString(m.Generation)+"\n";
+    s=s+"pagesize\t"+ToString(m.PageSize)+"\n";
+    var parent=m.Parent;if(parent==""){parent="-";}
+    s=s+"parent\t"+parent+"\n";
+    for i in 0..m.Chunks.Len(){const c=m.Chunks[i];s=s+"chunk\t"+c.Id+"\t"+c.Kind+"\t"+ToString(c.Length)+"\t"+c.Root+"\n";}
+    for i in 0..m.Chunks.Len(){const c=m.Chunks[i];for j in 0..c.Segments.Len(){const g=c.Segments[j];s=s+"seg\t"+c.Id+"\t"+ToString(j)+"\t"+ToString(g.Kind)+"\t"+g.Sha+"\t"+ToString(g.Start)+"\t"+ToString(g.Length)+"\n";}}
+    for i in 0..m.Assets.Len(){const a=m.Assets[i];s=s+"asset\t"+a.Guid+"\t"+ToString(a.Revision)+"\t"+a.Digest+"\t"+ToString(a.Size)+"\t"+a.Type+"\t"+a.Locator+"\n";}
+    for i in 0..m.Ids.Len(){const e=m.Ids[i];s=s+"id\t"+e.Id+"\t"+e.ChunkId+"\t"+ToString(e.Offset)+"\t"+ToString(e.Length)+"\t"+e.TokenSha+"\n";}
+    return s;
+}
+// Content root: excludes lineage metadata (generation, parent) so identical
+// content has one stable identity across regenerations and undo/redo.
+pub fn ComputeRoot(m:Manifest)->string{
+    var s="OPENSPINE-MANIFEST-ROOT/1\npagesize\t"+ToString(m.PageSize)+"\n";
+    for i in 0..m.Chunks.Len(){const c=m.Chunks[i];s=s+"chunk\t"+c.Id+"\t"+c.Kind+"\t"+ToString(c.Length)+"\t"+c.Root+"\n";
+        for j in 0..c.Segments.Len(){const g=c.Segments[j];s=s+"seg\t"+c.Id+"\t"+ToString(j)+"\t"+ToString(g.Kind)+"\t"+g.Sha+"\t"+ToString(g.Start)+"\t"+ToString(g.Length)+"\n";}}
+    for i in 0..m.Assets.Len(){const a=m.Assets[i];s=s+"asset\t"+a.Guid+"\t"+ToString(a.Revision)+"\t"+a.Digest+"\t"+ToString(a.Size)+"\t"+a.Type+"\t"+a.Locator+"\n";}
+    for i in 0..m.Ids.Len(){const e=m.Ids[i];s=s+"id\t"+e.Id+"\t"+e.ChunkId+"\t"+ToString(e.Offset)+"\t"+ToString(e.Length)+"\t"+e.TokenSha+"\n";}
+    return Crypto.Sha256(s);
+}
+pub fn Encode(m:Manifest)->string{return Body(m)+"root\t"+ComputeRoot(m)+"\n";}
+
+fn BadD(code:string)->Decoded{return new Decoded{Ok:false,Code:code,M:new Manifest{Generation:0,PageSize:0,Parent:"",Chunks:[],Assets:[],Ids:[],Root:""}};}
+
+pub fn Decode(text:string)->Decoded{
+    if(!text.EndsWith("\n")||text.AsBytes().Len()>8388608){return BadD("manifest_framing");}
+    const lines=text.Split("\n");const n=lines.Len()-1;if(n<5){return BadD("manifest_framing");}
+    if(lines[n-1].Split("\t").Len()!=2||!lines[n-1].StartsWith("root\t")){return BadD("manifest_root_line");}
+    var generation:int64=-1;var pageSize:int32=-1;var parent:string="";var sawParent=false;var sawGen=false;var sawPage=false;
+    var chunks:[Chunk]=[];var assets:[Asset]=[];var ids:[IdEntry]=[];
+    var kind:int32=0;
+    for i in 0..n-1{
+        const line=lines[i];const f=line.Split("\t");
+        if(i==0){if(line!=Schema()){return BadD("manifest_schema");}continue;}
+        kind+=1;
+        const k=f[0];
+        if(k=="gen"){if(f.Len()!=2||sawGen){return BadD("manifest_gen");}generation=ParseNat(f[1]);if(generation<0){return BadD("manifest_gen");}sawGen=true;}
+        else if(k=="pagesize"){if(f.Len()!=2||sawPage){return BadD("manifest_pagesize");}const p=ParseNat(f[1]);if(p<1||p>1048576){return BadD("manifest_pagesize");}pageSize=p as int32;sawPage=true;}
+        else if(k=="parent"){if(f.Len()!=2||sawParent){return BadD("manifest_parent");}if(f[1]=="-"){parent="";}else if(ValidHex64(f[1])){parent=f[1];}else{return BadD("manifest_parent");}sawParent=true;}
+        else if(k=="chunk"){
+            if(f.Len()!=5){return BadD("manifest_chunk");}
+            if(!ValidToken(f[1],128)||!ValidToken(f[2],32)||!ValidHex64(f[4])){return BadD("manifest_chunk");}
+            const len=ParseNat(f[3]);if(len<0){return BadD("manifest_chunk");}
+            if(chunks.Len()>0&&chunks[chunks.Len()-1].Id>=f[1]){return BadD("manifest_order");}
+            chunks.Push(new Chunk{Id:f[1],Kind:f[2],Length:len,Segments:[],Root:f[4]});
+        }
+        else if(k=="seg"){
+            if(f.Len()!=7||chunks.Len()==0){return BadD("manifest_seg");}
+            const ci=chunks.Len()-1;const c=chunks[ci];
+            if(f[1]!=c.Id){return BadD("manifest_seg");}
+            const segIndex=ParseNat(f[2]);const expectIndex=c.Segments.Len() as int64;
+            if(segIndex!=expectIndex){return BadD("manifest_seg");}
+            const sk=ParseNat(f[3]);const start=ParseNat(f[5]);const len=ParseNat(f[6]);
+            if((sk!=0&&sk!=1)||start<0||start>2147483647||len<=0){return BadD("manifest_seg");}
+            const kind32=sk as int32;const start32=start as int32;
+            var sha=f[4];if(sk==1){if(sha!="-"){return BadD("manifest_seg");}}else if(!ValidHex64(sha)){return BadD("manifest_seg");}
+            c.Segments.Push(new Segment{Kind:kind32,Sha:sha,Start:start32,Length:len});
+        }
+        else if(k=="asset"){
+            if(f.Len()!=7||!ValidHex64(f[1])||!ValidHex64(f[3])){return BadD("manifest_asset");}
+            const rev=ParseNat(f[2]);const size=ParseNat(f[4]);if(rev<0||size<0||!ValidToken(f[5],32)||!ValidLocator(f[6])){return BadD("manifest_asset");}
+            const a=new Asset{Guid:f[1],Revision:rev,Digest:f[3],Size:size,Type:f[5],Locator:f[6]};
+            if(assets.Len()>0&&CompareAsset(assets[assets.Len()-1],a)>=0){return BadD("manifest_order");}
+            assets.Push(a);
+        }
+        else if(k=="id"){
+            if(f.Len()!=6||!ValidToken(f[1],256)||!ValidHex64(f[5])){return BadD("manifest_id");}
+            const off=ParseNat(f[3]);const len=ParseNat(f[4]);if(off<0||len<0){return BadD("manifest_id");}
+            if(ids.Len()>0&&ids[ids.Len()-1].Id>=f[1]){return BadD("manifest_order");}
+            ids.Push(new IdEntry{Id:f[1],ChunkId:f[2],Offset:off,Length:len,TokenSha:f[5]});
+        }
+        else{return BadD("manifest_record");}
+    }
+    if(!sawGen||!sawPage||!sawParent){return BadD("manifest_missing_header");}
+    for i in 0..chunks.Len(){const c=chunks[i];const total=SegmentsLength(c.Segments);if(total<0||total!=c.Length){return BadD("manifest_chunk_length");}if(ChunkRoot(c.Kind,c.Length,c.Segments)!=c.Root){return BadD("manifest_chunk_root");}}
+    for i in 0..ids.Len(){const e=ids[i];var found:int32=-1;for j in 0..chunks.Len(){if(chunks[j].Id==e.ChunkId){found=j;break;}}if(found<0){return BadD("manifest_id_chunk");}if(!CheckedAdd(e.Offset,e.Length)||e.Offset+e.Length>chunks[found].Length){return BadD("manifest_id_range");}}
+    const m=new Manifest{Generation:generation,PageSize:pageSize,Parent:parent,Chunks:chunks,Assets:assets,Ids:ids,Root:""};
+    const body=Body(m);const rootLine=lines[n-1].Split("\t")[1];
+    const computed=ComputeRoot(m);
+    if(body+"root\t"+rootLine+"\n"!=text){return BadD("manifest_noncanonical");}
+    if(computed!=rootLine){return BadD("manifest_root_mismatch");}
+    m.Root=rootLine;return new Decoded{Ok:true,Code:"",M:m};
+}

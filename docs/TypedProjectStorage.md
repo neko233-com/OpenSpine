@@ -49,3 +49,64 @@ whole snapshots. Do not extrapolate this mechanism to 100 GB or TB projects.
   platform acceptance are implemented.
 
 This design is separate from the current verified editor/runtime functionality.
+
+## Implemented storage package (Wang-only)
+
+`storage/src/Manifest.wang` and `storage/src/Store.wang` (package
+`openspine_storage`, entry `src/Store.wang`) implement the first bounded,
+verified slice of this design without changing the existing editor/runtime:
+
+- **Manifest/indexes**: `OPENSPINE-STORAGE-MANIFEST/1` canonical UTF-8
+  encoding/decoding; content root (`OPENSPINE-MANIFEST-ROOT/1`) excludes
+  lineage metadata (generation/parent) so identical content has a stable
+  identity across undo/redo and regeneration; sorted unique chunk/asset
+  64-hex-GUID/revision/ID indexes; chunk root `openspine-chunk/1` over
+  kind/length/segment table; all lengths/offsets parsed with checked 64-bit
+  arithmetic, segments/bounds/ordering/root recomputed on every decode.
+- **Pages and chunks**: content-addressed `<sha256>.bin` pages written via
+  atomic temp+rename and digest-verified on load; bounded FIFO page cache
+  (`Open(dir,cacheBytes)`, `Resident`, `Peak`, `Hits`, `Loads`, `Writes`,
+  `Touched`). Chunks are piece tables of data segments (page Sha + 32-bit
+  page start + length) and zero-hole segments; `ReadRange`/`ReadChunkRange`
+  accept only 16 MiB-bounded spans with 64-bit checked bounds; holes allocate
+  no storage. Sparse logical-huge/large-offset fixtures use a 1 TiB hole
+  without allocating it.
+- **Drafts/publish**: `Draft` builders (`PutText`, `PutChunkRaw`, `AddAsset`,
+  `AddId`) validate identities/ranges and poison the draft on failure.
+  `Publish(draft, expectedGeneration, expectedRoot)` checks optimistic
+  generation+content root, verifies referenced pages, writes new pages, an
+  immutable `generations/<gen>-<root>.mft` manifest, appends one journal
+  record (`gen\troot\tparent`) and finally atomically replaces `HEAD`
+  (`generation\t<gen>\t<root>\n`). Injectable faults (`beforePages`,
+  `beforeManifest`, `beforeJournal`, `beforeHead`) cover interrupted stages;
+  readers keep the old root visible until HEAD flips.
+- **Reviewed edits/Undo**: `PlanEdit` handles `replace/remove/insert` against
+  a base manifest, requiring exact stable ID/token digest, chunk and
+  neighbor digests (left/right 32-byte content digests for inserts), rejecting
+  overlap with other IDs, offset overflow and stale generations. Replacement
+  bytes are re-paged and chunk/ID offsets updated; insert/remove shift
+  following IDs in the same chunk. `spx` chunks ≤1 MiB are validated by the
+  canonical `project.Decode` before publication (`Canonical:true`), invalid
+  candidates return `canonical_document_invalid`. `History` stores bounded
+  inverse spans/root references (entry/byte limits, dropped counts) and
+  `Undo`/`Redo` replay against current HEAD with content-root/generation
+  guards; segment boundaries may split around edited spans (chunk structure
+  is not required to byte-match the original piece-table layout).
+- **Recovery/GC/export**: `Pending`/`Recover` compare journal tail and HEAD;
+  recovery flips HEAD to a complete journaled generation whose manifest/pages
+  verify. `Collect(protectedManifests)` deletes unreferenced generation
+  manifests and pages, returning reclaimed counts/bytes (caller must include
+  every live root to keep). `ExportChunk` streams a chunk through
+  `fs.open_writer` in ≤4 KiB blocks with an independent chained
+  `openspine-stream-root/1` digest; zero holes above 16 MiB refuse with
+  `hole_stream_limit` rather than unbounded materialization.
+
+Validation: `tests/Storage.test.wang` covers canonical encode/decode/tamper,
+page split/cache counters, SPX canonical validation, replace/undo/redo,
+insert/remove sliding IDs, history limits, sparse 1 TiB hole with 64-bit
+offsets, streaming export determinism, fault injection/journal recovery,
+optimistic-writer contention, protected GC, page digest tamper detection and
+asset/GUID revision indexes. VM run `wang test tests/Storage.test.wang
+--strict -j 1`: 7/7 passed. This is bounded mechanism evidence, not a
+compatibility, native-runtime or production-scale acceptance claim; the
+typed editor's whole-snapshot paths are not yet cut over to `storage/`.

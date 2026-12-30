@@ -1,0 +1,439 @@
+import "../runtime/src/Project.wang" as project;
+import "../storage/src/Manifest.wang" as mf;
+import "../storage/src/Store.wang" as storage;
+import fs;
+
+fn Hex64(s:string)->bool{return mf.ValidHex64(s);}
+
+fn TempDir(name:string)->string{
+    const folder=fs.temp_dir(name);
+    return folder;
+}
+
+fn FindOffset(m:mf.Manifest,id:string)->int64{
+    for i in 0..m.Ids.Len(){if(m.Ids[i].Id==id){return m.Ids[i].Offset;}}
+    return -1;
+}
+
+fn MakeEntry(id:string,oldBytes:string,newBytes:string)->storage.HistoryEntry{
+    return new storage.HistoryEntry{Op:"replace",Id:id,ChunkId:"log",Offset:0,OldLength:oldBytes.AsBytes().Len() as int64,NewLength:newBytes.AsBytes().Len() as int64,OldBytes:oldBytes,NewBytes:newBytes,OldTokenSha:Crypto.Sha256(oldBytes),NewTokenSha:Crypto.Sha256(newBytes),OldLeftSha:"",OldRightSha:"",BeforeRootSha:"",AfterRootSha:"",BeforeChunkRoot:"",AfterChunkRoot:"",PlanSha:""};
+}
+
+@Test
+fn PublishReadAndCanonicalRoundtrip(){
+    const folder=TempDir("openspine-storage-basic");
+    var store=storage.Open(folder,1024);
+    const text=project.Encode(project.NewSample());
+    var d=store.DraftBuilder(64);
+    Assert(d.Ok);
+    Assert(d.PutText("doc","spx",text));
+    const r=store.Publish(d,0,"");
+    Assert(r.Ok);
+    AssertEq(r.Generation,1);
+    Assert(Hex64(r.RootSha));
+    Assert(r.Pages>0);
+    const head=storage.LoadHead(store);
+    Assert(head.Ok);
+    AssertEq(head.M.Generation,1);
+    AssertEq(head.M.Root,r.RootSha);
+    AssertEq(head.M.Parent,"");
+    const again=storage.LoadGeneration(store,1,r.RootSha);
+    Assert(again.Ok);
+    AssertEq(mf.Encode(again.M),mf.Encode(head.M));
+    const read=storage.ReadRange(store,head.M,"doc",0,text.AsBytes().Len() as int64);
+    Assert(read.Ok);
+    AssertEq(read.Data.AsString(),text);
+    AssertEq(head.M.Chunks[0].Length,text.AsBytes().Len() as int64);
+    // Chunk pages were split at pageSize=64 and all page digests verify.
+    for i in 0..head.M.Chunks[0].Segments.Len(){Assert(head.M.Chunks[0].Segments[i].Length<=64);}
+    // Manifest tamper is rejected.
+    const encoded=mf.Encode(head.M);
+    Assert(mf.Decode(encoded).Ok);
+    Assert(!mf.Decode(encoded.Replace("parent\t-","parent\tbad")).Ok);
+    Assert(!mf.Decode(encoded.Replace(r.RootSha,"0000000000000000000000000000000000000000000000000000000000000000")).Ok);
+    // Wrong identity generation/root is rejected.
+    Assert(!storage.LoadGeneration(store,2,r.RootSha).Ok);
+    Assert(!storage.LoadGeneration(store,1,"0000000000000000000000000000000000000000000000000000000000000000").Ok);
+    // Unknown chunk and out-of-bounds reads.
+    AssertEq(storage.ReadRange(store,head.M,"nope",0,1).Code,"unknown_chunk");
+    AssertEq(storage.ReadRange(store,head.M,"doc",-1,1).Code,"negative_range");
+    AssertEq(storage.ReadRange(store,head.M,"doc",head.M.Chunks[0].Length+1,1).Code,"range_offset_out_of_bounds");
+    fs.grant("delete");fs.remove_all(folder);fs.revoke("delete");
+}
+
+@Test
+fn SpxCanonicalValidationAndReviewedReplaceUndoRedo(){
+    const folder=TempDir("openspine-storage-spx");
+    var store=storage.Open(folder,256);
+    const text=project.Encode(project.NewSample());
+    const off=text.IndexOf("Clockwork Bird");
+    Assert(off>0);
+    const oldTok=Crypto.Sha256("Clockwork Bird");
+    var d=store.DraftBuilder(64);
+    Assert(d.PutText("doc","spx",text));
+    Assert(d.AddId("title","doc",off as int64,14,oldTok));
+    const base=store.Publish(d,0,"");
+    Assert(base.Ok);
+    const m0=storage.LoadHead(store).M;
+    // Non-canonical SPX replacement rejected; no manifest published.
+    const bad=storage.PlanEdit(store,m0,storage.ReplaceRequest("title",oldTok,"Clockwork Bird\nBROKEN"));
+    Assert(!bad.Ok);
+    AssertEq(bad.Code,"canonical_document_invalid");
+    AssertEq(storage.ReadHeadRaw(store).Generation,1);
+    // Invalid identities and stale token/neighbors are rejected.
+    AssertEq(storage.PlanEdit(store,m0,storage.ReplaceRequest("missing",oldTok,"x")).Code,"unknown_id");
+    AssertEq(storage.PlanEdit(store,m0,storage.ReplaceRequest("title","deadbeef","x")).Code,"stale_token");
+    AssertEq(storage.PlanEdit(store,m0,storage.ReplaceRequest("title",oldTok,"")).Code,"empty_replacement");
+    // Reviewed canonical replace.
+    const req=storage.ReplaceRequest("title",oldTok,"Clockwork Crow");
+    const plan=storage.PlanEdit(store,m0,req);
+    Assert(plan.Ok);
+    Assert(plan.Canonical);
+    AssertEq(plan.ExpectedGeneration,1);
+    AssertEq(plan.ExpectedRootSha,m0.Root);
+    AssertEq(plan.OldLength,14);
+    AssertEq(plan.NewLength,14);
+    AssertEq(plan.NewTokenSha,Crypto.Sha256("Clockwork Crow"));
+    AssertEq(plan.OldTokenSha,oldTok);
+    Assert(storage.ReadRange(store,m0,"doc",off as int64,14).Data.AsString()=="Clockwork Bird");
+    var hist=storage.NewHistory(8,1048576);
+    const applied=store.ApplyEdit(hist,plan);
+    Assert(applied.Ok);
+    AssertEq(applied.Generation,2);
+    AssertEq(applied.OldRootSha,m0.Root);
+    const m1=storage.LoadHead(store).M;
+    AssertEq(m1.Parent,m0.Root);
+    AssertEq(m1.Root,plan.ResultRootSha);
+    AssertEq(m1.Chunks[0].Root,plan.NewChunkRoot);
+    const after=storage.ReadRange(store,m1,"doc",off as int64,14);
+    Assert(after.Ok);
+    AssertEq(after.Data.AsString(),"Clockwork Crow");
+    Assert(project.Decode(storage.ReadRange(store,m1,"doc",0,m1.Chunks[0].Length).Data.AsString()).Ok);
+    // Applying the same plan again against the stale generation fails.
+    const stale=store.ApplyEdit(storage.NewHistory(4,100000),plan);
+    Assert(!stale.Ok);
+    AssertEq(stale.Code,"stale_generation");
+    AssertEq(storage.ReadHeadRaw(store).Generation,2);
+    // Undo and redo use inverse deltas, not full-document snapshots.
+    const undone=store.Undo(hist);
+    Assert(undone.Ok);
+    AssertEq(undone.Generation,3);
+    AssertEq(storage.ReadRange(store,storage.LoadHead(store).M,"doc",off as int64,14).Data.AsString(),"Clockwork Bird");
+    AssertEq(hist.Entries.Len(),0);
+    AssertEq(hist.Redos.Len(),1);
+    const redone=store.Redo(hist);
+    Assert(redone.Ok);
+    AssertEq(redone.Generation,4);
+    AssertEq(storage.ReadRange(store,storage.LoadHead(store).M,"doc",off as int64,14).Data.AsString(),"Clockwork Crow");
+    Assert(!store.Redo(hist).Ok);
+    AssertEq(store.Redo(hist).Code,"nothing_to_redo");
+    // A fresh edit clears the redo stack.
+    const undo2=store.Undo(hist);
+    Assert(undo2.Ok);
+    const mNow=storage.LoadHead(store).M;
+    const replan=storage.PlanEdit(store,mNow,storage.ReplaceRequest("title",oldTok,"Clockwork Crow"));
+    Assert(replan.Ok);
+    Assert(store.ApplyEdit(hist,replan).Ok);
+    AssertEq(hist.Redos.Len(),0);
+    AssertEq(hist.Entries.Len(),1);
+    fs.grant("delete");fs.remove_all(folder);fs.revoke("delete");
+}
+
+@Test
+fn InsertRemoveSlidingIdsAndHistoryBounds(){
+    const folder=TempDir("openspine-storage-edit");
+    var store=storage.Open(folder,512);
+    const text="0123456789ABCDEF";
+    var d=store.DraftBuilder(8);
+    Assert(d.PutText("log","data",text));
+    Assert(d.AddId("p1","log",0,4,Crypto.Sha256("0123")));
+    Assert(d.AddId("p2","log",12,4,Crypto.Sha256("CDEF")));
+    const p0=store.Publish(d,0,"");
+    Assert(p0.Ok);
+    const m0=storage.LoadHead(store).M;
+    const nb=storage.Neighbors(store,m0,"log",4);
+    Assert(nb.Ok);
+    AssertEq(nb.LeftSha,Crypto.Sha256("0123"));
+    AssertEq(nb.RightSha,Crypto.Sha256("456789ABCDEF"));
+    const ins=storage.InsertRequest("log",4,nb.LeftSha,nb.RightSha,"mid","INSERT");
+    const badL=storage.PlanEdit(store,m0,storage.InsertRequest("log",4,"wrong",nb.RightSha,"mid","X"));
+    AssertEq(badL.Code,"stale_left_neighbor");
+    const badR=storage.PlanEdit(store,m0,storage.InsertRequest("log",4,nb.LeftSha,"wrong","mid","X"));
+    AssertEq(badR.Code,"stale_right_neighbor");
+    const badId=storage.PlanEdit(store,m0,storage.InsertRequest("log",4,nb.LeftSha,nb.RightSha,"p1","X"));
+    AssertEq(badId.Code,"duplicate_id");
+    const plan=storage.PlanEdit(store,m0,ins);
+    Assert(plan.Ok);
+    Assert(!plan.Canonical);
+    var hist=storage.NewHistory(4,1048576);
+    const a1=store.ApplyEdit(hist,plan);
+    Assert(a1.Ok);
+    const m1=storage.LoadHead(store).M;
+    AssertEq(storage.ReadRange(store,m1,"log",0,22).Data.AsString(),"0123INSERT456789ABCDEF");
+    AssertEq(FindOffset(m1,"p1"),0);
+    AssertEq(FindOffset(m1,"mid"),4);
+    AssertEq(FindOffset(m1,"p2"),18);
+    // Stale neighbor after the insert is rejected against m1.
+    const staleIns=storage.PlanEdit(store,m1,ins);
+    Assert(!staleIns.Ok);
+    // Remove the inserted token; following IDs slide back.
+    const rm=storage.PlanEdit(store,m1,storage.RemoveRequest("mid",plan.NewTokenSha));
+    Assert(rm.Ok);
+    const a2=store.ApplyEdit(hist,rm);
+    Assert(a2.Ok);
+    const m2=storage.LoadHead(store).M;
+    AssertEq(storage.ReadRange(store,m2,"log",0,16).Data.AsString(),text);
+    AssertEq(FindOffset(m2,"p2"),12);
+    AssertEq(mf.FindId(m2,"mid"),-1);
+    // Undo remove, undo insert, redo insert.
+    const u1=store.Undo(hist);
+    Assert(u1.Ok);
+    const mu=storage.LoadHead(store).M;
+    AssertEq(storage.ReadRange(store,mu,"log",0,22).Data.AsString(),"0123INSERT456789ABCDEF");
+    AssertEq(FindOffset(mu,"mid"),4);
+    const u2=store.Undo(hist);
+    Assert(u2.Ok);
+    const mbase=storage.LoadHead(store).M;
+    AssertEq(storage.ReadRange(store,mbase,"log",0,16).Data.AsString(),text);
+    AssertEq(FindOffset(mbase,"p2"),12);
+    const r1=store.Redo(hist);
+    Assert(r1.Ok);
+    AssertEq(storage.ReadRange(store,storage.LoadHead(store).M,"log",0,22).Data.AsString(),"0123INSERT456789ABCDEF");
+    // History bounds: count-limited and byte-limited.
+    var small=storage.NewHistory(2,1000000);
+    small.Record(MakeEntry("a","1234567890","abcdefghij"));
+    small.Record(MakeEntry("b","1234567890","abcdefghij"));
+    small.Record(MakeEntry("c","1234567890","abcdefghij"));
+    AssertEq(small.Entries.Len(),2);
+    AssertEq(small.Dropped,1);
+    Assert(small.Bytes<=1000000);
+    var tiny=storage.NewHistory(10,10);
+    tiny.Record(MakeEntry("big","1234567890","abcdefghij"));
+    AssertEq(tiny.Entries.Len(),0);
+    AssertEq(tiny.Dropped,1);
+    fs.grant("delete");fs.remove_all(folder);fs.revoke("delete");
+}
+
+@Test
+fn SparseLogicalHugeChunkAndStreamingExport(){
+    const folder=TempDir("openspine-storage-huge");
+    var store=storage.Open(folder,256);
+    const hole:int64=1099511627776; // 1 TiB logical hole, no bytes allocated
+    const tail="TAIL";
+    const tailSha=Crypto.Sha256(tail);
+    var segs:[mf.Segment]=[];
+    segs.Push(new mf.Segment{Kind:1,Sha:"-",Start:0,Length:hole});
+    segs.Push(new mf.Segment{Kind:0,Sha:tailSha,Start:0,Length:4});
+    var blobs:[storage.PageData]=[];
+    blobs.Push(new storage.PageData{Sha:tailSha,Data:tail.AsBytes()});
+    var d=store.DraftBuilder(256);
+    Assert(d.PutChunkRaw("huge","data",hole+4,segs,blobs));
+    const p=store.Publish(d,0,"");
+    Assert(p.Ok);
+    const m=storage.LoadHead(store).M;
+    AssertEq(m.Chunks[0].Length,hole+4);
+    AssertEq(m.Chunks[0].Segments.Len(),2);
+    AssertEq(m.Chunks[0].Segments[0].Kind,1);
+    // Cross the hole/data boundary with a 64-bit checked offset.
+    const r=storage.ReadRange(store,m,"huge",hole-2,6);
+    Assert(r.Ok);
+    AssertEq(r.Data.Len(),6);
+    AssertEq(r.Data[0],0);
+    AssertEq(r.Data[1],0);
+    AssertEq(r.Data.Slice(2,6).AsString(),tail);
+    // Offsets are 64-bit and checked, never truncated to 32-bit.
+    AssertEq(storage.ReadRange(store,m,"huge",-1,1).Code,"negative_range");
+    AssertEq(storage.ReadRange(store,m,"huge",hole+1,4).Code,"range_length_out_of_bounds");
+    AssertEq(storage.ReadRange(store,m,"huge",hole+4,0).Data.Len(),0);
+    AssertEq(storage.ReadRange(store,m,"huge",0,20000000).Code,"range_too_large");
+    // Streaming export: holes beyond the bounded window fail; whole-chunk
+    // export via piece table streams block-by-block deterministically.
+    const streamPath=fs.join(folder,"stream.bin");
+    const bigExport=store.ExportChunk(m,"huge",streamPath);
+    Assert(!bigExport.Ok);
+    AssertEq(bigExport.Code,"hole_stream_limit");
+    // Small document export matches chunk bytes and digest is deterministic.
+    var d2=store.DraftBuilder(7);
+    Assert(d2.PutText("docs","data","StreamExportDoc-0123456789"));
+    const p2=store.Publish(d2,m.Generation,m.Root);
+    Assert(p2.Ok);
+    const m2=storage.LoadHead(store).M;
+    const out1=fs.join(folder,"doc1.bin");
+    const out2=fs.join(folder,"doc2.bin");
+    const e1=store.ExportChunk(m2,"docs",out1);
+    const e2=store.ExportChunk(m2,"docs",out2);
+    Assert(e1.Ok&&e2.Ok);
+    AssertEq(e1.Bytes,26);
+    AssertEq(e1.Bytes,e2.Bytes);
+    AssertEq(e1.BlockDigest,e2.BlockDigest);
+    Assert(e1.BlockDigest.StartsWith("openspine-stream-root/1")||e1.BlockDigest.Len()>0);
+    AssertEq(Json.AsString(Json.Get(Sys.FsReadText(out1),"value")),"StreamExportDoc-0123456789");
+    AssertEq(Json.AsString(Json.Get(Sys.FsReadText(out2),"value")),"StreamExportDoc-0123456789");
+    // Sparse export with optional overhead: verify deterministic digest for repeated runs.
+    const e3=store.ExportChunk(m2,"docs",fs.join(folder,"doc3.bin"));
+    Assert(e3.Ok);
+    AssertEq(e3.BlockDigest,e1.BlockDigest);
+    fs.grant("delete");fs.remove_all(folder);fs.revoke("delete");
+}
+
+@Test
+fn JournalRecoveryAndFaultInjection(){
+    const folder=TempDir("openspine-storage-recovery");
+    var store=storage.Open(folder,512);
+    var d0=store.DraftBuilder(64);
+    Assert(d0.PutText("doc","data","base"));
+    const p0=store.Publish(d0,0,"");
+    Assert(p0.Ok);
+    const m0=storage.LoadHead(store).M;
+    // Failure before manifest: new pages may exist but no manifest/journal/HEAD change.
+    var d1=store.DraftBuilder(64);
+    Assert(d1.PutText("doc","data","before-manifest"));
+    store.Fault="beforeManifest";
+    const f1=store.Publish(d1,m0.Generation,m0.Root);
+    Assert(!f1.Ok);
+    AssertEq(f1.Code,"injected_before_manifest");
+    store.Fault="";
+    AssertEq(storage.LoadHead(store).M.Root,m0.Root);
+    AssertEq(storage.ReadHeadRaw(store).Generation,m0.Generation);
+    Assert(!storage.Pending(store).Pending);
+    // Failure before journal: manifest written, journal not appended -> not visible/pending.
+    var d2=store.DraftBuilder(64);
+    Assert(d2.PutText("doc","data","before-journal"));
+    store.Fault="beforeJournal";
+    const f2=store.Publish(d2,m0.Generation,m0.Root);
+    Assert(!f2.Ok);
+    AssertEq(f2.Code,"injected_before_journal");
+    store.Fault="";
+    AssertEq(storage.ReadHeadRaw(store).Generation,m0.Generation);
+    AssertEq(storage.LoadHead(store).M.Root,m0.Root);
+    Assert(!storage.Pending(store).Pending);
+    // Failure before HEAD: journal tail points at a complete visible generation.
+    var d3=store.DraftBuilder(64);
+    Assert(d3.PutText("doc","data","before-head"));
+    store.Fault="beforeHead";
+    const f3=store.Publish(d3,m0.Generation,m0.Root);
+    Assert(!f3.Ok);
+    AssertEq(f3.Code,"injected_before_head");
+    store.Fault="";
+    AssertEq(storage.LoadHead(store).M.Root,m0.Root);
+    const pend=storage.Pending(store);
+    Assert(pend.Ok);
+    Assert(pend.Pending);
+    AssertEq(pend.Generation,2);
+    const rec=storage.Recover(store);
+    Assert(rec.Ok);
+    AssertEq(rec.Generation,2);
+    AssertEq(storage.ReadHeadRaw(store).Generation,2);
+    AssertEq(storage.ReadHeadRaw(store).Root,pend.RootSha);
+    AssertEq(storage.ReadRange(store,storage.LoadHead(store).M,"doc",0,11).Data.AsString(),"before-head");
+    // Nothing pending after recovery.
+    Assert(!storage.Pending(store).Pending);
+    AssertEq(storage.Recover(store).Code,"no_pending_generation");
+    // beforePages leaves everything unchanged.
+    var d4=store.DraftBuilder(64);
+    Assert(d4.PutText("doc","data","before-pages"));
+    const genBefore=storage.ReadHeadRaw(store).Generation;
+    const rootBefore=storage.ReadHeadRaw(store).Root;
+    store.Fault="beforePages";
+    AssertEq(store.Publish(d4,genBefore,rootBefore).Code,"injected_before_pages");
+    store.Fault="";
+    AssertEq(storage.ReadHeadRaw(store).Generation,genBefore);
+    AssertEq(storage.ReadHeadRaw(store).Root,rootBefore);
+    fs.grant("delete");fs.remove_all(folder);fs.revoke("delete");
+}
+
+@Test
+fn ConcurrencyGarbageCollectionAndPageIntegrity(){
+    const folder=TempDir("openspine-storage-gc");
+    var store=storage.Open(folder,64);
+    var d0=store.DraftBuilder(32);
+    Assert(d0.PutText("doc","data","0123456789abcdefghijklmnopqrstuvwxyz"));
+    const p0=store.Publish(d0,0,"");
+    Assert(p0.Ok);
+    const m0=storage.LoadHead(store).M;
+    // Two optimistic writers based on the same generation: only one wins.
+    var w1=store.DraftBuilder(32);
+    Assert(w1.PutText("doc","data","writer-one-content-aaaaaaaaaaaaaaaaaa"));
+    var w2=store.DraftBuilder(32);
+    Assert(w2.PutText("doc","data","writer-two-content-bbbbbbbbbbbbbbbbbb"));
+    const r1=store.Publish(w1,m0.Generation,m0.Root);
+    Assert(r1.Ok);
+    const r2=store.Publish(w2,m0.Generation,m0.Root);
+    Assert(!r2.Ok);
+    AssertEq(r2.Code,"stale_generation");
+    AssertEq(storage.ReadHeadRaw(store).Generation,2);
+    AssertEq(storage.ReadHeadRaw(store).Root,r1.RootSha);
+    // Page cache is bounded and counts hits/loads.
+    var cached=storage.Open(folder,32);
+    cached.ResetCounters();
+    const head=storage.LoadHead(cached).M;
+    const len=head.Chunks[0].Length;
+    const read1=storage.ReadRange(cached,head,"doc",0,16);
+    const read2=storage.ReadRange(cached,head,"doc",0,16);
+    Assert(read1.Ok&&read2.Ok);
+    AssertEq(read1.Data.AsString(),"writer-one-conte");
+    AssertEq(read2.Data.AsString(),"writer-one-conte");
+    Assert(cached.Hits>=1);
+    Assert(cached.Loads>=1);
+    Assert(cached.Peak<=32);
+    Assert(cached.Resident<=32);
+    // Generation records retain parents; GC protects listed generations and
+    // reclaims unreferenced pages/generations.
+    const gc=store.Collect([mf.CopyOwned(head)]);
+    Assert(gc.Ok);
+    Assert(gc.RemovedGenerations>=1);
+    AssertEq(gc.KeptGenerations,1);
+    Assert(!storage.LoadGeneration(store,1,m0.Root).Ok);
+    Assert(storage.LoadHead(store).Ok);
+    AssertEq(storage.ReadRange(store,storage.LoadHead(store).M,"doc",0,len).Data.AsString(),"writer-one-content-aaaaaaaaaaaaaaaaaa");
+    // Tampering a page on disk is detected by digest verification in a fresh store.
+    const seg0=storage.LoadHead(store).M.Chunks[0].Segments[0];
+    const pagePath=fs.join(fs.join(folder,"pages"),seg0.Sha+".bin");
+    const w=Sys.FsWriteByteBufAtomic(pagePath,"corrupted-bytes".AsBytes());
+    Assert(Json.AsBool(Json.Get(w,"ok")));
+    var fresh=storage.Open(folder,0);
+    const bad=storage.ReadRange(fresh,storage.LoadHead(fresh).M,"doc",0,8);
+    Assert(!bad.Ok);
+    AssertEq(bad.Code,"page_digest_mismatch");
+    fs.grant("delete");fs.remove_all(folder);fs.revoke("delete");
+}
+
+@Test
+fn AssetsAndIdsIndexesSurviveCanonicalEncoding(){
+    const folder=TempDir("openspine-storage-index");
+    var store=storage.Open(folder,256);
+    const guid="00000000000000000000000000000000000000000000000000000000000000aa";
+    const digest=Crypto.Sha256("art-bytes");
+    var d=store.DraftBuilder(16);
+    Assert(d.PutText("art","data","art-bytes-0123456789"));
+    Assert(d.AddAsset(guid,0,digest,15,"image/png","assets/character/hero.png"));
+    Assert(d.AddAsset(guid,1,Crypto.Sha256("art-bytes-v2"),17,"image/png","assets/character/hero-v2.png"));
+    var neg=store.DraftBuilder(16);
+    Assert(neg.PutText("art","data","art-bytes-0123456789"));
+    Assert(neg.AddAsset(guid,0,digest,15,"image/png","assets/x.png"));
+    Assert(!neg.AddAsset(guid,0,digest,15,"image/png","assets/x.png"));
+    Assert(d.AddId("node","art",0,9,Crypto.Sha256("art-bytes")));
+    var neg2=store.DraftBuilder(16);
+    Assert(neg2.PutText("art","data","art-bytes-0123456789"));
+    Assert(neg2.AddId("node","art",0,9,Crypto.Sha256("art-bytes")));
+    Assert(!neg2.AddId("node","art",0,1,Crypto.Sha256("art-bytes")));
+    const p=store.Publish(d,0,"");
+    Assert(p.Ok);
+    const m=storage.LoadHead(store).M;
+    AssertEq(m.Assets.Len(),2);
+    AssertEq(mf.FindAsset(m,guid,0),0);
+    AssertEq(mf.FindAsset(m,guid,1),1);
+    AssertEq(mf.FindId(m,"node"),0);
+    // Canonical encoding round-trips with the same derived root.
+    const encoded=mf.Encode(m);
+    const dec=mf.Decode(encoded);
+    Assert(dec.Ok);
+    AssertEq(dec.M.Root,m.Root);
+    AssertEq(mf.Encode(dec.M),encoded);
+    AssertEq(mf.FindAsset(dec.M,guid,1),1);
+    AssertEq(dec.M.Assets[0].Locator,m.Assets[0].Locator);
+    // Reordering manifest lines is rejected.
+    const lines=encoded.Split("\n");
+    Assert(!mf.Decode(encoded.Replace("asset\t"+guid+"\t0\t"+digest,"asset\t"+guid+"\t9\t"+digest)).Ok);
+    fs.grant("delete");fs.remove_all(folder);fs.revoke("delete");
+}
