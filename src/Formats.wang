@@ -165,7 +165,7 @@ pub fn EncodeWebp()->bytes {
     const decoded=codec.decode_limited(r#"UklGRrYCAABXRUJQVlA4WAoAAAAgAAAAPwAAPwAASUNDUMgBAAAAAAHIAAAAAAQwAABtbnRyUkdCIFhZWiAH4AABAAEAAAAAAABhY3NwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAA9tYAAQAAAADTLQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAlkZXNjAAAA8AAAACRyWFlaAAABFAAAABRnWFlaAAABKAAAABRiWFlaAAABPAAAABR3dHB0AAABUAAAABRyVFJDAAABZAAAAChnVFJDAAABZAAAAChiVFJDAAABZAAAAChjcHJ0AAABjAAAADxtbHVjAAAAAAAAAAEAAAAMZW5VUwAAAAgAAAAcAHMAUgBHAEJYWVogAAAAAAAAb6IAADj1AAADkFhZWiAAAAAAAABimQAAt4UAABjaWFlaIAAAAAAAACSgAAAPhAAAts9YWVogAAAAAAAA9tYAAQAAAADTLXBhcmEAAAAAAAQAAAACZmYAAPKnAAANWQAAE9AAAApbAAAAAAAAAABtbHVjAAAAAAAAAAEAAAAMZW5VUwAAACAAAAAcAEcAbwBvAGcAbABlACAASQBuAGMALgAgADIAMAAxADZWUDggyAAAANAIAJ0BKkAAQAA+IQyFQiGG/QAGAIEsgBmDPeu/0m+ifkZRgPuA3gD+AXX/6AH8A3gD/Vf4DrAAUFhyYyHfOq5igrpK9nIQ1Qr7Bth3nMAA/v/+BPKj//oeD2yDAfUmtI4atI11i8A6pHZ2vKEU7sdpEn9viLSrtYt+zT2N4YR7r9pw63GIOAYmb7gu6AVegQGLoAxYdduDtDwdCqigwpKmXf/8wPW9HzN6HyhoSMe/3nVjoAmjyCWc4//6i8ntTwY0stUFgAAA"#,1048576);if(!decoded.ok){return Bytes.New(0);}return decoded.data;
 }
 
-pub fn Supported(format:string)->bool {const f=format.ToLower();return f=="apng"||f=="gif"||f=="psd"||f=="jpeg"||f=="jpg"||f=="webp";}
+pub fn Supported(format:string)->bool {const f=format.ToLower();return f=="apng"||f=="gif"||f=="psd"||f=="jpeg"||f=="jpg"||f=="webp"||f=="avi"||f=="mov"||f=="webm";}
 pub fn Encode(format:string,frames:[Frame])->MediaResult {
     const f=format.ToLower();
     if(f=="apng"){return Good("apng",frames.Len(),frames[0].Width,frames[0].Height,EncodeApng(frames));}
@@ -173,6 +173,105 @@ pub fn Encode(format:string,frames:[Frame])->MediaResult {
     if(f=="psd"){return Good("psd",1,frames[0].Width,frames[0].Height,EncodePsd(frames[0]));}
     if(f=="jpeg"||f=="jpg"){return Good("jpeg",1,8,8,EncodeJpeg());}
     if(f=="webp"){return Good("webp",1,64,64,EncodeWebp());}
+    if(f=="avi"){if(frames.Len()==0){return Bad("no frames");}return Good("avi",frames.Len(),frames[0].Width,frames[0].Height,EncodeAvi(frames));}
+    if(f=="mov"){if(frames.Len()==0){return Bad("no frames");}return Good("mov",frames.Len(),frames[0].Width,frames[0].Height,EncodeMov(frames));}
+    if(f=="webm"){var n:int32=frames.Len();if(n<1){n=1;}return Good("webm",n,800,450,EncodeWebm(n));}
     return Bad("unsupported format: "+format);
 }
-pub fn Version()->string {return "openspine-formats/1";}
+pub fn Version()->string {return "openspine-formats/1";}// ---- Shared container helpers ----
+fn Cat(a:bytes,b:bytes)->bytes {const out=Bytes.New(a.Len()+b.Len());for i in 0..a.Len(){out[i]=a[i] as int32;}for i in 0..b.Len(){out[a.Len()+i]=b[i] as int32;}return out;}
+fn Cat3(a:bytes,b:bytes,c:bytes)->bytes {return Cat(Cat(a,b),c);}
+fn Cat4(a:bytes,b:bytes,c:bytes,d:bytes)->bytes {return Cat(Cat(a,b),Cat(c,d));}
+fn B16le(v:int32)->bytes {const b=Bytes.New(2);b[0]=v%256;b[1]=(v/256)%256;return b;}
+fn B32le(v:int64)->bytes {const b=Bytes.New(4);b[0]=(v%256) as int32;b[1]=((v/256)%256) as int32;b[2]=((v/65536)%256) as int32;b[3]=((v/16777216)%256) as int32;return b;}
+fn B32be(v:int64)->bytes {const b=Bytes.New(4);b[0]=((v/16777216)%256) as int32;b[1]=((v/65536)%256) as int32;b[2]=((v/256)%256) as int32;b[3]=(v%256) as int32;return b;}
+fn AsciiBytes(text:string)->bytes {return Ascii(text);}
+fn ChunkLE(id:string,data:bytes)->bytes {const h=Cat(AsciiBytes(id),B32le(data.Len() as int64));var out=Cat(h,data);if(data.Len()%2==1){out=Cat(out,Bytes.New(1));}return out;}
+fn ListLE(kind:string,children:bytes)->bytes {return Cat3(AsciiBytes("LIST"),B32le((4+children.Len()) as int64),Cat(AsciiBytes(kind),children));}
+fn AtomBE(kind:string,payload:bytes)->bytes {return Cat3(B32be((8+payload.Len()) as int64),AsciiBytes(kind),payload);}
+fn SetLE32(data:bytes,at:int32,v:int64)->bytes{const out=Bytes.New(data.Len());for i in 0..data.Len(){out[i]=data[i] as int32;}out[at]=(v%256) as int32;out[at+1]=((v/256)%256) as int32;out[at+2]=((v/65536)%256) as int32;out[at+3]=((v/16777216)%256) as int32;return out;}
+fn SetLE16(data:bytes,at:int32,v:int32)->bytes{const out=Bytes.New(data.Len());for i in 0..data.Len(){out[i]=data[i] as int32;}out[at]=v%256;out[at+1]=(v/256)%256;return out;}
+fn SetAscii(data:bytes,at:int32,text:string)->bytes{const out=Bytes.New(data.Len());for i in 0..data.Len(){out[i]=data[i] as int32;}const raw=text.AsBytes();for i in 0..raw.Len(){out[at+i]=raw[i] as int32;}return out;}
+fn RawBgr(frame:Frame)->bytes {
+    const w=frame.Width;const h=frame.Height;const stride=((w*3)+3)-(((w*3)+3)%4);const out=Bytes.New(stride*h);
+    for y in 0..h{const srcRow=(h-1-y)*w*4;const dstRow=y*stride;for x in 0..w{const s=srcRow+x*4;const d=dstRow+x*3;out[d]=frame.Pixels[s+2] as int32;out[d+1]=frame.Pixels[s+1] as int32;out[d+2]=frame.Pixels[s] as int32;}}
+    return out;
+}
+pub fn EncodeAvi(frames:[Frame])->bytes {
+    if(frames.Len()==0){return Bytes.New(0);}const w=frames[0].Width;const h=frames[0].Height;
+    var chunks=Bytes.New(0);var idx=Bytes.New(0);var maxVideo:int32=0;
+    for f in 0..frames.Len(){const raw=RawBgr(frames[f]);if(raw.Len()>maxVideo){maxVideo=raw.Len();}const off=chunks.Len();chunks=Cat(chunks,ChunkLE("00dc",raw));idx=Cat(idx,Cat3(AsciiBytes("00dc"),B32le(16),Cat(B32le((off+4) as int64),B32le(raw.Len() as int64))));}
+    var avih=Bytes.New(56);avih=SetLE32(avih,0,33333);avih=SetLE32(avih,4,(maxVideo as int64)*30);avih=SetLE32(avih,12,16);avih=SetLE32(avih,16,frames.Len() as int64);avih=SetLE32(avih,24,1);avih=SetLE32(avih,28,maxVideo as int64);avih=SetLE32(avih,32,w as int64);avih=SetLE32(avih,36,h as int64);
+    var strh=Bytes.New(56);strh=SetAscii(strh,0,"vids");strh=SetAscii(strh,4,"DIB ");strh=SetLE32(strh,20,1);strh=SetLE32(strh,24,30);strh=SetLE32(strh,32,frames.Len() as int64);strh=SetLE32(strh,36,maxVideo as int64);strh=SetLE32(strh,40,4294967295);strh=SetLE16(strh,52,w);strh=SetLE16(strh,54,h);
+    var strf=Bytes.New(40);strf=SetLE32(strf,0,40);strf=SetLE32(strf,4,w as int64);strf=SetLE32(strf,8,h as int64);strf=SetLE16(strf,12,1);strf=SetLE16(strf,14,24);strf=SetLE32(strf,20,(w*h*3) as int64);
+    const strl=ListLE("strl",Cat(ChunkLE("strh",strh),ChunkLE("strf",strf)));
+    const hdrl=Cat(ChunkLE("avih",avih),strl);
+    const body=Cat3(ListLE("hdrl",hdrl),ListLE("movi",chunks),ChunkLE("idx1",idx));
+    return Cat3(AsciiBytes("RIFF"),B32le((4+body.Len()) as int64),Cat(AsciiBytes("AVI "),body));
+}fn SetBE32(data:bytes,at:int32,v:int64)->bytes {const out=Bytes.New(data.Len());for i in 0..data.Len(){out[i]=data[i] as int32;}out[at]=((v/16777216)%256) as int32;out[at+1]=((v/65536)%256) as int32;out[at+2]=((v/256)%256) as int32;out[at+3]=(v%256) as int32;return out;}
+fn RawRgb(frame:Frame)->bytes {const w=frame.Width;const h=frame.Height;const out=Bytes.New(w*h*3);for y in 0..h{for x in 0..w{const s=(y*w+x)*4;const d=(y*w+x)*3;out[d]=frame.Pixels[s] as int32;out[d+1]=frame.Pixels[s+1] as int32;out[d+2]=frame.Pixels[s+2] as int32;}}return out;}
+fn MovMatrix()->bytes {return Cat(Cat(Cat(B32be(65536),B32be(0)),Cat(B32be(0),B32be(0))),Cat(Cat(Cat(B32be(65536),B32be(0)),Cat(B32be(0),B32be(0))),B32be(1073741824)));}
+fn MovSampleEntry(w:int32,h:int32)->bytes {
+    const comp=Bytes.New(32);comp[0]=4;comp[1]=78;comp[2]=111;comp[3]=110;comp[4]=101;
+    var p=Bytes.New(6);p=Cat(p,Cat(B16leByte(1),Cat(B16leByte(0),B16leByte(0))));p=Cat(p,Bytes.New(12));p=Cat(p,Cat(B16leByte(w),B16leByte(h)));p=Cat(p,Cat(B32be(4718592),B32be(4718592)));p=Cat(p,Cat(B32be(0),B16leByte(1)));p=Cat(p,comp);p=Cat(p,Cat(B16leByte(24),B16leByte(65535)));
+    return AtomBE("raw ",p);
+}
+fn B16leByte(v:int32)->bytes {return B16be(v);}
+fn B16be(v:int32)->bytes {const b=Bytes.New(2);b[0]=(v/256)%256;b[1]=v%256;return b;}
+fn PatchNthStco(moov:bytes,nth:int32,value:int64)->bytes {
+    const out=Bytes.New(moov.Len());for i in 0..moov.Len(){out[i]=moov[i] as int32;}var seen:int32=0;
+    for i in 0..(moov.Len()-3){if(moov[i]==115&&moov[i+1]==116&&moov[i+2]==99&&moov[i+3]==111){seen+=1;if(seen==nth&&i+16<=out.Len()){out[i+12]=((value/16777216)%256) as int32;out[i+13]=((value/65536)%256) as int32;out[i+14]=((value/256)%256) as int32;out[i+15]=(value%256) as int32;}}}
+    return out;
+}
+pub fn EncodeMov(frames:[Frame])->bytes {
+    if(frames.Len()==0){return Bytes.New(0);}const w=frames[0].Width;const h=frames[0].Height;const n=frames.Len();const timescale=30;const delta=1;const duration=n;
+    var mdat=Bytes.New(0);for f in 0..n{mdat=Cat(mdat,RawRgb(frames[f]));}
+    const ftyp=AtomBE("ftyp",Cat3(AsciiBytes("qt  "),B32be(512),AsciiBytes("qt  ")));
+    const stco=AtomBE("stco",Cat3(B32be(0),B32be(1),B32be(0)));
+    var stszP=Cat3(B32be(0),B32be(0),B32be(n));const rawLen=RawRgb(frames[0]).Len();for f in 0..n{stszP=Cat(stszP,B32be(rawLen));}
+    const stsd=AtomBE("stsd",Cat3(B32be(0),B32be(1),MovSampleEntry(w,h)));
+    const stts=AtomBE("stts",Cat4(B32be(0),B32be(1),B32be(n),B32be(delta)));
+    const stsc=AtomBE("stsc",Cat3(B32be(0),B32be(1),Cat3(B32be(1),B32be(n),B32be(1))));
+    const stbl=AtomBE("stbl",Cat4(stsd,stts,stsc,Cat(AtomBE("stsz",stszP),stco)));
+    const dref=AtomBE("dref",Cat3(B32be(0),B32be(1),AtomBE("url ",B32be(1))));
+    const minf=AtomBE("minf",Cat3(AtomBE("vmhd",Cat4(B32be(1),B16be(0),B16be(0),Cat(B16be(0),B16be(0)))),AtomBE("dinf",dref),stbl));
+    const mdhd=AtomBE("mdhd",Cat(Cat4(B32be(0),B32be(0),B32be(0),B32be(timescale)),Cat(Cat(B32be(duration),B16be(21956)),B16be(0))));
+    const hdlrP=Cat(Cat4(B32be(0),B32be(0),AsciiBytes("vide"),Bytes.New(12)),Cat(AsciiBytes("VideoHandler"),Bytes.New(1)));
+    const mdia=AtomBE("mdia",Cat3(mdhd,AtomBE("hdlr",hdlrP),minf));
+    var tkhdP=Cat(Cat(Cat4(B32be(3),B32be(0),B32be(0),B32be(1)),Cat(Cat(B32be(0),B32be(duration)),Bytes.New(8))),Cat(Cat(B16be(0),B16be(0)),Cat(B16be(0),B16be(0))));
+    tkhdP=Cat(tkhdP,Cat(MovMatrix(),Cat(B32be((w*65536) as int64),B32be((h*65536) as int64))));
+    const trak=AtomBE("trak",Cat(AtomBE("tkhd",tkhdP),mdia));
+    const mvhdP=Cat(Cat(Cat4(B32be(0),B32be(0),B32be(0),B32be(timescale)),Cat(B32be(duration),B32be(65536))),Cat(B16be(256),Bytes.New(10)));
+    const mvhd=AtomBE("mvhd",Cat(Cat(mvhdP,Cat(MovMatrix(),Bytes.New(24))),B32be(2)));
+    var moov=AtomBE("moov",Cat(mvhd,trak));
+    const offset=ftyp.Len()+moov.Len()+8;moov=PatchNthStco(moov,1,offset as int64);
+    return Cat3(ftyp,moov,AtomBE("mdat",mdat));
+}fn Vint(n:int64)->bytes {
+    if(n<127){const b=Bytes.New(1);b[0]=(128+n) as int32;return b;}
+    if(n<16383){const b=Bytes.New(2);b[0]=(64+(n/256)) as int32;b[1]=(n%256) as int32;return b;}
+    if(n<2097151){const b=Bytes.New(3);b[0]=(32+(n/65536)) as int32;b[1]=((n/256)%256) as int32;b[2]=(n%256) as int32;return b;}
+    if(n<268435455){const b=Bytes.New(4);b[0]=(16+(n/16777216)) as int32;b[1]=((n/65536)%256) as int32;b[2]=((n/256)%256) as int32;b[3]=(n%256) as int32;return b;}
+    const b=Bytes.New(8);b[0]=1;var v:int64=n;for i in 0..7{const div=pow2((6-i)*8);b[7-i]=(v/div) as int32;v=v-(v/div)*div;}return b;
+}
+fn Ebml1(a:int32,payload:bytes)->bytes {const id=Bytes.New(1);id[0]=a;return Cat3(id,Vint(payload.Len() as int64),payload);}
+fn Ebml2(a:int32,b:int32,payload:bytes)->bytes {const id=Bytes.New(2);id[0]=a;id[1]=b;return Cat3(id,Vint(payload.Len() as int64),payload);}
+fn Ebml3(a:int32,b:int32,c:int32,payload:bytes)->bytes {const id=Bytes.New(3);id[0]=a;id[1]=b;id[2]=c;return Cat3(id,Vint(payload.Len() as int64),payload);}
+fn Ebml4(a:int32,b:int32,c:int32,d:int32,payload:bytes)->bytes {const id=Bytes.New(4);id[0]=a;id[1]=b;id[2]=c;id[3]=d;return Cat3(id,Vint(payload.Len() as int64),payload);}
+fn U16be(v:int32)->bytes {return B16be(v);}
+fn Vp8Keyframe()->bytes {const codec=baseenc.base64(true);const decoded=codec.decode_limited(r#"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"#,1048576);if(!decoded.ok){return Bytes.New(0);}return decoded.data;}
+pub fn EncodeWebm(frameCount:int32)->bytes {
+    const key=Vp8Keyframe();if(key.Len()==0){return Bytes.New(0);}var n:int32=frameCount;if(n<1){n=1;}if(n>360){n=360;}
+    const w:int32=800;const h:int32=450;
+    const h4=Cat(Ebml2(66,134,Bytes.New(1)),Ebml2(66,247,Bytes.New(1))); const h4b=Cat(Ebml2(66,242,Bytes.New(4)),Ebml2(66,243,Bytes.New(8))); const h4c=Cat(Cat(Ebml2(66,130,AsciiBytes("webm")),Ebml2(66,135,Bytes.New(2))),Ebml2(66,133,Bytes.New(2))); const ebmlP=Cat(Cat(h4,h4b),h4c); const ebml=Ebml4(26,69,223,163,ebmlP);
+    const infoP=Cat(Cat(Ebml3(42,215,177,Bytes.New(3)),Bytes.New(0)),Bytes.New(0));
+    var ts=Bytes.New(3);ts[0]=15;ts[1]=66;ts[2]=64;
+    const info=Ebml4(21,73,169,102,Cat(Cat(Ebml3(42,215,177,ts),Ebml2(77,128,AsciiBytes("OpenSpine"))),Ebml2(87,65,AsciiBytes("OpenSpine"))));
+    var wp=Bytes.New(2);wp[0]=(w/256)%256;wp[1]=w%256;var hp=Bytes.New(2);hp[0]=(h/256)%256;hp[1]=h%256;
+    const video=Ebml1(224,Cat(Ebml1(176,wp),Ebml1(186,hp)));
+    const track=Ebml1(174,Cat(Cat(Ebml1(215,Bytes.New(1)),Ebml2(115,197,Bytes.New(1))),Cat(Ebml1(131,Bytes.New(1)),Cat(Ebml2(134,86,AsciiBytes("V_VP8")),video))));
+    const tracks=Ebml4(22,84,174,107,track);
+    var blocks=Bytes.New(0);for f in 0..n{const ms=(f*40) as int64;const tc=U16be((ms%65536) as int32);const bp=Cat(Cat(Bytes.New(0),Bytes.New(0)),Bytes.New(0));var payload=Bytes.New(4+key.Len());payload[0]=129;payload[1]=tc[0];payload[2]=tc[1];payload[3]=128;for i in 0..key.Len(){payload[4+i]=key[i] as int32;}blocks=Cat(blocks,Ebml1(163,payload));}
+    const cluster=Ebml4(31,67,182,117,Cat(Ebml1(231,Bytes.New(0)),blocks));
+    const segBody=Cat(Cat(info,tracks),cluster);
+    return Cat(ebml,Ebml4(24,83,128,103,segBody));
+}

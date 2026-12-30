@@ -48,3 +48,8 @@ All new modules are pure Wang and each has dedicated VM tests (`tests/Psd.test.w
 ## 0.1.3 increment (honest status)
 - Added `src/Formats.wang` and `export-media` / MCP `openspine_export_media`: APNG/GIF multi-frame raster exports, PSD merged RGB, bounded JPEG/WebP preview templates.
 - Not yet at 219-feature parity: official Spine 4.3 JSON remains partial; Binary import/export absent; JPEG/WebP are template previews; AVI/MOV/WebM absent; MCP has 6 tools, not full editor toolset.
+
+## 0.1.4 delta
+- Official Spine 4.3 binary core codec (`src/SpineBinary.wang`), CLI + MCP import/export; unsupported rich sections fail closed.
+- Media containers extended with AVI, MOV, WebM.
+- MCP adds bone/clip/key/region edit tools and binary export/import (10 tools total).

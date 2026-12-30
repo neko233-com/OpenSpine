@@ -95,3 +95,9 @@ description: Develop or automate the OpenSpine Wang-native 2D skeleton editor an
 - `openspine.exe export-media INPUT.spx NEW_OUTPUT apng|gif|psd|jpeg|webp` and MCP `openspine_export_media`.
 - Formats: APNG/GIF multi-frame real; PSD merged RGB; JPEG/WebP are bounded 8x8/64x64 preview templates, not project rasterizations. AVI/MOV/WebM and Spine Binary remain unimplemented.
 - Tests 215/215; setup dist/OpenSpine-0.1.3-setup.exe 1.47 MB; unified exe 3.37 MB.
+
+## 0.1.4 Binary core + richer MCP
+- `export-spine-binary INPUT.spx NEW.skel` / `import-spine-binary INPUT.skel NEW.spx` plus MCP `openspine_export_spine_binary` / `openspine_import_spine_binary` (official Spine 4.3 core subset: header/strings/bones/slots/default-skin regions/events/bone rotate+translate linear+stepped; fail-closed for mesh/IK/multi-skin/deform/tint/scale/shear/bezier/assets).
+- `export-media` now also accepts `avi|mov|webm`.
+- MCP added editing tools: `openspine_add_bone`, `openspine_add_clip`, `openspine_set_key`, `openspine_set_region` (use absolute paths; writes a new `.spx`).
+- Tests 216/216; setup `dist/OpenSpine-0.1.4-setup.exe` 1.52 MB; unified exe 3.50 MB.

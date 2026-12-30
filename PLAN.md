@@ -64,3 +64,6 @@ fixtures are original synthetic bounded data.
 - Added src/Formats.wang pure-Wang rasterizer and container writers: APNG (real multi-frame chunks), GIF89a (per-frame LZW, 3-frame decode verified), PSD (uncompressed RGB merged), bounded JPEG/WebP preview templates. CLI export-media and MCP openspine_export_media wired.
 - Formats.test.wang 1/1; full suite 215/215; setup dist/OpenSpine-0.1.3-setup.exe 1.47 MB; unified exe 3.37 MB.
 - Remaining parity gaps (not claimed complete): Spine 4.3 Binary import/export, full Spine JSON curve/mesh/skin/event coverage, rasterized JPEG/WebP, AVI/MOV/WebM/real animated HTML, complete MCP editing toolset.
+
+## 0.1.4
+- Added pure-Wang Spine 4.3 binary core codec, CLI/MCP binary import/export, AVI/MOV/WebM containers, and MCP edit tools. Full 219-item SpineEditorX parity is not yet claimed.
