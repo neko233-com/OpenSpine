@@ -12,14 +12,15 @@ short silent skeleton previews in ten formats and convert still images.
 Use `export-media examples/ClockworkBird.spx Bird.webm webm` for a sample
 or `convert-image Input.png New.webp` for lossless WebP. Use new paths.
 
-## Try 0.2.0 on Windows x64
+## Try 0.2.0 on Windows x64 or Apple ARM64
 
 Place the x64 MSI beside `install.ps1` and run `.\install.ps1`. It uses
 `D:\IDE\OpenSpine` and selects `C:\IDE\OpenSpine` only if D is absent.
-On Apple ARM64 place the CLI DMG beside `install.sh` and run `sh ./install.sh`.
+On Apple ARM64 place the DMG beside `install.sh` and run `sh ./install.sh`.
 Both packages are unsigned. See [installation instructions](docs/WindowsDistribution.md).
 
-On Windows open the installation directory and double-click
+On macOS open `~/Applications/OpenSpine.app`. To verify the installed window,
+run `~/.local/bin/openspine desktop-check`. On Windows open the installation directory and double-click
 `openspine.exe` for a sample, select **Animation**, then click the ruler
 or press Space. Use **Modeling** to edit the setup pose. Saving is explicit.
 The same executable serves desktop, CLI and newline-delimited MCP.
@@ -33,8 +34,8 @@ The same executable serves desktop, CLI and newline-delimited MCP.
 ```
 
 For a source build see [stock desktop setup](docs/StockDesktop.md).
-Windows uses a self-drawn CPU window. Linux and macOS deliver the
-headless entry including the same CPU workspace PNG export. The supplied
+Windows x64 and Apple ARM64 use the same self-drawn CPU editor. Linux
+uses the headless entry with CPU workspace PNG export. The supplied
 Noto Sans SC font is distributed with its OFL license.
 
 ## Core CLI
@@ -66,7 +67,7 @@ origin is approximately (97.78518, 16.82324).
 
 Use the Windows x64 MSI for the unified editor, CLI and MCP.
 [Distribution instructions](docs/WindowsDistribution.md) describe the pure
-Wang installer build, MSI tests and Apple ARM64 CLI DMG.
+Wang installer build, MSI tests and Apple ARM64 DMG.
 
 ## Development and evidence
 

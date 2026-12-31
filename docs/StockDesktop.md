@@ -1,5 +1,13 @@
 # OpenSpine 0.2.0 stock desktop build
 
+Wang 1.1.0 46006d7b supplies the Apple ARM64 AppKit CPU window and the
+Windows x64 Win32 CPU window. Both use the same Wang editor, 128/256 pixel
+tiles and bundled Noto Sans SC. Follow [installer builds](WindowsDistribution.md)
+for the exact package procedure. Run `openspine desktop-check` on the installed
+executable for two native paints, a resize and complete tile readback.
+The Mac profile uses logical points, a single window and committed text.
+Retina backing scale, full IME composition and physical input remain unverified.
+
 Use PowerShell 7 for the Windows steps. The historical Windows desktop snapshot uses the exact
 Wang 1.1.0 local candidate identified by [StockWindows.json](../profiles/StockWindows.json).
 The source revision is `cbc0c2f80b5b16fc73388fc451912b3cd1f9c2ad` in the

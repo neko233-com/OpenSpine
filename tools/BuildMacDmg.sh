@@ -6,7 +6,7 @@ umask 077
 [ "$#" -eq 3 ] || { echo 'usage: BuildMacDmg.sh editor EXPECTED_SHA256 NEW_DIRECTORY' >&2; exit 2; }
 : "${OPENSPINE_WANG:?set OPENSPINE_WANG to the reviewed Apple ARM64 compiler}"
 [ "$(uname -sm)" = 'Darwin arm64' ] || exit 2
-[ "$(shasum -a 256 "$OPENSPINE_WANG" | cut -d' ' -f1)" = fff5431c06c1477766a6b2aba485f7a571c215c5ebc6a3440730a7df621a4091 ] || {
+[ "$(shasum -a 256 "$OPENSPINE_WANG" | cut -d' ' -f1)" = e78c4657f8cf0e3dde13ed68b65759aab4144fa6e2f7fa965314dba8b83dc054 ] || {
     echo 'Unexpected Apple compiler digest' >&2; exit 1;
 }
 case "$3" in /*|*/../*|../*|./*|*/./*|*/|*//*) echo 'Use a new repository-relative output directory' >&2; exit 2;; esac
@@ -17,10 +17,31 @@ cleanup() {
     for f in openspine-package openspine-package.o openspine-package.whm wang.pack.json; do
         if [ -f "$stage/$f" ]; then rm "$stage/$f"; fi
     done
+    if [ -d "$stage/fonts" ]; then
+        for f in NotoSansSC-Regular.ttf OFL-NotoSansSC.txt; do
+            if [ -f "$stage/fonts/$f" ]; then rm "$stage/fonts/$f"; fi
+        done
+        rmdir "$stage/fonts"
+    fi
     rmdir "$stage"
 }
 trap cleanup EXIT
 trap 'exit 1' INT TERM HUP
+# Resolve only the application lock. Copy the two pinned resources to
+# private staging because the Wang author never reads outside this project.
+root_lock=$(shasum -a 256 wang.lock)
+packages=$("$OPENSPINE_WANG" get .)
+[ "$root_lock" = "$(shasum -a 256 wang.lock)" ]
+mkdir "$stage/fonts"
+while IFS= read -r line; do
+    pkg=$(printf '%s' "$line" | sed 's/^ *//')
+    [ -f "$pkg/fonts/NotoSansSC-Regular.ttf" ] || continue
+    [ ! -f "$stage/fonts/NotoSansSC-Regular.ttf" ] || exit 1
+    cp "$pkg/fonts/NotoSansSC-Regular.ttf" "$pkg/fonts/OFL-NotoSansSC.txt" "$stage/fonts/"
+done <<PACKAGES
+$packages
+PACKAGES
+[ -f "$stage/fonts/NotoSansSC-Regular.ttf" ]
 lock=$(shasum -a 256 tools/installer/wang.lock)
 if [ "${INSTALL_EXACT:-0}" = 1 ]; then
     rev=cb9a424e23835731bbcb5dc4d5a13f923e4a146a
@@ -29,5 +50,5 @@ fi
 [ "$(shasum -a 256 tools/installer/wang.lock)" = "$lock" ]
 "$OPENSPINE_WANG" build-bin tools/installer --mode server --no-plugins -o "$stage"
 [ "$(shasum -a 256 tools/installer/wang.lock)" = "$lock" ]
-"$stage/openspine-package" macos-arm64 "$version" "$1" "$2" "$(dirname "$1")" "$3"
+"$stage/openspine-package" macos-arm64 "$version" "$1" "$2" "${stage#"$PWD/"}" "$3"
 tools/VerifyMacDmg.sh "$3/OpenSpine-$version-macos-arm64.dmg" "$3/OpenSpine.manifest"

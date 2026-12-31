@@ -61,7 +61,7 @@ coherent feature wave. No private source or assets in public commits.
 
 ## 安装和交付
 
-- 只交付 Windows x64 MSI、macOS ARM64 CLI DMG 和当前校验信息。使用
+- 只交付 Windows x64 MSI、macOS ARM64 图形版 DMG 和当前校验信息。使用
   [分发手册](docs/WindowsDistribution.md) 和 [桌面说明](docs/StockDesktop.md)。
   不打 ZIP、独立 CAB、安装 EXE。历史 WPCI 只用于追溯，禁止用它执行安装或卸载。
 - 显式 CWANG=0。打包项目使用自身的 v3 锁。Windows 独立核对
@@ -73,6 +73,10 @@ coherent feature wave. No private source or assets in public commits.
   仅没有 D 盘时才选 C:\IDE\OpenSpine。不可写、冲突或剩余空间不足不得改盘重试。
   使用系统 MSI 服务，禁止自定义执行动作、自动启动、强制重启、接管用户目录。
   Mac 只读挂载后核对文件、权限和卸载状态，拒绝覆盖。发布时更新脚本中的独立摘要。
+- 两个平台都从 src/EditorMain.wang 构建。Mac 内置 AppKit 窗口由 Wang 提供，
+  应用不链接外部桥接库。DMG 须带字体和 OFL，HFSX16 声明载荷上限 15 MiB。
+  安装后运行 desktop-check，核对两次真实绘制、分块回读、尺寸变化和退出状态。
+  Windows 按编码后的主键排序整表，保留安装失败的动作诊断，清理临时日志。
 - 测试只写自有隔离目录、临时 HOME 或一次性容器。分别记录编译、Wine、真实
   Windows、Mac 验证情况。未经真实环境验证，不宣称签名、修复、升级或回滚通过。
 - 维护 .gitignore。每轮验收后清理自己创建的挂载、容器、暂存、重复二进制和旧版

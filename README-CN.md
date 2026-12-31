@@ -11,7 +11,7 @@ OpenSpine 是用 Wang 编写的二维骨骼动画编辑器。它编辑原生 SPX
 
 ## 安装 OpenSpine
 
-Windows x64 使用 MSI。把安装包放在脚本旁，运行 `.\install.ps1`，默认安装到 `D:\IDE\OpenSpine`，仅没有 D 盘时使用 `C:\IDE\OpenSpine`。Git Bash 也可运行 `sh ./install.sh`。macOS ARM64 使用 DMG，运行 `sh ./install.sh` 安装命令行程序。两种安装包尚未签名。详见[安装和打包说明](docs/WindowsDistribution.md)。
+Windows x64 使用 MSI。把安装包放在脚本旁，运行 `.\install.ps1`，默认安装到 `D:\IDE\OpenSpine`，仅没有 D 盘时使用 `C:\IDE\OpenSpine`。Git Bash 也可运行 `sh ./install.sh`。macOS ARM64 使用 DMG，运行 `sh ./install.sh` 安装图形编辑器和命令行程序。打开 `~/Applications/OpenSpine.app` 即可编辑，运行 `~/.local/bin/openspine desktop-check` 可检查窗口绘制和缩放。两种安装包尚未签名。详见[安装和打包说明](docs/WindowsDistribution.md)。
 
 ## 直接使用 0.2.0
 
@@ -25,7 +25,7 @@ Windows x64 使用 MSI。把安装包放在脚本旁，运行 `.\install.ps1`，
 ./openspine.exe mcp
 ```
 
-Windows x64 的窗口、CLI 和 MCP 共用一个二进制。Linux 和 macOS 构建使用无窗口入口，可用同一套 CPU 绘制代码导出工作区 PNG。Windows 安装包内的 Noto Sans SC 附有 OFL 许可。
+Windows x64 和 macOS ARM64 的窗口、CLI 和 MCP 共用同一入口。Linux 构建使用无窗口入口，可用同一套 CPU 绘制代码导出工作区 PNG。两种安装包内的 Noto Sans SC 附有 OFL 许可。
 
 从源码构建请使用已核验的 Wang 1.1.0 候选编译器和仓库的 v3 依赖锁，详见[构建说明](docs/StockDesktop.md)。
 

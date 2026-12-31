@@ -11,11 +11,11 @@
 | 自动化与大工程 | [批量协议](AgentBatch.md)、[IndexedProject](../src/IndexedProject.wang)、[Store](../storage/src/Store.wang) | Batch、IndexedProject、Storage。检查旧计划、坏页、跨行修改和目标冲突 |
 | 骨架预览与静态转码 | [Formats](../src/Formats.wang)、[ImageConvert](../src/ImageConvert.wang)、[Main](../src/Main.wang)、[Mcp](../src/Mcp.wang) | VisualMedia、VisualOnly、VerifyVisualCli |
 | 纹理、裁切、变形与动画 | [运行时](../runtime/README.md)、[编辑器](Editor.md)、[场景样例](../tools/typed-preview/profiles/Media/README.md) | AtlasFrame、SceneTextures、Deform、独立运行时消费者和场景逐帧样例 |
-| 窗口与交付 | [StockDesktop](StockDesktop.md)、[Windows 编译器清单](../profiles/StockWindows.json)、独立 Dev 配置 | 分开核验普通入口、Dev 权限、内存回放、真实可见窗口及便携包 |
+| 窗口与交付 | [StockDesktop](StockDesktop.md)、[Windows 编译器清单](../profiles/StockWindows.json)、独立 Dev 配置 | 分开核验普通入口、Dev 权限、内存回放、真实可见窗口及安装包 |
 
 ## 工具链和锁
 
-当前工具链为 Wang 1.1.0 候选源码 `96c6d9b5b18b9aa136bda212fbab8bc1e2934c90`。核对上游 `2019326c` 后确认增量仅为文档。Apple ARM64 本地编译器 SHA-256 为 `f37aa5272de049fdd05b76d8446acfcab74ff9e266ece740753f46e78a606a3f`。独立核对目标平台、来源、版本和摘要。Windows 旧版桌面快照仍见 StockWindows.json，新打包入口需要显式提供 Windows 编译器及其独立摘要。不要替换系统工具链。
+当前工具链为 Wang 1.1.0 候选源码 `46006d7bcb42d063bafcc1584d32ce6c0ab0bcd5`。Apple ARM64 本地编译器 SHA-256 为 `e78c4657f8cf0e3dde13ed68b65759aab4144fa6e2f7fa965314dba8b83dc054`。独立核对目标平台、来源、版本和摘要。Windows 旧版桌面快照仍见 StockWindows.json，新打包入口需要显式提供 Windows 编译器及其独立摘要。不要替换系统工具链。
 
 在仓库根目录的独立 shell 中执行以下命令。示例使用已核验的本地路径。其他机器将 OPENSPINE_WANG 指到自行核验的同一源码版本。所有子进程继承 CWANG=0。PowerShell 先设 `$env:CWANG='0'`。
 
@@ -104,7 +104,14 @@ cp -R src runtime storage tests examples wang.toml wang.lock "$work/frozen/"
 
 ## 安装包和命令行安装
 
-遵循 [MSI 和 DMG 分发说明](WindowsDistribution.md)。交付仅包含当前 Windows x64 MSI 和 macOS ARM64 CLI DMG。根 install.ps1 与 install.sh 使用已核验的包摘要。Windows 优先 D 盘，仅无 D 盘才使用 C 盘。任何写入失败都不得改盘重试。打包工程按已发布 v3 锁和独立核验的共享 Cabinet 源文件构建，32 MiB 载荷上限足以容纳字体和许可。复核单文件、总量、32 KiB 跨界和尾块、MSI 独立解包、Wine 和真机区别、DMG 只读挂载和卸载。每次验证后清理自己的临时目录、容器、中间安装包与过期输出。禁止旧安装器、自动迁移和未授权现场安装。
+遵循 [MSI 和 DMG 分发说明](WindowsDistribution.md)。交付仅包含当前 Windows x64 MSI 和 macOS ARM64 图形版 DMG。根 install.ps1 与 install.sh 使用已核验的包摘要。Windows 优先 D 盘，仅无 D 盘才使用 C 盘。任何写入失败都不得改盘重试。打包工程按已发布 v3 锁和独立核验的共享 Cabinet 源文件构建，32 MiB 载荷上限足以容纳字体和许可。复核单文件、总量、32 KiB 跨界和尾块、MSI 独立解包、Wine 和真机区别、DMG 只读挂载和卸载。每次验证后清理自己的临时目录、容器、中间安装包与过期输出。禁止旧安装器、自动迁移和未授权现场安装。
+
+### 真实窗口和安装服务
+
+- 桌面入口为 `src/EditorMain.wang`。无参数打开样例，`desktop-check` 只创建内存样例，在两种尺寸下等待系统绘制修订号追上当前提交，逐块比对内容后关闭。命令退出码必须为 0，且需要两条 painted 记录。不向用户窗口注入事件。
+- Mac 应用内字体放在 `Contents/Resources/fonts`。在应用目录之外调用二进制，避免工作目录中的字体掩盖漏包。工作区探针必须同时产出三个新画面，文件缺失时检查字体、根目录和写入权限。屏幕使用逻辑点坐标，本轮未验收输入法组合文本。
+- 使用 [Windows 验收工作流](../.github/workflows/windows-msi.yml) 在独立的 Windows Server 2025 环境构建并安装。核对两个 NTFS 目标、全部成员、HKCU 路径、样例、冲突和卸载后的额外工程。工作流不上传安装包。分别记录源码提交、编译器摘要、安装包摘要和运行环境。
+- MSI 1603 先看失败动作附近的安装服务诊断。检查 _Tables、_Columns 与业务表的编码主键顺序，特别是重复使用字符串编号的 AppSearch。只调整行序，保留每个动作原有的 Sequence 和 Condition。布局变化需更新包 GUID 种子。
 
 ## 故障处理与交付
 
@@ -116,4 +123,4 @@ cp -R src runtime storage tests examples wang.toml wang.lock "$work/frozen/"
 | 目标平台缺少窗口或链接能力 | 记录目标和具体后端。可分别验证 CLI、CPU 回放、跨平台链接。不能把这些写成可见窗口实测 |
 | 准备交付 | 核对 `git diff --check`、源码范围、许可证和 SHA-256。仅保留当前产物与验证记录。清理自己创建的独立工作目录，禁止通配删除用户目录。未经授权不推送、打标签或发布 |
 
-当前未覆盖通用整段场景视频、超大工程常驻分页求值、多写者并发、macOS 可见窗口、完整字体塑形、实体输入法及跨平台 GPU 验收。更新本页时把新通过的范围和仍然缺少的证据分开写。
+当前未覆盖通用整段场景视频、超大工程常驻分页求值、多写者并发、macOS Retina 原生像素密度、完整字体塑形、实体输入法及跨平台 GPU 验收。更新本页时把新通过的范围和仍然缺少的证据分开写。

@@ -19,12 +19,12 @@ Windows 入口检查逻辑驱动器列表，无论 D 盘只读、已满或不可
 .\install.ps1 -Dir 'E:\Tools\OpenSpine' -Msi $Package -Sha256 $ReviewedHash
 ```
 
-macOS 当前交付 CLI 和 MCP。脚本只读挂载镜像，检查应用标识和可执行权限，复制到同一父目录中的临时目录，逐文件比对，卸载镜像后发布。自定义目录时不创建链接。已有应用或命令冲突直接退出。也可以直接打开 DMG，手动将应用拷贝到自有目录，从终端调用内部命令。不要关闭 Gatekeeper。
+macOS 提供图形编辑器、CLI 和 MCP。双击 OpenSpine.app 进入编辑器。脚本只读挂载镜像，检查应用标识和可执行权限，复制到同一父目录中的临时目录，逐文件比对，卸载镜像后发布。自定义目录时不创建链接。已有应用或命令冲突直接退出。也可以直接打开 DMG，手动将应用拷贝到自有目录，从终端调用内部命令。不要关闭 Gatekeeper。
 
 ```sh
 sh ./install.sh --plan
 sh ./install.sh --package "$DMG" --sha256 "$REVIEWED_SHA" --dir "$HOME/Tools/OpenSpine.app"
-"$HOME/Applications/OpenSpine.app/Contents/MacOS/openspine" production-check
+"$HOME/Applications/OpenSpine.app/Contents/MacOS/openspine" desktop-check
 ```
 
 最后一行适用于默认安装位置。移除时仅处理自己确认的应用和对应命令链接。先移走其中的自有工程。Linux 当前没有安装包。
@@ -33,7 +33,7 @@ sh ./install.sh --package "$DMG" --sha256 "$REVIEWED_SHA" --dir "$HOME/Tools/Ope
 
 在仓库根目录使用[已核验的 Wang 编译器](AgentGuide.md)与显式 CWANG=0。复用同一源码已验证的 Release，禁止 Dev、其他工具链、媒体工具或外部 C。程序和校验信息保留在 build 下，Git 不收录二进制。不要归档旧版本。仓库中历史收据只用于追溯。
 
-[独立打包工程](../tools/installer/wang.toml) 通过 [v3 锁](../tools/installer/wang.lock) 固定 wang-pc-installer 的 Installer 和 Dmg 到 2a8a66465a1f706ecc8fd654d2326489ab5f979c。它们不进入应用依赖图。Windows 另需同级 wang-pc-installer 的 4b1646dbd29368c36bea50dfe05880e86f039734，或用 InstallerSource 指到该检出目录。BuildWindowsMsi 在新建的隔离工程中核对 msi/src/Cabinet.wang 原始 SHA-256，保持已发布依赖锁不变。该提交目前仅在本地。首次获取锁定依赖时才加 InstallExact。
+[独立打包工程](../tools/installer/wang.toml) 通过 [v3 锁](../tools/installer/wang.lock) 固定 wang-pc-installer 的 Installer 和 Dmg 到 cb9a424e23835731bbcb5dc4d5a13f923e4a146a。它们不进入应用依赖图。Windows 另需同级 wang-pc-installer 的 同一提交，或用 InstallerSource 指到该检出目录。BuildWindowsMsi 在新建的隔离工程中核对 msi/src/Cabinet.wang 原始 SHA-256，保持已发布依赖锁不变。首次获取锁定依赖时才加 InstallExact。
 
 ## Windows x64
 
@@ -55,7 +55,7 @@ $env:CWANG = '0'
 
 1. PlanWindows 计算 16 个成员的规范清单。检查 x64 PE、字体、OFL、图标、文档、配置和四个样例。预演不会授权对用户安装执行操作。独立调用 InstallerPlan 仅在需要诊断本机配方时使用。
 2. Wang 对每个输入持有读取句柄，按 32 KiB 数据块边界读取并与清单摘要比对。共享 Cabinet 模块写入一个内嵌 CAB，逐块填入校验和。普通和本地化 CAB 计划的总量上限为 32 MiB。旧 WMSI1/2 请求的 4 MiB 限制不参与该流程。应用单个成员另限 16 MiB。
-3. MsiDatabase 写入 14 张安装表、字符串池和摘要。Compound 写入 CFB v3、MiniFAT、FAT 与 DIFAT。用确定的产品、组件和包标识。布局变动时更新包标识种子。逐块回读全部 MSI 后才发布新目录。禁止另发 CAB、便携压缩包或安装 EXE。
+3. MsiDatabase 写入 15 张安装表、字符串池和摘要。[AppSearch](https://learn.microsoft.com/en-us/windows/win32/msi/appsearch-action) 依赖 Signature 表结构，目录搜索不添加同名文件行。Compound 写入 CFB v3、MiniFAT、FAT 与 DIFAT。用确定的产品、组件和包标识。布局变动时更新包标识种子。逐块回读全部 MSI 后才发布新目录。禁止另发 CAB、便携压缩包或安装 EXE。
 4. Windows Installer 负责当前用户安装、产品登记、HKCU 安装路径和卸载。仅用标准动作，不注册文件关联，不自动启动，不强制升级。旧 WPCI 的安装、卸载继续关闭。不得把空目标预演、无签名收据或 Wine 测试当作 Windows 真机验收。
 
 ## macOS ARM64
@@ -63,10 +63,11 @@ $env:CWANG = '0'
 ```sh
 export CWANG=0
 export OPENSPINE_WANG="$PWD/build/stock-mac/wang"
-tools/BuildMacDmg.sh build/stock-mac/release/openspine "$CLI_SHA256" build/stock-mac/macos-arm64
+"$OPENSPINE_WANG" build-bin src/EditorMain.wang --no-plugins -o build/stock-mac/release
+tools/BuildMacDmg.sh build/stock-mac/release/openspine "$EDITOR_SHA256" build/stock-mac/macos-arm64
 ```
 
-CLI 路径为编译阶段示例。打包完成并验收后清理该临时输入。Wang 写入 HFSX、APM 和 UDIF。16 MiB 卷最多容纳 12 MiB 载荷。当前 13 项包括 CLI、Info.plist、文档、许可和样例。字体加 CLI 超出该预算，使用 export-workspace 需显式传入锁定的字体。样例在 Contents/Resources/examples。VerifyMacDmg 独立检查 CRC、只读挂载、标识、版本、文件集合、逐文件摘要、644/755 权限和卸载后摘要。
+EDITOR_SHA256 是经核验的编辑器摘要。脚本从根锁取得字体，打包器独立核对字体和许可摘要。打包完成并验收后清理该临时输入。Wang 写入 HFSX、APM 和 UDIF。16 MiB 卷最多容纳 15 MiB 载荷。当前 15 项包括桌面程序、Info.plist、字体、文档、许可和样例。样例在 Contents/Resources/examples。VerifyMacDmg 独立检查 CRC、只读挂载、标识、版本、文件集合、逐文件摘要、644/755 权限和卸载后摘要。
 
 ## 验收和清理
 

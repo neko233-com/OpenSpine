@@ -44,7 +44,9 @@ while IFS="$(printf '\t')" read -r file size sha; do
 done <<ROWS
 $(tail -n +11 "$manifest")
 ROWS
-[ "$count" -gt 0 ] && [ "$count" = "$(sed -n '10p' "$manifest")" ] || exit 1
+[ -f "$mountpoint/OpenSpine.app/Contents/Resources/fonts/NotoSansSC-Regular.ttf" ]
+[ -f "$mountpoint/OpenSpine.app/Contents/Resources/fonts/OFL-NotoSansSC.txt" ]
+[ "$count" -eq 15 ] && [ "$count" = "$(sed -n '10p' "$manifest")" ] || exit 1
 [ "$(find "$mountpoint/OpenSpine.app" ! -type d | wc -l | tr -d ' ')" = "$count" ]
 hdiutil detach "$mountpoint"
 attached=0
