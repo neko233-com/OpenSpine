@@ -43,7 +43,9 @@ description: Develop or automate the OpenSpine Wang-native 2D skeleton editor an
 
 Follow the [project guide](../../../docs/SpineProject.md). Use CWANG=0 without
 the official editor or its CLI. Inspect a supported source .spine and bind
-the new equal-width animation name to its payload digest. Verify untouched
+the new equal-width animation name to its payload digest. For inline 4.3.00
+mesh edits, inspect the slot and boneRefs, then use edit-spine-mesh with
+a digest-bound JSON patch. Run SpineProjectMesh.test.wang. Verify untouched
 bytes and keep relative images. SPX, SVG and particle sources stay editable.
 Use --prepare for 4.3 JSON and loose images. Test with VerifySpine43.sh.
 Report synthetic records separately from verified native project samples.

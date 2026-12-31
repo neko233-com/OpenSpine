@@ -8,7 +8,7 @@
 
 | 任务 | 入口和约束 | 首选验证 |
 | --- | --- | --- |
-| 已有 .spine 改名、4.3 导入数据、矢量绑定和粒子换帧 | [工程手册](SpineProject.md)，禁止调用官方编辑器，按产物类型单独验收 | SpineProject.test.wang、Vector.test.wang、VerifySpine43.sh |
+| 已有 .spine 改名与网格修改、4.3 导入数据、矢量绑定和粒子换帧 | [工程手册](SpineProject.md)，禁止调用官方编辑器，按产物类型单独验收 | SpineProject.test.wang、SpineProjectMesh.test.wang、Vector.test.wang、VerifySpine43.sh |
 | Atelier 发布到普通 Spine 播放器 | [Spine43.sh 与 BlackEngine 验证](SpineDelivery.md)，仅导出受支持的单页网格，按需烘焙粒子 | verify-atelier.sh、VerifyBlackEngine.sh、CanvasTexture、Atelier |
 | 工作色彩空间与宿主对接 | [Gamma、Linear 与校准](ColorSpace.md)、[运行时](../runtime/src/ColorSpace.wang)。CLI 用 set-color-space，新建输出。MCP 用 openspine_set_color_space 的 path、output 和 space | ColorSpace、Tint、Atelier。核对 sRGB 图集和数值图不变、混合差异、复位与外部引擎证据 |
 | 单图四足和翼兽、粒子、深度、试镜 | [制作与验证](../examples/Atelier/README.md)、[原生参数](../runtime/src/Avatar.wang)、[粒子](../runtime/src/Particles.wang) | Atelier.test、verify-atelier.sh、Web 逐帧复位和 ParticleProbe |

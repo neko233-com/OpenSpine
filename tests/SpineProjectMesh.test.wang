@@ -1,0 +1,55 @@
+import "../src/SpineProjectMesh.wang" as Mesh;
+import "../src/SpineProject.wang" as Native;
+import Deflate;
+
+// Single triangle, two binding references, one clip. No external project data.
+fn Payload(first:string)->string{
+    const prefix="36010200110102";const xy="01110104";
+    const rest=prefix+"3f80000000000000"+xy+"3f80000000000000000000003f800000";
+    return "3fb020b020342e332e30b001011b000f01010b01"+
+        "0d0111000301014669ee02020301041e01ffffffff051e01ffffffff0701082e011c0c110106"+
+        "00000000000000003f80000000000000000000003f8000000d2f0103000000010002"+
+        "0e01103f800000113f8000001a001b0022002400070c08100106000202040004"+
+        "09000000000a3f8000000b3f8000001300000000143f800000153f8000001c470105002e07"+
+        "010f01020c020c03020f0103"+prefix+first+rest+rest+
+        "0311010c"+Crypto.HexEncode(Bytes.New(48))+"04001e011f1e01ffffffff2508000601014669ee04000501"+
+        "070f010112010a0003010149646ce5020f0100000000";
+}
+fn Original()->string{return Payload("3f0000003f0000000111010400000000000000003f80000040000000");}
+fn Data(hex:string)->bytes{
+    const z=Deflate.CompressRaw(hex);Assert(z.Ok);return Crypto.HexDecodeBytes(z.Hex);
+}
+fn Patch(rows:string)->bytes{
+    return (r#"{"payloadSha256":""#+Crypto.Sha256Hex(Original())+r#"","edits":["#+rows+"]}").AsBytes();
+}
+@Test
+fn WeightedNativePatchPreservesOtherBytes(){
+    const input=Data(Original());
+    const inspect=Mesh.Process(input,"Fin",false,b"");
+    AssertEq(inspect.Error,"");Assert(inspect.Report.Contains(r#""boneRefs":[2,3]"#));
+    const edit=Patch(r#"{"slot":"Fin","vertex":0,"weights":[0.75,0.25],"influence":1,"xy":[-2.5,0.125]}"#);
+    const output=Mesh.Process(input,"",true,edit);AssertEq(output.Error,"");
+    const expected=Payload("3f4000003e800000011101040000000000000000c02000003e000000");
+    const unpack=Deflate.InflateRawLimited(Crypto.HexEncode(output.Data),-1,4096);
+    Assert(unpack.Ok);AssertEq(unpack.Hex,expected);Assert(output.Report.Contains(Crypto.Sha256Hex(expected)));
+    Assert(Mesh.Process(output.Data,"",true,edit).Error.Contains("stale"));
+    AssertEq(Native.Process(output.Data,false,"","","").Error,"");
+}
+@Test
+fn RefuseInvalidBatchAndUnsupportedLayout(){
+    const input=Data(Original());
+    const row=r#"{"slot":"Fin","vertex":0,"weights":[0.75,0.25]}"#;
+    for bad in [row+","+row,row+","+row.Replace("Fin","Other"),row.Replace("0.75","0.76"),
+        row.Replace("0.75,0.25","1"),row.Replace("0.75,0.25","1.1,-0.1"),
+        row.Replace("0.75,0.25","0.5,0.5"),row.Replace("0.75,0.25","true,0"),
+        row.Replace("vertex","offset"),row.Replace("vertex","vertex\":0,\"vertex"),
+        r#"{"slot":"Fin","vertex":3,"weights":[0,1]}"#,r#"{"slot":"Fin","vertex":0,"xy":[0,0]}"#,
+        r#"{"slot":"Fin","vertex":0,"influence":2,"xy":[0,0]}"#]{
+        const refuse=Mesh.Process(input,"",true,Patch(bad));Assert(refuse.Error!="");AssertEq(refuse.Data.Len(),0);
+    }
+    for bad in [Original().Replace("0d2f0103000000010002","0d2f0103000000010003"),
+        Original().Replace("0c020c03","0c020c02"),Original().Replace("0311010c","0311010d"),
+        Original().Replace("3f0000003f000000","7fc000003f000000"),Original().Replace("4669ee0400","4669ef0400")]{
+        Assert(Mesh.Process(Data(bad),"",false,b"").Error!="");
+    }
+}

@@ -9,7 +9,8 @@ fixtures are original synthetic bounded data.
 
 [Spine 4.3 exchange](docs/SpineProject.md) runs in Wang without an editor.
 Equal-length animation renames preserve unrelated payload bytes in three
-public 4.3.00 projects. The 4.3.26 directory tests are synthetic. Building
+public 4.3.00 projects. The hero sample also supports digest-bound changes
+to weights and per-influence coordinates on five inline meshes. The 4.3.26 directory tests are synthetic. Building
 a private project graph from SPX and verifying a real 4.3.26 project remain
 open. The separate JSON and PNG path handles weighted mesh reordering,
 deform, constraints, skins, equipment swaps and baked particle keys.

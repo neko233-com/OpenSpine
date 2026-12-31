@@ -1,0 +1,280 @@
+// Fixed-width edits in the inline, UV-first 4.3.00 mesh layout.
+// Never infer bone identity from a table index or search for float values.
+import "./SpineProject.wang" as Project;
+import "./JsonFields.wang" as Fields;
+import JsonWire;
+import FileSystem;
+
+class Reader{
+    Data:bytes; At:int32; Limit:int32; Ok:bool;
+    fn Byte()->int32{
+        if(!self.Ok||self.At>=self.Limit){self.Ok=false;return 0;}
+        const b=self.Data[self.At];self.At+=1;return b;
+    }
+    fn Tag(tag:bytes)->bool{
+        if(!self.Ok||self.At+tag.Len()>self.Limit||!Project.Match(self.Data,self.At,tag)){
+            self.Ok=false;return false;
+        }
+        self.At+=tag.Len();return true;
+    }
+    fn Count()->int32{
+        const a=self.Byte();if(a<128){return a;}
+        const b=self.Byte();if(b==0||b>=128){self.Ok=false;return 0;}
+        return a-128+128*b;
+    }
+    fn Number()->float64{
+        var bits:int64=0;
+        for k in 0..4{bits=bits*256+(self.Byte() as int64);}
+        // Reject NaN and infinity before any ordered comparisons in the VM.
+        if((bits/8388608)%256==255){self.Ok=false;return 0.0;}
+        const v=Math.Float32FromBits(bits as uint32) as float64;
+        if(!(v>= -1000000.0&&v<=1000000.0)){self.Ok=false;}
+        return v;
+    }
+}
+class Mesh{
+    Name:string; UV:int32; Triangles:int32; Hull:int32; Refs:[int32]; Rows:[int32]; End:int32;
+}
+class Table{Error:string;Items:[Mesh];}
+fn Invalid(reason:string)->Table{return new Table{Error:reason,Items:[]};}
+
+// Require both the slot and attachment names and every intervening field
+// boundary. A partial record is never returned as an editable mesh.
+fn Read(d:bytes,at:int32,limit:int32)->Mesh{
+    const r=new Reader{Data:d,At:at,Limit:limit,Ok:true};
+    var m=new Mesh{Name:"",UV:0,Triangles:0,Hull:0,Refs:[],Rows:[],End:0};
+    const name=Project.NameAt(r.Data,r.At);if(name==""){return m;}
+    m.Name=name;r.At+=name.AsBytes().Len();
+    if(r.Byte()!=2||r.Count()==0||!r.Tag(Crypto.HexDecodeBytes("0301041e01"))){return m;}
+    r.At+=4;if(!r.Tag(Crypto.HexDecodeBytes("051e01"))){return m;}
+    r.At+=4;if(r.Byte()!=7||r.Count()==0||!r.Tag(Crypto.HexDecodeBytes("082e011c0c1101"))){return m;}
+    const uv=r.Count();if(uv<6||uv>2048||uv%2!=0){return m;}
+    const n=uv/2;m.UV=r.At;
+    for i in 0..uv{const v=r.Number();if(!r.Ok||v<0.0||v>1.0){return m;}}
+    if(!r.Tag(Crypto.HexDecodeBytes("0d2f01"))){return m;}
+    const indices=r.Count();if(indices<3||indices>6144||indices%3!=0){return m;}
+    m.Triangles=indices/3;
+    var used:Map<int32,bool> = Map.New();
+    for i in 0..m.Triangles{
+        var a= -1;var b= -1;
+        for j in 0..3{
+            const v=r.Byte()*256+r.Byte();
+            if(!r.Ok||v>=n||v==a||v==b){return m;}
+            used.Set(v,true);b=a;a=v;
+        }
+    }
+    for i in 0..n{if(!used.Has(i)){return m;}}
+    if(r.Byte()!=14||r.Count()==0||r.Byte()!=16||r.Number()<=0.0||r.Byte()!=17||r.Number()<=0.0){return m;}
+    if(!r.Tag(Crypto.HexDecodeBytes("1a001b002200240007"))){return m;}
+    const h=r.Count();m.Hull=h/4;
+    if(h%4!=0||m.Hull<3||m.Hull>n||m.Triangles!=2*n-m.Hull-2||!r.Tag(Crypto.HexDecodeBytes("081001"))){return m;}
+    const edges=r.Count();if(edges%2!=0||edges>6144){return m;}
+    for i in 0..edges{
+        const v=r.Count();if(!r.Ok||v%2!=0||v>=uv){return m;}
+    }
+    if(!r.Tag(Crypto.HexDecodeBytes("09000000000a3f8000000b3f8000001300000000143f800000153f8000001c470105002e"))){return m;}
+    const object=r.Count();
+    if(object<2||!r.Tag(Crypto.HexDecodeBytes("010f01"))){return m;}
+    const size=r.Count();if(size<1||size>8){return m;}
+    for j in 0..size{
+        if(r.Byte()!=12){return m;}
+        const ref=r.Count();if(ref==0){return m;}
+        for k in 0..j{if(m.Refs[k]==ref){return m;}}
+        m.Refs.Push(ref);
+    }
+    if(!r.Tag(Crypto.HexDecodeBytes("020f01"))||r.Count()!=n){return m;}
+    const weightsTag=Crypto.HexDecodeBytes("360102001101");const xyTag=Crypto.HexDecodeBytes("011101");
+    for i in 0..n{
+        if(!r.Tag(weightsTag)||r.Count()!=size){return m;}
+        m.Rows.Push(r.At);var sum=0.0;
+        for j in 0..size{
+            const v=r.Number();if(!r.Ok||v<0.0||v>1.0){return m;}sum+=v;
+        }
+        if(Math.Abs(sum-1.0)>0.00001||!r.Tag(xyTag)||r.Count()!=2*size){return m;}
+        for j in 0..size*2{const v=r.Number();if(!r.Ok){return m;}}
+    }
+    if(!r.Tag(Crypto.HexDecodeBytes("031101"))||r.Count()!=n*size*2){return m;}
+    r.At+=n*size*8;
+    if(!r.Tag(Crypto.HexDecodeBytes("04001e"))||r.Byte()>1||!r.Tag(Crypto.HexDecodeBytes("1f1e01"))){return m;}
+    r.At+=4;
+    if(!r.Tag(Crypto.HexDecodeBytes("250800"))||r.Count()!=object-1||!r.Tag(Crypto.HexDecodeBytes("0101"))){return m;}
+    if(Project.NameAt(r.Data,r.At)!=name){return m;}
+    r.At+=name.AsBytes().Len();if(!r.Tag(Crypto.HexDecodeBytes("04000501"))){return m;}
+    m.End=r.At;return m;
+}
+fn Scan(d:bytes,limit:int32)->Table{
+    const t=new Table{Error:"",Items:[]};var end=0;var total=0;var tries=0;
+    const tag=Crypto.HexDecodeBytes("0d011100030101");
+    var names:Map<string,bool> = Map.New();
+    for i in 20..limit{
+        if(d[i]!=13||!Project.Match(d,i,tag)){continue;}
+        tries+=1;if(tries>512){return Invalid("too many slot records");}
+        const key=Project.NameAt(d,i+tag.Len()).ToLower();
+        if(key==""){continue;}
+        if(names.Has(key)||i<end){return Invalid("ambiguous slot record");}
+        names.Set(key,true);
+        const m=Read(d,i+tag.Len(),limit);if(m.End==0){continue;}
+        end=m.End;total+=m.Rows.Len()*m.Refs.Len();
+        if(t.Items.Len()>=64||total>8192){return Invalid("project mesh budget exceeded");}
+        t.Items.Push(m);
+    }
+    if(t.Items.Len()==0){return Invalid("no supported inline mesh records");}
+    return t;
+}
+
+fn Floats(d:bytes,at:int32,n:int32)->string{
+    const r=new Reader{Data:d,At:at,Limit:d.Len(),Ok:true};
+    var out="[";
+    for i in 0..n{if(i>0){out+=",";}out+=ToString(r.Number());}
+    return out+"]";
+}
+fn Describe(t:Table,d:bytes,hash:string,slot:string,changes:int32)->string{
+    var out=r#"{"version":"4.3.00","payloadSha256":""#+hash+r#"","editedVertices":"#+ToString(changes)+r#","supportedMeshes":["#;
+    var found=false;
+    for i in 0..t.Items.Len(){
+        const m=t.Items[i];if(slot!=""&&m.Name!=slot){continue;}
+        if(found){out+=",";}found=true;
+        out+=r#"{"slot":"#+Json.Stringify(Json.FromString(m.Name))+r#","vertexCount":"#+ToString(m.Rows.Len());
+        out+=r#","hull":"#+ToString(m.Hull)+r#","triangles":"#+ToString(m.Triangles)+r#","boneRefs":["#;
+        const n=m.Refs.Len();
+        for j in 0..n{if(j>0){out+=",";}out+=ToString(m.Refs[j]);}
+        out+="]";
+        if(slot!=""){
+            out+=r#","vertices":["#;
+            for j in 0..m.Rows.Len(){
+                if(j>0){out+=",";}
+                const at=m.Rows[j];
+                out+=r#"{"vertex":"#+ToString(j)+r#","uv":"#+Floats(d,m.UV+j*8,2);
+                out+=r#","weights":"#+Floats(d,at,n)+r#","xy":"#+Floats(d,at+4*n+4,2*n)+"}";
+            }
+            out+="]";
+        }
+        out+="}";
+    }
+    if(!found){return "";}
+    return out+"]}";
+}
+
+class Change{At:int32;Values:[float64];}
+class Plan{Error:string;Count:int32;Writes:[Change];}
+fn Reject(reason:string)->Plan{return new Plan{Error:reason,Count:0,Writes:[]};}
+fn Numbers(s:JsonWire.Scan,start:int32,count:int32,weights:bool)->[float64]{
+    if(Fields.Kind(s,start)!="array_start"){return [];}
+    var values:[float64]=[];var i=start+1;var sum=0.0;
+    while(Fields.Kind(s,i)!="array_end"){
+        if(values.Len()>=count){return [];}
+        if(Fields.Kind(s,i)!="number"){return [];}
+        const raw=Fields.Raw(s,i);if(raw.AsBytes().Len()>32){return [];}
+        const num=Json.Parse(raw);
+        if(Json.Type(num)!="float"&&Json.Type(num)!="int"){return [];}
+        const value=Json.AsF64(num);
+        if((Math.Float64ToBits(value)/4503599627370496)%2048==2047){return [];}
+        if(!(value>= -1000000.0&&value<=1000000.0)||(weights&&(value<0.0||value>1.0))){return [];}
+        values.Push(value);sum+=value;i+=1;
+        if(Fields.Kind(s,i)=="comma"){i+=1;}
+    }
+    if(values.Len()!=count||(weights&&Math.Abs(sum-1.0)>0.0000001)){return [];}
+    return values;
+}
+// All indices refer to the inspected revision. Never take byte offsets from callers.
+fn Build(t:Table,hash:string,patch:bytes)->Plan{
+    if(patch.Len()==0||patch.Len()>65536){return Reject("expected 1..65536 patch bytes");}
+    const s=JsonWire.scan_window(patch,0,patch.Len(),65536,6,8192);
+    if(!s.ok){return Reject("invalid mesh patch JSON");}
+    const doc=Fields.Object(s,0,"payloadSha256|edits");
+    if(!doc.Ok||Fields.Text(s,Fields.FieldAt(doc,"payloadSha256"))!=hash){return Reject("invalid patch or stale project payload SHA-256");}
+    var pos=Fields.FieldAt(doc,"edits");
+    if(Fields.Kind(s,pos)!="array_start"){return Reject("expected edits array");}
+    const plan=new Plan{Error:"",Count:0,Writes:[]};
+    var used:Map<int32,bool> = Map.New();pos+=1;
+    while(Fields.Kind(s,pos)!="array_end"){
+        const row=Fields.Object(s,pos,"slot|vertex|weights|influence|xy");
+        if(!row.Ok||plan.Count>=128){return Reject("invalid mesh edit or too many edits");}
+        const name=Fields.Text(s,Fields.FieldAt(row,"slot"));
+        var index= -1;
+        for j in 0..t.Items.Len(){if(t.Items[j].Name==name){index=j;}}
+        if(index<0){return Reject("unknown or unsupported mesh slot");}
+        const mesh=t.Items[index];const n=mesh.Refs.Len();
+        const v=Fields.Numeric(s,Fields.FieldAt(row,"vertex"),-1.0);const vertex=v.Value as int32;
+        if(!v.Ok||v.Value!=(vertex as float64)||vertex<0||vertex>=mesh.Rows.Len()){return Reject("invalid vertex");}
+        const at=mesh.Rows[vertex];
+        if(used.Has(at)){return Reject("duplicate mesh vertex");}
+        used.Set(at,true);
+        const w=Fields.FieldAt(row,"weights");const xy=Fields.FieldAt(row,"xy");const ref=Fields.FieldAt(row,"influence");
+        if((w<0&&xy<0)||(ref>=0)!=(xy>=0)){return Reject("expected weights or influence and xy");}
+        if(w>=0){
+            const values=Numbers(s,w,n,true);
+            if(values.Len()!=n){return Reject("expected one nonnegative weight per bone with sum 1");}
+            plan.Writes.Push(new Change{At:at,Values:values});
+        }
+        if(xy>=0){
+            const id=Fields.Numeric(s,ref,-1.0);const k=id.Value as int32;
+            const coords=Numbers(s,xy,2,false);
+            if(!id.Ok||id.Value!=(k as float64)||k<0||k>=n||coords.Len()!=2){return Reject("invalid influence or local xy");}
+            plan.Writes.Push(new Change{At:at+4*n+4+8*k,Values:coords});
+        }
+        plan.Count+=1;pos=Fields.Next(s,pos);
+        if(Fields.Kind(s,pos)=="comma"){pos+=1;}
+    }
+    if(plan.Count==0){return Reject("empty mesh patch");}
+    return plan;
+}
+
+fn Encode(value:float64)->bytes{
+    const data=Bytes.New(4);
+    const bits=Math.Float32ToBits(value as float32) as int64;
+    data[0]=((bits/16777216)%256) as int32;data[1]=((bits/65536)%256) as int32;
+    data[2]=((bits/256)%256) as int32;data[3]=(bits%256) as int32;
+    return data;
+}
+pub fn Process(data:bytes,slot:string,write:bool,patch:bytes)->Project.Result{
+    const unpack=Project.Unpack(data);if(unpack.Error!=""){return unpack;}
+    const d=unpack.Data;const dir=Project.DirectoryOf(d);
+    if(dir.Error!=""){return Project.Failed(dir.Error);}
+    if(dir.Version!="4.3.00"){return Project.Failed("mesh editing requires the verified 4.3.00 layout");}
+    const limit=dir.Clips[0].Offset-7;
+    const t=Scan(d,limit);if(t.Error!=""){return Project.Failed(t.Error);}
+    if(!write){
+        const report=Describe(t,d,unpack.Report,slot,0);
+        if(report==""){return Project.Failed("unknown or unsupported mesh slot");}
+        return new Project.Result{Error:"",Report:report,Data:b""};
+    }
+    const plan=Build(t,unpack.Report,patch);if(plan.Error!=""){return Project.Failed(plan.Error);}
+    var edited=d.Slice(0,d.Len());const allowed=Bytes.New(d.Len());
+    for i in 0..plan.Writes.Len(){
+        const change=plan.Writes[i];
+        for j in 0..change.Values.Len(){
+            const at=change.At+j*4;
+            if(at<20||at+4>limit){return Project.Failed("invalid mesh edit range");}
+            for k in 0..4{if(allowed[at+k]!=0){return Project.Failed("overlapping writes");}allowed[at+k]=1;}
+            const word=Encode(change.Values[j]);for k in 0..4{edited[at+k]=word[k];}
+            const check=new Reader{Data:edited,At:at,Ok:true,Limit:limit};
+            if(check.Number()!=((change.Values[j] as float32) as float64)){return Project.Failed("mesh value verification failed");}
+        }
+    }
+    var changed=false;
+    for i in 0..d.Len(){
+        if(d[i]==edited[i]){continue;}
+        if(allowed[i]==0){return Project.Failed("unexpected project change");}
+        changed=true;
+    }
+    if(!changed){return Project.Failed("mesh patch has no effect");}
+    const after=Project.DirectoryOf(edited);const checked=Scan(edited,limit);
+    if(after.Error!=""||after.Clips[0].Offset!=dir.Clips[0].Offset||checked.Error!=""||checked.Items.Len()!=t.Items.Len()){
+        return Project.Failed("project mesh reparse failed");
+    }
+    for i in 0..t.Items.Len(){
+        const a=t.Items[i];const b=checked.Items[i];
+        if(a.Name!=b.Name||a.UV!=b.UV||a.End!=b.End){return Project.Failed("mesh boundaries changed");}
+    }
+    const hex=Crypto.HexEncode(edited);
+    return Project.Pack(hex,Describe(checked,edited,Crypto.Sha256Hex(hex),"",plan.Count));
+}
+pub fn Run(path:string,slot:string,output:string,write:bool,patch:string)->Project.Result{
+    const file=Project.ReadFile(path,output,write);if(file.Error!=""){return file;}
+    if(!write){return Process(file.Data,slot,false,b"");}
+    if(!patch.EndsWith(".json")){return Project.Failed("expected mesh patch .json");}
+    const request=FileSystem.read_byte_buf_limited_large(patch,65536);
+    if(!request.ok){return Project.Failed("cannot read mesh patch");}
+    return Project.Publish(Process(file.Data,"",true,request.data),output,true);
+}

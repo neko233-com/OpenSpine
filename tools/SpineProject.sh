@@ -4,6 +4,7 @@ set -eu
 export CWANG=0
 usage() {
     echo 'sh tools/SpineProject.sh INPUT.spine [NEW.spine PAYLOAD_SHA256 OLD_CLIP NEW_CLIP]
+sh tools/SpineProject.sh --mesh INPUT.spine [SLOT | NEW.spine PATCH.json]
 sh tools/SpineProject.sh --prepare ATELIER_DIR|INPUT.spx NEW_DIR [--bake-fx | --vector ART.svg SCALE]' >&2
     exit 2
 }
@@ -15,8 +16,13 @@ tmp=$(mktemp -d "$PWD/build/project.XXXXXXXX")
 trap 'rm -r -- "$tmp"' EXIT
 trap 'exit 1' INT TERM HUP
 case "$1" in
-    *.spine)
-        case "$#" in 1) verb=inspect-spine-project ;; 5) verb=export-spine-project ;; *) usage ;; esac
+    --mesh|*.spine)
+        if [ "$1" = --mesh ]; then
+            shift
+            case "$#" in 1|2) verb=inspect-spine-mesh ;; 3) verb=edit-spine-mesh ;; *) usage ;; esac
+        else
+            case "$#" in 1) verb=inspect-spine-project ;; 5) verb=export-spine-project ;; *) usage ;; esac
+        fi
         "$compiler" build src/Main.wang -o "$tmp/tool" >&2
         PATH=/nonexistent "$tmp/tool/openspine" "$verb" "$@"
         exit ;;

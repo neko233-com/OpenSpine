@@ -2,7 +2,7 @@
 
 ![Vesper, a duelist in a wine-red coat, alongside her left and right battle poses](docs/Vesper.jpg)
 
-OpenSpine is a Wang-native 2D animation editor, runtime and CLI. Keep the editable [SPX](docs/SPX.md), artwork and effects together. [Spine 4.3 exchange](docs/SpineProject.md) supports equal-length animation renames in selected existing `.spine` files. New rigs export to JSON with PNGs. Creating a native `.spine` from SPX remains open.
+OpenSpine is a Wang-native 2D animation editor, runtime and CLI. Keep the editable [SPX](docs/SPX.md), artwork and effects together. [Spine 4.3 exchange](docs/SpineProject.md) supports equal-length animation renames and targeted 4.3.00 mesh weight and coordinate edits in selected existing `.spine` files. New rigs export to JSON with PNGs. Creating a native `.spine` from SPX remains open.
 
 [简体中文](README-CN.md) · [Development plan](PLAN.md) · [SPX format](docs/SPX.md)
 

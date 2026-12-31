@@ -7,14 +7,14 @@ import Binary;
 pub class Clip{ Name:string; Offset:int32; }
 pub class Directory{ Error:string; Version:string; Clips:[Clip]; }
 pub class Result{ Error:string; Report:string; Data:bytes; }
-fn Failed(s:string)->Result{return new Result{Error:s,Report:"",Data:b""};}
+pub fn Failed(s:string)->Result{return new Result{Error:s,Report:"",Data:b""};}
 fn Invalid(s:string)->Directory{return new Directory{Error:s,Version:"",Clips:[]};}
-fn Match(d:bytes,at:int32,pattern:bytes)->bool{
+pub fn Match(d:bytes,at:int32,pattern:bytes)->bool{
     if(at<0||at+pattern.Len()>d.Len()){return false;}
     for i in 0..pattern.Len(){if(d[at+i]!=pattern[i]){return false;}}
     return true;
 }
-fn NameAt(d:bytes,at:int32)->string{
+pub fn NameAt(d:bytes,at:int32)->string{
     for j in 0..63{
         if(at+j>=d.Len()){break;}
         const c=d[at+j];const v=c%128;
@@ -84,13 +84,18 @@ fn CheckName(name:string)->bool{
     }
     return true;
 }
-pub fn Process(data:bytes,write:bool,digest:string,old:string,next:string)->Result{
+// Return the validated raw stream and its digest for both edit paths.
+pub fn Unpack(data:bytes)->Result{
     if(data.Len()<1||data.Len()>1048576){return Failed("project compressed size limit");}
     const unpack=Deflate.InflateRawLimited(Crypto.HexEncode(data),-1,1048576);
     if(!unpack.Ok||unpack.ConsumedBytes!=data.Len()){return Failed("invalid or trailing project stream");}
-    const source=Crypto.HexDecodeBytes(unpack.Hex);const directory=DirectoryOf(source);
+    return new Result{Error:"",Report:Crypto.Sha256Hex(unpack.Hex),Data:Crypto.HexDecodeBytes(unpack.Hex)};
+}
+pub fn Process(data:bytes,write:bool,digest:string,old:string,next:string)->Result{
+    const unpack=Unpack(data);if(unpack.Error!=""){return unpack;}
+    const source=unpack.Data;const directory=DirectoryOf(source);
     if(directory.Error!=""){return Failed(directory.Error);}
-    const hash=Crypto.Sha256Hex(unpack.Hex);
+    const hash=unpack.Report;
     if(!write){return new Result{Error:"",Report:Report(directory,hash),Data:b""};}
     if(hash!=digest){return Failed("stale project payload SHA-256");}
     if(!CheckName(next)||old==next||old.AsBytes().Len()!=next.AsBytes().Len()){
@@ -115,19 +120,29 @@ pub fn Process(data:bytes,write:bool,digest:string,old:string,next:string)->Resu
     for i in 0..source.Len(){
         if((i<at||i>=at+size)&&source[i]!=edited[i]){return Failed("unexpected project change");}
     }
-    const hex=Crypto.HexEncode(edited);const pack=Deflate.CompressRaw(hex);
-    if(!pack.Ok||pack.OutputBytes>1048576){return Failed("project compression failed");}
-    const verify=Deflate.InflateRawLimited(pack.Hex,source.Len(),1048576);
-    if(!verify.Ok||verify.Hex!=hex||verify.ConsumedBytes!=pack.OutputBytes){return Failed("project verification failed");}
-    return new Result{Error:"",Report:Report(result,Crypto.Sha256Hex(hex)),Data:Crypto.HexDecodeBytes(pack.Hex)};
+    const hex=Crypto.HexEncode(edited);
+    return Pack(hex,Report(result,Crypto.Sha256Hex(hex)));
 }
-pub fn Run(path:string,output:string,write:bool,digest:string,old:string,next:string)->Result{
+pub fn Pack(hex:string,report:string)->Result{
+    const pack=Deflate.CompressRaw(hex);
+    if(!pack.Ok||pack.OutputBytes>1048576){return Failed("project compression failed");}
+    const verify=Deflate.InflateRawLimited(pack.Hex,hex.Len()/2,1048576);
+    if(!verify.Ok||verify.Hex!=hex||verify.ConsumedBytes!=pack.OutputBytes){return Failed("project verification failed");}
+    return new Result{Error:"",Report:report,Data:Crypto.HexDecodeBytes(pack.Hex)};
+}
+pub fn ReadFile(path:string,output:string,write:bool)->Result{
     if(!path.EndsWith(".spine")||path.AsBytes().Len()>4096){return Failed("expected existing .spine project");}
     if(write&&(!output.EndsWith(".spine")||output.AsBytes().Len()>4096||FileSystem.exists(output))){
         return Failed("expected new .spine output");
     }
     const file=FileSystem.read_byte_buf_limited_large(path,1048576);if(!file.ok){return Failed("project read failed");}
-    const result=Process(file.data,write,digest,old,next);
+    return new Result{Error:"",Report:"",Data:file.data};
+}
+pub fn Run(path:string,output:string,write:bool,digest:string,old:string,next:string)->Result{
+    const file=ReadFile(path,output,write);if(file.Error!=""){return file;}
+    return Publish(Process(file.Data,write,digest,old,next),output,write);
+}
+pub fn Publish(result:Result,output:string,write:bool)->Result{
     if(result.Error==""&&write&&!Json.AsBool(Json.Get(Sys.FsWriteByteBufNewAtomic(output,result.Data),"ok"))){
         return Failed("project publication refused");
     }

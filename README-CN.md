@@ -2,7 +2,7 @@
 
 ![暮星的全身立绘与左右突刺姿势](docs/Vesper.jpg)
 
-OpenSpine 用 Wang 实现二维动画编辑、运行和命令行工具。源工程用 [SPX](docs/SPX.md) 保存。[Spine 4.3 交换工具](docs/SpineProject.md) 可对部分已有 `.spine` 做等长动作改名。新角色可导出 JSON 和 PNG，暂不能从 SPX 新建原生 `.spine`。
+OpenSpine 用 Wang 实现二维动画编辑、运行和命令行工具。源工程用 [SPX](docs/SPX.md) 保存。[Spine 4.3 交换工具](docs/SpineProject.md) 可对部分已有 `.spine` 做等长动作改名，也能局部调整 4.3.00 工程中的网格权重和绑定坐标。新角色可导出 JSON 和 PNG，暂不能从 SPX 新建原生 `.spine`。
 
 ## 从一张原画到可编辑的角色
 

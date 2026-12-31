@@ -42,7 +42,7 @@ sh tools/Atelier.sh web build/fox
 
 侧身四足、正面翼兽和未知单体先读[单图制作与试镜](references/atelier.md)。用 `creature 新目录 原画.png [特效.opfx]` 试分区，按 `Parts.tsv` 检查蒙版和图集。其它结构依照解剖重新分层。禁止把几何测试图当成角色交付。五种 `.motion` 回归模板仍可按[工程手册](../../../examples/Motion/README.md)更换同名 PNG、按部件改关键帧、单帧复查。
 
-保留 SPX、源画、蒙版和粒子参数。已有 .spine 先用 inspect-spine-project 核对版本、摘要、动作名，仅允许受支持的等长改名。新角色用 `CWANG=0 sh tools/SpineProject.sh --prepare build/dragon build/delivery --bake-fx`，交付 4.3 JSON 和 images/，检查前后景、隐藏帧、换装和尾帧。无需特效时省略最后一个参数。禁止调用官方编辑器或把导入材料称作新建的 .spine。
+保留 SPX、源画、蒙版和粒子参数。已有 .spine 先用 inspect-spine-project 核对版本、摘要、动作名，支持等长改名。调整 4.3.00 网格时，先用 inspect-spine-mesh 核对插槽、顶点和绑定顺序，再用 edit-spine-mesh 提交带摘要的补丁。新角色用 `CWANG=0 sh tools/SpineProject.sh --prepare build/dragon build/delivery --bake-fx`，交付 4.3 JSON 和 images/，检查前后景、隐藏帧、换装和尾帧。无需特效时省略最后一个参数。禁止调用官方编辑器或把导入材料称作新建的 .spine。
 
 矢量图标或角色按[月蛾样例](../../../examples/Vector/Luna.svg)编写闭合路径。相邻同骨路径合成一张图，需拆开编辑时分配独立骨骼。修改曲线重绘，修改姿势只动 SPX。按目标设备投影密度选分辨率，并检查整个循环的边界。
 

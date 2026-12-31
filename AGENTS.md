@@ -68,6 +68,7 @@ coherent feature wave. No private source or assets in public commits.
 
 ## 动画工程交接
 
+- 局部修改按影响范围增量验证，复用未受影响的验收结果。原生工程封装变更运行 SpineProject.test.wang，网格补丁运行 SpineProjectMesh.test.wang。共享路径变更覆盖两者，未涉及 JSON 散图、媒体或安装时不重跑相应套件。
 - 按[工程手册](docs/SpineProject.md)区分已有 .spine 的保留式改写、4.3 JSON 加散图和游戏运行时资源。保留 SPX、SVG 和 .opfx。按需将粒子烘焙为附件切换。
 - 全程 CWANG=0。禁止调用官方编辑器及其 CLI。已有 .spine 先检查版本、动作目录和解压载荷摘要，只在支持范围内新建副本，回读并验证改动区域。区分真实工程和合成记录测试。禁止覆盖、伪装扩展名或提交外部工程。用 `sh tools/VerifySpine43.sh` 复核导入材料。
 

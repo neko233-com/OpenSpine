@@ -5,6 +5,7 @@
 | 目的 | 输入与产物 | 本轮能验证的范围 |
 | --- | --- | --- |
 | 改已有工程中的一个动作名 | .spine → 新 .spine | 三份 4.3.00 实际工程，4.3.26 仅合成目录。检查改动范围与重压缩回读 |
+| 微调已有网格 | .spine 和 JSON 补丁 → 新 .spine | 仅 4.3.00 特定内嵌网格，按顶点修改权重及绑定局部坐标 |
 | 制作新角色、换装和特效 | SPX → Project.json 与 images/ | 4.3.26 数据，Wang 导入器回读。暂不能从 SPX 构造完整的原生 .spine 对象图 |
 | 发布给游戏 | [Spine 4.3 数据和图集](SpineDelivery.md) | 单页 Atelier 资源与通用 CLI 的能力分开验收 |
 
@@ -28,9 +29,39 @@ sh tools/SpineProject.sh rig/HeroNext.spine
 
 - 仅识别特定单骨架头部、唯一动作目录及记录边界。压缩流和载荷分别限制 1 MiB，动作数 1 到 512。旧名限 2 到 63 字节可打印 ASCII，新名等长且仅含英文字母、数字、下划线和连字符。忽略大小写检查重名。摘要过期、尾随数据、目录歧义、未知版本或目标已存在都会拒绝。
 - 输出放在原工程旁以保持图片路径。工具不复制外部资源，也不修改游戏代码里按名字查找动作的引用。发布前在内存重新解析所有动作名和位置，逐字节检查改名范围之外的载荷，再压缩、解压比对，最后原子新建。压缩流本身可能大幅变化。
-- 识别规则参考 [spine233-file-parser 的公开格式观察](https://github.com/neko233-com/spine233-file-parser/tree/8d0b58b1277eefe4f452e0e8dcc635ade966449c)。只解析上述局部字段，无法证明整个私有对象图有效或所有引用都可解析。保留原有其他字节，不支持在原生工程内部新建网格、约束、皮肤或时间轴。
+- 识别规则参考 [spine233-file-parser 的公开格式观察](https://github.com/neko233-com/spine233-file-parser/tree/8d0b58b1277eefe4f452e0e8dcc635ade966449c)。动作改名只解析上述局部字段，无法证明整个私有对象图有效或所有引用都可解析。保留原有其他字节，不支持在原生工程内部新建网格、约束、皮肤或时间轴。
 
 [公开 demo](https://github.com/neko233-com/spine233-agent-cli/tree/main/demo) 的 hero、alien 和 raptor 均保存为 4.3.00，分别识别 12、4 和 5 个动作。前两份将 jump 改为 Leap，第三份将 walk 改为 Leap。独立对照解压字节，分别只有 3、3、4 字节变化。没有提交这些外部素材。4.3.26 的[合成用例](../tests/SpineProject.test.wang)只证明给定记录布局能处理，仍需真实同版工程验证。没有在官方编辑器内打开或做外观验收。
+
+## 修改原生工程的网格顶点
+
+以下操作只针对已识别的 4.3.00 内嵌网格。批量处理时编译一次并复用 CLI。
+
+```sh
+CWANG=0 wang build src/Main.wang -o build/mesh-cli
+cli=build/mesh-cli/openspine
+"$cli" inspect-spine-mesh rig/Hero.spine
+"$cli" inspect-spine-mesh rig/Hero.spine cape
+"$cli" edit-spine-mesh rig/Hero.spine rig/Next.spine rig/edit.json
+"$cli" inspect-spine-mesh rig/Next.spine cape
+```
+
+首条检查列出可编辑网格。指定插槽后可以查看每个顶点的 UV、权重和局部坐标。下例为 `edit.json`，使用前填入检查结果的完整 `payloadSha256`，按自己的插槽和绑定顺序调整数值。
+
+```json
+{
+  "payloadSha256": "替换为解压载荷摘要",
+  "edits": [
+    {"slot":"cape","vertex":0,"weights":[0.2,0.52,0.22,0.06,0],"influence":2,"xy":[-22.25,-67.125]},
+    {"slot":"mouth","vertex":3,"influence":0,"xy":[42.5,17.25]}
+  ]
+}
+```
+
+- `vertex` 与 `influence` 从零计数。每个顶点的 `weights` 按同一网格的 `boneRefs` 顺序排列，填写完整数组，权重非负且总和为 1。引用号仅对当前工程有效。检查结果的 `xy` 每两个数对应一项绑定。补丁的 `xy` 只填写选中的一对骨骼局部坐标，必须同时指定 `influence`。可单独调整权重或坐标。
+- 仅列出两处名称一致、三角形与 UV、外轮廓计数、骨骼引用表和顶点记录均符合预期的网格。含负权重、未知布局和链接网格的记录不开放写入。不得用列表长度推断工程网格总数。每个可编辑网格最多 1024 顶点、每点 8 个绑定，最多 64 个网格、8192 个顶点绑定。补丁最多 64 KiB、128 个不同顶点。摘要不符、重复顶点、非法值、整批无变化或目标已存在均拒绝。所有写入使用原有 float32 字段，不变更绑定数量、三角形和动画轨。
+- MCP 用 `openspine_inspect_spine_mesh`（`path` 和可选 `slot`）、`openspine_edit_spine_mesh`（`path`、`output`、`patch` 文件路径）。单次操作也可用 `CWANG=0 sh tools/SpineProject.sh --mesh rig/Hero.spine cape`，写入时将最后的插槽名换为新工程路径和补丁路径。
+- 实测公开 hero 工程列出 5 个可编辑网格。示例补丁只改变了解压载荷中对应的 20 个字节，CLI 和 MCP 输出一致。检查覆盖字段和字节范围，未验证官方窗口里的视觉结果。4.3.26 的网格写入仍关闭。
 
 ## 从 SPX 生成 4.3 导入数据
 
