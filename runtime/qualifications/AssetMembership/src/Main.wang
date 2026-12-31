@@ -1,0 +1,46 @@
+import OpenSpineRuntime;
+
+const Source:string="SPX\t17\nproject\tSynthetic draw order\nbone\tRoot\t-1\t0000000000000000\t0000000000000000\t0000000000000000\t4024000000000000\nregion\tRegion\tRegion\t0\tArt/Region.png\t0000000000000000\t0000000000000000\t0000000000000000\t4044000000000000\t4044000000000000\nregion\tRegionTwin\tRegionTwin\t0\tArt/Region.png\t0000000000000000\t0000000000000000\t0000000000000000\t4044000000000000\t4044000000000000\nmesh\tMesh\tMesh\tArt/Mesh.png\nvertex\t0000000000000000\t0000000000000000\t0\tc034000000000000\t4034000000000000\t1000000\nvertex\t3ff0000000000000\t0000000000000000\t0\t4034000000000000\t4034000000000000\t1000000\nvertex\t3ff0000000000000\t3ff0000000000000\t0\t4034000000000000\tc034000000000000\t1000000\nvertex\t0000000000000000\t3ff0000000000000\t0\tc034000000000000\tc034000000000000\t1000000\ntriangle\t0\t1\t2\ntriangle\t0\t2\t3\nasset-catalog\t3\nasset\t11111111111111111111111111111111\tArt/UnusedA.png\nasset\t171198542f114d0598f56bd688079992\tArt/Mesh.png\nasset\t22222222222222222222222222222222\tArt/UnusedB.png\nasset\ta7f1d92a82c848fe834d98558ce2b347\tArt/Region.png\nasset\t33333333333333333333333333333333\tArt/UnusedC.png\nasset-binding\tRegion\ta7f1d92a82c848fe834d98558ce2b347\nasset-binding\tRegionTwin\ta7f1d92a82c848fe834d98558ce2b347\nasset-binding\tMesh\t171198542f114d0598f56bd688079992\nend\n";
+const Expected:string="SPX\t17\nproject\tSynthetic draw order\nbone\tRoot\t-1\t0000000000000000\t0000000000000000\t0000000000000000\t4024000000000000\nregion\tRegion\tRegion\t0\tArt/Region.png\t0000000000000000\t0000000000000000\t0000000000000000\t4044000000000000\t4044000000000000\nregion\tRegionTwin\tRegionTwin\t0\tArt/Region.png\t0000000000000000\t0000000000000000\t0000000000000000\t4044000000000000\t4044000000000000\nmesh\tMesh\tMesh\tArt/Mesh.png\nvertex\t0000000000000000\t0000000000000000\t0\tc034000000000000\t4034000000000000\t1000000\nvertex\t3ff0000000000000\t0000000000000000\t0\t4034000000000000\t4034000000000000\t1000000\nvertex\t3ff0000000000000\t3ff0000000000000\t0\t4034000000000000\tc034000000000000\t1000000\nvertex\t0000000000000000\t3ff0000000000000\t0\tc034000000000000\tc034000000000000\t1000000\ntriangle\t0\t1\t2\ntriangle\t0\t2\t3\nasset-catalog\t1\nasset\t171198542f114d0598f56bd688079992\tArt/Mesh.png\nasset\ta7f1d92a82c848fe834d98558ce2b347\tArt/Region.png\nasset-binding\tRegion\ta7f1d92a82c848fe834d98558ce2b347\nasset-binding\tRegionTwin\ta7f1d92a82c848fe834d98558ce2b347\nasset-binding\tMesh\t171198542f114d0598f56bd688079992\nend\n";
+const ExpectedDigest:string="d97620c274acfe961cb052adf63b8795b716469b0fa9137b9d1ef471a14f5d4e";
+const NoCatalog:string="SPX\t1\nproject\tTiny no catalog\nbone\tRoot\t-1\t0000000000000000\t0000000000000000\t0000000000000000\t4024000000000000\nend\n";
+fn Envelope(payload:string)->bytes{
+    const raw=payload.AsBytes();const hash=Crypto.Sha256(payload).AsBytes();const magic="SPXRBIN1".AsBytes();const n=raw.Len();
+    const out=Bytes.New(76+n);
+    for i in 0..8{out[i]=magic[i];}
+    out[8]=(n/16777216) as int32;out[9]=(n/65536%256) as int32;out[10]=(n/256%256) as int32;out[11]=(n%256) as int32;
+    for i in 0..64{out[12+i]=hash[i];}for i in 0..n{out[76+i]=raw[i];}
+    return out;
+}
+@Test
+fn SharedBindingAndUnusedCatalogPreserveExactPayloadOrder(){
+    const packed=OpenSpineRuntime.PackProject(Source);Assert(packed.Ok);
+    AssertEq(packed.PayloadSha256,ExpectedDigest);AssertEq(Crypto.Sha256(Expected),ExpectedDigest);
+    AssertEq(packed.Data.Slice(76,packed.Data.Len()).AsString(),Expected);
+    AssertEq(Crypto.HexEncode(packed.Data),Crypto.HexEncode(Envelope(Expected)));
+    const rig=OpenSpineRuntime.Parse(packed.Data);Assert(rig.Ok);
+    AssertEq(rig.Manifest(),packed.Manifest);
+    const manifest=Json.Parse(packed.Manifest);AssertEq(Json.AsString(Json.Get(manifest,"payloadSha256")),ExpectedDigest);
+    const resources=rig.Resources();AssertEq(resources.Len(),2);
+    AssertEq(resources[0].Key,"g:a7f1d92a82c848fe834d98558ce2b347");AssertEq(resources[0].Path,"Art/Region.png");
+    AssertEq(resources[1].Key,"g:171198542f114d0598f56bd688079992");AssertEq(resources[1].Path,"Art/Mesh.png");
+    const frame=rig.Sample("",0.0,"");Assert(frame.Ok);AssertEq(frame.Surfaces.Len(),3);
+    AssertEq(frame.Surfaces[0].Key,resources[0].Key);AssertEq(frame.Surfaces[1].Key,resources[0].Key);AssertEq(frame.Surfaces[2].Key,resources[1].Key);
+}
+@Test
+fn RuntimeOnlyStillRejectsUnboundButAcceptsExactBoundCatalog(){
+    // Well-shaped digest and normalized catalog revision; unused entries
+    // are nevertheless author-only and must refuse in the runtime envelope.
+    const forged=Envelope(Source.Replace("asset-catalog\t3","asset-catalog\t1"));
+    const refusal=OpenSpineRuntime.Parse(forged);
+    Assert(!refusal.Ok);AssertEq(refusal.Error,"noncanonical or authoring runtime payload");
+    const accepted=OpenSpineRuntime.Parse(Envelope(Expected));Assert(accepted.Ok);
+    AssertEq(accepted.Resources().Len(),2);
+}
+@Test
+fn EmptyAssetCatalogPathKeepsLegacyPayload(){
+    const packed=OpenSpineRuntime.PackProject(NoCatalog);Assert(packed.Ok);
+    AssertEq(packed.Data.Slice(76,packed.Data.Len()).AsString(),NoCatalog);
+    const rig=OpenSpineRuntime.Parse(packed.Data);Assert(rig.Ok);
+    AssertEq(rig.Resources().Len(),0);AssertEq(rig.Sample("",0.0,"").Bones.Len(),1);
+}

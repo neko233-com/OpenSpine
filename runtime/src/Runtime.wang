@@ -52,13 +52,22 @@ fn ManifestOf(m:RuntimeProject.Model,digest:string)->string{
         Json.Push(attachments,item);
     }Json.Set(root,"attachments",attachments);return Json.Stringify(root);
 }
+// Membership only: never enumerate map order into a canonical payload.
+fn BoundAssetGuids(m:RuntimeProject.Model)->Map<string,bool>{
+    const bound:Map<string,bool> = Map.New();
+    for i in 0..m.AssetBindings.Len(){bound.Set(m.AssetBindings[i].Guid,true);}
+    return bound;
+}
 fn RuntimeOnly(m:RuntimeProject.Model)->bool{
     if(m.AssetRevision>1){return false;}
     if(m.SourceRoot!=""||m.SourceRootLexeme!=""||m.SourceMetadata!=""||m.MeshMetadata.Len()>0){return false;}
     for i in 0..m.Clippings.Len(){if(m.Clippings[i].Color!=""){return false;}}
     // The asset GUID registry may contain editor-only unused entries; all
     // retained resources must have an actual attachment binding.
-    for i in 0..m.Assets.Len(){var bound=false;for j in 0..m.AssetBindings.Len(){if(m.AssetBindings[j].Guid==m.Assets[i].Guid){bound=true;}}if(!bound){return false;}}
+    if(m.Assets.Len()>0){
+        const bound=BoundAssetGuids(m);
+        for i in 0..m.Assets.Len(){if(!bound.Has(m.Assets[i].Guid)){return false;}}
+    }
     return true;
 }
 // Export from the shared checked native codec. Explicit creator metadata is
@@ -66,7 +75,14 @@ fn RuntimeOnly(m:RuntimeProject.Model)->bool{
 pub fn PackProject(native:string)->PackResult{
     var decoded=RuntimeProject.Decode(native);if(!decoded.Ok){return PackFailure(decoded.Error);}var m=decoded.Value;
     m.SourceRoot="";m.SourceRootLexeme="";m.SourceMetadata="";m.MeshMetadata=[];for i in 0..m.Clippings.Len(){m.Clippings[i].Color="";}
-    var assets:[RuntimeProject.AssetRecord]=[];for i in 0..m.Assets.Len(){const a=m.Assets[i];var bound=false;for j in 0..m.AssetBindings.Len(){if(m.AssetBindings[j].Guid==a.Guid){bound=true;}}if(bound){assets.Push(new RuntimeProject.AssetRecord{Guid:a.Guid.AsBytes().AsString(),Path:a.Path.AsBytes().AsString()});}}m.Assets=assets;if(m.AssetRevision>0){m.AssetRevision=1;}
+    var assets:[RuntimeProject.AssetRecord]=[];
+    if(m.Assets.Len()>0){
+        const bound=BoundAssetGuids(m);
+        // Retain exact author catalog order, including one entry for a GUID
+        // shared by more than one attachment. Map order is never observed.
+        for i in 0..m.Assets.Len(){const a=m.Assets[i];if(bound.Has(a.Guid)){assets.Push(new RuntimeProject.AssetRecord{Guid:a.Guid.AsBytes().AsString(),Path:a.Path.AsBytes().AsString()});}}
+    }
+    m.Assets=assets;if(m.AssetRevision>0){m.AssetRevision=1;}
     const payload=RuntimeProject.Encode(m);const bytes=payload.AsBytes();if(bytes.Len()==0||bytes.Len()>PayloadLimit()||!RuntimeOnly(m)){return PackFailure("invalid runtime model or bounded payload");}
     const digest=Crypto.Sha256(payload);const hash=digest.AsBytes();const magic=Magic().AsBytes();const n=bytes.Len();var data=Bytes.New(HeaderBytes()+n);
     for i in 0..8{data[i]=magic[i];}data[8]=(n/16777216) as int32;data[9]=(n/65536%256) as int32;data[10]=(n/256%256) as int32;data[11]=(n%256) as int32;

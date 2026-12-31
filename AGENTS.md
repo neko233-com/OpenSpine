@@ -123,3 +123,5 @@ coherent feature wave. No private source or assets in public commits.
   每次换代同步更新镜像摘要、前后清单摘要和更新探针的前代可执行文件摘要。
 
 - Native SPX decoder must check existing byte/line/field limits before large splits, not allocate a large malformed delimiter fan-out first. Maximum legal row is 8,198 fields; retain version-specific grammar, explicit LF and Unicode bytes, line-numbered refusal. Test small delimiter fixtures and a named runtime consumer only; no large project allocations or format widening.
+
+- Runtime asset filtering uses bounded GUID membership, never map iteration for canonical order. Preserve exact catalog order, shared binding semantics, unused author-only refusal and old revision normalization. Tiny exact payload digest and named runtime consumer only; do not turn algorithmic work reduction into measured FPS/RSS claims.

@@ -33,3 +33,14 @@ Wang 1.1.0 Linux x64 native Dot cloud (not Kiri) strict542/14/0 and
 three selected Source/native cases each passed (6 actual); WBC0 executed,
 3 unsupported E_WBC_INCOMPLETE. Historical declaration unchanged; no old
 suite or installed/other-target qualification.
+
+Runtime asset catalog membership uses bounded GUID lookup, but original
+ordered catalog/attachment records remain the sole canonical order. Shared
+bindings deduplicate resources according to existing rules; unused assets
+are filtered only during packing and refused in an SPXR envelope. Test tiny
+exact payload digest and refusal, not giant asset catalogs or FPS claims.
+Scoped actual official Wang 1.1.0 Mac ARM64 strict543/14/0 and new
+selected Source/native three each (6 actual). Exact payload digest/asset
+order and scoped receipt in README. Prior WBC unsupported not rerun, no
+old suite/installed/other-target qualification; historical declaration
+unchanged.
