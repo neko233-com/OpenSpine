@@ -1,6 +1,22 @@
 # OpenSpine
 
+![暮星的全身立绘与左右突刺姿势](docs/Vesper.jpg)
+
 OpenSpine 是用 Wang 编写的二维骨骼动画编辑器。它编辑原生 SPX 工程，也支持部分 Spine 4.3 JSON 和二进制交换格式。
+
+## 让暮星出剑
+
+<img align="right" width="360" src="docs/VesperDuel.gif" alt="暮星向左和向右蓄力、突刺、收剑">
+
+在源码仓库根目录运行 `openspine examples/Vesper/Field.spx`。点 **Textures** 加载图集，切到 **Animation**，用 **Clip >** 切换方向，点 **Play** 播放。
+
+拖到突刺的第 0.48 秒，观察双脚固定、髋部前移和马尾滞后的效果。四段动作共用一张 656 × 656 图集。
+
+另开 [Portrait.spx](examples/Vesper/Portrait.spx) 可查看三秒循环的立绘，战斗小人无需加载这张大图。
+
+[工程和测试](examples/Vesper/README.md) · [战斗原画](docs/VesperMaster.png) · [原画转骨骼技能](.agents/skills/spine-character/SKILL.md)
+
+<br clear="right">
 
 当前源码只处理图像与无声动画。编解码、封装、回读和样例生成均使用 Wang。
 游戏事件只传递整数、浮点和文本。含音频语义的导入会明确失败。

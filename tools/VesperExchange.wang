@@ -1,0 +1,55 @@
+// Fixture-specific Spine 4.3 runtime exchange for Vesper. Operates on
+// disposable in-memory models. The native SPX and PNGs are never rewritten.
+import OperatingSystem;
+import FileSystem;
+import JsonWire;
+import "../runtime/src/Project.wang" as P;
+import "../src/Interchange.wang" as Out;
+import "../src/AtlasImport.wang" as Atlas;
+import "../src/VerifiedImage.wang" as Image;
+
+fn main(){
+    const args=OperatingSystem.args();AssertEq(args.Len(),2);
+    const name=args[0];Assert(name=="Field"||name=="Portrait");
+    const path="examples/Vesper/"+name+".spx";
+    const json=args[1]+"/"+name+".json";
+    const atlas=args[1]+"/"+name+".atlas";
+    Assert(!FileSystem.exists(json)&&!FileSystem.exists(atlas));
+    const read=P.Load(path);Assert(read.Ok);
+    const m=read.Value;
+    Assert(m.Slots.Len()==0&&m.Assets.Len()==1&&m.Curves.Len()==0);
+    const page=Image.Read(path,name+".png");Assert(page.Ok);
+    const dim=ToString(page.Width)+","+ToString(page.Height);
+    var layout=name+".png\nsize: "+dim+"\nfilter: Linear,Linear\nrepeat: none\npma: false\n";
+    // Give each attachment its own atlas region, keeping the UVs crop-local.
+    for i in 0..m.Meshes.Len(){
+        const mesh=m.Meshes[i];
+        AssertEq(mesh.AssetPath,name+".png");
+        const index=P.AtlasIndex(m,mesh.Id);
+        var rect="0,0,"+dim;
+        if(index>=0){
+            const a=m.Atlas[index];
+            Assert(a.Rotation==0&&a.OriginalWidth==0&&a.OriginalHeight==0);
+            Assert(a.X+a.Width<=page.Width&&a.Y+a.Height<=page.Height);
+            rect=ToString(a.X)+","+ToString(a.Y)+","+ToString(a.Width)+","+ToString(a.Height);
+        }
+        layout+=mesh.Id+"\n  bounds: "+rect+"\n";
+        mesh.AssetPath=mesh.Id;
+    }
+    const checked=Atlas.Parse(layout);Assert(checked.Ok);
+    AssertEq(checked.Regions.Len(),m.Meshes.Len());
+    // SPX stores local absolute transforms. Spine timelines are offsets.
+    for i in 0..m.Clips.Len(){
+        const clip=m.Clips[i];
+        for j in 0..clip.Keys.Len(){
+            const k=clip.Keys[j];const b=m.Bones[k.BoneIndex];
+            k.X-=b.X;k.Y-=b.Y;k.Rotation-=b.Rotation;
+        }
+    }
+    const wire=Out.ExportSpineJson(m).Replace(r#""angle":"#,r#""value":"#);
+    const raw=wire.AsBytes();
+    Assert(JsonWire.scan_window(raw,0,raw.Len(),262144,16,32768).ok);
+    Assert(wire.Contains(r#""type":"mesh""#)&&!wire.Contains(".png"));
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteTextNewAtomic(atlas,layout),"ok")));
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteTextNewAtomic(json,wire),"ok")));
+}

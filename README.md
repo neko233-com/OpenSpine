@@ -1,11 +1,29 @@
 # OpenSpine
 
+![Vesper, a duelist in a wine-red coat, alongside her left and right battle poses](docs/Vesper.jpg)
+
 OpenSpine is a Wang-native 2D skeletal animation editor and CLI. It edits
 SPX projects and supports a documented subset of Spine 4.3 interchange.
 
 [简体中文](README-CN.md) · [Development plan](PLAN.md) · [SPX format](docs/SPX.md)
 
 [Agent guide](docs/AgentGuide.md) · [Batch and indexed edits](docs/AgentBatch.md)
+
+## Play Vesper's duel
+
+<img align="right" width="360" src="docs/VesperDuel.gif" alt="Two Vesper rigs brace, thrust and recover in opposite directions">
+
+From a source checkout, run `openspine examples/Vesper/Field.spx`.
+Click **Textures**, select **Animation**, then use **Clip >** and **Play**.
+Watch the boots stay planted while the sword moves forward and the ponytail follows.
+The four clips share one 656 × 656 atlas.
+
+Open [Portrait.spx](examples/Vesper/Portrait.spx) separately for the full-size
+illustration. Its hair and coat move on a three-second loop.
+
+[Project and tests](examples/Vesper/README.md) · [Original pose](docs/VesperMaster.png) · [Rigging skill](.agents/skills/spine-character/SKILL.md)
+
+<br clear="right">
 
 Current source supports visual media only. The Wang CLI and MCP can export
 short silent skeleton previews in ten formats and convert still images.

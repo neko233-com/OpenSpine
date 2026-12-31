@@ -1,0 +1,266 @@
+// Rebuild the two README views from Vesper's two independent rigs.
+// This is a fixed fixture, not a general-purpose scene exporter.
+import OperatingSystem;
+import FileSystem;
+import Gui;
+import Utf8;
+import Image;
+import "../runtime/src/Project.wang" as Project;
+import "../runtime/src/Skinning.wang" as Skin;
+import "../src/SceneTextures.wang" as Scene;
+import "../src/CanvasTexture.wang" as Texture;
+import "../src/Raster.wang" as Raster;
+import "../src/WorkspaceExport.wang" as Workspace;
+import "../src/VerifiedImage.wang" as Verified;
+
+fn Draw(r:Raster.Canvas,m:Project.Model,tex:Texture.Texture,clip:int32,time:float64,
+        x:float64,y:float64,scale:float64){
+    const order=Project.VisibleAttachmentOrderAt(m,clip,time);
+    const pose=Project.Evaluate(m,clip,time);
+    for i in 0..order.Len(){
+        const item=order[i];
+        Assert(!item.Mask);
+        const c=Scene.TextureCrop(m,item.Id,tex.width,tex.height);
+        Assert(c.Ok);
+        if(item.Mesh){
+            const mesh=m.Meshes[item.Index];
+            const shape=Skin.TransformMesh(pose,mesh);Assert(shape.Ok);
+            const p=shape.Points;
+            for j in 0..mesh.Indices.Len()/3{
+                const a=mesh.Indices[3*j];const b=mesh.Indices[3*j+1];const d=mesh.Indices[3*j+2];
+                Assert(Texture.Triangle(r,tex,c.X,c.Y,c.Width,c.Height,
+                    x+p[a].X*scale,y-p[a].Y*scale,1.0,mesh.Vertices[a].U,mesh.Vertices[a].V,
+                    x+p[b].X*scale,y-p[b].Y*scale,1.0,mesh.Vertices[b].U,mesh.Vertices[b].V,
+                    x+p[d].X*scale,y-p[d].Y*scale,1.0,mesh.Vertices[d].U,mesh.Vertices[d].V,0xffffff,255));
+            }
+        }else{
+            const s=m.Slots[item.Index];
+            const shape=Skin.TransformRegionPose(pose[s.BoneIndex],s.X,s.Y,s.Width,s.Height,s.Rotation);
+            Assert(shape.Ok);
+            const p=shape.Points;
+            Assert(Texture.Region(r,tex,c.X,c.Y,c.Width,c.Height,
+                x+p[3].X*scale,y-p[3].Y*scale,1.0,x+p[2].X*scale,y-p[2].Y*scale,1.0,
+                x+p[1].X*scale,y-p[1].Y*scale,1.0,x+p[0].X*scale,y-p[0].Y*scale,1.0,0xffffff,255));
+        }
+    }
+}
+
+fn Label(r:Raster.Canvas,font:Gui.OwnFontControl,x:int64,base:int64,text:string,
+         size:int64,tracking:int64,color:int64){
+    const raw=text.AsBytes();
+    var at=0;var pen=x;
+    while(at<raw.Len()){
+        const cp=Utf8.read(raw,at);
+        Assert(cp.size>0);
+        at+=cp.size;
+        const metrics=font.Model.Metrics(cp.point);
+        Assert(metrics.Ok);
+        if(cp.point!=32){
+            const g=font.Model.RasterScalar(cp.point,size);
+            Assert(g.Ok);
+            for j in 0..g.Height{for i in 0..g.Width{
+                r.Pixel(pen+g.OffsetX+i,base+g.OffsetY+j,color,g.Alpha[j*g.Width+i]);
+            }}
+        }
+        pen+=(metrics.Advance*size+metrics.Units/2)/metrics.Units+tracking;
+    }
+}
+
+fn Oval(r:Raster.Canvas,cx:int64,cy:int64,w:int64,h:int64,color:int64,fill:bool){
+    for i in 0..2*h+1{
+        const dy=i-h;
+        const f=(dy as float64)/(h as float64);
+        const dx=(Math.Sqrt(1.0-f*f)*(w as float64)) as int64;
+        if(fill){r.Box(cx-dx,cy+dy,dx*2+1,1,color);}
+        else{r.Pixel(cx-dx,cy+dy,color,255);r.Pixel(cx+dx,cy+dy,color,255);}
+    }
+    if(!fill){
+        for i in 0..2*w+1{
+            const dx=i-w;
+            const f=(dx as float64)/(w as float64);
+            const dy=(Math.Sqrt(1.0-f*f)*(h as float64)) as int64;
+            r.Pixel(cx+dx,cy-dy,color,255);r.Pixel(cx+dx,cy+dy,color,255);
+        }
+    }
+}
+
+fn Star(r:Raster.Canvas,x:int64,y:int64,w:int64,ink:int64){
+    for i in 0..w{
+        const h=(w-i)*(w-i)/w;
+        r.Box(x-h,y-i,2*h+1,1,ink);r.Box(x-h,y+i,2*h+1,1,ink);
+    }
+}
+
+fn Cover(m:Project.Model,tex:Texture.Texture,font:Gui.OwnFontControl,hero:Project.Model,art:Texture.Texture)->bytes{
+    const r=Raster.Create(1440,720,128,1);
+    const paper=0xf8f3f5;const ink=0x211627;const berry=0xae164f;
+    r.Box(0,0,1440,720,paper);
+    for i in 0..720{
+        const x=686-i/6;
+        r.Box(0,i,x,1,0x190f1e);
+        r.Box(x+5,i,3,1,0xe33772);
+        r.Box(1400-i/6,i,240,1,0xf0e7eb);
+    }
+    Draw(r,hero,art,0,0.74,346.0,713.0,0.46);
+    Star(r,724,62,24,berry);
+    Label(r,font,765,71,"OPENSPINE",24,5,ink);
+    Label(r,font,1172,68,"CHARACTER   /   01",16,2,berry);
+    r.Box(706,102,669,1,0xdac7d1);
+    Label(r,font,711,193,"暮星",58,7,ink);
+    r.Box(867,145,2,47,berry);
+    for i in 0..3{
+        Label(r,font,895+i,192,"VESPER",64,13,ink);
+    }
+    Star(r,1350,171,22,0xe43171);
+    for i in 0..12{
+        r.Box(706+i*58,238,1,9,0xc7acbb);
+        r.Box(706+i*58,628,1,9,0xc7acbb);
+    }
+    r.Box(706,242,669,1,0xe3d5db);
+    r.Box(706,632,669,1,0xe3d5db);
+    Oval(r,847,574,112,9,0xe0cfd9,true);
+    Oval(r,1236,574,112,9,0xe0cfd9,true);
+    Draw(r,m,tex,3,0.48,847.0,574.0,0.68);
+    Draw(r,m,tex,2,0.48,1236.0,574.0,0.68);
+    Label(r,font,706,681,"DUELIST",19,4,berry);
+    Label(r,font,1060,681,"BATTLE   /   LEFT + RIGHT",17,2,ink);
+    const jpg=Image.EncodeJpegRgb24(Workspace.Flatten(r),1440,720,94,0,2097152,16384);
+    Assert(jpg.Ok);
+    const read=Image.DecodeJpeg(jpg.Data,1048576,2097152,16384);
+    Assert(read.Ok&&read.Width==1440&&read.Height==720);
+    return jpg.Data;
+}
+
+// Pick representative colors directly from the starting pose. A single
+// palette keeps the background and costume stable across the loop.
+fn Distance(a:int64,b:int64)->int64{
+    const r=a/65536-b/65536;
+    const g=a/256%256-b/256%256;
+    const v=a%256-b%256;
+    return r*r+g*g+v*v;
+}
+
+fn Palette(r:Raster.Canvas)->[int64]{
+    var colors:[int64]=[0xf8f3f5,0xe0cfd9,0xe42b68,0x271322,0xffffff,0x000000];
+    for pass in 0..3{
+        const threshold=800-300*pass;
+        for i in 0..13200{
+            const at=(i*3571)%104000;
+            const rgb=r.Rgb(at%500,at/500);
+            var distinct=true;
+            for j in 0..colors.Len(){
+                if(Distance(colors[j],rgb)<threshold){distinct=false;break;}
+            }
+            if(distinct){colors.Push(rgb);}
+            if(colors.Len()==256){return colors;}
+        }
+    }
+    return colors;
+}
+
+fn Indices(r:Raster.Canvas,colors:[int64],var table:bytes,var seen:bytes,var out:bytes){
+    for i in 0..104000{
+        const rgb=r.Rgb(i%500,i/500);
+        const key=((rgb/524288)*1024+(rgb/2048%32)*32+rgb/8%32) as int32;
+        if(seen[key]==0){
+            var best:int64=200000;
+            for j in 0..colors.Len(){
+                const d=Distance(rgb,colors[j]);
+                if(d<best){best=d;table[key]=j;}
+                if(d==0){break;}
+            }
+            seen[key]=1;
+        }
+        out[i]=table[key];
+    }
+}
+
+// Supersample only the chibi view. The atlas has enough detail for
+// four texture samples per output pixel, including the fine hair strands.
+fn DuelFrame(r:Raster.Canvas,large:Raster.Canvas,m:Project.Model,tex:Texture.Texture,time:float64){
+    large.Box(0,0,1000,416,0xf8f3f5);
+    Oval(large,262,382,133,9,0xe0cfd9,true);
+    Oval(large,738,382,133,9,0xe0cfd9,true);
+    Draw(large,m,tex,3,time,262.0,382.0,0.88);
+    Draw(large,m,tex,2,time,738.0,382.0,0.88);
+    for y in 0..208{for x in 0..500{
+        const a=large.Rgb(2*x,2*y);
+        const b=large.Rgb(2*x+1,2*y);
+        const c=large.Rgb(2*x,2*y+1);
+        const d=large.Rgb(2*x+1,2*y+1);
+        const red=(a/65536+b/65536+c/65536+d/65536+2)/4;
+        const green=(a/256%256+b/256%256+c/256%256+d/256%256+2)/4;
+        const blue=(a%256+b%256+c%256+d%256+2)/4;
+        const rgb=red*65536+green*256+blue;
+        if(x==0||x==499||y==0||y==207){AssertEq(rgb,0xf8f3f5);}
+        r.Pixel(x,y,rgb,255);
+    }}
+}
+
+fn Duel(m:Project.Model,tex:Texture.Texture)->bytes{
+    const r=Raster.Create(500,208,128,1);
+    const table=Bytes.New(32768);
+    const seen=Bytes.New(32768);
+    const large=Raster.Create(1000,416,128,1);
+    DuelFrame(r,large,m,tex,0.0);
+    const colors=Palette(r);
+    const palette=Bytes.New(768);
+    for i in 0..colors.Len(){
+        const color=colors[i];
+        palette[3*i]=(color/65536) as int32;
+        palette[3*i+1]=(color/256%256) as int32;
+        palette[3*i+2]=(color%256) as int32;
+    }
+    const writer=Image.NewGifIndexedWriter(500,208,20,0,palette,4194304,100000000);
+    Assert(writer.Ready());
+    var indices:[bytes]=[];
+    for i in 0..20{
+        const time=(i as float64)*0.06;
+        if(i!=0){DuelFrame(r,large,m,tex,time);}
+        const pixels=Bytes.New(104000);
+        Indices(r,colors,table,seen,pixels);
+        Assert(writer.Append(pixels,6));
+        indices.Push(pixels);
+    }
+    Assert(indices[0]!=indices[8]);
+    const gif=writer.Finish();Assert(gif.Ok);
+    const check=Image.NewGifAnimation(gif.Data,104000,4194304,100000000,20,0);
+    Assert(check.Ready());
+    for i in 0..20{
+        const frame=check.Next();
+        Assert(frame.Ok&&frame.Index==i&&frame.DelayCs==6);
+        for j in 0..104000{
+            const k=indices[i][j]*3;
+            Assert(frame.Data[j*4]==palette[k]&&frame.Data[j*4+1]==palette[k+1]&&
+                   frame.Data[j*4+2]==palette[k+2]&&frame.Data[j*4+3]==255);
+        }
+    }
+    Assert(check.Next().Done);
+    check.Close();
+    return gif.Data;
+}
+
+fn main(){
+    const args=OperatingSystem.args();
+    AssertEq(args.Len(),3);
+    Assert(args[1].EndsWith(".jpg")&&args[2].EndsWith(".gif"));
+    Assert(args[1]!=args[2]&&!FileSystem.exists(args[1])&&!FileSystem.exists(args[2]));
+    const path="examples/Vesper/Field.spx";
+    const loaded=Project.Load(path);Assert(loaded.Ok);
+    const asset=Verified.Read(path,"Field.png");Assert(asset.Ok);
+    AssertEq(asset.Sha256,"8c1d62bb1906028baca7c57dfd38803e9b9b40e5ee1a65299c031de5c6d0556c");
+    const tex=Texture.Decode(1,asset.Data);Assert(Texture.Owns(1,tex));
+    const font=Gui.open_pinned_noto_sans_sc(args.Get(0));Assert(font.Model.Ok);
+    const large="examples/Vesper/Portrait.spx";
+    const hero=Project.Load(large);Assert(hero.Ok);
+    const paint=Verified.Read(large,"Portrait.png");Assert(paint.Ok);
+    AssertEq(paint.Sha256,"de27b98b0a5a923c79f2bc02eb84bf9b84aed3b33c85bd6ca7c3b86243bb9f7c");
+    const art=Texture.Decode(1,paint.Data);Assert(Texture.Owns(1,art));
+    const cover=Cover(loaded.Value,tex,font,hero.Value,art);
+    Assert(Texture.Release(1,art));
+    font.Model.Close();
+    const gif=Duel(loaded.Value,tex);
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufNewAtomic(args.Get(2),gif),"ok")));
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufNewAtomic(args.Get(1),cover),"ok")));
+    Assert(Texture.Release(1,tex));
+}

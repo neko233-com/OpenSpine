@@ -4,6 +4,8 @@
 
 ## 按任务找入口
 
+角色制作先读 [spine-character](../.agents/skills/spine-character/SKILL.md)。[暮星](../examples/Vesper/README.md) 提供从完整战斗原画、分件图集到左右突刺的工程、导出脚本和审片用例。
+
 | 任务 | 入口和约束 | 首选验证 |
 | --- | --- | --- |
 | 工程识别与迁移 | 原生 SPX/1–31 见 [Project.wang](../runtime/src/Project.wang) 和 [SPX](SPX.md)。同后缀的编辑器 JSON 先用 `inventory-editor-project`，原生文件用 `inspect` | Project、EditorImport、VersionFixtures。备份语义的原始快照不能当作已导入的模型 |

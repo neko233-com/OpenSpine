@@ -1,0 +1,101 @@
+// Single-page SPX audit. Geometry counts are pre-GPU estimates and include
+// transparent coverage. No masking, alternate skin traversal or device timing.
+import OperatingSystem;
+import "../runtime/src/Project.wang" as P;
+import "../runtime/src/Skinning.wang" as Skin;
+import "../src/SceneTextures.wang" as Scene;
+import "../src/VerifiedImage.wang" as Image;
+
+fn Area(p:Skin.PositionsResult,a:int32,b:int32,c:int32)->float64{
+    const x=p.Points[a];const y=p.Points[b];const z=p.Points[c];
+    return ((y.X-x.X)*(z.Y-x.Y)-(y.Y-x.Y)*(z.X-x.X))*0.5;
+}
+
+fn main(){
+    const args=OperatingSystem.args();
+    AssertEq(args.Len(),1);
+    const path=args.Get(0);
+    const read=P.Load(path);Assert(read.Ok);
+    const m=read.Value;
+    for i in 1..m.Bones.Len(){Assert(m.Bones[i].Parent>=0);}
+    AssertEq(m.Assets.Len(),1);
+    const page=m.Assets[0];
+    const png=Image.Read(path,page.Path);Assert(png.Ok);
+    var vertices=0;var triangles=0;var binds=0;var maxInfluences=0;
+    for i in 0..m.Slots.Len()+m.Meshes.Len(){
+        var id="";var file="";
+        if(i<m.Slots.Len()){
+            id=m.Slots[i].Id;file=m.Slots[i].AssetPath;
+        }else{
+            const mesh=m.Meshes[i-m.Slots.Len()];
+            id=mesh.Id;file=mesh.AssetPath;
+            vertices+=mesh.Vertices.Len();triangles+=mesh.Indices.Len()/3;
+            for j in 0..mesh.Vertices.Len(){
+                const n=mesh.Vertices[j].Influences.Len();
+                binds+=n;if(n>maxInfluences){maxInfluences=n;}
+            }
+        }
+        AssertEq(file,page.Path);AssertEq(P.AttachmentAssetGuid(m,id),page.Guid);
+        Assert(Scene.TextureCrop(m,id,png.Width,png.Height).Ok);
+    }
+    Assert(m.Clips.Len()>0&&m.Clips.Len()<=8&&vertices<=4096&&triangles<=8192);
+    Io.Println("page="+page.Path+" rgba8="+ToString(png.Width*png.Height*4)+" bones="+ToString(m.Bones.Len())+
+        " meshVertices="+ToString(vertices)+" meshTriangles="+ToString(triangles)+
+        " influences="+ToString(binds)+" maxPerVertex="+ToString(maxInfluences));
+    const rest=P.Evaluate(m,-1,0.0);
+    var base:[Skin.PositionsResult]=[];
+    for j in 0..m.Meshes.Len(){
+        const shape=Skin.TransformMesh(rest,m.Meshes[j]);Assert(shape.Ok);base.Push(shape);
+    }
+    for clip in 0..m.Clips.Len(){
+        const duration=m.Clips[clip].Duration;Assert(duration<=10.0);
+        const steps=Math.Ceil(duration*60.0) as int32;
+        var visible=0;var verts=0;var tris=0;var transforms=0;
+        var maxArea=0.0;var minRatio=1.0;
+        for frame in 0..steps+1{
+            const time=Math.Min(duration,(frame as float64)/60.0);
+            const pose=P.Evaluate(m,clip,time);
+            // A whole-character reflection reverses all triangle windings.
+            // Compare to the setup orientation after removing that sign.
+            var sign=1.0;
+            const root=pose[0];
+            AssertEq(m.Bones[0].Parent,-1);
+            const setup=rest[0];
+            if((P.PoseA(root)*P.PoseD(root)-P.PoseB(root)*P.PoseC(root))*
+               (P.PoseA(setup)*P.PoseD(setup)-P.PoseB(setup)*P.PoseC(setup))<0.0){sign= -1.0;}
+            const order=P.VisibleAttachmentOrderAt(m,clip,time);
+            var count=0;var faces=0;var work=0;var area=0.0;
+            for i in 0..order.Len(){
+                const item=order[i];Assert(!item.Mask);
+                if(!item.Mesh){
+                    const s=m.Slots[item.Index];
+                    const q=Skin.TransformRegionPose(pose[s.BoneIndex],s.X,s.Y,s.Width,s.Height,s.Rotation);
+                    Assert(q.Ok);
+                    area+=Math.Abs(Area(q,0,1,2))+Math.Abs(Area(q,0,2,3));
+                    count+=4;faces+=2;work+=4;continue;
+                }
+                const mesh=m.Meshes[item.Index];
+                const shape=Skin.TransformMeshDeformed(pose,mesh,P.SampleDeform(m,mesh.Id,clip,time));
+                Assert(shape.Ok);
+                count+=shape.Points.Len();faces+=mesh.Indices.Len()/3;
+                for j in 0..mesh.Vertices.Len(){work+=mesh.Vertices[j].Influences.Len();}
+                for j in 0..mesh.Indices.Len()/3{
+                    const a=mesh.Indices[3*j];const b=mesh.Indices[3*j+1];const c=mesh.Indices[3*j+2];
+                    const bind=Area(base[item.Index],a,b,c);
+                    const now=sign*Area(shape,a,b,c);area+=Math.Abs(now);
+                    if(Math.Abs(bind)<0.000001||now*bind<=0.0){
+                        Io.Println(mesh.Id+" triangle="+ToString(j)+" t="+ToString(time));
+                        Panic("Collapsed or inverted triangle");
+                    }
+                    minRatio=Math.Min(minRatio,now/bind);
+                }
+            }
+            if(order.Len()>visible){visible=order.Len();}
+            if(count>verts){verts=count;}if(faces>tris){tris=faces;}if(work>transforms){transforms=work;}
+            maxArea=Math.Max(maxArea,area);
+        }
+        Io.Println(m.Clips[clip].Name+" samples="+ToString(steps+1)+" visible="+ToString(visible)+
+            " vertices="+ToString(verts)+" triangles="+ToString(tris)+" transforms="+ToString(transforms)+
+            " maxWorldArea="+ToString(maxArea)+" minSignedAreaRatio="+ToString(minRatio));
+    }
+}

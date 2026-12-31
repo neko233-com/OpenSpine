@@ -1,0 +1,138 @@
+import "../runtime/src/Project.wang" as Project;
+import "../runtime/src/Skinning.wang" as Skin;
+import "../src/Edit.wang" as Edit;
+import "../src/SceneTextures.wang" as Scene;
+import "../src/PngPreview.wang" as Png;
+import "../src/Interchange.wang" as Out;
+import "../src/SpineJson.wang" as In;
+
+fn Load(name:string)->Project.Model{
+    const read=Project.Load("examples/Vesper/"+name+".spx");Assert(read.Ok);
+    const m=read.Value;
+    AssertEq(Project.Validate(m),"");
+    const text=Project.Encode(m);
+    const copy=Project.Decode(text);
+    Assert(copy.Ok);AssertEq(Project.Encode(copy.Value),text);
+    AssertEq(m.Assets.Len(),1);
+    AssertEq(m.Assets[0].Path,name+".png");
+    return m;
+}
+
+fn Near(value:float64,expected:float64){Assert(Math.Abs(value-expected)<0.00001);}
+
+@Test
+fn OnePageForBothFacings(){
+    const m=Load("Field");
+    const p=Png.Read("examples/Vesper/Field.spx","Field.png");
+    Assert(p.Ok&&p.Width==656&&p.Height==656);
+    Assert(p.Width*p.Height*4<=2097152);
+    AssertEq(m.Bones.Len(),20);AssertEq(m.Meshes.Len(),8);
+    AssertEq(m.Atlas.Len(),8);
+    const names=["GuardLeft","GuardRight","StrikeLeft","StrikeRight"];
+    AssertEq(m.Clips.Len(),names.Len());
+    for i in 0..4{
+        AssertEq(m.Clips[i].Name,names[i]);
+        const desired=Scene.Desired(m,i,0.48,1);
+        AssertEq(desired.Total,1);AssertEq(desired.Items[0].Path,"Field.png");
+    }
+    for i in 0..m.Atlas.Len(){
+        const a=m.Atlas[i];
+        AssertEq(Project.AttachmentAssetGuid(m,a.Id),m.Assets[0].Guid);
+        Assert(Scene.TextureCrop(m,a.Id,p.Width,p.Height).Ok);
+        for j in 0..i{
+            const b=m.Atlas[j];
+            Assert(a.X+a.Width+4<=b.X||b.X+b.Width+4<=a.X||
+                   a.Y+a.Height+4<=b.Y||b.Y+b.Height+4<=a.Y);
+        }
+    }
+    Assert(!Scene.TextureCrop(m,"mantle",624,656).Ok);
+    Assert(!Scene.TextureCrop(m,"front",656,640).Ok);
+    var vertices=0;var triangles=0;var weights=0;
+    for i in 0..m.Meshes.Len(){
+        const mesh=m.Meshes[i];
+        vertices+=mesh.Vertices.Len();triangles+=mesh.Indices.Len()/3;
+        for j in 0..mesh.Vertices.Len(){
+            const n=mesh.Vertices[j].Influences.Len();
+            Assert(n>0&&n<=2);weights+=n;
+        }
+    }
+    AssertEq(vertices,104);AssertEq(triangles,88);AssertEq(weights,134);
+}
+
+@Test
+fn FacingMirrorsTheWholeStrikeWithoutSlidingTheSoles(){
+    const m=Load("Field");
+    const times=[0.0,0.30,0.36,0.48,0.60,0.78,1.2];
+    const rest=Project.Evaluate(m,2,0.0);
+    for j in 0..times.Len(){
+        const left=Project.Evaluate(m,2,times[j]);
+        const right=Project.Evaluate(m,3,times[j]);
+        for i in 0..m.Meshes.Len(){
+            const mesh=m.Meshes[i];
+            const a=Skin.TransformMesh(left,mesh);const b=Skin.TransformMesh(right,mesh);
+            Assert(a.Ok&&b.Ok);
+            for k in 0..a.Points.Len(){
+                Near(a.Points[k].X,-b.Points[k].X);Near(a.Points[k].Y,b.Points[k].Y);
+            }
+            if(mesh.Id=="front"||mesh.Id=="back"){
+                const boot=Skin.TransformMesh(rest,mesh);
+                for k in 10..12{
+                    Near(a.Points[k].X,boot.Points[k].X);Near(a.Points[k].Y,boot.Points[k].Y);
+                }
+            }
+        }
+        Near(left[19].X,-right[19].X);
+    }
+    const strike=Project.Evaluate(m,2,0.48);
+    Assert(strike[19].X<rest[19].X-35.0);
+    Near(strike[1].X,-35.0);
+    Near(strike[19].Rotation,0.0);
+}
+
+@Test
+fn NocturneAndBattleLoopsKeepContact(){
+    const names=["Portrait","Field"];
+    for n in 0..2{
+        const m=Load(names[n]);
+        for clip in 0..m.Clips.Len(){
+            const end=m.Clips[clip].Duration;
+            const a=Project.Evaluate(m,clip,0.0);
+            const b=Project.Evaluate(m,clip,end);
+            for i in 0..m.Bones.Len(){
+                Near(a[i].X,b[i].X);Near(a[i].Y,b[i].Y);Near(a[i].Rotation,b[i].Rotation);
+            }
+        }
+    }
+    const p=Load("Portrait");
+    AssertEq(p.Clips[0].Name,"Nocturne");AssertEq(p.Meshes[0].Vertices.Len(),180);
+    const a=Skin.EvaluateMesh(p,0,0,0.0);
+    const b=Skin.EvaluateMesh(p,0,0,0.82);
+    Assert(a.Ok&&b.Ok);
+    Near(a.Points[177].Y,b.Points[177].Y);
+    Assert(Math.Abs(a.Points[34].Y-b.Points[34].Y)>3.0);
+}
+
+@Test
+fn JsonKeepsMixedWeightsOnEveryMesh(){
+    const names=["Portrait","Field"];
+    for i in 0..2{
+        const m=Load(names[i]);
+        const wire=Out.ExportSpineJson(m);
+        const read=In.Import(wire,names[i]);AssertEq(read.Error,"");Assert(read.Ok);
+        AssertEq(m.Meshes.Len(),read.Value.Meshes.Len());
+        for j in 0..m.Meshes.Len(){
+            const original=m.Meshes[j];
+            const copy=read.Value.Meshes[Edit.FindMesh(read.Value,original.Id)];
+            AssertEq(original.Vertices.Len(),copy.Vertices.Len());
+            for k in 0..original.Vertices.Len(){
+                const a=original.Vertices[k].Influences;
+                const b=copy.Vertices[k].Influences;
+                AssertEq(a.Len(),b.Len());
+                for u in 0..a.Len(){
+                    AssertEq(a[u].BoneIndex,b[u].BoneIndex);AssertEq(a[u].WeightUnits,b[u].WeightUnits);
+                    Near(a[u].X,b[u].X);Near(a[u].Y,b[u].Y);
+                }
+            }
+        }
+    }
+}
