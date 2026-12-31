@@ -34,7 +34,7 @@ try {
     $locked = (Get-FileHash 'tools/installer/wang.lock').Hash
     $get = @('get','tools/installer')
     if ($InstallExact) {
-        $rev = '2a8a66465a1f706ecc8fd654d2326489ab5f979c'
+        $rev = 'cb9a424e23835731bbcb5dc4d5a13f923e4a146a'
         $get += @('--reachable','--install','Installer','--commit',$rev,'--install','Dmg','--commit',$rev)
     }
     $packages = & $Compiler @get

@@ -49,6 +49,45 @@ fn Decimal(value:string)->int64{
     return n;
 }
 
+// MSI indexes physical rows by the encoded primary key, including string
+// pool IDs. AppSearch can reuse a much earlier ID than FindRelatedProducts.
+// Sort row indices once and apply the same permutation to every column.
+fn Compare(data:bytes,types:[int32],n:int32,a:int32,b:int32)->int32{
+    var base:int32=0;
+    for j in 0..types.Len(){
+        const kind=types[j];var width:int32=2;
+        if((kind/2048)%2==0&&kind%256==4){width=4;}
+        if((kind/8192)%2==1){
+            const x=Binary.read_le(data,base+width*a,width);
+            const y=Binary.read_le(data,base+width*b,width);
+            if(x<y){return -1;}if(x>y){return 1;}
+        }
+        base+=width*n;
+    }
+    return 0;
+}
+
+pub fn Ordered(data:bytes,types:[int32],n:int32)->bytes{
+    Assert(n>0&&n<=1024);
+    const order:List<int32> = List.New();
+    for i in 0..n{
+        var at=i;order.Push(i);
+        while(at>0&&Compare(data,types,n,order[at-1],i)>0){
+            order.Set(at,order[at-1]);at-=1;
+        }
+        Assert(at==0||Compare(data,types,n,order[at-1],i)<0);
+        order.Set(at,i);
+    }
+    const result=Bytes.New(data.Len());var base:int32=0;
+    for j in 0..types.Len(){
+        const kind=types[j];var width:int32=2;
+        if((kind/2048)%2==0&&kind%256==4){width=4;}
+        for i in 0..n{Assert(Binary.copy(result,base+width*i,data,base+width*order[i],width));}
+        base+=width*n;
+    }
+    Assert(base==data.Len());return result;
+}
+
 pub fn Build(tables:List<Table>,packageCode:string,cabBytes:int32)->Cfb.Layout{
     const pool=new Strings{Values:List.New(),Counts:List.New()};
     const streams:List<Cfb.Stream> = List.New();
@@ -80,7 +119,7 @@ pub fn Build(tables:List<Table>,packageCode:string,cabBytes:int32)->Cfb.Layout{
                 Binary.write_le(bytesOut,pos,width,v);pos+=width;
             }
         }
-        streams.Push(new Cfb.Stream{Name:Cfb.Name(table.Name,true),Data:bytesOut.Slice(0,pos)});
+        streams.Push(new Cfb.Stream{Name:Cfb.Name(table.Name,true),Data:Ordered(bytesOut.Slice(0,pos),table.Types,n)});
     }
     const refs=Bytes.New(4+4*pool.Values.Len());Binary.write_le(refs,0,4,1252);
     const strings=Bytes.New(65536);var size:int32=0;
@@ -89,8 +128,8 @@ pub fn Build(tables:List<Table>,packageCode:string,cabBytes:int32)->Cfb.Layout{
         Binary.write_le(refs,4+4*i,2,s.Len());Binary.write_le(refs,6+4*i,2,pool.Counts.Get(i));
         Assert(Binary.copy(strings,size,s,0,s.Len()));size+=s.Len();
     }
-    streams.Push(new Cfb.Stream{Name:Cfb.Name("_Tables",true),Data:names});
-    streams.Push(new Cfb.Stream{Name:Cfb.Name("_Columns",true),Data:columns});
+    streams.Push(new Cfb.Stream{Name:Cfb.Name("_Tables",true),Data:Ordered(names,[0x2d40],tables.Len())});
+    streams.Push(new Cfb.Stream{Name:Cfb.Name("_Columns",true),Data:Ordered(columns,[0x2d40,0x2502,0x0d40,0x0502],count)});
     streams.Push(new Cfb.Stream{Name:Cfb.Name("_StringPool",true),Data:refs});
     streams.Push(new Cfb.Stream{Name:Cfb.Name("_StringData",true),Data:strings.Slice(0,size)});
     const summary=Crypto.HexDecodeBytes("0500530075006d006d0061007200790049006e0066006f0072006d006100740069006f006e00");

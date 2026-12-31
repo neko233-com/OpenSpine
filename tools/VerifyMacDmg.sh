@@ -1,5 +1,5 @@
 #!/bin/sh
-# Independent OS verification of our unsigned Wang-generated CLI image.
+# Independent OS verification of our unsigned Wang-generated editor image.
 # No install, copy, app launch, system registration or writable mount.
 set -eu
 export CWANG=0

@@ -39,7 +39,7 @@ if [ -z "$dir" ]; then dir="$HOME/Applications/OpenSpine.app"; link="$HOME/.loca
 case "$dir" in */../*|*/./*|*//*) exit 2;; /*.app) ;; *) echo 'Expected an absolute .app destination' >&2; exit 2;; esac
 if [ "$plan" = 1 ]; then printf '%s\n' "$dir"; exit 0; fi
 if [ -z "$package" ]; then
-    name=OpenSpine-0.2.0-macos-arm64-cli.dmg
+    name=OpenSpine-0.2.0-macos-arm64.dmg
     package="$base/$name"
     if [ ! -f "$package" ]; then package="$base/build/stock-mac/macos-arm64/$name"; fi
 fi
@@ -80,4 +80,4 @@ if [ -n "$link" ]; then
     mkdir -p "$(dirname "$link")"
     ln -s "$dir/Contents/MacOS/openspine" "$link"
 fi
-echo "Installed OpenSpine CLI at $dir/Contents/MacOS/openspine"
+echo "Installed OpenSpine editor at $dir/Contents/MacOS/openspine"

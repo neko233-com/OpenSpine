@@ -1724,6 +1724,32 @@ pub fn RunSized(initialPath:string,newFile:bool,startWidth:int64,startHeight:int
     if(view.host.error!=""){Io.Println("CPU window: "+view.host.error);OperatingSystem.exit(2);}
 }
 
+// Installed GUI acceptance uses the in-memory sample only. Never save a
+// project, inject user input, capture the screen or inspect another window.
+pub fn CheckDesktop()->bool {
+    const view=Desktop.Window("OpenSpine desktop check",1024,720);
+    const state=Editor.Create();const preview=NewPreview();
+    var ok=!view.close;
+    for step in 0..2 {
+        if(!ok){break;}
+        if(step==1&&!view.Resize(960,680)){ok=false;break;}
+        Desktop.Poll(view);
+        Draw(view,state,"",preview);Desktop.Present(view);
+        for tick in 0..60 {
+            if(view.close||view.host.Painted()){break;}
+            Time.SleepMs(16);Desktop.Poll(view);
+        }
+        ok=!view.close&&view.host.Painted()&&view.canvas.tiles.Len()>0;
+        for i in 0..view.canvas.tiles.Len() {
+            if(!ok||view.host.Readback(i)!=view.canvas.tiles[i]){ok=false;break;}
+        }
+        if(ok){Io.Println("desktop-check painted "+ToString(view.width)+"x"+ToString(view.height)+" tiles="+ToString(view.canvas.tiles.Len()));}
+    }
+    preview.Clear(view);Desktop.Shutdown(view);
+    if(!ok||view.host.error!=""){Io.Println("desktop-check failed "+view.host.error);return false;}
+    return true;
+}
+
 // Integration probe: execute only registered controls in the owned native window.
 fn ProbeClick(view:Desktop.Ui,state:Editor.State,path:string,target:string,preview:PreviewSession) {
     var registered=false;
@@ -1962,6 +1988,7 @@ pub fn RunWorkspaceSmoke(input:string,modelingCapture:string,animationCapture:st
     ProbeClick(view,state,input,"graphStage",preview);AssertEq(state.Stage,4);Assert(state.Time>0.0 && state.Time<state.Duration());
     Draw(view,state,input,preview);view.capture_path=graphCapture;Desktop.Present(view);
     AssertEq(Project.Encode(state.Model),original);Assert(!state.Dirty);
+    Assert(!view.close&&view.host.error==""&&Fs.Exists(modelingCapture)&&Fs.Exists(animationCapture)&&Fs.Exists(graphCapture));
     preview.Clear(view);Desktop.Shutdown(view);Io.Println("workspace layout/control and model-preservation probe passed");
 }
 
