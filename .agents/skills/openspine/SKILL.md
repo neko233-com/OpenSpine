@@ -33,6 +33,11 @@ description: Develop or automate the OpenSpine Wang-native 2D skeleton editor an
    from the isolated v3 lock. Run PlanWindows for an existing verified x64
    build, BuildWindowsMsi for the MSI, or BuildMacDmg for the Apple ARM64 editor. Never use a dry-run plan
    to authorize a write to a real installation. Verify every published byte.
+   The Mac image contains 15 payload members plus the CodeResources seal.
+   Keep the original linker output immutable. Verify with codesign --strict
+   before and after copying, then reject a modified resource in a disposable
+   copy. A local ad hoc seal supplies no publisher identity or notarization.
+   Ship only the NTFS-tested Windows MSI. Cross-host PE digests may differ.
 
 ## Schema and editing reference
 

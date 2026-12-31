@@ -1,0 +1,111 @@
+// Ad hoc SHA-256 bundle seal for our reviewed, single-slice Wang editor.
+// No identity, provisioning, certificate, external signing tool or key.
+// Never replace a publisher signature. Only emit a new staging file.
+import BaseEnc;
+import Binary;
+import Installer;
+import FileSystem;
+
+fn Digest(data:bytes)->bytes{
+    const hash=Result.UnwrapOr(Crypto.Sha256Begin(data.Len() as int64),0 as int64);
+    if(hash<=0){return b"";}
+    var at:int32=0;
+    while(at<data.Len()){
+        var end=at+262144;if(end>data.Len()){end=data.Len();}
+        if(Result.UnwrapOr(Crypto.Sha256Append(hash,at as int64,data.Slice(at,end)),-1 as int64)!=end){
+            Crypto.Sha256Abort(hash);return b"";
+        }
+        at=end;
+    }
+    return Crypto.HexDecodeBytes(Result.UnwrapOr(Crypto.Sha256Finish(hash),""));
+}
+
+pub fn Resources(files:List<Installer.PackageFile>)->string{
+    const base="OpenSpine.app/Contents/";
+    var entries="";
+    for i in 2..files.Len(){
+        const f=files.Get(i);
+        if(!f.Path.StartsWith(base+"Resources/")||!Installer.IsPortablePackagePath(f.Path)){return "";}
+        const name=f.Path.AsBytes().Slice(base.Len(),f.Path.Len()).AsString();
+        const digest=Crypto.HexDecodeBytes(f.Sha256);
+        if(digest.Len()!=32){return "";}
+        entries+="<key>"+name+"</key><dict><key>hash2</key><data>"+BaseEnc.base64(true).encode(digest)+"</data></dict>\n";
+    }
+    if(entries==""){return "";}
+    return r#"<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>files</key><dict/>
+<key>files2</key><dict>"#+entries+r#"</dict>
+<key>rules</key><dict><key>^Resources/</key><true/></dict>
+<key>rules2</key><dict>
+<key>^.*</key><true/>
+<key>^MacOS/</key><dict><key>nested</key><true/><key>weight</key><real>10</real></dict>
+<key>^Info\.plist$</key><dict><key>omit</key><true/><key>weight</key><real>20</real></dict>
+<key>^Resources/</key><dict><key>weight</key><real>20</real></dict>
+</dict></dict></plist>
+"#;
+}
+
+fn Le(b:bytes,at:int32)->int32{return Binary.read_le(b,at,4) as int32;}
+fn Be(b:bytes,at:int32,v:int64){Binary.write_be(b,at,4,v);}
+
+// The stock template ends in an LC_CODE_SIGNATURE with a single
+// linker-generated CodeDirectory. Keep all offsets preceding it stable.
+pub fn Bundle(input:bytes,expected:string,info:string,resources:string)->bytes{
+    if(input.Len()<512||input.Len()>8388608||info.Len()!=64||resources.Len()!=64||
+       input.Slice(0,8)!=Crypto.HexDecodeBytes("cffaedfe0c000001")||Le(input,12)!=2||
+       Crypto.HexEncode(Digest(input))!=expected){return b"";}
+    const count=Le(input,16);const span=Le(input,20);
+    if(count<1||count>256||span<8||span>input.Len()-32){return b"";}
+    var at:int32=32;var link:int32=0;var signature:int32=0;
+    for i in 0..count{
+        if(at>32+span-8){return b"";}
+        const cmd=Le(input,at);const size=Le(input,at+4);
+        if(size<8||size%8!=0||size>32+span-at){return b"";}
+        if(cmd==25&&size>=72&&input.Slice(at+8,at+18)==b"__LINKEDIT"){
+            if(link!=0){return b"";}link=at;
+        }
+        if(cmd==29){
+            if(signature!=0||size!=16){return b"";}signature=at;
+        }
+        at+=size;
+    }
+    if(at!=32+span||link==0||signature==0){return b"";}
+    const end=Le(input,signature+8);const start=Binary.read_le(input,link+40,8);
+    if(start<at||start>=end||end>input.Len()-136||Le(input,signature+12)!=input.Len()-end||
+       Binary.read_le(input,link+48,8)!=input.Len()-start||
+       Binary.read_be(input,end,4)!=0xfade0cc0||Binary.read_be(input,end+8,4)!=1||
+       Binary.read_be(input,end+12,4)!=0||Binary.read_be(input,end+16,4)!=20||
+       Binary.read_be(input,end+20,4)!=0xfade0c02||Binary.read_be(input,end+28,4)!=0x20400||
+       Binary.read_be(input,end+32,4)!=0x20002||Binary.read_be(input,end+40,4)!=88||
+       input.Slice(end+108,end+134)!=b"runtime-arm64-macos-window"||input[end+134]!=0){return b"";}
+
+    // Embedded signature, CodeDirectory v0x20400 and empty requirements.
+    // SHA-256 slots -3, -2, -1 bind resources, requirements and Info.plist.
+    const id=b"neko233.openspine";const pages=(end+16383)/16384;
+    const hashOffset=88+id.Len()+1+96;const cdSize=hashOffset+32*pages;
+    const length=36+cdSize+12+8;const padded=(length+15)/16*16;
+    const result=Bytes.New(end+padded);const extent=end+padded-start;
+    if(!Binary.copy(result,0,input,0,end)){return b"";}
+    Binary.write_le(result,link+32,8,((extent+16383)/16384)*16384);
+    Binary.write_le(result,link+48,8,extent);Binary.write_le(result,signature+12,4,padded);
+    Be(result,end,0xfade0cc0);Be(result,end+4,length);Be(result,end+8,3);
+    Be(result,end+16,36);Be(result,end+20,2);Be(result,end+24,36+cdSize);
+    Be(result,end+28,65536);Be(result,end+32,36+cdSize+12);
+    const cd=end+36;
+    if(!Binary.copy(result,cd,input,end+20,88)||!Binary.copy(result,cd+88,id,0,id.Len())){return b"";}
+    Be(result,cd+4,cdSize);Be(result,cd+12,2);Be(result,cd+16,hashOffset);
+    Be(result,cd+24,3);Be(result,cd+28,pages);Be(result,cd+32,end);result[cd+39]=14;
+    const req=Crypto.HexDecodeBytes("fade0c010000000c00000000");
+    if(!Binary.copy(result,cd+cdSize,req,0,12)){return b"";}
+    Be(result,cd+cdSize+12,0xfade0b01);Be(result,cd+cdSize+16,8);
+    const hashes=cd+hashOffset;
+    if(!Binary.copy(result,hashes-96,Crypto.HexDecodeBytes(resources),0,32)||
+       !Binary.copy(result,hashes-64,Digest(req),0,32)||
+       !Binary.copy(result,hashes-32,Crypto.HexDecodeBytes(info),0,32)){return b"";}
+    for i in 0..pages{
+        var stop=(i+1)*16384;if(stop>end){stop=end;}
+        if(!Binary.copy(result,hashes+i*32,Digest(result.Slice(i*16384,stop)),0,32)){return b"";}
+    }
+    return result;
+}

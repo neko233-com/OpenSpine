@@ -45,7 +45,7 @@ if [ -z "$package" ]; then
 fi
 case "$package" in /*) ;; *) package="$PWD/$package";; esac
 case "$package" in *.dmg) ;; *) exit 2;; esac
-if [ -z "$sha" ]; then sha=ec33bd0bd9068bbdfff6900bd3369e7870d9709241558bb3d65444916c5dc6d2; fi
+if [ -z "$sha" ]; then sha=8c7c59da75c5278d8d221aab7dd4c22a3c1b14b41c9a80a752a827ce77de4a76; fi
 [ -f "$package" ] && [ ! -L "$package" ] && [ "$(shasum -a 256 < "$package" | cut -d' ' -f1)" = "$sha" ] ||
     { echo 'Missing DMG or unexpected SHA256.' >&2; exit 1; }
 [ ! -e "$dir" ] && [ ! -L "$dir" ] || { echo "Destination already exists: $dir" >&2; exit 1; }
@@ -68,8 +68,10 @@ mounted=1
 app="$stage/volume/OpenSpine.app"
 [ "$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist")" = neko233.openspine ]
 [ -x "$app/Contents/MacOS/openspine" ] && [ -z "$(find "$app" -type l -print -quit)" ] || exit 1
+codesign --verify --strict "$app"
 cp -R "$app" "$stage/OpenSpine.app"
 diff -qr "$app" "$stage/OpenSpine.app"
+codesign --verify --strict "$stage/OpenSpine.app"
 [ -x "$stage/OpenSpine.app/Contents/MacOS/openspine" ]
 hdiutil detach "$stage/volume" >/dev/null
 mounted=0

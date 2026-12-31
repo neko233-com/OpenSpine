@@ -44,7 +44,7 @@ try {
     # Installer and Dmg packages. No user paths enter the published files.
     [void][IO.Directory]::CreateDirectory("$root/$work/author/src")
     Copy-Item -LiteralPath 'tools/installer/wang.toml','tools/installer/wang.lock' -Destination "$work/author"
-    Copy-Item -LiteralPath 'tools/installer/src/Main.wang','tools/installer/src/Image.wang',`
+    Copy-Item -LiteralPath 'tools/installer/src/Main.wang','tools/installer/src/Image.wang','tools/installer/src/MacSeal.wang',`
         'tools/installer/src/Compound.wang','tools/installer/src/MsiDatabase.wang',`
         'tools/installer/integration/Msi.wang','tools/installer/integration/MsiAdmission.test.wang',$cab -Destination "$work/author/src"
     if ((Get-FileHash -LiteralPath "$work/author/src/Cabinet.wang").Hash -ne '2aa186fa20add941b229d2ae9a635c84ddf802612a2713a0b75713e0b1a308e3') {

@@ -52,3 +52,5 @@ fi
 [ "$(shasum -a 256 tools/installer/wang.lock)" = "$lock" ]
 "$stage/openspine-package" macos-arm64 "$version" "$1" "$2" "${stage#"$PWD/"}" "$3"
 tools/VerifyMacDmg.sh "$3/OpenSpine-$version-macos-arm64.dmg" "$3/OpenSpine.manifest"
+# Remove only staging files the author created in the new destination.
+rm "$3/openspine" "$3/Info.plist" "$3/CodeResources" "$3/empty-target.plan.json"

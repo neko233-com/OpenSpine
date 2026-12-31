@@ -76,6 +76,10 @@ coherent feature wave. No private source or assets in public commits.
 - 两个平台都从 src/EditorMain.wang 构建。Mac 内置 AppKit 窗口由 Wang 提供，
   应用不链接外部桥接库。DMG 须带字体和 OFL，HFSX16 声明载荷上限 15 MiB。
   安装后运行 desktop-check，核对两次真实绘制、分块回读、尺寸变化和退出状态。
+  Mac 的 15 项载荷加 CodeResources 共 16 个文件。MacSeal 仅在新暂存文件中
+  将本项目 Wang 链接器生成的 ad hoc 签名绑定到 Info.plist 和资源清单。
+  禁止改写其他签名。用系统 codesign 严格验证挂载和安装副本，篡改负例只改
+  隔离副本。此步骤不提供开发者身份、DMG 发布签名或公证。
   Windows 按编码后的主键排序整表，保留安装失败的动作诊断，清理临时日志。
 - 测试只写自有隔离目录、临时 HOME 或一次性容器。分别记录编译、Wine、真实
   Windows、Mac 验证情况。未经真实环境验证，不宣称签名、修复、升级或回滚通过。

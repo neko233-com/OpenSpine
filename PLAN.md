@@ -8,28 +8,36 @@ fixtures are original synthetic bounded data.
 ## Current installer delivery
 
 [MSI and DMG](docs/WindowsDistribution.md) are the only distribution formats.
-Stock Wang 1.1.0 at 96c6d9b5, CWANG=0. The application passed 256/256 in
-both VM and native modes on Apple ARM64. The packaging project passed 4/4
-plus the staged admission test in both modes. The sibling MSI package at
-4b1646d passed 16/16 each in VM, WBC and native, including a font-sized
-member. The existing v3 Installer and Dmg aliases stay pinned to 2a8a664.
+Use Wang 1.1.0 at 5af4aa8c with explicit `CWANG=0` and the v3 Installer
+and Dmg aliases at cb9a424. The frozen Apple ARM64 application suite at
+9624649 passed 256/256 VM and 256/256 native. Subsequent bundle directory
+handling was tested through real installed applications and the three
+workspace captures. The captures were identical before and after the fix.
+The packaging project passed 7/7 VM and native plus 2/2 MSI admission cases.
+The HFSX16 planner passed 4/4 in VM, WBC and native at the new 15 MiB bound.
 
-- The new Wang CFB, MSI tables and shared CAB writer produced a 15.41 MB
-  Windows x64 MSI. The Windows author running under Wine and native Apple
-  ARM64 author produced identical bytes. Independent extraction matched all
-  16 hashes. Isolated Wine tested D present, D absent and a path containing
-  spaces, production-check, a bundled SPX example, conflict refusal and
-  uninstall with an extra project retained. PowerShell syntax and the drive
-  selection function were tested separately. No physical Windows sign-off.
-- The 16.81 MB Apple ARM64 CLI DMG passed OS verification, read-only mount,
-  13 member digests and permissions, detach, default and custom temporary
-  installs, self-check, invalid digest and existing destination refusal.
-- Physical Windows and PowerShell installation, protected ownership,
-  signing, notarization, repair, upgrade and rollback remain open.
-  Experimental WPCI is outside distribution. Earlier portable and setup
-  receipts below are historical. Do not retain corresponding packages.
+- [Windows Server 2025 acceptance](https://github.com/neko233-com/OpenSpine/actions/runs/52936373489)
+  installed the MSI through PowerShell on NTFS at the default D drive and
+  a custom path with spaces. Both runs checked 16 hashes, HKCU location,
+  self-check, sample, conflict refusal and uninstall preserving an extra SPX.
+  This is a hosted Windows VM. The C-only drive case has historical Wine
+  coverage. A dedicated physical PC remains open. The manual verifier
+  requires a disposable machine and independently reviewed installer and
+  manifest digests. Use the Windows-produced and installed MSI for delivery.
+- Apple ARM64 GUI, CLI and MCP share one binary. The 16.81 MB DMG has 15
+  payload members plus CodeResources. Wang creates the ad hoc SHA-256
+  application seal. Apple verifies the mounted image, permissions, exact
+  member identities and strict application seal. A changed resource fails
+  verification. Default and custom installs, symlink launch, LaunchServices,
+  two painted frames with resize and tile readback, CLI and MCP passed.
+  A launch from a Desktop privacy-protected test location stalled during
+  filesystem access. Temporary home and system temporary directory launches
+  passed. No privacy settings or Gatekeeper exceptions were changed.
+- Developer ID, Windows publisher signing, notarization, physical keyboard
+  and IME, trusted repair, upgrade and rollback remain open. Keep only the
+  current installers, manifests, verified compiler and checksum record.
 
-## Current source after 0.2.0
+## Earlier media validation after 0.2.0
 
 See [the agent guide](docs/AgentGuide.md) and [transaction protocol](docs/AgentBatch.md).
 OpenSpine is visual only. Audio is outside the product scope. This revision
@@ -65,7 +73,7 @@ versions. They do not establish hardware or production qualification here.
 | Windows x64 | Unified native app, real window and readback, application clicks, CLI/MCP, portable packaging and two offscreen Dev instances. |
 | Linux x64 | Static CLI executed in Kiri WSL, including validation, self-check and workspace rendering. |
 | Linux ARM64 | CLI cross-linked. Native execution pending. |
-| Apple ARM64 | Native CLI, MCP, workspace PNG, runtime consumer and offscreen replay passed. Visible window pending. |
+| Apple ARM64 | Native CLI, MCP, workspace PNG, runtime consumer and offscreen replay passed. Visible AppKit window, painted revision and readback passed. |
 | Windows ARM64 | CLI cross-linked with the later relocation working-set change. Native execution pending. |
 
 Open gates include visible hosts outside Windows x64, independent GPU and

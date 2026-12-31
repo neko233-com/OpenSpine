@@ -1,5 +1,5 @@
 #!/bin/sh
-# Independent OS verification of our unsigned Wang-generated editor image.
+# Independent OS verification of our Wang-generated editor image and ad hoc bundle seal.
 # No install, copy, app launch, system registration or writable mount.
 set -eu
 export CWANG=0
@@ -46,7 +46,8 @@ $(tail -n +11 "$manifest")
 ROWS
 [ -f "$mountpoint/OpenSpine.app/Contents/Resources/fonts/NotoSansSC-Regular.ttf" ]
 [ -f "$mountpoint/OpenSpine.app/Contents/Resources/fonts/OFL-NotoSansSC.txt" ]
-[ "$count" -eq 15 ] && [ "$count" = "$(sed -n '10p' "$manifest")" ] || exit 1
+codesign --verify --strict "$mountpoint/OpenSpine.app"
+[ "$count" -eq 16 ] && [ "$count" = "$(sed -n '10p' "$manifest")" ] || exit 1
 [ "$(find "$mountpoint/OpenSpine.app" ! -type d | wc -l | tr -d ' ')" = "$count" ]
 hdiutil detach "$mountpoint"
 attached=0
