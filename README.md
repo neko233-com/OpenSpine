@@ -9,21 +9,29 @@ SPX projects and supports a documented subset of Spine 4.3 interchange.
 
 [Agent guide](docs/AgentGuide.md) · [Batch and indexed edits](docs/AgentBatch.md)
 
-## Play Vesper's duel
+## Vesper in motion
 
-<img align="right" width="360" src="docs/VesperDuel.gif" alt="Two Vesper rigs brace, thrust and recover in opposite directions">
+Each GIF plays two clips from [Field.spx](examples/Vesper/Field.spx), facing right and left. All twelve clips share one 656 × 656 page and 19 weighted meshes.
 
-From a source checkout, run `openspine examples/Vesper/Field.spx`.
-Click **Textures**, select **Animation**, then use **Clip >** and **Play**.
-Watch the boots stay planted while the sword moves forward and the ponytail follows.
-The four clips share one 656 × 656 atlas.
+| Idle · breathing | Move · alternating steps |
+| :---: | :---: |
+| ![Vesper on guard](docs/VesperGuard.gif) | ![Vesper steps in place](docs/VesperMove.gif) |
+| **Attack · thrust** | **Hit · recoil** |
+| ![Vesper lunges](docs/VesperDuel.gif) | ![Vesper recoils](docs/VesperHit.gif) |
+| **Skill · jumping slash** | **Death · fall and hold** |
+| ![Vesper leaps and cuts down](docs/VesperSkill.gif) | ![Vesper falls and settles](docs/VesperDeath.gif) |
 
-Open [Portrait.spx](examples/Vesper/Portrait.spx) separately for the full-size
-illustration. Its hair and coat move on a three-second loop.
+Run `openspine examples/Vesper/Field.spx`. Click **Textures**, select **Animation**, then use **Clip >** and **Play**. [Portrait.spx](examples/Vesper/Portrait.spx) loads separately.
 
-[Project and tests](examples/Vesper/README.md) · [Original pose](docs/VesperMaster.png) · [Rigging skill](.agents/skills/spine-character/SKILL.md)
+To animate one transparent, full-body, left-facing chibi PNG, use the [verified Wang toolchain](docs/AgentGuide.md) at the repository root and choose a new output directory.
 
-<br clear="right">
+```sh
+CWANG=0 sh tools/BuildBattle.sh docs/VesperMaster.png build/my-duelist
+```
+
+This builds an editable 11-mesh draft with all twelve clips, SPX, JSON, atlas, six GIFs and a budget report. The gallery above uses separately painted parts so the limbs can uncover hidden detail. The one-image draft uses only visible pixels.
+
+[Compare both rigs and reproduce the renders](examples/Vesper/README.md) · [Original pose](docs/VesperMaster.png) · [Rigging skill](.agents/skills/spine-character/SKILL.md)
 
 Current source supports visual media only. The Wang CLI and MCP can export
 short silent skeleton previews in ten formats and convert still images.

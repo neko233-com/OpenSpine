@@ -4,19 +4,29 @@
 
 OpenSpine 是用 Wang 编写的二维骨骼动画编辑器。它编辑原生 SPX 工程，也支持部分 Spine 4.3 JSON 和二进制交换格式。
 
-## 让暮星出剑
+## 暮星的六组战斗动作
 
-<img align="right" width="360" src="docs/VesperDuel.gif" alt="暮星向左和向右蓄力、突刺、收剑">
+每张 GIF 同时播放向右和向左的两个片段。动图取自 [Field.spx](examples/Vesper/Field.spx) 的 19 个网格，12 段动画共用一张 656 × 656 图集。
 
-在源码仓库根目录运行 `openspine examples/Vesper/Field.spx`。点 **Textures** 加载图集，切到 **Animation**，用 **Clip >** 切换方向，点 **Play** 播放。
+| 待机 · 呼吸和发尾跟随 | 移动 · 交替抬脚 |
+| :---: | :---: |
+| ![左右待机](docs/VesperGuard.gif) | ![左右移动](docs/VesperMove.gif) |
+| **攻击 · 蓄力突刺** | **受击 · 后仰回稳** |
+| ![左右突刺](docs/VesperDuel.gif) | ![左右受击](docs/VesperHit.gif) |
+| **技能 · 跃起下斩** | **死亡 · 倒地停留** |
+| ![左右跳斩](docs/VesperSkill.gif) | ![左右倒地](docs/VesperDeath.gif) |
 
-拖到突刺的第 0.48 秒，观察双脚固定、髋部前移和马尾滞后的效果。四段动作共用一张 656 × 656 图集。
+用 `openspine examples/Vesper/Field.spx` 打开工程，点 **Textures** 加载图集，切到 **Animation**，用 **Clip >** 和 **Play** 播放。立绘 [Portrait.spx](examples/Vesper/Portrait.spx) 单独加载。
 
-另开 [Portrait.spx](examples/Vesper/Portrait.spx) 可查看三秒循环的立绘，战斗小人无需加载这张大图。
+有一张朝左、透明背景的全身战斗小人原画时，用[已核验的 Wang](docs/AgentGuide.md) 在仓库根目录运行以下命令，输出目录须为新路径。
 
-[工程和测试](examples/Vesper/README.md) · [战斗原画](docs/VesperMaster.png) · [原画转骨骼技能](.agents/skills/spine-character/SKILL.md)
+```sh
+CWANG=0 sh tools/BuildBattle.sh docs/VesperMaster.png build/my-duelist
+```
 
-<br clear="right">
+单图版自动生成 11 个连续网格、左右 12 段动作、SPX、JSON、图集、六张 GIF 和预算报告。上方精修版另用了补画过的分层画材。单图不会自动补出遮挡部分。
+
+[两个版本的对照和复现](examples/Vesper/README.md) · [战斗原画](docs/VesperMaster.png) · [角色制作技能](.agents/skills/spine-character/SKILL.md)
 
 当前源码只处理图像与无声动画。编解码、封装、回读和样例生成均使用 Wang。
 游戏事件只传递整数、浮点和文本。含音频语义的导入会明确失败。

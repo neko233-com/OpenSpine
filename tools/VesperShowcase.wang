@@ -1,5 +1,4 @@
-// Rebuild the two README views from Vesper's two independent rigs.
-// This is a fixed fixture, not a general-purpose scene exporter.
+// Sample both facings from a generated SPX, then decode and verify every GIF pixel.
 import OperatingSystem;
 import FileSystem;
 import Gui;
@@ -177,12 +176,12 @@ fn Indices(r:Raster.Canvas,colors:[int64],var table:bytes,var seen:bytes,var out
 
 // Supersample only the chibi view. The atlas has enough detail for
 // four texture samples per output pixel, including the fine hair strands.
-fn DuelFrame(r:Raster.Canvas,large:Raster.Canvas,m:Project.Model,tex:Texture.Texture,time:float64){
+fn DuelFrame(r:Raster.Canvas,large:Raster.Canvas,m:Project.Model,tex:Texture.Texture,time:float64,clip:int32,scale:float64,base:float64){
     large.Box(0,0,1000,416,0xf8f3f5);
-    Oval(large,262,382,133,9,0xe0cfd9,true);
-    Oval(large,738,382,133,9,0xe0cfd9,true);
-    Draw(large,m,tex,3,time,262.0,382.0,0.88);
-    Draw(large,m,tex,2,time,738.0,382.0,0.88);
+    Oval(large,250,base as int64,118,8,0xe0cfd9,true);
+    Oval(large,750,base as int64,118,8,0xe0cfd9,true);
+    Draw(large,m,tex,clip+1,time,250.0,base,scale);
+    Draw(large,m,tex,clip,time,750.0,base,scale);
     for y in 0..208{for x in 0..500{
         const a=large.Rgb(2*x,2*y);
         const b=large.Rgb(2*x+1,2*y);
@@ -197,12 +196,27 @@ fn DuelFrame(r:Raster.Canvas,large:Raster.Canvas,m:Project.Model,tex:Texture.Tex
     }}
 }
 
-fn Duel(m:Project.Model,tex:Texture.Texture)->bytes{
+fn Duel(m:Project.Model,tex:Texture.Texture,clip:int32,frames:int32,delay:int32,
+        sheet:Raster.Canvas)->bytes{
+    // A fixed camera for the entire pair, including weapon and trailing hair.
+    var side=0.0;var high=0.0;var low=0.0;
+    for i in 0..frames{
+        const pose=Project.Evaluate(m,clip,(i as float64)*(delay as float64)/100.0);
+        for j in 0..m.Meshes.Len(){
+            const result=Skin.TransformMesh(pose,m.Meshes[j]);Assert(result.Ok);
+            for k in 0..result.Points.Len(){
+                const p=result.Points[k];side=Math.Max(side,Math.Abs(p.X));
+                high=Math.Max(high,p.Y);low=Math.Min(low,p.Y);
+            }
+        }
+    }
+    const scale=Math.Min(242.0/side,Math.Min(370.0/high,398.0/(high-low)));
+    const base=Math.Min(382.0,405.0+low*scale);
     const r=Raster.Create(500,208,128,1);
     const table=Bytes.New(32768);
     const seen=Bytes.New(32768);
     const large=Raster.Create(1000,416,128,1);
-    DuelFrame(r,large,m,tex,0.0);
+    DuelFrame(r,large,m,tex,0.0,clip,scale,base);
     const colors=Palette(r);
     const palette=Bytes.New(768);
     for i in 0..colors.Len(){
@@ -211,24 +225,33 @@ fn Duel(m:Project.Model,tex:Texture.Texture)->bytes{
         palette[3*i+1]=(color/256%256) as int32;
         palette[3*i+2]=(color%256) as int32;
     }
-    const writer=Image.NewGifIndexedWriter(500,208,20,0,palette,4194304,100000000);
+    const writer=Image.NewGifIndexedWriter(500,208,frames,0,palette,4194304,100000000);
     Assert(writer.Ready());
     var indices:[bytes]=[];
-    for i in 0..20{
-        const time=(i as float64)*0.06;
-        if(i!=0){DuelFrame(r,large,m,tex,time);}
+    for i in 0..frames{
+        const time=(i as float64)*(delay as float64)/100.0;
+        if(i!=0){DuelFrame(r,large,m,tex,time,clip,scale,base);}
+        const peaks=[10,8,5,3,6,8];
+        if(i==frames/5||i==peaks[clip/2]||i==frames-1){
+            var index=0;
+            if(i==peaks[clip/2]){index=1;}
+            if(i==frames-1){index=2;}
+            for y in 0..208{for x in 0..250{
+                sheet.Pixel(index*250+x,clip/2*208+y,r.Rgb(250+x,y),255);
+            }}
+        }
         const pixels=Bytes.New(104000);
         Indices(r,colors,table,seen,pixels);
-        Assert(writer.Append(pixels,6));
+        Assert(writer.Append(pixels,delay));
         indices.Push(pixels);
     }
     Assert(indices[0]!=indices[8]);
     const gif=writer.Finish();Assert(gif.Ok);
-    const check=Image.NewGifAnimation(gif.Data,104000,4194304,100000000,20,0);
+    const check=Image.NewGifAnimation(gif.Data,104000,4194304,100000000,frames,0);
     Assert(check.Ready());
-    for i in 0..20{
+    for i in 0..frames{
         const frame=check.Next();
-        Assert(frame.Ok&&frame.Index==i&&frame.DelayCs==6);
+        Assert(frame.Ok&&frame.Index==i&&frame.DelayCs==delay);
         for j in 0..104000{
             const k=indices[i][j]*3;
             Assert(frame.Data[j*4]==palette[k]&&frame.Data[j*4+1]==palette[k+1]&&
@@ -240,27 +263,42 @@ fn Duel(m:Project.Model,tex:Texture.Texture)->bytes{
     return gif.Data;
 }
 
+fn Save(path:string,data:bytes){
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufNewAtomic(path,data),"ok")));
+}
+
 fn main(){
     const args=OperatingSystem.args();
-    AssertEq(args.Len(),3);
-    Assert(args[1].EndsWith(".jpg")&&args[2].EndsWith(".gif"));
-    Assert(args[1]!=args[2]&&!FileSystem.exists(args[1])&&!FileSystem.exists(args[2]));
-    const path="examples/Vesper/Field.spx";
-    const loaded=Project.Load(path);Assert(loaded.Ok);
+    Assert(args.Len()==2||args.Len()==3);
+    const path=args[0]+"/Field.spx";
+    const loaded=Project.Load(path);Assert(loaded.Ok&&loaded.Value.Clips.Len()==12);
     const asset=Verified.Read(path,"Field.png");Assert(asset.Ok);
-    AssertEq(asset.Sha256,"8c1d62bb1906028baca7c57dfd38803e9b9b40e5ee1a65299c031de5c6d0556c");
     const tex=Texture.Decode(1,asset.Data);Assert(Texture.Owns(1,tex));
-    const font=Gui.open_pinned_noto_sans_sc(args.Get(0));Assert(font.Model.Ok);
-    const large="examples/Vesper/Portrait.spx";
-    const hero=Project.Load(large);Assert(hero.Ok);
-    const paint=Verified.Read(large,"Portrait.png");Assert(paint.Ok);
-    AssertEq(paint.Sha256,"de27b98b0a5a923c79f2bc02eb84bf9b84aed3b33c85bd6ca7c3b86243bb9f7c");
-    const art=Texture.Decode(1,paint.Data);Assert(Texture.Owns(1,art));
-    const cover=Cover(loaded.Value,tex,font,hero.Value,art);
-    Assert(Texture.Release(1,art));
-    font.Model.Close();
-    const gif=Duel(loaded.Value,tex);
-    Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufNewAtomic(args.Get(2),gif),"ok")));
-    Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufNewAtomic(args.Get(1),cover),"ok")));
+    const root=args[1]+"/";
+    const sheet=Raster.Create(750,1248,128,1);
+    const names=["Guard","Strike","Move","Hit","Skill","Death"];
+    const frames=[20,20,20,20,18,18];
+    const delays=[10,6,4,3,9,8];
+    for i in 0..6{
+        Io.Println(names[i]);
+        AssertEq(loaded.Value.Clips[2*i].Name,names[i]+"Left");
+        AssertEq(loaded.Value.Clips[2*i+1].Name,names[i]+"Right");
+        Save(root+names[i]+".gif",Duel(loaded.Value,tex,2*i,frames[i],delays[i],sheet));
+    }
+    const jpg=Image.EncodeJpegRgb24(Workspace.Flatten(sheet),750,1248,94,0,2097152,16384);
+    Assert(jpg.Ok);Save(root+"Review.jpg",jpg.Data);
+    if(args.Len()==3){
+        AssertEq(asset.Sha256,"8c1d62bb1906028baca7c57dfd38803e9b9b40e5ee1a65299c031de5c6d0556c");
+        const font=Gui.open_pinned_noto_sans_sc(args.Get(2));Assert(font.Model.Ok);
+        const large="examples/Vesper/Portrait.spx";
+        const hero=Project.Load(large);Assert(hero.Ok);
+        const paint=Verified.Read(large,"Portrait.png");Assert(paint.Ok);
+        AssertEq(paint.Sha256,"de27b98b0a5a923c79f2bc02eb84bf9b84aed3b33c85bd6ca7c3b86243bb9f7c");
+        const art=Texture.Decode(1,paint.Data);Assert(Texture.Owns(1,art));
+        const cover=Cover(loaded.Value,tex,font,hero.Value,art);
+        Assert(Texture.Release(1,art));
+        font.Model.Close();
+        Save(root+"Vesper.jpg",cover);
+    }
     Assert(Texture.Release(1,tex));
 }

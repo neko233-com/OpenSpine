@@ -11,12 +11,14 @@
 
 ## OpenSpine 的可执行检查
 
-在仓库根用已核验编译器构建 tools/MobileRigAudit.wang。工具只读一个已登记单页 PNG 工程，按活动皮肤统计，拒绝遮罩，最多 8 段、每段 10 秒，最多 4096 网格顶点和 8192 网格三角形。它按 60 Hz 采样并加终点，检查网格有向面积相对绑定姿势的比值。翻转或塌陷会报告网格、三角形序号和时间。要求单一根骨。工具会校正根骨镜像后的整体绕向，再检查局部变形。它不检查所有皮肤、两个采样点之间的瞬时异常或透明边缘接缝。所有阈值按样例选择。
+在仓库根用已核验编译器构建 tools/MobileRigAudit.wang。工具只读一个已登记单页 PNG 工程，按活动皮肤统计，拒绝遮罩，最多 12 段、每段 10 秒，最多 4096 网格顶点和 8192 网格三角形。它按 60 Hz 采样并加终点，检查网格有向面积相对绑定姿势的比值。翻转或塌陷会报告网格、三角形序号和时间。要求单一根骨。工具会校正根骨镜像后的整体绕向，再检查局部变形。它不检查所有皮肤、两个采样点之间的瞬时异常或透明边缘接缝。所有阈值按样例选择。
+
+`--battle` 要求 12 段纯网格动画，单页 RGBA8 至多 2 MiB，最多 24 根骨、20 个网格、180 顶点、160 三角形、256 个权重影响，每点不超过两骨。工具按整套网格计上限，并另报每段可见峰值。对新素材记下最小有向面积比，接近零时即使通过也要看局部压缩。真机用目标分辨率分别测 1、16 和满场角色，记录设备、运行时、角色数量、帧时间 P95、绘制次数、纹理内存和持续运行后的温度。
 
 ```sh
 export CWANG=0
 wang build tools/MobileRigAudit.wang -o build/motion-audit
-build/motion-audit/openspine examples/Vesper/Field.spx
+build/motion-audit/openspine examples/Vesper/Field.spx --battle
 build/motion-audit/openspine examples/Vesper/Portrait.spx
 wang test tests/Vesper.test.wang --strict -j 1
 wang test tests/Vesper.test.wang --strict --native -j 1

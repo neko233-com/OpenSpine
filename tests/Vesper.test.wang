@@ -1,3 +1,4 @@
+import "../tools/BattleRig.wang" as Battle;
 import "../runtime/src/Project.wang" as Project;
 import "../runtime/src/Skinning.wang" as Skin;
 import "../src/Edit.wang" as Edit;
@@ -26,11 +27,12 @@ fn OnePageForBothFacings(){
     const p=Png.Read("examples/Vesper/Field.spx","Field.png");
     Assert(p.Ok&&p.Width==656&&p.Height==656);
     Assert(p.Width*p.Height*4<=2097152);
-    AssertEq(m.Bones.Len(),20);AssertEq(m.Meshes.Len(),8);
-    AssertEq(m.Atlas.Len(),8);
-    const names=["GuardLeft","GuardRight","StrikeLeft","StrikeRight"];
+    AssertEq(m.Bones.Len(),24);AssertEq(m.Meshes.Len(),19);
+    AssertEq(m.Atlas.Len(),19);
+    const names=["GuardLeft","GuardRight","StrikeLeft","StrikeRight",
+        "MoveLeft","MoveRight","HitLeft","HitRight","SkillLeft","SkillRight","DeathLeft","DeathRight"];
     AssertEq(m.Clips.Len(),names.Len());
-    for i in 0..4{
+    for i in 0..names.Len(){
         AssertEq(m.Clips[i].Name,names[i]);
         const desired=Scene.Desired(m,i,0.48,1);
         AssertEq(desired.Total,1);AssertEq(desired.Items[0].Path,"Field.png");
@@ -41,12 +43,12 @@ fn OnePageForBothFacings(){
         Assert(Scene.TextureCrop(m,a.Id,p.Width,p.Height).Ok);
         for j in 0..i{
             const b=m.Atlas[j];
-            Assert(a.X+a.Width+4<=b.X||b.X+b.Width+4<=a.X||
-                   a.Y+a.Height+4<=b.Y||b.Y+b.Height+4<=a.Y);
+            Assert(a.X+a.Width<=b.X||b.X+b.Width<=a.X||
+                   a.Y+a.Height<=b.Y||b.Y+b.Height<=a.Y);
         }
     }
-    Assert(!Scene.TextureCrop(m,"mantle",624,656).Ok);
-    Assert(!Scene.TextureCrop(m,"front",656,640).Ok);
+    Assert(!Scene.TextureCrop(m,"train",624,656).Ok);
+    Assert(!Scene.TextureCrop(m,"frontBoot",656,640).Ok);
     var vertices=0;var triangles=0;var weights=0;
     for i in 0..m.Meshes.Len(){
         const mesh=m.Meshes[i];
@@ -56,7 +58,7 @@ fn OnePageForBothFacings(){
             Assert(n>0&&n<=2);weights+=n;
         }
     }
-    AssertEq(vertices,104);AssertEq(triangles,88);AssertEq(weights,134);
+    AssertEq(vertices,126);AssertEq(triangles,88);AssertEq(weights,168);
 }
 
 @Test
@@ -74,9 +76,9 @@ fn FacingMirrorsTheWholeStrikeWithoutSlidingTheSoles(){
             for k in 0..a.Points.Len(){
                 Near(a.Points[k].X,-b.Points[k].X);Near(a.Points[k].Y,b.Points[k].Y);
             }
-            if(mesh.Id=="front"||mesh.Id=="back"){
+            if(mesh.Id=="frontBoot"||mesh.Id=="rearBoot"){
                 const boot=Skin.TransformMesh(rest,mesh);
-                for k in 10..12{
+                for k in 4..6{
                     Near(a.Points[k].X,boot.Points[k].X);Near(a.Points[k].Y,boot.Points[k].Y);
                 }
             }
@@ -96,7 +98,9 @@ fn NocturneAndBattleLoopsKeepContact(){
         const m=Load(names[n]);
         for clip in 0..m.Clips.Len(){
             const end=m.Clips[clip].Duration;
-            const a=Project.Evaluate(m,clip,0.0);
+            var start=0.0;
+            if(clip>=10){start=1.08;}
+            const a=Project.Evaluate(m,clip,start);
             const b=Project.Evaluate(m,clip,end);
             for i in 0..m.Bones.Len(){
                 Near(a[i].X,b[i].X);Near(a[i].Y,b[i].Y);Near(a[i].Rotation,b[i].Rotation);
@@ -133,6 +137,63 @@ fn JsonKeepsMixedWeightsOnEveryMesh(){
                     Near(a[u].X,b[u].X);Near(a[u].Y,b[u].Y);
                 }
             }
+        }
+    }
+}
+
+fn CheckPair(m:Project.Model,clip:int32,time:float64){
+    const left=Project.Evaluate(m,clip,time);
+    const right=Project.Evaluate(m,clip+1,time);
+    for i in 0..m.Meshes.Len(){
+        const mesh=m.Meshes[i];
+        const a=Skin.TransformMesh(left,mesh);const b=Skin.TransformMesh(right,mesh);
+        Assert(a.Ok&&b.Ok);
+        for k in 0..a.Points.Len(){
+            Near(a.Points[k].X,-b.Points[k].X);Near(a.Points[k].Y,b.Points[k].Y);
+        }
+    }
+}
+
+@Test
+fn BattlePairsHaveDistinctContactAndRecovery(){
+    const m=Load("Field");
+    const rebuilt=Battle.Vesper();
+    Assert(Project.Encode(rebuilt)==Project.Encode(m));
+    for i in 0..6{
+        const d=m.Clips[2*i].Duration;
+        Near(d,m.Clips[2*i+1].Duration);
+        CheckPair(m,2*i,d*0.4);CheckPair(m,2*i,d);
+    }
+    const a=Project.Evaluate(m,4,0.2);
+    const b=Project.Evaluate(m,4,0.6);
+    Near(a[16].Y,22.0);Near(b[17].Y,22.0);
+    Assert(a[17].Y>42.0&&b[16].Y>42.0);
+    const hit=Project.Evaluate(m,6,0.1);Assert(hit[1].X>20.0);
+    const leap=Project.Evaluate(m,8,0.54);Assert(leap[16].Y>100.0&&leap[17].Y>100.0);
+    Near(Project.Evaluate(m,8,0.81)[16].Y,22.0);
+    const down=Project.Evaluate(m,10,1.44);Assert(down[0].Rotation< -80.0);
+}
+
+@Test
+fn SingleImageKeepsSharedCutsAndBothDirections(){
+    const pixels=Bytes.New(96*96*4);
+    for y in 8..88{for x in 12..84{pixels[(y*96+x)*4+3]=255;}}
+    const m=Battle.Flat(pixels,96,96);
+    AssertEq(Project.Validate(m),"");AssertEq(m.Meshes.Len(),11);AssertEq(m.Clips.Len(),12);
+    var area=0;
+    for i in 0..m.Atlas.Len(){
+        const a=m.Atlas[i];area+=a.Width*a.Height;
+        Assert(a.X>=12&&a.Y>=8&&a.X+a.Width<=84&&a.Y+a.Height<=88);
+    }
+    AssertEq(area,72*80);
+    for i in 0..6{
+        CheckPair(m,2*i,m.Clips[2*i].Duration*0.45);
+        const pose=Project.Evaluate(m,2*i,0.31);
+        const face=Skin.TransformMesh(pose,m.Meshes[1]);
+        const brow=Skin.TransformMesh(pose,m.Meshes[0]);
+        for k in 0..5{
+            Near(face.Points[k].X,brow.Points[k+5].X);
+            Near(face.Points[k].Y,brow.Points[k+5].Y);
         }
     }
 }

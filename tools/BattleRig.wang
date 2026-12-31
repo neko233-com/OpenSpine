@@ -1,0 +1,189 @@
+// All vertices are expressed in the same neutral world pose. Adjacent
+// crops share the entire boundary including weights, even in reflected clips.
+import "../runtime/src/Project.wang" as P;
+import "./BattleMotion.wang" as Motion;
+
+fn Mesh(m:P.Model,id:string,x:int32,y:int32,w:int32,h:int32)->P.MeshSlot{
+    const mesh=new P.MeshSlot{Id:id,Name:id,AssetPath:"Field.png",Vertices:[],Indices:[]};
+    m.Meshes.Push(mesh);m.DrawOrder.Push(id);
+    m.Atlas.Push(new P.AtlasRect{Id:id,X:x,Y:y,Width:w,Height:h,
+        OriginalWidth:0,OriginalHeight:0,OffsetX:0,OffsetY:0,Rotation:0});
+    return mesh;
+}
+
+fn Bind(rest:[P.Pose],index:int32,x:float64,y:float64,q:int32)->P.MeshInfluence{
+    return new P.MeshInfluence{BoneIndex:index,X:x-rest[index].X,Y:y-rest[index].Y,WeightUnits:q};
+}
+
+fn Vertex(mesh:P.MeshSlot,rest:[P.Pose],x:float64,y:float64,u:float64,v:float64,
+          a:int32,b:int32,q:int32){
+    const p=new P.MeshVertex{U:u,V:v,Influences:[]};
+    if(q>0&&b<a){p.Influences.Push(Bind(rest,b,x,y,q));}
+    p.Influences.Push(Bind(rest,a,x,y,1000000-q));
+    if(q>0&&b>a){p.Influences.Push(Bind(rest,b,x,y,q));}
+    mesh.Vertices.Push(p);
+}
+
+fn Quad(mesh:P.MeshSlot,k:int32,stride:int32){
+    const t=mesh.Indices;
+    t.Push(k-stride);t.Push(k-stride+1);t.Push(k);
+    t.Push(k);t.Push(k-stride+1);t.Push(k+1);
+}
+
+// A ring is a pixel offset along the original painted island. UVs are
+// local to the smaller attachment. Bind coordinates stay island-relative.
+fn Strip(m:P.Model,rest:[P.Pose],id:string,n:int32,x:float64,y:float64,k:float64,
+         left:int32,top:int32,w:int32,h:int32,horizontal:bool,
+         ring:[int32],a:[int32],b:[int32],q:[int32]){
+    const start=ring[0];const span=ring[ring.Len()-1]-start;
+    var dx=0;var dy=start;var width=w;var height=span;
+    if(horizontal){dx=start;dy=0;width=span;height=h;}
+    const mesh=Mesh(m,id,left+dx,top+dy,width,height);
+    for i in 0..ring.Len(){
+        for j in 0..2{
+            var px=w*j;var py=ring[i];
+            if(horizontal){px=ring[i];py=h*j;}
+            Vertex(mesh,rest,rest[n].X+x+((px as float64)-0.5*(w as float64))*k,
+                rest[n].Y+y+(0.5*(h as float64)-(py as float64))*k,
+                ((px-dx) as float64)/(width as float64),((py-dy) as float64)/(height as float64),a[i],b[i],q[i]);
+        }
+        if(i>0){Quad(mesh,2*i,2);}
+    }
+}
+
+pub fn Vesper()->P.Model{
+    const m=Motion.Skeleton("Vesper | Duel");
+    const rest=P.Evaluate(m,-1,0.0);
+    Strip(m,rest,"hair",4,51.0,-41.0,0.75,346,6,270,304,false,
+        [0,64,97,140],[4,4,4,5],[0,0,5,0],[0,0,350000,0]);
+    Strip(m,rest,"silk",4,51.0,-41.0,0.75,346,6,270,304,false,
+        [140,176,210],[5,5,6],[0,6,0],[0,480000,0]);
+    Strip(m,rest,"wisp",4,51.0,-41.0,0.75,346,6,270,304,false,
+        [210,240,271,304],[6,6,7,7],[0,7,0,0],[0,520000,0,0]);
+    Strip(m,rest,"mantle",13,70.0,-8.0,0.71,320,478,305,154,true,
+        [0,67,122,159],[13,13,13,14],[0,0,14,0],[0,0,450000,0]);
+    Strip(m,rest,"fold",13,70.0,-8.0,0.71,320,478,305,154,true,
+        [159,207,256],[14,14,15],[0,15,0],[0,450000,0]);
+    Strip(m,rest,"train",13,70.0,-8.0,0.71,320,478,305,154,true,
+        [256,305],[15,15],[0,0],[0,0]);
+    Strip(m,rest,"back",1,49.0,-46.0,0.8,160,478,152,159,false,
+        [0,29,60,87],[1,1,21,21],[0,0,17,17],[0,0,300000,730000]);
+    Strip(m,rest,"rearBoot",1,49.0,-46.0,0.8,160,478,152,159,false,
+        [87,121,159],[21,17,17],[17,0,0],[730000,0,0]);
+    Strip(m,rest,"front",1,-48.0,-45.0,0.78,6,478,145,163,false,
+        [0,29,62,90],[1,1,20,20],[0,0,16,16],[0,0,300000,730000]);
+    Strip(m,rest,"frontBoot",1,-48.0,-45.0,0.78,6,478,145,163,false,
+        [90,124,163],[20,16,16],[16,0,0],[730000,0,0]);
+    Strip(m,rest,"fist",11,35.0,-15.0,0.78,448,320,141,107,true,
+        [0,49,65],[11,11,11],[0,0,12],[0,0,350000]);
+    Strip(m,rest,"glove",11,35.0,-15.0,0.78,448,320,141,107,true,
+        [65,93,141],[11,12,12],[12,0,0],[350000,0,0]);
+    Strip(m,rest,"body",2,-1.0,0.0,0.78,292,320,145,152,false,
+        [0,52,82],[23,2,2],[0,0,1],[0,0,350000]);
+    Strip(m,rest,"skirt",2,-1.0,0.0,0.78,292,320,145,152,false,
+        [82,102,123,152],[2,2,1,1],[1,1,0,0],[350000,750000,0,0]);
+    Strip(m,rest,"sabre",8,-83.0,-12.0,0.81,6,248,277,112,true,
+        [0,139],[22,10],[0,22],[0,300000]);
+    Strip(m,rest,"grip",8,-83.0,-12.0,0.81,6,248,277,112,true,
+        [139,189,205,220],[10,10,10,9],[22,0,9,0],[300000,0,440000,0]);
+    Strip(m,rest,"sleeve",8,-83.0,-12.0,0.81,6,248,277,112,true,
+        [220,235,252,277],[9,9,8,8],[0,8,0,0],[0,480000,0,0]);
+    Strip(m,rest,"fringe",3,-12.0,93.0,0.9,6,6,278,233,true,
+        [0,26,61],[18,18,3],[0,3,0],[0,550000,0]);
+    Strip(m,rest,"head",3,-12.0,93.0,0.9,6,6,278,233,true,
+        [61,153,278],[3,3,3],[0,0,0],[0,0,0]);
+    Motion.Animate(m,false);
+    // Extend the original fixture without changing existing bone or page IDs.
+    Identify(m,"c7917ef5515338ce0412a2b8e1b82d3d","a7f1d92a82c848fe834d98558ce2b347");
+    return m;
+}
+
+// Single-image profile. Classify the vertices by their absolute grid index,
+// never by the adjacent crop. This keeps seams closed through the entire clip.
+fn Zone(m:P.Model,rest:[P.Pose],name:string,xs:[int32],ys:[int32],mid:int32,scale:float64,
+        left:int32,top:int32,right:int32,bottom:int32){
+    const w=xs[right]-xs[left];const h=ys[bottom]-ys[top];
+    const mesh=Mesh(m,name,xs[left],ys[top],w,h);
+    const stride=right-left+1;
+    for row in top..bottom+1{
+        for col in left..right+1{
+            var a=3;var b=0;var q=0;
+            if(row<=3&&col>=5){b=5;q=450000;}
+            if(row==3){a=3;b=2;q=300000;}
+            if(row==4){
+                a=2;
+                if(col<=1){b=10;q=450000;}
+                if(col==2){b=8;q=300000;}
+                if(col>=5){b=12;q=350000;}
+            }
+            if(row==5){a=1;if(col>=5){b=14;q=450000;}}
+            if(row>=6){
+                a=16;if(col>3){a=17;}
+                if(col==3){b=17;q=500000;}
+                if(row==6&&col!=3){b=20;if(col>3){b=21;}q=450000;}
+            }
+            Vertex(mesh,rest,((xs[col]-mid) as float64)*scale,((ys[7]-ys[row]) as float64)*scale,
+                ((xs[col]-xs[left]) as float64)/(w as float64),
+                ((ys[row]-ys[top]) as float64)/(h as float64),a,b,q);
+            if(row>top&&col>left){Quad(mesh,mesh.Vertices.Len()-2,stride);}
+        }
+    }
+}
+
+pub fn Flat(data:bytes,width:int32,height:int32)->P.Model{
+    Assert(width>=32&&width<=704&&height>=32&&height<=704&&data.Len()==width*height*4);
+    var left=width;var right=0;var top=height;var bottom=0;var clear=0;
+    for y in 0..height{for x in 0..width{
+        const alpha=data[(y*width+x)*4+3];
+        if(alpha==0){clear+=1;}
+        if(alpha>=8){
+            if(x<left){left=x;}if(x>=right){right=x+1;}
+            if(y<top){top=y;}if(y>=bottom){bottom=y+1;}
+        }
+    }}
+    const w=right-left;const h=bottom-top;
+    if(clear<width*height/100||w<32||h<32||w*2<h||w*2>3*h){
+        Panic("Expected one transparent, upright, full-body chibi (aspect 0.5 to 1.5)");
+    }
+    var lo=right;var hi=left;
+    for y in bottom-h/10..bottom{for x in left..right{
+        if(data[(y*width+x)*4+3]>=8){
+            if(x<lo){lo=x;}if(x>=hi){hi=x+1;}
+        }
+    }}
+    const mid=(lo+hi)/2;const scale=380.0/(h as float64);
+    var xs:[int32]=[];var ys:[int32]=[];
+    const columns=[0,18,35,50,68,84,100];
+    const rows=[0,22,42,55,65,76,88,100];
+    for i in 0..columns.Len(){xs.Push(left+w*columns[i]/100);}
+    for i in 0..rows.Len(){ys.Push(top+h*rows[i]/100);}
+    const m=Motion.Skeleton("Battle | Draft");
+    const rest=P.Evaluate(m,-1,0.0);
+    Zone(m,rest,"crown",xs,ys,mid,scale,0,0,4,1);
+    Zone(m,rest,"face",xs,ys,mid,scale,0,1,4,3);
+    Zone(m,rest,"hair",xs,ys,mid,scale,4,0,6,3);
+    Zone(m,rest,"point",xs,ys,mid,scale,0,3,1,5);
+    Zone(m,rest,"arm",xs,ys,mid,scale,1,3,2,5);
+    Zone(m,rest,"body",xs,ys,mid,scale,2,3,4,5);
+    Zone(m,rest,"cuff",xs,ys,mid,scale,4,3,6,5);
+    Zone(m,rest,"front",xs,ys,mid,scale,0,5,3,6);
+    Zone(m,rest,"frontBoot",xs,ys,mid,scale,0,6,3,7);
+    Zone(m,rest,"back",xs,ys,mid,scale,3,5,6,6);
+    Zone(m,rest,"rearBoot",xs,ys,mid,scale,3,6,6,7);
+    Motion.Animate(m,true);
+    return m;
+}
+
+// Derive stable IDs without relying on the process's UUID sequence.
+pub fn Identify(m:P.Model,seed:string,page:string){
+    m.BoneGuidSeed=seed;
+    m.BoneGuidNext=1;
+    for i in 0..m.Bones.Len(){
+        m.BoneGuids.Push(P.GenerateBoneGuid(seed,i+1,m.Bones[i].Name));
+        m.BoneGuidNext+=1;
+    }
+    m.AssetRevision=1;
+    m.Assets.Push(new P.AssetRecord{Guid:page,Path:"Field.png"});
+    for i in 0..m.Meshes.Len(){Assert(m.BindAssetPath(m.Meshes[i].Id,"Field.png"));}
+    AssertEq(P.Validate(m),"");
+}

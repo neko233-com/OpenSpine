@@ -1,0 +1,59 @@
+// Input is one transparent upright left-facing chibi, or the explicitly
+// selected Vesper paint-over page. Never overwrite an existing deliverable.
+import Image;
+import FileSystem;
+import OperatingSystem;
+import "../runtime/src/Project.wang" as P;
+import "./BattleRig.wang" as Rig;
+
+// Premultiply before averaging so RGB in transparent pixels cannot tint edges.
+fn Reduce(src:bytes,w:int32,h:int32,n:int32)->bytes{
+    const width=(w+n-1)/n;const height=(h+n-1)/n;
+    const dst=Bytes.New(width*height*4);
+    for y in 0..height{for x in 0..width{
+        var red:int64=0;var green:int64=0;var blue:int64=0;var sum:int64=0;var count:int64=0;
+        for j in 0..n{for k in 0..n{
+            const px=x*n+k;const py=y*n+j;
+            if(px>=w||py>=h){continue;}
+            const i=(py*w+px)*4;
+            const a=src[i+3] as int64;
+            red+=src[i]*a;green+=src[i+1]*a;blue+=src[i+2]*a;sum+=a;count+=1;
+        }}
+        const d=(y*width+x)*4;
+        if(sum>0){
+            dst[d]=((red+sum/2)/sum) as int32;dst[d+1]=((green+sum/2)/sum) as int32;
+            dst[d+2]=((blue+sum/2)/sum) as int32;dst[d+3]=((sum+count/2)/count) as int32;
+        }
+    }}
+    return dst;
+}
+
+fn main(){
+    const args=OperatingSystem.args();
+    Assert(args.Len()==2||(args.Len()==3&&args[2]=="--vesper"));
+    const src=FileSystem.read_byte_buf_limited_large(args[0],8388608);Assert(src.ok);
+    const out=args[1]+"/Field";
+    Assert(!FileSystem.exists(out+".png")&&!FileSystem.exists(out+".spx"));
+    var png=src.data;
+    var model=P.NewEmpty("Draft");
+    if(args.Len()==3){
+        AssertEq(Crypto.Sha256Hex(Crypto.HexEncode(png)),"8c1d62bb1906028baca7c57dfd38803e9b9b40e5ee1a65299c031de5c6d0556c");
+        model=Rig.Vesper();
+    }else{
+        const img=Image.DecodePngRgba8(png,4194304,8388608,500000000);
+        Assert(img.Ok&&img.Width<=4096&&img.Height<=4096);
+        const w=img.Width as int32;const h=img.Height as int32;
+        var n=1;
+        while(w>704*n||h>704*n){n+=1;}
+        const width=(w+n-1)/n;const height=(h+n-1)/n;
+        const pixels=Reduce(img.Data,w,h,n);
+        model=Rig.Flat(pixels,width,height);
+        const digest=Crypto.Sha256Hex(Crypto.HexEncode(pixels));
+        const key="battle/v1/"+ToString(width)+"/"+ToString(height)+"/"+digest;
+        Rig.Identify(model,Crypto.Sha256(key).Substr(0,32),Crypto.Sha256(key+"/Field.png").Substr(0,32));
+        const small=Image.EncodePngRgba8(pixels,width,height,1048576,4194304);
+        Assert(small.Ok);png=small.Data;
+    }
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufNewAtomic(out+".png",png),"ok")));
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteTextNewAtomic(out+".spx",P.Encode(model)),"ok")));
+}
