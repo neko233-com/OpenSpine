@@ -14,9 +14,11 @@ and Dmg aliases at cb9a424. The frozen Apple ARM64 application suite at
 handling was tested through real installed applications and the three
 workspace captures. The captures were identical before and after the fix.
 The packaging project passed 7/7 VM and native plus 2/2 MSI admission cases.
+The final installed macOS GUI executable passed CLI/MCP byte comparison
+for 10 exports and 15 conversions with an empty tool search path.
 The HFSX16 planner passed 4/4 in VM, WBC and native at the new 15 MiB bound.
 
-- [Windows Server 2025 acceptance](https://github.com/neko233-com/OpenSpine/actions/runs/52936373489)
+- [Windows Server 2025 acceptance](https://github.com/neko233-com/OpenSpine/actions/runs/52937332071)
   installed the MSI through PowerShell on NTFS at the default D drive and
   a custom path with spaces. Both runs checked 16 hashes, HKCU location,
   self-check, sample, conflict refusal and uninstall preserving an extra SPX.
