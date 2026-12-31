@@ -35,6 +35,9 @@ Supported exact op fields (besides `op`):
 | --- | --- |
 | enable-bone-guids | none |
 | rename-bone-guid | guid, oldName, name |
+| move-bone-world | guid, parentGuid, xHex, yHex |
+| rotate-bone-world | guid, parentGuid, rotationHex |
+| reparent-bone-world | guid, oldParentGuid, newParentGuid |
 | reorder-bones | guids (complete parent-first GUID permutation) |
 | rename-bone | bone, name |
 | add-bone | name, parent, x, y, rotation, length |
@@ -145,3 +148,59 @@ and validates independent offscreen GUID references/second Dev untouched.
 Run `tools/VerifyEditorSupervisor.py` with the exact pinned GUI tool and
 compiler; optional `--batch-capture NEW.bmp` preserves the synthetic verified
 modal image. `tools/VerifyStageAgentBatch.py` checks staging guard negatives.
+
+## World edits and indexed stores
+
+Use `inspect-bone-guids` on the exact input. Supply the current parent GUID
+or `-` for a root. `rotate-bone-world INPUT OUTPUT GUID PARENT ROTATION`
+sets the absolute setup angle in degrees. Use decimal degrees or `hex:`
+followed by 16 lowercase binary64 digits on the CLI. Batch hex fields omit
+the prefix. For example, 90 degrees is `4056800000000000`. Use a fresh path
+for direct edits. Existing direct edit outputs may be replaced.
+
+```json
+{"op":"rotate-bone-world","guid":"11111111111111111111111111111111","parentGuid":"-","rotationHex":"4056800000000000"}
+```
+
+Replace the example identity. The checked world edit converts to local
+rotation using the current parent pose. Reject stale ancestry, non-rigid
+or constrained setups, animated ancestry and unchanged angles. A setup
+edit is distinct from editing a rotation timeline key. The ring uses
+`boneRotate:<guid>`. Escape or lost capture cancels the preview.
+
+The indexed CLI is an opt-in, single-writer pilot. Use a fresh directory
+beside the project so relative resources keep their meaning on export.
+It accepts canonical UTF-8 SPX up to 1 MiB with persistent bone GUIDs.
+For an older input, run `enable-bone-guids` to a fresh file first.
+The store does not copy assets or replace the original SPX.
+
+```sh
+openspine index-project Rig.spx Rig.spxstore
+openspine inspect-index Rig.spxstore
+openspine inspect-index Rig.spxstore "$GUID"
+openspine plan-indexed-batch Rig.spxstore "$GUID" Edit.json
+openspine apply-indexed-batch Rig.spxstore "$GUID" Edit.json "$PLAN"
+openspine export-indexed-project Rig.spxstore Next.spx "$ROOT"
+openspine validate Next.spx
+```
+
+1. Set GUID from the source catalog. Creation reports `sourceSha256` for
+   the request's `expectedSourceSha256`. Reuse the v1 request schema.
+   Inspection without a GUID reads the head and manifest. With a GUID it
+   reads only the row pages and checks the UTF-8 bytes and `tokenSha256`.
+   Offsets are byte offsets. Page size is 16 KiB, page cache 256 KiB.
+2. Review verifies the full bounded canonical document and all row tokens.
+   Only the selected setup bone row may differ. Renaming that bone with
+   `rename-bone-guid` is a minimal example. Changes to keys, the catalog or
+   another row require an ordinary batch against a fresh export.
+3. Check `guid`, `generation`, the nested batch, and `resultRootSha256`.
+   Set PLAN to the **outer** `planSha256`. It binds the ordinary plan to
+   the exact indexed edit. A token, source digest or inner digest cannot
+   authorize publication. Apply re-evaluates before writing.
+4. Use `published.rootSha256` for ROOT after apply, or the current
+   `rootSha256` from inspection for read-only export. Export verifies the
+   document again and writes a new file only. Hash its bytes for the next
+   request. A changed head requires a new review.
+5. Serialize writers externally. A plan digest does not lock a directory.
+   On damage, retain the original SPX and diagnostic evidence. Do not
+   overwrite blobs, edit HEAD by hand or discard a live generation.

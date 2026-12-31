@@ -130,6 +130,7 @@ pub class Store {
         }else{
             if(expectedGeneration!=head.Generation||expectedRootSha!=head.Root){return FailCommit("stale_generation");}
         }
+        if(!Mf.CheckedAdd(expectedGeneration,1)){return FailCommit("generation_overflow");}
         const m=CopyManifest(d.M);
         m.Generation=expectedGeneration+1;
         if(head.Exists){m.Parent=head.Root;}else{m.Parent="";}
@@ -139,8 +140,11 @@ pub class Store {
         if(self.Fault=="beforePages"){return FailCommit("injected_before_pages");}
         var written:int64=0;
         for i in 0..d.Pages.Len(){const b=d.Pages[i];const path=PagePath(self,b.Sha);
-            if(FileSystem.exists(path)){continue;}
-            const w=Sys.FsWriteByteBufAtomic(path,b.Data);
+            if(FileSystem.exists(path)){
+                if(Sys.FsReadByteBuf(path)!=b.Data){return FailCommit("existing_page_mismatch");}
+                continue;
+            }
+            const w=Sys.FsWriteByteBufNewAtomic(path,b.Data);
             if(!Json.AsBool(Json.Get(w,"ok"))){return FailCommit("page_write_failed");}
             written+=1;self.Writes+=1;
         }
@@ -154,7 +158,8 @@ pub class Store {
         if(self.Fault=="beforeJournal"){return FailCommit("injected_before_journal");}
         var parent=head.Root;if(parent==""){parent="-";}
         const line=ToString(sealed.Generation)+"\t"+root+"\t"+parent+"\n";
-        const wr=FileSystem.open_append(JournalPath(self));wr.write_chunk(line);wr.close();
+        const wr=FileSystem.open_append(JournalPath(self));const count=wr.write_chunk(line);wr.close();
+        if(count!=line.AsBytes().Len() as int64){return FailCommit("journal_write_failed");}
         if(self.Fault=="beforeHead"){return FailCommit("injected_before_head");}
         const headText="generation\t"+ToString(sealed.Generation)+"\t"+root+"\n";
         const hw=Sys.FsWriteTextAtomic(HeadPath(self),headText);
@@ -178,6 +183,11 @@ pub fn Open(dir:string,cacheBytes:int64)->Store{
     const pages=FileSystem.join(dir,"pages");const gens=FileSystem.join(dir,"generations");
     if(!FileSystem.exists(pages)){FileSystem.mkdir_all(pages);}
     if(!FileSystem.exists(gens)){FileSystem.mkdir_all(gens);}
+    return Bind(dir,cacheBytes);
+}
+
+// Bind to existing paths without creating anything during inspection or review.
+pub fn Bind(dir:string,cacheBytes:int64)->Store{
     var limit=cacheBytes;if(limit<0){limit=0;}
     return new Store{Dir:dir,CacheLimit:limit,Cache:[],Resident:0,Peak:0,Touched:0,Loads:0,Hits:0,Writes:0,Fault:""};
 }
@@ -191,7 +201,7 @@ pub fn ReadHeadRaw(store:Store)->HeadRaw{
     }
     const read=Sys.FsReadText(hp);if(!Json.AsBool(Json.Get(read,"ok"))){return new HeadRaw{Ok:false,Code:"head_read_failed",Exists:false,Generation:0,Root:""};}
     const text=Json.AsString(Json.Get(read,"value"));
-    if(!text.EndsWith("\n")){return new HeadRaw{Ok:false,Code:"head_malformed",Exists:true,Generation:0,Root:""};}
+    if(!text.EndsWith("\n")||text.Split("\n").Len()!=2){return new HeadRaw{Ok:false,Code:"head_malformed",Exists:true,Generation:0,Root:""};}
     const f=text.Split("\n")[0].Split("\t");
     if(f.Len()!=3||f[0]!="generation"||!Mf.ValidHex64(f[2])){return new HeadRaw{Ok:false,Code:"head_malformed",Exists:true,Generation:0,Root:""};}
     const g=Mf.ParseNat(f[1]);if(g<1){return new HeadRaw{Ok:false,Code:"head_malformed",Exists:true,Generation:0,Root:""};}
@@ -412,11 +422,9 @@ pub fn PlanEdit(store:Store,base:Mf.Manifest,theReq:EditRequest)->EditPlan{
     const editEnd=offset+oldLen;const delta=replLen-oldLen;
     if(!Mf.CheckedAdd(chunk.Length-oldLen,replLen)){return FailPlan("length_overflow");}
     const newLen=chunk.Length-oldLen+replLen;
-    if(kind!="insert"){
-        for i in 0..base.Ids.Len(){const e=base.Ids[i];if(e.ChunkId!=chunk.Id){continue;}
-            if(e.Id==targetId){continue;}
-            if(e.Offset>=offset&&e.Offset<editEnd){return FailPlan("overlaps_other_id");}
-        }
+    for i in 0..base.Ids.Len(){
+        const e=base.Ids[i];if(e.ChunkId!=chunk.Id||e.Id==targetId){continue;}
+        if(e.Offset<editEnd&&e.Offset+e.Length>offset){return FailPlan("overlaps_other_id");}
     }
     var newBlobs:[PageData]=[];var replSegs:[Mf.Segment]=[];
     const pageSize=base.PageSize as int64;var pos:int32=0;

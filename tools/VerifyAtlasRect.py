@@ -1,12 +1,11 @@
 """Original tiny atlas, native CLI cropping, and actual rigid/mesh readback."""
 from __future__ import annotations
 import argparse
-import binascii
 from collections import Counter
 from pathlib import Path
 import struct
 import tempfile
-import zlib
+from WangFixtures import pattern
 from VerifyDrawOrder import ROOT, run, source_text
 from VerifyGlassFrames import pixels
 
@@ -14,11 +13,7 @@ COLORS = ((255, 20, 147), (20, 252, 31), (245, 220, 1), (20, 173, 255))
 
 
 def png():
-    def chunk(tag, data):
-        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", binascii.crc32(tag + data) & 0xffffffff)
-    raw = b"".join(b"\0" + bytes(c for x in range(32) for c in (*COLORS[(x // 16) * 2 + y // 8], 255)) for y in range(16))
-    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 32, 16, 8, 6, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
-
+    return pattern("atlas")
 
 def fixture():
     def hx(x):

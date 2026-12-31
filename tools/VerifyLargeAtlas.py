@@ -1,11 +1,8 @@
 """Same-dimension low/high-entropy synthetic 2048×1100 actual GPU crops."""
 from __future__ import annotations
 import argparse
-import binascii
-import struct
 import tempfile
-import random
-import zlib
+from WangFixtures import pattern
 from pathlib import Path
 from VerifyDrawOrder import ROOT, run
 from VerifyAtlasRect import COLORS, fixture
@@ -15,25 +12,7 @@ WIDTH, HEIGHT = 2048, 1100
 
 
 def png(large=False):
-    def chunk(tag, data):
-        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", binascii.crc32(tag + data) & 0xffffffff)
-    def row(y):
-        return b"\0" + bytes((*COLORS[y], 255)) * (WIDTH // 2) + bytes((*COLORS[y + 2], 255)) * (WIDTH // 2)
-    if large:
-        # Same dimensions and bottom palette, deterministic opaque dark
-        # high-entropy top rows push encoded bytes just above one MiB.
-        noise_rows=240
-        rng=random.Random(629)
-        rgb=bytes(v & 127 for v in rng.randbytes(WIDTH*noise_rows*3))
-        rgba=bytearray(WIDTH*noise_rows*4)
-        rgba[0::4]=rgb[0::3];rgba[1::4]=rgb[1::3];rgba[2::4]=rgb[2::3]
-        rgba[3::4]=b"\xff"*(WIDTH*noise_rows)
-        stride=WIDTH*4
-        raw=b"".join(b"\0"+rgba[y*stride:(y+1)*stride] for y in range(noise_rows))+row(0)*(HEIGHT//2-noise_rows)+row(1)*(HEIGHT//2)
-    else:
-        raw = row(0) * (HEIGHT // 2) + row(1) * (HEIGHT // 2)
-    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", WIDTH, HEIGHT, 8, 6, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b"")
-
+    return pattern("noise" if large else "large")
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)

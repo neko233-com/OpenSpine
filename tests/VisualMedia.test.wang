@@ -1,0 +1,136 @@
+import FileSystem;
+import "../src/ImageConvert.wang" as Convert;
+// Decode the same bytes used by CLI/MCP. All codec work stays in Wang.
+import "../src/Formats.wang" as Formats;
+import "../runtime/src/Project.wang" as Project;
+import Image;
+import Av;
+import Binary;
+
+fn Sample()->[Formats.Frame]{
+    const loaded=Project.Load("examples/ClockworkBird.spx");Assert(loaded.Ok);
+    return Formats.RenderFrames(loaded.Value,32,32);
+}
+fn NearRgb(frame:bytes,expected:bytes,limit:int32){
+    AssertEq(frame.Len(),expected.Len());
+    var total:int64=0;
+    for i in 0..frame.Len(){
+        if(i%4==3){AssertEq(frame[i],255);}
+        else{const delta=(frame[i] as int32)-(expected[i] as int32);
+            if(delta<0){total-=delta;}else{total+=delta;}}
+    }
+    Assert(total<=limit*(frame.Len()/4)*3);
+}
+@Test
+fn ImageRoundtrips(){
+    const frames=Sample();const pixels=frames[0].Pixels;
+    const png=Formats.Encode("png",frames);Assert(png.Ok);
+    const p=Image.DecodePngRgba8(png.Data,1024,65536,1000000);Assert(p.Ok&&p.Data==pixels);
+    const qoi=Formats.Encode("qoi",frames);Assert(qoi.Ok);
+    const q=Image.DecodeQoiRgba8(qoi.Data,1024,65536);Assert(q.Ok&&q.Data==pixels);
+    const webp=Formats.Encode("webp",frames);Assert(webp.Ok);
+    const w=Image.DecodeWebpLossless(webp.Data,1024,65536,1000000);Assert(w.Ok&&w.Data==pixels);
+    const psd=Formats.Encode("psd",frames);Assert(psd.Ok);
+    const s=Image.DecodePsdCompositeRgba8(psd.Data,1024,65536);AssertEq(s.Error,"");Assert(s.Ok&&s.Data==pixels);
+    const jpeg=Formats.Encode("jpeg",frames);Assert(jpeg.Ok);
+    const j=Image.DecodeJpeg(jpeg.Data,1024,65536,16);Assert(j.Ok&&j.Width==32&&j.Height==32);
+    NearRgb(j.Data,pixels,6);
+}
+@Test
+fn AnimationTimingAndPixels(){
+    const frames=Sample();
+    const apng=Formats.Encode("apng",frames);Assert(apng.Ok);
+    const a=Image.NewApngAnimation(apng.Data,1024,65536,3,1000000,4000000);AssertEq(a.Error(),"");Assert(a.Ready());
+    const gif=Formats.Encode("gif",frames);Assert(gif.Ok);
+    const g=Image.NewGifAnimation(gif.Data,1024,65536,1000000,3,0);Assert(g.Ready());
+    for i in 0..3{
+        const f=a.Next();Assert(f.Ok&&f.Index==i&&f.Data==frames[i].Pixels);
+        Assert(f.DelayNumerator==7&&f.DelayDenominator==100);
+        const b=g.Next();Assert(b.Ok&&b.Index==i&&b.DelayCs==7);
+        const rgba=frames[i].Pixels;
+        for j in 0..1024{
+            AssertEq(b.Data[4*j],(rgba[4*j]/32)*36);
+            AssertEq(b.Data[4*j+1],(rgba[4*j+1]/32)*36);
+            AssertEq(b.Data[4*j+2],(rgba[4*j+2]/64)*85);
+        }
+    }
+    Assert(a.Next().Done&&g.Next().Done);a.Close();g.Close();
+}
+@Test
+fn SingleTrackAviAndJpegMov(){
+    const frames=Sample();
+    const avi=Formats.EncodeAvi(frames);
+    AssertEq(avi.Len(),232+3*(3072+24));
+    AssertEq(Binary.read_le(avi,56,4),1);AssertEq(Binary.read_le(avi,132,4),30);
+    for i in 0..3{
+        const at=224+i*3080;AssertEq(avi.Slice(at,at+4),b"00db");
+        for y in 0..32{for x in 0..32{
+            const dest=at+8+((31-y)*32+x)*3;const src=(y*32+x)*4;
+            for c in 0..3{AssertEq(avi[dest+c],frames[i].Pixels[src+2-c]);}
+        }}
+    }
+    const mov=Formats.EncodeMov(frames);Assert(mov.Len()>600);
+    var stsz:int32= -1;var stco:int32= -1;var at:int32= -1;var tracks=0;
+    for i in 4..mov.Len()-4{
+        const tag=mov.Slice(i,i+4);
+        if(tag==b"trak"){tracks+=1;}
+        if(tag==b"stsz"){stsz=i;}
+        if(tag==b"stco"){stco=i;}
+        if(tag==b"mdat"){at=i+4;break;}
+    }
+    Assert(tracks==1&&stsz>=0&&stco>=0&&at>0);
+    AssertEq(Binary.read_be(mov,stco+12,4),at);
+    AssertEq(Binary.read_be(mov,stsz+12,4),3);
+    for i in 0..3{
+        const size=Binary.read_be(mov,stsz+16+i*4,4) as int32;
+        Assert(size>0&&size<=mov.Len()-at);
+        const image=Image.DecodeJpeg(mov.Slice(at,at+size),1024,65536,16);
+        Assert(image.Ok);NearRgb(image.Data,frames[i].Pixels,6);at+=size;
+    }
+    AssertEq(at,mov.Len());
+}
+@Test
+fn TimedWebmPlayback(){
+    const frames=Sample();const raw=Formats.EncodeWebm(frames);Assert(raw.Len()>0);
+    const p=Av.CreateWebmDemux(65536,3,16384,1024);
+    Assert(p.Ready());var at=0;var index=0;
+    while(at<raw.Len()){
+        const end=Math.Imin(at+1024,raw.Len()) as int32;
+        const e=p.Push(raw.Slice(at,end),0);AssertEq(e.Error,"");Assert(e.Ok&&e.Consumed>0);at+=e.Consumed;
+        if(p.PendingSample()){
+            const f=p.Take();Assert(f.Ok&&f.Index==index&&f.Width==32&&f.Height==32);
+            Assert(f.Pts==index*40&&f.Duration==40&&f.TimestampScaleNs==1000000);
+            const decoded=Av.DecodeVp8KeyframeIntraYuv420(f.Data,1024,16384);
+            Assert(decoded.Ok&&decoded.Width==32&&decoded.Height==32);
+            const image=Av.I420ToRgba8Bt601Limited(decoded.I420,32,32,1024,4096);
+            Assert(image.Ok);NearRgb(image.Rgba,frames[index].Pixels,25);index+=1;
+        }
+    }
+    Assert(p.Finish()&&index==3);
+}
+@Test
+fn RefuseBadExtentAndUnsupportedMedia(){
+    const short=new Formats.Frame{Width:2,Height:2,Pixels:b"bad"};
+    const huge=new Formats.Frame{Width:2147483647,Height:2,Pixels:b""};
+    for f in ["png","qoi","apng","gif","jpeg","webp","psd","avi","mov","webm"]{
+        Assert(!Formats.Encode(f,[]).Ok&&!Formats.Encode(f,[short]).Ok&&!Formats.Encode(f,[huge]).Ok);
+    }
+    Assert(!Formats.Supported("wav")&&!Formats.Supported("mp3"));
+}
+@Test
+fn StillConversionPreservesHiddenRgbAndRefusesAnimation(){
+    const dir=FileSystem.temp_dir("spx-image");
+    const png=FileSystem.join(dir,"in.png");const qoi=FileSystem.join(dir,"q.qoi");
+    const webp=FileSystem.join(dir,"out.webp");const out=FileSystem.join(dir,"back.png");
+    const rgba=Crypto.HexDecodeBytes("ff00000000ff007f0000ffff809080ff");
+    const still=Image.EncodePngRgba8(rgba,2,2,4,1024);Assert(still.Ok);
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufNewAtomic(png,still.Data),"ok")));
+    AssertEq(Convert.Convert(png,qoi),"");AssertEq(Convert.Convert(qoi,webp),"");
+    AssertEq(Convert.Convert(webp,out),"");Assert(Convert.Convert(out,png)!="");
+    AssertEq(Sys.FsReadByteBuf(png),still.Data);AssertEq(Sys.FsReadByteBuf(out),still.Data);
+    const anim=FileSystem.join(dir,"animated.png");const refused=FileSystem.join(dir,"still.png");
+    const frames=Sample();
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufNewAtomic(anim,Formats.EncodeApng(frames)),"ok")));
+    Assert(Convert.Convert(anim,refused)!=""&&!FileSystem.exists(refused));
+    FileSystem.grant("delete");FileSystem.remove_all(dir);FileSystem.revoke("delete");
+}

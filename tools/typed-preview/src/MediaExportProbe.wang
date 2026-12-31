@@ -1,4 +1,6 @@
 // Synthetic scene-only fixture. No file output, device, audio or user assets.
+import Binary;
+import Image;
 import "SceneExport.wang" as Scene;
 import "MediaExport.wang" as Media;
 import "EditorAssets.wang" as Assets;
@@ -8,6 +10,27 @@ fn Open(source:string,first:int64,count:int64)->Scene.SceneCursor {
             EncodedSha:"ef72435971adf56b2cac9758121b47df84552741825b1a51c529fabd90fa0fb7"}],
         "Move","",7,5,1.0,4.0,1.0,"OpaqueMatte",0x204060,0,32,81,30000,1001,first,count);
 }
+// Check the fixed one-track raw MOV profile using independent reference
+// frames. All offsets below are bounded by the exact profile length.
+fn VerifyMovie(data:bytes,first:int32,count:int32){
+    AssertEq(data.Len(),635+140*count);
+    AssertEq(data.Slice(292,296),b"vide");AssertEq(data.Slice(453,457),b"raw ");
+    AssertEq(Binary.read_be(data,481,2),7);AssertEq(Binary.read_be(data,483,2),5);
+    AssertEq(Binary.read_be(data,264,4),30000);AssertEq(Binary.read_be(data,268,4),count*1001);
+    AssertEq(data.Slice(539,543),b"stts");AssertEq(Binary.read_be(data,547,4),1);
+    AssertEq(Binary.read_be(data,551,4),count);AssertEq(Binary.read_be(data,555,4),1001);
+    AssertEq(Binary.read_be(data,599,4),140);AssertEq(Binary.read_be(data,603,4),count);
+    AssertEq(Binary.read_be(data,623,4),635);AssertEq(data.Slice(631,635),b"mdat");
+    for i in 0..count{
+        const ref=Sys.FsReadByteBuf("fixture/Expected"+ToString(first+i)+".rgba");
+        AssertEq(ref.Len(),140);
+        for j in 0..35{
+            const at=635+i*140+j*4;
+            AssertEq(data[at],255);
+            for c in 0..3{AssertEq(data[at+1+c],ref[4*j+c]);}
+        }
+    }
+}
 fn main(){
     const read=Sys.FsReadText("fixture/Scene.spx");Assert(Json.AsBool(Json.Get(read,"ok")));
     const source=Json.AsString(Json.Get(read,"value"));const expected=["99ffb9158c9a5ea58974e24eb795afa7b729a0cc236f4640c3735e0c9f90b4ed",
@@ -15,6 +38,7 @@ fn main(){
     const scene=Open(source,0,3);Assert(scene.Ready());
     for i in 0..3{
         const frame=scene.Next();Assert(frame.Ok);const hex=Crypto.HexEncode(frame.Data);AssertEq(Crypto.Sha256Hex(hex),expected[i]);
+        AssertEq(frame.Data,Sys.FsReadByteBuf("fixture/Expected"+ToString(i)+".rgba"));
         Io.Println("RGBA"+ToString(i)+":"+hex);
         if(i==0){
             const jpeg=Media.EncodeJpegFrame(frame,30000,1001,100,4096,1);Assert(jpeg.Ok);
@@ -28,6 +52,16 @@ fn main(){
                 Width:7,Height:5,Stride:28,PixelFormat:"RGBA8",RowOrder:"BottomUp",ColorEncoding:"EncodedRgb8",AlphaMode:"OpaqueMatte",Data:frame.Data.Slice(0,frame.Data.Len())};
             Assert(!Media.EncodeWebpFrame(changed,30000,1001,35,318).Ok);changed.RowOrder="TopDown";changed.Data[3]=0;
             Assert(!Media.EncodeWebpFrame(changed,30000,1001,35,318).Ok);Assert(!Media.EncodeJpegFrame(changed,30000,1001,100,4096,1).Ok);
+            const j=Image.DecodeJpeg(jpeg.Data,35,4096,1);
+            Assert(j.Ok&&j.Width==7&&j.Height==5&&j.Data.Len()==140);
+            var total=0;
+            for k in 0..140{
+                const d=Math.Abs((j.Data[k] as float64)-(frame.Data[k] as float64));
+                Assert(d<=4.0);total+=d as int32;
+            }
+            Assert(total<=105);
+            const w=Image.DecodeWebpLossless(webp.Data,35,318,100000);
+            Assert(w.Ok&&w.Width==7&&w.Height==5&&w.Data==frame.Data);
             Io.Println("JPEG:"+Crypto.HexEncode(jpeg.Data));Io.Println("WEBP:"+Crypto.HexEncode(webp.Data));
         }
     }
@@ -39,11 +73,12 @@ fn main(){
     Assert(!Media.EncodeMovSequence(movie,7,5,0,3,30000,1001,3,1474,1055).Ok);
     const result=Media.EncodeMovSequence(movie,7,5,0,3,30000,1001,3,1475,1055);Assert(result.Ok);
     AssertEq(result.Data.Len(),1055);AssertEq(result.FirstClipFrame,0);AssertEq(result.FrameCount,3);AssertEq(result.FpsNumerator,30000);AssertEq(result.FpsDenominator,1001);
+    VerifyMovie(result.Data,0,3);
     Assert(!movie.Next().Ok);Assert(movie.Close());Io.Println("MOV:"+Crypto.HexEncode(result.Data));
     // Nonzero first frame is retained as explicit clip metadata; MOV starts
     // a new timeline at PTS0. A mismatched source index cannot publish.
     const subset=Open(source,1,1);Assert(subset.Ready());const sub=Media.EncodeMovSequence(subset,7,5,1,1,30000,1001,1,915,775);
-    Assert(sub.Ok);AssertEq(sub.FirstClipFrame,1);AssertEq(sub.FrameCount,1);AssertEq(sub.Data.Len(),775);Assert(subset.Close());
+    Assert(sub.Ok);VerifyMovie(sub.Data,1,1);AssertEq(sub.FirstClipFrame,1);AssertEq(sub.FrameCount,1);AssertEq(sub.Data.Len(),775);Assert(subset.Close());
     Io.Println("SUBMOV:"+Crypto.HexEncode(sub.Data));
     const wrong=Open(source,1,1);Assert(wrong.Ready());
     Assert(!wrong.CanRead(7,5,0,1,30000,1001));Assert(!wrong.CanRead(7,5,1,2,30000,1001));

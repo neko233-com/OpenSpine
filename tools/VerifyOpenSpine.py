@@ -32,7 +32,7 @@ class Verifier:
         command = [str(a) for a in args]
         # Only this invocation's process group is killed on timeout.
         kwargs = {"start_new_session": True} if os.name != "nt" else {}
-        env = os.environ.copy()
+        env = dict(os.environ, CWANG="0", OPENSPINE_WANG=self.wang)
         env.pop("OPENSPINE_NATIVE_DISPATCH_PATH", None)
         env.pop("OPENSPINE_NATIVE_DISPATCH_PROBE", None)
         if probe is not None:
@@ -80,7 +80,7 @@ class Verifier:
         if binary is None:
             return
         for script in (
-            "VerifyEditorImport.py", "VerifyEditorInventory.py", "VerifyEditorMember.py",
+            "VerifyVisualCli.py", "VerifyEditorImport.py", "VerifyEditorInventory.py", "VerifyEditorMember.py",
             "VerifyEditorSelection.py", "VerifyEditorSnapshot.py", "VerifyPersistedIk.py",
             "VerifySourceProfile.py", "VerifyDrawOrder.py", "VerifyAtlasRect.py", "VerifyAtlasImport.py", "VerifyLargeAtlas.py", "VerifyCubicCurve.py", "VerifySampledCurve.py", "VerifyEventTimeline.py", "VerifyAnimatedOrder.py", "VerifyTrackRetime.py", "VerifyMultiRetime.py", "VerifyClipboard.py", "VerifyWorldReparent.py", "VerifyLocalImage.py", "VerifySlotGroup.py", "VerifySourceSlotGroup.py", "VerifyMeshAuthor.py", "VerifySourceMesh.py", "VerifyMeshMetadata.py", "VerifyDeform.py", "VerifySampledDeform.py", "VerifyAssetCatalog.py", "VerifyMultiSkin.py", "VerifySkinAuthor.py", "VerifyTint.py", "VerifySampledTint.py", "VerifyAffineScale.py", "VerifySceneTextures.py", "VerifyAffineShear.py", "VerifyClipping.py", "VerifyBatch.py", "VerifyVersionFixtures.py",
         ):
@@ -160,6 +160,9 @@ class Verifier:
         binary = select("EditorVerifiedImageWindowProbe")
         if binary is not None and core.is_file():
             self.run("UI:VerifiedImage", [sys.executable, "tools/VerifyLocalImage.py", str(core), "--ui", str(binary)], timeout=60, probe="EditorVerifiedImageWindowProbe")
+        binary = select("EditorBoneRotationWindowProbe")
+        if binary is not None and core.is_file():
+            self.run("UI:BoneRotation", [sys.executable, "tools/VerifyBoneRotation.py", str(core), "--ui", str(binary)], timeout=60, probe="EditorBoneRotationWindowProbe")
         binary = select("EditorBoneMoveWindowProbe")
         if binary is not None and core.is_file():
             self.run("UI:BoneMove", [sys.executable, "tools/VerifyBoneMove.py", str(core), "--ui", str(binary)], timeout=60, probe="EditorBoneMoveWindowProbe")

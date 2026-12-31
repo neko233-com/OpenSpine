@@ -74,3 +74,35 @@ fn NativeBoneMoveCandidateCancelAndUndo(){
     AssertEq(s.SelectedBoneGuid,guid);Assert(s.Undo());AssertEq(Project.Encode(s.Model),exact);Assert(s.Redo());AssertEq(s.SelectedBoneGuid,guid);
     Assert(s.BeginBoneMove(100,100,4.0,1280,800));Assert(s.UpdateBoneMove(140,76));Assert(s.SelectBone(3));const prior=Project.Encode(s.Model);Assert(!s.FinishBoneMove(true));AssertEq(Project.Encode(s.Model),prior);
 }
+@Test
+fn WorldRotationRigidParentWeightedAndAnimatedDescendant(){
+    const m=Base();const original=Project.Encode(m);const guid=Project.BoneGuid(m,1);const parent=Project.BoneGuid(m,0);const before=Project.Evaluate(m,-1,0.0);
+    const n=Good(Edit.RotateBoneWorld(m,guid,parent,before[1].Rotation+90.0));Near(n.Bones[1].Rotation,m.Bones[1].Rotation+90.0);Near(n.Bones[1].X,m.Bones[1].X);Near(n.Bones[1].Y,m.Bones[1].Y);
+    for time in [0.0,0.37,1.0]{
+        const a=Project.Evaluate(m,0,time);const b=Project.Evaluate(n,0,time);
+        Near(a[1].X,b[1].X);Near(a[1].Y,b[1].Y);Near(b[1].Rotation-a[1].Rotation,90.0);
+        Near(b[2].X,a[1].X-(a[2].Y-a[1].Y));Near(b[2].Y,a[1].Y+(a[2].X-a[1].X));Near(b[2].Rotation-a[2].Rotation,90.0);Near(a[3].X,b[3].X);Near(a[3].Y,b[3].Y);
+        const ra=Skin.EvaluateRegion(m,0,0,time);const rb=Skin.EvaluateRegion(n,0,0,time);for i in 0..ra.Points.Len(){Near(rb.Points[i].X,a[1].X-(ra.Points[i].Y-a[1].Y));Near(rb.Points[i].Y,a[1].Y+(ra.Points[i].X-a[1].X));}
+        const ma=Skin.EvaluateMesh(m,0,0,time);const mb=Skin.EvaluateMesh(n,0,0,time);Assert(ma.Ok&&mb.Ok);
+        // Vertices fully attached to moving bone rotate; the mixed vertex
+        // must change but is not assumed to rotate as one rigid point.
+        for i in 1..ma.Points.Len(){Near(mb.Points[i].X,a[1].X-(ma.Points[i].Y-a[1].Y));Near(mb.Points[i].Y,a[1].Y+(ma.Points[i].X-a[1].X));}
+        Assert(Math.Abs(mb.Points[0].X-ma.Points[0].X)+Math.Abs(mb.Points[0].Y-ma.Points[0].Y)>0.01);
+    }
+    AssertEq(Project.Encode(m),original);Assert(!Edit.RotateBoneWorld(m,guid,"-",90.0).Ok);Assert(!Edit.RotateBoneWorld(m,guid,parent,1000001.0).Ok);Assert(!Edit.RotateBoneWorld(Good(Edit.SetBoneScale(m,0,1.5,1.0)),guid,parent,90.0).Ok);Assert(!Edit.RotateBoneWorld(Good(Edit.SetKey(m,0,0,0.5,20.0,10.0,40.0)),guid,parent,90.0).Ok);
+    const request=r#"{"schema":"openspine-agent-batch/v1","expectedSourceSha256":""#+Crypto.Sha256(original)+r#"","operations":[{"op":"rotate-bone-world","guid":""#+guid+r#"","parentGuid":""#+parent+r#"","rotationHex":""#+Project.FloatHex(before[1].Rotation+90.0)+r#""}]}"#;
+    const planned=Batch.Plan(original,request);Assert(planned.Ok);AssertEq(planned.ModelText,Project.Encode(n));
+}
+@Test
+fn WorldRotationPointerWrapCancelStaleAndUndo(){
+    var s=Editor.Create();s.Model=Base();s.ResetHistory();Assert(s.SelectBone(1));const original=Project.Encode(s.Model);const guid=s.SelectedBoneGuid;
+    Assert(s.BeginBoneRotation(100,100,140,100,1280,800));Assert(s.UpdateBoneRotation(100,60));Near(s.BoneRotation.Delta,90.0);const candidate=s.BoneRotationPreview();AssertEq(candidate.Len(),s.Model.Bones.Len());Assert(!s.CanAgentBatch()&&!s.CanUndo());AssertEq(Project.Encode(s.Model),original);
+    Assert(!s.FinishBoneRotation(false));AssertEq(Project.Encode(s.Model),original);
+    Assert(s.BeginBoneRotation(100,100,140,100,1280,800));Assert(s.UpdateBoneRotation(100,60));Assert(s.FinishBoneRotation(true));AssertEq(s.History.Snapshots.Len(),2);const committed=Project.Evaluate(s.Model,-1,0.0);
+    for i in 0..committed.Len(){Near(candidate[i].X,committed[i].X);Near(candidate[i].Y,committed[i].Y);Near(candidate[i].Rotation,committed[i].Rotation);}
+    Assert(s.Undo());AssertEq(Project.Encode(s.Model),original);AssertEq(s.SelectedBoneGuid,guid);Assert(s.Redo());Assert(s.Undo());
+    Assert(s.BeginBoneRotation(100,100,20,90,1280,800));Assert(s.UpdateBoneRotation(20,110));Assert(s.BoneRotation.Delta>0.0&&s.BoneRotation.Delta<20.0);Assert(!s.FinishBoneRotation(false));
+    Assert(s.BeginBoneRotation(100,100,140,100,1280,800));Assert(!s.UpdateBoneRotation(100,100));Assert(!s.FinishBoneRotation(true));AssertEq(Project.Encode(s.Model),original);
+    Assert(s.BeginBoneRotation(100,100,140,100,1280,800));Assert(!s.UpdateBoneRotation(60,100));Assert(!s.FinishBoneRotation(true));
+    Assert(s.BeginBoneRotation(100,100,140,100,1280,800));Assert(s.UpdateBoneRotation(100,60));Assert(s.SelectBone(3));Assert(!s.FinishBoneRotation(true));AssertEq(Project.Encode(s.Model),original);
+}

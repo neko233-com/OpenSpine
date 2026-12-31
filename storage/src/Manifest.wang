@@ -143,11 +143,11 @@ pub fn Decode(text:string)->Decoded{
     if(lines[n-1].Split("\t").Len()!=2||!lines[n-1].StartsWith("root\t")){return BadD("manifest_root_line");}
     var generation:int64=-1;var pageSize:int32=-1;var parent:string="";var sawParent=false;var sawGen=false;var sawPage=false;
     var chunks:[Chunk]=[];var assets:[Asset]=[];var ids:[IdEntry]=[];
-    var kind:int32=0;
+    var segmentChunk:int32= -1;
     for i in 0..n-1{
         const line=lines[i];const f=line.Split("\t");
         if(i==0){if(line!=Schema()){return BadD("manifest_schema");}continue;}
-        kind+=1;
+
         const k=f[0];
         if(k=="gen"){if(f.Len()!=2||sawGen){return BadD("manifest_gen");}generation=ParseNat(f[1]);if(generation<0){return BadD("manifest_gen");}sawGen=true;}
         else if(k=="pagesize"){if(f.Len()!=2||sawPage){return BadD("manifest_pagesize");}const p=ParseNat(f[1]);if(p<1||p>1048576){return BadD("manifest_pagesize");}pageSize=p as int32;sawPage=true;}
@@ -161,8 +161,13 @@ pub fn Decode(text:string)->Decoded{
         }
         else if(k=="seg"){
             if(f.Len()!=7||chunks.Len()==0){return BadD("manifest_seg");}
-            const ci=chunks.Len()-1;const c=chunks[ci];
-            if(f[1]!=c.Id){return BadD("manifest_seg");}
+            // Body emits all chunk headers before their grouped segment rows.
+            if(segmentChunk<0||chunks[segmentChunk].Id!=f[1]){
+                segmentChunk+=1;
+                while(segmentChunk<chunks.Len()&&chunks[segmentChunk].Id!=f[1]){segmentChunk+=1;}
+                if(segmentChunk>=chunks.Len()){return BadD("manifest_seg");}
+            }
+            const c=chunks[segmentChunk];
             const segIndex=ParseNat(f[2]);const expectIndex=c.Segments.Len() as int64;
             if(segIndex!=expectIndex){return BadD("manifest_seg");}
             const sk=ParseNat(f[3]);const start=ParseNat(f[5]);const len=ParseNat(f[6]);

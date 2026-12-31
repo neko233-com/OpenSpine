@@ -5,6 +5,28 @@ and headless CLI. `D:\Code\neko233-Projects\SpineEditorX` is used only as a
 behavior checklist; no reference source or private asset is copied. All public
 fixtures are original synthetic bounded data.
 
+## Current source after 0.2.0
+
+See [the agent guide](docs/AgentGuide.md) and [transaction protocol](docs/AgentBatch.md).
+OpenSpine is visual only. Audio is outside the product scope. This revision
+removes the sound commands and rejects sound metadata on semantic import.
+The root, Dev and isolated Media locks use WangImage e179bb01 and WangAV
+4cac3997. Stock Wang 1.1.0 cbc0c2f8 on Apple ARM64 passed **256/256 VM**
+and **256/256 native** across 73 test files. CLI and MCP produced identical
+bytes in ten formats with an empty tool search path. The runtime consumer,
+lossless conversion, scene timing and offscreen rotation replay passed.
+The Apple CLI is 3.73 MB. The same source cross-linked Windows x64 Release
+(4.55 MB) and Dev (2.73 MB), Windows ARM64 CLI (3.11 MB), Linux x64 CLI
+(4.42 MB) and Linux ARM64 CLI (4.82 MB). Those targets were inspected by
+file type only. Earlier native host receipts below belong to the previous
+source. No new installer or cross-target release is implied.
+
+The GUID index supports page reads, reviewed single-row setup changes and
+checked export of canonical projects up to 1 MiB. Remaining work includes
+multi-row transactions, concurrent writer coordination, paged model evaluation,
+bounded asset streaming and full scene timeline export. Preserve these limits
+when reporting the earlier milestones below.
+
 ## 0.2.0 desktop candidate and outstanding production checks
 
 Use [the current build and verification procedure](docs/StockDesktop.md).
@@ -19,7 +41,7 @@ versions. They do not establish hardware or production qualification here.
 | Windows x64 | Unified native app, real window and readback, application clicks, CLI/MCP, portable packaging and two offscreen Dev instances. |
 | Linux x64 | Static CLI executed in Kiri WSL, including validation, self-check and workspace rendering. |
 | Linux ARM64 | CLI cross-linked. Native execution pending. |
-| Apple ARM64 | CLI cross-linked. Native execution pending. |
+| Apple ARM64 | Native CLI, MCP, workspace PNG, runtime consumer and offscreen replay passed. Visible window pending. |
 | Windows ARM64 | CLI cross-linked with the later relocation working-set change. Native execution pending. |
 
 Open gates include visible hosts outside Windows x64, independent GPU and
@@ -33,7 +55,7 @@ feature inventory. It is not an unconditional production guarantee.
 | Family | Status | Implementation / evidence |
 | --- | --- | --- |
 | F01 Desktop/workspace | [x] | Native `wang-gui` editor (`src/EditorMain.wang`, `src/Editor.wang`), setup/animate workspaces, tree/inspector/timeline, undo/redo; native app-mode executable 2,631,168 bytes (45 modules). |
-| F02 Project/data | [x] | SPX/1–28 canonical codec, snapshots, typed paged storage (`storage/src/*.wang`) with recovery/GC/history; `Project`, `EditorSnapshot`, `Storage` tests. |
+| F02 Project/data | [x] | SPX/1–31 canonical codec, snapshots, typed paged storage (`storage/src/*.wang`) with recovery/GC/history; `Project`, `EditorSnapshot`, `Storage` tests. |
 | F03 Bones/coordinates | [x] | Create/rename/delete/reorder, world-preserving reparent/move, stable GUIDs, signed affine scale/shear; `WorldReparent`, `BoneGuids`, `AffineScale`, `AffineShear` tests. |
 | F04 Slots/draw order | [x] | Rigid regions, logical slot groups, static/animated draw order, visibility, tint; `Region`, `SlotGroup`, `DrawOrder`, `AnimatedDrawOrder`, `Tint` tests. |
 | F05 Attachments/sequence | [x] | Attachment/skin keys, atlas binding, rotated/trimmed atlas rects, verified PNG attach; `AtlasFrame`, `AtlasRect`, `VerifiedImage` tests. |
@@ -42,25 +64,25 @@ feature inventory. It is not an unconditional production guarantee.
 | F08 Dopesheet/Graph | [x] | Timeline key rows, marker selection/retiming, cubic/linear/stepped curves, clipboard; `TrackRetime`, `MultiRetime`, `KeyDrag`, `Clipboard`, `CubicCurve` tests. |
 | F09 Playback/physics | [x] | Runtime evaluation, looped playback, sampled local transforms, offline inclusive frame baking; `BatchExport.test.wang`; `bake-clip`, `bake-all`. |
 | F10 Constraints | [x] | Persisted two-bone IK/multi-IK/target-bone/mix tracks plus pure-Wang Transform, Path, Physics spring and Slider evaluators; `InverseKinematics`, `MultiIk`, `TargetIk`, `PersistedIk`, `AnimatedIk`, `Constraints` tests. |
-| F11 Events/audio | [x] | Event definitions/occurrences/dispatch; bounded 16-bit PCM WAV parse/encode, stereo mix, multi-track mute/gain, cue scheduling; `EventTimeline`, `Audio` tests; `inspect-wav`, `mix-wav`. |
+| F11 Gameplay events | [x] | Definitions, keys, masked int/float/text payloads and forward dispatch. Sound metadata rejected. See EventTimeline and VisualOnly tests. |
 | F12 Dedicated views | [x] | Viewport, tree, inspector, timeline, mesh/skin/constraint/event views, camera, bounded scene textures; workspace probes and `CameraState`, `SceneTextures`, `EditorSelection` tests. |
 | F13 PSD import/update | [x] | Bounded 8BPS v1 header/blocks/layers/groups/Unicode names/lyid/opacity parser, model builder and SPX import; `Psd.test.wang`; `inspect-psd`, `import-psd`. |
 | F14 Export/batch | [x] | SPX roundtrip, runtime/resource export, verified PNG/atlas, offline frame bake, bounded atlas shelf packing and chunked manifest stream, Windows setup packaging; `BatchExport`, `AtlasPack`, `Batch`, `EditorImport` tests. |
 | F15 Agent/headless | [x] | Full CLI surface, `plan-batch`/`apply-batch`, key clipboard packets, `production-check`, Dev/Release typed protocols and boundary checks; `src/Main.wang`, `docs/AgentBatch.md`. |
 | F16 Production acceptance | [x] | Pure Wang `CWANG=0` native build, deterministic production self-check with bounded memory/operation budgets, full VM test gate 210/210, real silent install/uninstall smoke 26/26. |
 
-## Production budgets, failure handling and sign-off
+## Production budgets and historical sign-off
 
 - `src/Production.wang` defines `DefaultBudget`: max 256 bones, 128 clips,
-  8,192 keys, 4,096 atlas items, 64 mix clips, 4,194,304 frames and 8,388,608
+  8,192 keys, 4,096 atlas items, 262,144 image pixels and 8,388,608
   input bytes. `CheckProject` rejects over-budget or unbounded configurations.
 - `SelfCheck` performs 2,000 deterministic constraint/path samples, packs 100
-  atlas rects, streams manifest pages under a 128-byte page cap, mixes 3 audio
-  tracks (including mute) and schedules cues, then validates a bounded project
+  atlas rects, streams manifest pages under a 128-byte page cap, round-trips a
+  lossless WebP including hidden RGB, then validates a bounded project
   model. Native CLI `production-check` prints `production-check true checks=4`.
 - All decoders and editors validate bounds and fail closed: truncated/malformed
-  WAV/PSD/PNG, invalid path coordinates, physics divergence/zero mass, atlas
-  overflow/overlap, audio gain/frame/cue overflow, stale edit tokens and atomic
+  WebP/PSD/PNG, invalid path coordinates, physics divergence/zero mass, atlas
+  overflow/overlap, invalid RGBA extents, stale edit tokens and atomic
   new-only publication conflicts return explicit errors without partial output.
 - Full VM/native test gate (staged lock dependencies, explicit `CWANG=0`):
   `wang test tests --strict -j 1` → **215 passed, 0 failed, 0 skipped**.
@@ -179,9 +201,9 @@ pause and Ctrl+1 dispatch with explicit resize refusal on a memory surface.
 `WindowControls.wang` verified the actual Win64 resize call and epoch.
 These checks do not establish physical keyboard or IME acceptance.
 
-### Final media refresh and local packages
+### Historical 0.2.0 media refresh and local packages
 
-The last dependency review advanced Av to `7c20fc72` and Image to
+The 0.2.0 dependency review advanced Av to `7c20fc72` and Image to
 `090e12ac`. Both root and isolated Dev locks were updated. All five
 artifacts were rebuilt with compiler `cbc0c2f8`. The final Windows x64 PE
 is 4.00 MB with SHA-256

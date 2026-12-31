@@ -1,0 +1,36 @@
+import "../src/SpineJson.wang" as Spine;
+import "../src/SpineBinary.wang" as Bin;
+import "../src/Mcp.wang" as Mcp;
+import "../runtime/src/Project.wang" as Project;
+import Binary;
+
+@Test
+fn PreserveGameplayEventsButRefuseSoundMetadata(){
+    const input=r#"{"skeleton":{"spine":"4.3.00"},"bones":[{"name":"R"}],"events":[{"name":"step","int":1}],"animations":{"walk":{"events":[{"name":"step","time":0.25}]}}}"#;
+    const ok=Spine.Import(input,"Test");
+    Assert(ok.Ok&&ok.Value.EventKeys.Len()==1&&ok.Value.EventDefinitions[0].Integer==1);
+    Assert(!Spine.Import(input.Replace(r#""int":1"#,r#""audio":"step.ogg""#),"Test").Ok);
+    Assert(!Spine.Import(input.Replace(r#""int":1"#,r#""volume":0"#),"Test").Ok);
+    Assert(!Spine.Import(input.Replace(r#""time":0.25"#,r#""time":0.25,"balance":0"#),"Test").Ok);
+    Assert(!Spine.Import(input.Replace(r#""spine":"4.3.00""#,r#""spine":"4.3.00","audio":"Sfx/""#),"Test").Ok);
+    Assert(!Spine.Import(r#"{"bones":[{"name":"R"}],"events":{"step":{"audio":"s"}}}"#,"Test").Ok);
+    const list=Mcp.Dispatch(r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#);
+    Assert(list.Contains("openspine_export_media")&&!list.Contains("audio")&&!list.Contains("wav"));
+}
+
+@Test
+fn RefuseBinaryEventPathBeforeReadingSoundParameters(){
+    const m=Project.NewSample();m.Clips=[];
+    m.EventDefinitions.Push(new Project.EventDefinition{Name:"step",Integer:0,Number:0.0,Text:"marker"});
+    const encoded=Bin.Encode(m,"4.3.00");Assert(encoded.Ok);
+    const raw=encoded.Data;
+    var end:int32= -1;
+    for i in 2..raw.Len()-4{if(raw.Slice(i,i+4)==b"OSPX"){end=i;break;}}
+    Assert(end>10&&raw[end-2]==0&&raw[end-1]==0);
+    Assert(Bin.DecodeCore(raw.Slice(0,end),"Test").Ok);
+    const changed=Bytes.New(end+9);
+    Assert(Binary.copy(changed,0,raw,0,end-2));
+    changed[end-2]=2;changed[end-1]=120;
+    const rejected=Bin.Decode(changed,"Test");
+    Assert(!rejected.Ok&&rejected.Error.Contains("audio"));
+}

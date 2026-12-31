@@ -809,3 +809,21 @@ The parser uses canonical numeric version and exact established
 per-version record caps/feature minima, encoder emits key masks
 from actual wire version. 26 old golden schemas and 52 cap boundaries
 verified against frozen pre-GUID CLI; no old accepted wire flattening.
+
+### SPX versions 28–31
+
+The authoritative reader and writer are in [Project.wang](../runtime/src/Project.wang).
+Choose the highest required version from model content. Do not bump the header
+by hand, flatten curves, or discard preserved sections to force an older version.
+
+| Version | Required content and wire additions |
+| --- | --- |
+| 28 | Sampled tint curves. Each `tint-curve` records the clip index, target kind and ID, mask, normalized start/end, source start/end and channel data. Preserve the exact binary64 fields. |
+| 29 | Preserved constraint JSON in `constraints-raw`. The single encoded UTF-8 payload decodes within 65,536 bytes. It is the final record before `end` when present. |
+| 30 | Typed transform, path and physics constraints, affine scale/shear curves or path attachments. Typed records have separate bounds and validation. Preserved source data may coexist. |
+| 31 | Path constraint slot names or preserved extra animation data. A `path-constraint-slot` binds a declared constraint ID to its slot. The optional `animations-raw` JSON decodes within 65,536 bytes and precedes any `constraints-raw`. |
+
+The native model remains bounded to 1 MiB when encoded. A preserved source
+section alone proves no evaluation or editing parity. The optional
+[GUID index](AgentBatch.md#world-edits-and-indexed-stores) stores canonical
+SPX bytes with a separate head and page manifest. It adds no SPX version.

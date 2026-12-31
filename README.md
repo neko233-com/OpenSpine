@@ -5,6 +5,13 @@ SPX projects and supports a documented subset of Spine 4.3 interchange.
 
 [简体中文](README-CN.md) · [Development plan](PLAN.md) · [SPX format](docs/SPX.md)
 
+[Agent guide](docs/AgentGuide.md) · [Batch and indexed edits](docs/AgentBatch.md)
+
+Current source supports visual media only. The Wang CLI and MCP can export
+short silent skeleton previews in ten formats and convert still images.
+Use `export-media examples/ClockworkBird.spx Bird.webm webm` for a sample
+or `convert-image Input.png New.webp` for lossless WebP. Use new paths.
+
 ## Try 0.2.0 on Windows x64
 
 Extract the portable archive with its fonts and icons intact. Double-click
@@ -110,7 +117,7 @@ indices; positive weights are normalized by relative scaling. Invalid inputs
 failed result, not partial geometry. Seven focused VM/native tests passed,
 including an original triangle and integration with the evaluated sample.
 This is now backed by native mesh/weight/deform authoring, scale/shear,
-atlas/PNG verification, PSD import, WAV mixing, and offline batch frame baking.
+atlas/PNG verification, PSD import, still conversion, and offline batch frame baking.
 See `docs/FeatureParity.md` for the F01–F16 implementation/test matrix.
 
 ### Desktop editor
@@ -202,7 +209,7 @@ perform GPU skinning or validate physical mouse input.
 ### Explicit JSON editor project conversion
 
 Two different project families currently use the `.spx` extension. Native
-OpenSpine SPX/1–27 is tab-separated; JSON editor-project version 1 is a different
+OpenSpine SPX/1–31 is tab-separated; JSON editor-project version 1 is a different
 format. Ordinary open/validate rejects JSON rather than confusing the formats.
 A separately invoked converter accepts a deliberately narrow bind-pose, rigid region, and linear translation/rotation subset:
 
@@ -516,7 +523,7 @@ payload authoring is available via CLI. Playback fires forward/wrapped
 events once; seeking does not fire. Actual M4 CGL event lane changed 9,295
 pixels, Undo restored original lane fully. Supported source event-only
 timeline migration retains default/override and float32 frame semantics;
-offline audio multi-track mixing and cue scheduling are implemented in `src/Audio.wang` with `Audio.test.wang` 4/4.
+events carry integer, float and text data only. Sound metadata is rejected.
 
 ### Held animated draw ordering (SPX/12)
 

@@ -7,7 +7,7 @@ private assets are copied. Synthetic bounded fixtures are used for all tests.
 | Family | Capability | OpenSpine implementation and evidence |
 | --- | --- | --- |
 | F01 Desktop/workspace | Native Windows desktop editor, setup/animate modes, tree/inspector/timeline, undo/redo | `src/Editor.wang`, `src/EditorState.wang`, `src/EditorMain.wang`, `wang-gui`; editor probes in `tests/Editor*Probe.wang`; Windows native AOT build |
-| F02 Project/data | SPX/1–28 canonical load/save/validate, roundtrip, snapshots, typed storage, recovery | `runtime/src/Project.wang`, `storage/src/*.wang`, `tests/Project.test.wang`, `tests/Storage.test.wang`, `tests/EditorSnapshot.test.wang` |
+| F02 Project/data | SPX/1–31 canonical load/save/validate, roundtrip, snapshots, typed storage, recovery | `runtime/src/Project.wang`, `storage/src/*.wang`, `tests/Project.test.wang`, `tests/Storage.test.wang`, `tests/EditorSnapshot.test.wang` |
 | F03 Bones/coordinates | Create/rename/delete/reparent/reorder, world-preserving moves, GUIDs, affine scale/shear | `src/Edit.wang`, `src/EditorState.wang`; `Add/Set/Reorder/Reparent/WorldReparent/AffineScale/AffineShear/BoneGuids` tests |
 | F04 Slots/draw order | Rigid regions, slot groups, static/animated draw order, visibility, tint | `src/Edit.wang`, `src/Main.wang`; `Region/SlotGroup/DrawOrder/AnimatedDrawOrder/Tint` tests |
 | F05 Attachments/sequence | Attachment keys, skin switching, atlas bind/rects, drawing order keys | `src/Main.wang`, `src/AtlasImport.wang`; `AtlasFrame/AtlasRect/AnimatedDrawOrder/SlotGroup` tests |
@@ -16,32 +16,36 @@ private assets are copied. Synthetic bounded fixtures are used for all tests.
 | F08 Dopesheet/Graph | Timeline keys, marker selection, retiming, clip selection, graph handles/curves | `src/EditorState.wang`; `TrackRetime/KeyDrag/KeyMove/MultiRetime/SampledCurve/CurveHandle/CubicCurve` tests |
 | F09 Playback/physics | Clips, sampled local transforms, tint/deform curves, batch frame baking | `runtime/src/Project.wang`, `src/BatchExport.wang`; `BatchExport.test.wang`; `bake-clip`, `bake-all` |
 | F10 Constraints | Two-bone IK with mix/target bones and per-key tracks; Transform, Path, Physics spring and Slider evaluators | `runtime/src/IkSolver.wang`, `src/InverseKinematics.wang`, `src/Constraints.wang`; `InverseKinematics/MultiIk/TargetIk/PersistedIk/AnimatedIk/Constraints` tests |
-| F11 Events/audio | Event definitions/keys/dispatch, bounded 16-bit PCM WAV parse/encode, multi-track mute/gain mix, cue scheduling, clamps | `src/Edit.wang`, `src/Audio.wang`; `EventTimeline.test.wang`, `Audio.test.wang` (4/4); `inspect-wav`, `mix-wav` |
+| F11 Gameplay events | Definitions, keys, masked int/float/text payloads and forward dispatch. Sound metadata rejected. See EventTimeline and VisualOnly tests. |
 | F12 Dedicated views | Viewport, tree, inspector, timeline, constraint/mesh/skin views, camera | `src/Editor.wang`, `src/SceneTextures.wang`, `src/PngPreview.wang`; window probes and `CameraState/EditorSelection/SceneTextures` tests |
 | F13 PSD import/update | Bounded 8BPS v1 parse (header/blocks/layers/groups/Unicode names/lyid/opacity), model build, SPX import | `src/Psd.wang`; `tests/Psd.test.wang`; `inspect-psd`, `import-psd` |
-| F14 Export/batch | SPX roundtrip, runtime/resource export, atlas/PNG verification, clip frame bake, project batch bake, bounded atlas shelf packing + chunked manifest stream, Windows setup packaging | `src/BatchExport.wang`, `src/AtlasPack.wang`, `tools/PackageWindows.wang`, `src/Main.wang`; `BatchExport.test.wang`, `AtlasPack.test.wang`, `Batch/EditorImport/VerifiedImage` tests |
+| F14 Export/batch | SPX roundtrip, runtime/resource export, atlas/PNG verification, clip frame bake, project batch bake, bounded atlas shelf packing + chunked manifest stream, silent media and Windows portable packaging | `src/BatchExport.wang`, `src/AtlasPack.wang`, `tools/PackageWindows.wang`, `src/Main.wang`; `BatchExport.test.wang`, `AtlasPack.test.wang`, `Batch/EditorImport/VerifiedImage` tests |
 | F15 Agent/headless | Full CLI command surface, `plan-batch`/`apply-batch`, clipboard packet, inspector/supervisor protocol and Dev/Release boundary | `src/Main.wang`, `src/Batch.wang`, `src/Clipboard.wang`, `docs/AgentBatch.md`, `tools/*` |
-| F16 Production acceptance | Pure-Wang CLI stock0 native build, production budgets + bounded self-check (`production-check`), 229/229 VM tests, storage recovery; unified GUI native exe blocked by Wang 1.0.11 stock0 visible-window gate | `src/Production.wang`, `tests/Production.test.wang`, `build/appstage/build/cli_probe/openspine.exe` (2.99 MB, current CLI build), `tools/VerifyWindowsSetup.wang` (historical) |
+| F16 Production acceptance | Four bounded self-checks, 256/256 VM and 256/256 native on Apple ARM64. Visible host and packaging are separate gates. | [Current scope](../PLAN.md), [stock builds](StockDesktop.md), [agent guide](AgentGuide.md) |
 
-## Latest verified commands
+## Current command examples
 
 ```sh
+export CWANG=0
 # parse and import PSD layers into a fresh SPX project
 wang run src/Main.wang -- inspect-psd layers.psd
 wang run src/Main.wang -- import-psd layers.psd Imported.spx
 wang run src/Main.wang -- validate Imported.spx
 
-# inspect and mix PCM WAV clips
-wang run src/Main.wang -- inspect-wav one.wav
-wang run src/Main.wang -- mix-wav mixed.wav 8000 6 one.wav 1 0.5
+# Still image and silent video
+wang run src/Main.wang -- export-media examples/ClockworkBird.spx build/bird.webm webm
+wang run src/Main.wang -- export-media examples/ClockworkBird.spx build/bird.png png
+wang run src/Main.wang -- convert-image build/bird.png build/bird.qoi
 
 # offline frame baking
 wang run src/Main.wang -- bake-clip examples/ClockworkBird.spx Flap 2 0 1 build/flap.txt
 wang run src/Main.wang -- bake-all examples/ClockworkBird.spx 2 build/all.txt
 ```
 
-All new modules are pure Wang and each has dedicated VM tests (`tests/Psd.test.wang`,
-`tests/Audio.test.wang`, `tests/BatchExport.test.wang`, 3/3 each).
+See [the current visual coverage and limits](AgentGuide.md) and the Psd,
+VisualOnly, VisualMedia, IndexedProject and BatchExport tests. The following
+release notes are historical. External codec checks are retired.
+
 ## Interchange increment (0.1.1)
 - F03/F04/F15/F16: pure-Wang Spine-compatible 4.3 JSON export and standalone offline HTML viewer added in src/Interchange.wang, tested 2/2; full suite 212/212.
 

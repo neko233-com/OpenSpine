@@ -3,16 +3,14 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
-import struct
 import tempfile
-import zlib
+from WangFixtures import pattern
 from VerifyDrawOrder import ROOT,run
 from VerifyGlassFrames import pixels
 SOURCE="""{"format":"spine-editor-x-project","version":1,"skeletons":[{"name":"Tint","document":{"skeleton":{"spine":"4.3"},"bones":[{"name":"Root","length":60}],"slots":[{"name":"Body","bone":"Root","attachment":"Idle","color":"80FFFFFF","blend":"normal"},{"name":"Overlay","bone":"Root","attachment":"Overlay"}],"skins":[{"name":"default","attachments":{"Body":{"Idle":{"type":"region","path":"Art/White.png","color":"FF80FFFF","width":160,"height":160}},"Overlay":{"Overlay":{"type":"region","path":"Art/Other.png","x":150,"width":60,"height":60}}}}],"animations":{"Move":{"slots":{"Body":{"rgba":[{"time":0.25,"color":"ff000080"},{"time":0.75,"color":"0000ff00"}]},"Overlay":{"rgb":[{"color":"00ff00","curve":"stepped"},{"time":0.75,"color":"ff0000"}],"alpha":[{"time":0.25,"value":0.2},{"time":0.75,"value":0.8}]}}}}}}]}"""
 def png():
-    def chunk(kind,data):
-        return struct.pack(">I",len(data))+kind+data+struct.pack(">I",zlib.crc32(kind+data)&0xffffffff)
-    return b"\x89PNG\r\n\x1a\n"+chunk(b"IHDR",struct.pack(">IIBBBBB",2,2,8,6,0,0,0))+chunk(b"IDAT",zlib.compress((b"\x00"+b"\xff\xff\xff\x80"*2)*2))+chunk(b"IEND",b"")
+    return pattern("tint")
+
 def blended_match(actual,background,fg,alpha):
     expected=[int(background[i]*(1-alpha)+fg[i]*alpha+.5) for i in range(3)]
     return sum(abs(actual[i]-background[i]) for i in range(3))>=4 and all(abs(actual[i]-expected[i])<=2 for i in range(3))

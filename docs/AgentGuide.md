@@ -1,0 +1,115 @@
+# OpenSpine Agent 开发手册
+
+适用于当前源码。先读 [AGENTS.md](../AGENTS.md)、[项目技能](../.agents/skills/openspine/SKILL.md) 和 [PLAN.md](../PLAN.md) 的当前进度。历史版本的命令、依赖和验证记录仅用于追溯。修改前检查工作区、本地分支与上游差异，保留用户正在编辑的文件。不要从私有工程提取代码、素材、路径或日志。
+
+## 按任务找入口
+
+| 任务 | 入口和约束 | 首选验证 |
+| --- | --- | --- |
+| 工程识别与迁移 | 原生 SPX/1–31 见 [Project.wang](../runtime/src/Project.wang) 和 [SPX](SPX.md)。同后缀的编辑器 JSON 先用 `inventory-editor-project`，原生文件用 `inspect` | Project、EditorImport、VersionFixtures。备份语义的原始快照不能当作已导入的模型 |
+| 世界坐标编辑 | [Edit](../src/Edit.wang)、[EditorState](../src/EditorState.wang)、[Batch](../src/Batch.wang)。以 GUID 和当前父级为准，路径、数组下标和显示名不能代替身份 | WorldReparent、BoneGuids、BoneRotationReplay。检查预览、提交、撤销和失去捕获 |
+| 自动化与大工程 | [批量协议](AgentBatch.md)、[IndexedProject](../src/IndexedProject.wang)、[Store](../storage/src/Store.wang) | Batch、IndexedProject、Storage。检查旧计划、坏页、跨行修改和目标冲突 |
+| 骨架预览与静态转码 | [Formats](../src/Formats.wang)、[ImageConvert](../src/ImageConvert.wang)、[Main](../src/Main.wang)、[Mcp](../src/Mcp.wang) | VisualMedia、VisualOnly、VerifyVisualCli |
+| 纹理、裁切、变形与动画 | [运行时](../runtime/README.md)、[编辑器](Editor.md)、[场景样例](../tools/typed-preview/profiles/Media/README.md) | AtlasFrame、SceneTextures、Deform、独立运行时消费者和场景逐帧样例 |
+| 窗口与交付 | [StockDesktop](StockDesktop.md)、[Windows 编译器清单](../profiles/StockWindows.json)、独立 Dev 配置 | 分开核验普通入口、Dev 权限、内存回放、真实可见窗口及便携包 |
+
+## 工具链和锁
+
+当前核验的是 Wang 1.1.0 候选源码 `cbc0c2f80b5b16fc73388fc451912b3cd1f9c2ad`。交付前核对上游 `dec28058`，两次提交间仅新增手动验证工作流，编译器、运行时和锁完全相同。不要推断同名正式标签，也不要替换用户全局工具链。先核对目标平台、来源提交、编译器摘要和版本。Apple ARM64 本地这次编译器 SHA-256 为 `db5a34ab0aa618bc527ecfe40d10f727587dd6604391057acf1cf01c233f5995`。Windows 另用上表清单，不能混用二者摘要。
+
+在仓库根目录的独立 shell 中执行以下命令。示例使用已核验的本地路径。其他机器将 OPENSPINE_WANG 指到自行核验的同一源码版本。所有子进程继承 CWANG=0。PowerShell 先设 `$env:CWANG='0'`。
+
+```sh
+export CWANG=0
+export OPENSPINE_WANG="$PWD/build/stock-mac/wang"
+export PATH="$(dirname "$OPENSPINE_WANG"):$PATH"
+"$OPENSPINE_WANG" --version
+shasum -a 256 "$OPENSPINE_WANG" wang.lock profiles/Dev/wang.lock
+```
+
+根目录与 Dev 各使用自己的 v3 锁，禁止改成路径依赖。首次安装按每个包的完整 commit 获取。以下是根项目已核验的八个别名。安装前后对照锁摘要，出现漂移立即停止。后续构建复用匹配的安装缓存。
+
+```sh
+wang get . --reachable \
+  --install Apple --commit f2fa951e265b5723a523fa62a8728261cd1b02f0 \
+  --install Gui --commit cb86c5af4fd1cae878ac7fc9d0466a6e9d8be2cd \
+  --install Input --commit cb86c5af4fd1cae878ac7fc9d0466a6e9d8be2cd \
+  --install Presentation --commit cb86c5af4fd1cae878ac7fc9d0466a6e9d8be2cd \
+  --install ByteCodec --commit e5fda831df8bcdfb8f518cdf58fb2223ad042fce \
+  --install WangJson --commit 773cb30ac82968053c8108b3193bffce6f522b84 \
+  --install Image --commit e179bb0109c19c95d1ebdc62e0e94d5dfe4c0118 \
+  --install Av --commit 4cac3997b17d9862e779b0392f14752e440ae10b
+```
+
+更新依赖时先查共享库公开入口和验证范围，检查引擎使用的像素布局、时间基、缓冲区所有权和上限。同步复核根、Dev 和独立 Media 的相关锁项，保留各自独有的别名。Dev 复制 src、runtime、storage 到新目录，再复制 profiles/Dev 下的清单与锁。另装同版 GuiDev 并在该目录运行 `wang check .`。不要将 Dev 权限和监控协议并入 Release。
+
+## 视觉链路
+
+WangImage 提供图像编解码，WangAV 提供视觉颜色转换、视频与容器能力。只使用锁定版本的视觉 API。图片读入、光栅化、编码、封装、解封装、回读和验证都在 Wang 内完成。脚本只负责调度和对比。缺少能力时记录具体格式、像素布局和失败用例，优先在共享包补齐，不安装或探测宿主工具。
+
+OpenSpine 不提供音频。游戏事件只用 int、float、string 及覆盖掩码。不要将文本解释为资源路径。语义导入必须拒绝声音路径、音量、平衡和相关扩展。检查 [SpineJson](../src/SpineJson.wang)、[EditorImport](../src/EditorImport.wang) 与 [二进制核心](../src/SpineBinaryCore.wang)，包括有 OSPX 扩展尾部的输入。格式要求的空占位仅维持线格式。保留事件触发、循环与跳转语义，不能为拒绝音频而删除普通事件。
+
+### 选择输出
+
+| 入口 | 输入和输出 | 已验证范围 |
+| --- | --- | --- |
+| `convert-image` | 静态 RGBA8 PNG、基线 JPEG、无损 WebP、QOI 或 PSD 合成图，输出 PNG、QOI 或无损 WebP | 输入输出各至多 8 MiB，单边不超过 4096，总计不超过 1,048,576 像素。拒绝把 APNG 当成静图。PSD 图层导入另走 `import-psd` |
+| `export-media` 静帧 | PNG、QOI、WebP VP8L、JPEG、RGB PSD | 仅第一帧。JPEG 有损。RGB PSD 不保留图层和透明度 |
+| `export-media` 动图 | APNG、GIF | 每帧 7/100 秒。GIF 使用 3-3-2 索引调色板，不能承诺 RGBA 无损 |
+| `export-media` 视频 | AVI RGB24、MOV JPEG、WebM VP8 帧内编码 | 单视频轨。前两者 30 fps，WebM 25 fps。对齐 16 的 VP8 路径使用 WangAV 的 BT.601 有限范围 I420。非对齐边缘仍用已有 Wang 实现，不能外推回读覆盖 |
+| `export-workspace` | 原生 SPX 与指定字体生成 1280×800 PNG | CPU 工作区。modeling 使用初始姿势，animation 和 graph 需要片段名及秒数。不读取系统桌面 |
+| 独立 Media 样例 | 带纹理的场景游标输出 JPEG、无损 WebP 或单轨 ARGB MOV | 7×5 合成样例，30000/1001 fps。详见 [独立流程](../tools/typed-preview/profiles/Media/README.md) |
+
+公开 `export-media` 使用 64×64 骨架预览。无片段时取初始姿势，有片段时取第一段的起点、中点和终点。文件播放时长由上表决定。它不输出整段带纹理动画。底层帧接口要求等尺寸、从上至下的 RGBA8，长度严格等于宽×高×4。每边 1–512，最多 256 帧，累计 2,097,152 像素，结果上限 8 MiB。先检查乘法和总量，再分配。单帧预算通过不保证整段可编码。
+
+### 从命令行和 MCP 复现
+
+```sh
+mkdir -p build
+work=$(mktemp -d "$PWD/build/agent.XXXXXX")
+wang check src/EditorMain.wang
+(cd runtime && wang check src/Runtime.wang)
+wang build src/Main.wang -o "$work/bin"
+exe="$work/bin/openspine"
+"$exe" validate examples/ClockworkBird.spx
+"$exe" production-check
+"$exe" export-media examples/ClockworkBird.spx "$work/sample.webm" webm
+"$exe" export-media examples/ClockworkBird.spx "$work/still.png" png
+"$exe" convert-image "$work/still.png" "$work/still.webp"
+python3 tools/VerifyVisualCli.py "$exe"
+```
+
+启动 `"$exe" mcp`，每行发送一个 UTF-8 JSON-RPC 请求。以下示例使用仓库根目录，先确认目标不存在。每行上限 2 MiB，检查 JSON-RPC 的 error 和 result.isError，不能只看进程退出码。
+
+```jsonl
+{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"openspine_export_media","arguments":{"path":"examples/ClockworkBird.spx","output":"build/agent-bird.png","format":"png"}}}
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"openspine_convert_image","arguments":{"path":"build/agent-bird.png","output":"build/agent-bird.qoi"}}}
+```
+
+### 变更与验收
+
+1. 只用仓库公开的小型合成样例。新增通用视觉能力先找共享库测试。样例用 [FixturePng](../tools/FixturePng.wang) 构造。大尺寸样例按需临时生成，不能造巨型真实工程或复制全量资源。
+2. 局部验证先跑 `wang test tests/VisualMedia.test.wang --strict -j 1`，再加 `--native`。按改动选 VisualOnly、SpineJson、SpineBinary、IndexedProject 或 Storage。验证无损通道与全透明像素下的 RGB、有损误差、时序、单轨、损坏输入、预算和原子发布。不能只检查魔数或进程成功。
+3. [VerifyVisualCli](../tools/VerifyVisualCli.py) 清空有效工具搜索路径，逐字节对比 CLI 与 MCP 的十种导出和十五种转码，验证已有文件不变。独立运行时用 `python3 tools/VerifyRuntimeExport.py "$exe" --wang "$OPENSPINE_WANG"`。图片读写只走 Wang。
+4. 旋转回放用 `wang build tests/BoneRotationReplay.wang -o "$work/replay"`，再运行 `python3 tools/VerifyBoneRotation.py "$exe" --ui "$work/replay/openspine" --replay-font "$FONT"`。FONT 指向 Gui 锁定的 NotoSansSC-Regular.ttf，校验值见 Windows 清单。回放比较预览、释放、撤销和保存。真实窗口、键鼠和输入法需单独实测。
+5. 同一批功能完成后冻结源码，只执行一次完整双模式验收。在同一快照的隔离副本内运行下面两条命令，记录测试数、跳过、失败、平台、锁和编译器。失败先缩小到文件，修复后单独记录复测与冻结版本的差异。
+
+```sh
+mkdir -p "$work/frozen/build"
+cp -R src runtime storage tests examples wang.toml wang.lock "$work/frozen/"
+(cd "$work/frozen" && wang test tests --strict -j 1)
+(cd "$work/frozen" && wang test tests --strict --native -j 1)
+```
+
+## 故障处理与交付
+
+| 现象 | 下一步 |
+| --- | --- |
+| 同名类型不兼容，依赖找不到 | 检查锁提交、子目录和编译器。Gui、Input、Presentation、GuiDev 共用同一源码修订。不要混用路径副本 |
+| 转码失败 | 核对后缀、签名、图像子集、像素数、工作量、输出路径和父目录。保留原文件。禁止降级为只导出动画第一帧 |
+| 页校验失败、计划变旧 | 停止写入，读取当前 HEAD 和目标行，保留原始 SPX。通过事务重新预审。不要手改页文件、清空目录或自动重试旧摘要 |
+| 目标平台缺少窗口或链接能力 | 记录目标和具体后端。可分别验证 CLI、CPU 回放、跨平台链接。不能把这些写成可见窗口实测 |
+| 准备交付 | 核对 `git diff --check`、源码范围、许可证和 SHA-256。仅保留当前产物与验证记录。清理自己创建的独立工作目录，禁止通配删除用户目录。未经授权不推送、打标签或发布 |
+
+当前未覆盖通用整段场景视频、超大工程常驻分页求值、多写者并发、macOS 可见窗口、完整字体塑形、实体输入法及跨平台 GPU 验收。更新本页时把新通过的范围和仍然缺少的证据分开写。

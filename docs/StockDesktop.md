@@ -6,6 +6,11 @@ The source revision is `cbc0c2f80b5b16fc73388fc451912b3cd1f9c2ad` in the
 Wang repository. This is a candidate build. It does not change the global
 Wang channel or require an external C compiler to build OpenSpine.
 
+For the current pure Wang media policy, exact CLI pins, Apple ARM64
+evidence, unsupported inputs and regression commands, see the
+[agent guide](AgentGuide.md). The Windows receipts below apply to their
+original build. A cross-linked PE requires independent Windows execution.
+
 ## Reproduce the build
 
 ```powershell

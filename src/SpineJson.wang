@@ -124,7 +124,8 @@ fn ImportCore(text:string,name:string)->Project.DecodeResult {
     const raw=text.AsBytes();if(raw.Len()==0||raw.Len()>4194304){return Fail(name,"Spine JSON input missing or too large");}
     const scan=JsonWire.scan_window(raw,0,raw.Len(),262144,16,8192);if(!scan.ok){return Fail(name,"invalid Spine JSON syntax");}
     const top=Strictjson.Object(scan,0,"*");if(!top.Ok){return Fail(name,"Spine JSON root must be an object");}
-    const skelAt=Strictjson.FieldAt(top,"skeleton");if(skelAt>=0){const sk=Strictjson.Object(scan,skelAt,"*");if(!sk.Ok){return Fail(name,"invalid skeleton section");}}
+    if(Strictjson.FieldAt(top,"audio")>=0){return Fail(name,"unsupported audio");}
+    const skelAt=Strictjson.FieldAt(top,"skeleton");if(skelAt>=0){const sk=Strictjson.Object(scan,skelAt,"*");if(!sk.Ok||Strictjson.FieldAt(sk,"audio")>=0){return Fail(name,"invalid skeleton or unsupported audio path");}}
     const bonesAt=Strictjson.FieldAt(top,"bones");if(bonesAt<0||Strictjson.Kind(scan,bonesAt)!="array_start"){return Fail(name,"missing bones array");}
     var m=Project.NewEmpty(name);
     // bones (setup transform including optional affine scale/shear)
@@ -142,9 +143,10 @@ fn ImportCore(text:string,name:string)->Project.DecodeResult {
     }
     if(m.Bones.Len()==0){return Fail(name,"skeleton has no bones");}
     // events definitions
-    const eventsAt=Strictjson.FieldAt(top,"events");if(eventsAt>=0&&Strictjson.Kind(scan,eventsAt)=="array_start"){
+    const eventsAt=Strictjson.FieldAt(top,"events");if(eventsAt>=0){
+        if(Strictjson.Kind(scan,eventsAt)!="array_start"){return Fail(name,"expected event array");}
         var ei=eventsAt+1;while(Strictjson.Kind(scan,ei)!="array_end"&&ei<scan.tokens.Len()){
-            const ef=Strictjson.Object(scan,ei,"*");if(!ef.Ok){return Fail(name,"invalid event entry");}
+            const ef=Strictjson.Object(scan,ei,"name|int|float|string");if(!ef.Ok){return Fail(name,"unsupported event metadata or audio");}
             const en=Str(scan,ef,"name");if(en==""){return Fail(name,"event name missing");}
             const inum=Num(scan,ef,"int",0.0) as int32;
             m.EventDefinitions.Push(new Project.EventDefinition{Name:en,Integer:inum,Number:Num(scan,ef,"float",0.0),Text:Str(scan,ef,"string")});
@@ -229,7 +231,7 @@ fn ImportCore(text:string,name:string)->Project.DecodeResult {
         var ci=animsAt+1;var eventSerial=0;
         while(Strictjson.Kind(scan,ci)!="object_end"&&ci<scan.tokens.Len()){
             const clipName=Strictjson.Text(scan,ci);ci+=2;
-            const cf=Strictjson.Object(scan,ci,"*");if(!cf.Ok){return Fail(name,"invalid animation entry");}
+            const cf=Strictjson.Object(scan,ci,"*");if(!cf.Ok||HasField(scan,cf,"audio")){return Fail(name,"invalid animation entry or unsupported audio");}
             if(HasField(scan,cf,"ik")||HasField(scan,cf,"transform")||HasField(scan,cf,"path")||HasField(scan,cf,"physics")||HasField(scan,cf,"drawOrder")){return Fail(name,"Spine JSON import does not support this animation section");}
             const clipIndex=m.Clips.Len();var clip=new Project.Clip{Name:clipName,Duration:0.0,Keys:[]};
             var hasAny=false;var dur:float64=0.0;
@@ -310,7 +312,7 @@ fn ImportCore(text:string,name:string)->Project.DecodeResult {
             if(evAt>=0){
                 if(Strictjson.Kind(scan,evAt)!="array_start"){return Fail(name,"events timeline must be an array");}
                 var vi=evAt+1;while(Strictjson.Kind(scan,vi)!="array_end"&&vi<scan.tokens.Len()){
-                    const kf=Strictjson.Object(scan,vi,"*");if(!kf.Ok){return Fail(name,"invalid event timeline key");}
+                    const kf=Strictjson.Object(scan,vi,"time|name|int|float|string");if(!kf.Ok){return Fail(name,"unsupported event override or audio");}
                     const t=Num(scan,kf,"time",0.0);if(t<0.0||t>=1000000.0){return Fail(name,"invalid event key time");}
                     const evName=Str(scan,kf,"name");if(Project.FindEventDefinition(m,evName)<0){return Fail(name,"event key references unknown definition");}
                     var mask:int32=0;var iv:int32=0;var fv:float64=0.0;var sv="";

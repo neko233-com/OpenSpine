@@ -25,6 +25,8 @@ def main():
     parser.add_argument("--runtime-commit",help="exact public runtime subpackage commit; default tests local declared dependency")
     a=parser.parse_args()
     core=a.core.resolve(strict=True);wang=a.wang.resolve(strict=True)
+    os.environ["OPENSPINE_WANG"]=str(wang)
+    os.environ["CWANG"]="0"
     (ROOT/"build").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="runtime-export-",dir=ROOT/"build") as temp:
         d=Path(temp);source=d/"Original.spx"

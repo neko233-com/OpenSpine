@@ -3,16 +3,20 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 import tempfile
-import struct
-import zlib
+from WangFixtures import pattern
 from VerifyDrawOrder import ROOT,run
 from VerifyGlassFrames import pixels
 from VerifyTint import blended_match
 
 def png(colors):
-    def chunk(kind,data):return struct.pack(">I",len(data))+kind+data+struct.pack(">I",zlib.crc32(kind+data)&0xffffffff)
-    row=b"\x00"+bytes(v for color in colors for v in color)
-    return b"\x89PNG\r\n\x1a\n"+chunk(b"IHDR",struct.pack(">IIBBBBB",len(colors),1,8,6,0,0,0))+chunk(b"IDAT",zlib.compress(row))+chunk(b"IEND",b"")
+    patterns = {
+        ((255,0,0,255),(0,255,0,255)): "pair",
+        ((0,0,255,128),): "blue",
+        ((255,255,0,255),): "yellow",
+        ((255,255,0,255),(255,0,255,255)): "replacement",
+    }
+    return pattern(patterns[tuple(colors)])
+
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument("core",type=Path);p.add_argument("--ui",type=Path);args=p.parse_args();core=args.core.resolve()
     with tempfile.TemporaryDirectory(prefix="scene-png-",dir=ROOT/"build") as temp:

@@ -3,7 +3,6 @@
 Usage: python3 tools/VerifyTexturePreview.py build/texture-probe/openspine
 """
 import argparse
-import binascii
 import collections
 import hashlib
 import pathlib
@@ -12,19 +11,13 @@ import subprocess
 import sys
 from NativeProbeCommand import probe_command
 import tempfile
-import zlib
+from WangFixtures import pattern
 
 COLORS = [(255, 20, 147), (20, 252, 31), (245, 220, 1), (20, 173, 255)]
 
 
 def png():
-    def chunk(tag, data):
-        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", binascii.crc32(tag + data) & 0xFFFFFFFF)
-
-    raw = b"".join(b"\0" + bytes(c for x in range(16) for c in (*COLORS[(y // 8) * 2 + x // 8], 255)) for y in range(16))
-    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 16, 16, 8, 6, 0, 0, 0))
-            + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
-
+    return pattern("texture")
 
 def expected_extent():
     if sys.platform != "win32":

@@ -1,0 +1,61 @@
+import FileSystem;
+import "../src/IndexedProject.wang" as Index;
+import "../src/Edit.wang" as Edit;
+import "../runtime/src/Project.wang" as Project;
+import "../storage/src/Store.wang" as Store;
+
+fn Value(r:Index.Report,key:string)->string{
+    AssertEq(r.Error,"");Assert(r.Ok);return Json.AsString(Json.Get(Json.Parse(r.Text),key));
+}
+@Test
+fn IndexedReviewHasExactGuidAndGeneration(){
+    const folder=FileSystem.temp_dir("indexed-spx");
+    const path=FileSystem.join(folder,"a.spx");
+    const out=FileSystem.join(folder,"b.spx");
+    const dir=FileSystem.join(folder,"a.spxstore");
+    const request=FileSystem.join(folder,"edit.json");
+    const sample=Project.NewSample();sample.Name="小鸟";
+    AssertEq(Project.Save(sample,path),"");Assert(!Index.Create(path,dir).Ok);
+    Assert(!Index.Inspect(dir,"").Ok&&!FileSystem.exists(dir));
+    const m=Edit.EnableBoneGuids(sample).Value;
+    AssertEq(Project.Save(m,path),"");
+    const first=Index.Create(path,dir);const root=Value(first,"rootSha256");
+    Assert(!Index.Create(path,dir).Ok);
+    const guid=Project.BoneGuid(m,0);const other=Project.BoneGuid(m,1);
+    const old=Value(Index.Inspect(dir,other),"row");
+    const text=r#"{"schema":"openspine-agent-batch/v1","expectedSourceSha256":""#+Value(first,"sourceSha256")+r#"","operations":[{"op":"rename-bone-guid","guid":""#+guid+r#"","oldName":"Body","name":"主体"}]}"#;
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteTextNewAtomic(request,text),"ok")));
+    Assert(!Index.Review(dir,other,request,false,"").Ok);
+    const plan=Value(Index.Review(dir,guid,request,false,""),"planSha256");
+    Assert(!Index.Review(dir,guid,request,true,root).Ok);
+    AssertEq(Value(Index.Inspect(dir,""),"rootSha256"),root);
+    const applied=Index.Review(dir,guid,request,true,plan);
+    const next=Value(applied,"resultRootSha256");Assert(next!=root);
+    AssertEq(Value(Index.Inspect(dir,other),"row"),old);
+    Assert(Value(Index.Inspect(dir,guid),"row").Contains("主体"));
+    Assert(!Index.Review(dir,guid,request,true,plan).Ok);
+    Assert(!Index.Export(dir,out,root).Ok&&!FileSystem.exists(out));
+    Assert(Index.Export(dir,out,next).Ok&&!Index.Export(dir,out,next).Ok);
+    const loaded=Project.Load(out);Assert(loaded.Ok&&loaded.Value.Bones[0].Name=="主体");
+    AssertEq(Project.Encode(Project.Load(path).Value),Project.Encode(m));
+    const store=Store.Bind(dir,0);const head=Store.LoadHead(store);
+    const page=Store.PagePath(store,head.M.Chunks[0].Segments[0].Sha);
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufAtomic(page,b"corrupt"),"ok")));
+    const damaged=FileSystem.join(folder,"bad.spx");
+    Assert(!Index.Export(dir,damaged,next).Ok&&!FileSystem.exists(damaged));
+    FileSystem.grant("delete");FileSystem.remove_all(folder);FileSystem.revoke("delete");
+}
+@Test
+fn MultipleChunksAndOverlappingTokens(){
+    const dir=FileSystem.temp_dir("paged-spx");
+    const store=Store.Open(dir,256);const d=Store.EmptyDraft(4);
+    Assert(d.PutText("b","data","xyz"));Assert(d.PutText("a","data","abcdef"));
+    Assert(d.AddId("long","a",0,5,Crypto.Sha256("abcde")));
+    Assert(d.AddId("short","a",2,2,Crypto.Sha256("cd")));
+    Assert(store.Publish(d,0,"").Ok);
+    const head=Store.LoadHead(store);Assert(head.Ok&&head.M.Chunks.Len()==2);
+    AssertEq(Store.ReadRange(store,head.M,"a",0,6).Data,b"abcdef");
+    AssertEq(Store.ReadRange(store,head.M,"b",0,3).Data,b"xyz");
+    AssertEq(store.PlanEdit(head.M,Store.ReplaceRequest("short",Crypto.Sha256("cd"),"x")).Code,"overlaps_other_id");
+    FileSystem.grant("delete");FileSystem.remove_all(dir);FileSystem.revoke("delete");
+}

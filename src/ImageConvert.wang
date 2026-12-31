@@ -1,0 +1,68 @@
+// One explicitly named still image. No source mutation, discovery or external codec.
+import Binary;
+import FileSystem;
+import Image;
+
+fn Publish(path:string,rgba:bytes,w:int32,h:int32)->string{
+    if(w<1||h<1||w>4096||h>4096||w*h>1048576||rgba.Len()!=w*h*4){return "image geometry limit";}
+    const dest=path.ToLower();
+    var data=b"";
+    if(dest.EndsWith(".png")){
+        const r=Image.EncodePngRgba8(rgba,w,h,1048576,8388608);
+        if(!r.Ok){return r.Error;}data=r.Data;
+    }else if(dest.EndsWith(".webp")){
+        const r=Image.EncodeWebpLosslessRgba8(rgba,w,h,1048576,8388608);
+        if(!r.Ok){return r.Error;}data=r.Data;
+    }else if(dest.EndsWith(".qoi")){
+        const r=Image.EncodeQoiRgba8(rgba,w,h,4,0,1048576,8388608);
+        if(!r.Ok){return r.Error;}data=r.Data;
+    }else{return "expected .png, .webp or .qoi output";}
+    if(data.Len()==0){return "empty encoded image";}
+    const written=Sys.FsWriteByteBufNewAtomic(path,data);
+    if(!Json.AsBool(Json.Get(written,"ok"))){return "new image publication failed: "+Json.AsString(Json.Get(written,"kind"));}
+    return "";
+}
+// Refuse APNG even if a still decoder could accept the default image.
+fn StillPng(data:bytes)->bool{
+    var at=8;
+    for i in 0..4096{
+        if(at>data.Len()-12){return false;}
+        const length=Binary.read_be(data,at,4);
+        if(length<0||length>data.Len()-at-12){return false;}
+        const kind=data.Slice(at+4,at+8);
+        if(kind==b"acTL"||kind==b"fcTL"||kind==b"fdAT"){return false;}
+        at+=12+(length as int32);
+        if(kind==b"IEND"){return at==data.Len();}
+    }
+    return false;
+}
+pub fn Convert(path:string,output:string)->string{
+    if(path==""||output==""||path.AsBytes().Len()>4096||output.AsBytes().Len()>4096||FileSystem.exists(output)){
+        return "expected one image and a new output path";
+    }
+    const file=FileSystem.read_byte_buf_limited_large(path,8388608);
+    if(!file.ok){return "image read failed: "+file.kind;}
+    const src=path.ToLower();
+    if(src.EndsWith(".png")){
+        if(!StillPng(file.data)){return "expected bounded static PNG";}
+        const r=Image.DecodePngRgba8(file.data,1048576,8388608,100000000);
+        if(!r.Ok){return r.Error;}return Publish(output,r.Data,r.Width,r.Height);
+    }
+    if(src.EndsWith(".jpg")||src.EndsWith(".jpeg")){
+        const r=Image.DecodeJpeg(file.data,1048576,8388608,32768);
+        if(!r.Ok){return r.Error;}return Publish(output,r.Data,r.Width,r.Height);
+    }
+    if(src.EndsWith(".webp")){
+        const r=Image.DecodeWebpLossless(file.data,1048576,8388608,100000000);
+        if(!r.Ok){return r.Error;}return Publish(output,r.Data,r.Width,r.Height);
+    }
+    if(src.EndsWith(".qoi")){
+        const r=Image.DecodeQoiRgba8(file.data,1048576,8388608);
+        if(!r.Ok){return r.Error;}return Publish(output,r.Data,r.Width,r.Height);
+    }
+    if(src.EndsWith(".psd")){
+        const r=Image.DecodePsdCompositeRgba8(file.data,1048576,8388608);
+        if(!r.Ok){return r.Error;}return Publish(output,r.Data,r.Width,r.Height);
+    }
+    return "unsupported still image format";
+}

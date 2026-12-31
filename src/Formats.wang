@@ -1,75 +1,44 @@
-// Pure-Wang offline media exporters. Rasterizes evaluated skeleton poses and
-// writes standard containers without external tools: APNG, GIF89a, PSD,
-// JPEG and WebP template previews. All outputs are bounded and deterministic.
+// Owned, top-down RGBA8 frames. Image and Av are the locked Wang packages.
+// The short skeleton preview and the textured scene profile have distinct inputs.
 import "../runtime/src/Project.wang" as Project;
-import BaseEnc;
+import Binary;
 import Image;
 import Av;
 import "./Vp8.wang" as Vp8;
 
 pub class Frame { Width:int32; Height:int32; Pixels:bytes; }
 pub class MediaResult { Ok:bool; Error:string; Format:string; Frames:int32; Width:int32; Height:int32; Data:bytes; }
-class JpegHuff { Code:[int32]; Bits:[int32]; }
-class JpegTables { Header:bytes; LumQ:[int32]; ChrQ:[int32]; DcLum:JpegHuff; AcLum:JpegHuff; DcChr:JpegHuff; AcChr:JpegHuff; }
-class BitSink {
-    Data:bytes; At:int32; Acc:int32; Count:int32; Cap:int32;
-    pub fn Put(v:int32,n:int32) {
-        if(n<=0||self.At>=self.Cap){return;}
-        for k in 0..n {
-            const bit=(v/Pow2i(n-1-k))%2;
-            self.Acc=self.Acc*2+bit; self.Count+=1;
-            if(self.Count==8){
-                const b=self.Acc%256;
-                if(self.At+1>=self.Cap){return;}
-                if(b==255){self.Data[self.At]=255;self.At+=1;self.Data[self.At]=0;self.At+=1;}
-                else{self.Data[self.At]=b;self.At+=1;}
-                self.Acc=0;self.Count=0;
-            }
-        }
-    }
-    pub fn Finish() {
-        while(self.Count!=0){self.Put(1,1);}
-    }
-}
-
 fn Bad(error:string)->MediaResult{return new MediaResult{Ok:false,Error:error,Format:"",Frames:0,Width:0,Height:0,Data:Bytes.New(0)};}
-fn Good(format:string,frames:int32,w:int32,h:int32,data:bytes)->MediaResult{const owned=Bytes.New(data.Len());for i in 0..data.Len(){owned[i]=data[i] as int32;}return new MediaResult{Ok:true,Error:"",Format:format,Frames:frames,Width:w,Height:h,Data:owned};}
-fn Xor(a:int64,b:int64)->int64 {var res:int64=0;var place:int64=1;var x:int64=a;var y:int64=b;for i in 0..32{const da=x%2;const db=y%2;if(da!=db){res+=place;}x=x/2;y=y/2;place*=2;}return res;}
-fn Crc32(data:bytes)->int64 {var crc:int64=4294967295;for i in 0..data.Len(){crc=Xor(crc,data[i] as int64);for k in 0..8{if(crc%2==1){crc=Xor(crc/2,3988292384);}else{crc=crc/2;}}}return Xor(crc,4294967295);}
-fn Adler32(data:bytes)->int64 {var a:int64=1;var b:int64=0;for i in 0..data.Len(){a=(a+(data[i] as int64))%65521;b=(b+a)%65521;}return b*65536+a;}
+
+fn Good(format:string,frames:int32,w:int32,h:int32,data:bytes)->MediaResult{
+    if(data.Len()==0||data.Len()>8388608){return Bad(format+" encoding failed or exceeded limit");}
+    return new MediaResult{Ok:true,Error:"",Format:format,Frames:frames,Width:w,Height:h,Data:data.Slice(0,data.Len())};
+}
+fn Size(w:int32,h:int32)->bool{return w>=1&&h>=1&&w<=512&&h<=512;}
+fn Valid(f:Frame)->bool{return Size(f.Width,f.Height)&&f.Pixels.Len()==f.Width*f.Height*4;}
+fn Sequence(frames:[Frame])->bool{
+    if(frames.Len()<1||frames.Len()>256||!Valid(frames[0])){return false;}
+    const w=frames[0].Width;const h=frames[0].Height;
+    if(frames.Len()>2097152/(w*h)){return false;}
+    for i in 0..frames.Len(){
+        const f=frames[i];if(f.Width!=w||f.Height!=h||!Valid(f)){return false;}
+    }
+    return true;
+}
 fn Ascii(text:string)->bytes {const raw=text.AsBytes();const out=Bytes.New(raw.Len());for i in 0..raw.Len(){out[i]=raw[i] as int32;}return out;}
 
-fn SetPixel(data:bytes,w:int32,h:int32,x:int32,y:int32,r:int32,g:int32,b:int32,a:int32)->bytes {
-    const out=Bytes.New(data.Len());for i in 0..data.Len(){out[i]=data[i] as int32;}
-    if(x<0||y<0||x>=w||y>=h){return out;}const at=(y*w+x)*4;out[at]=r;out[at+1]=g;out[at+2]=b;out[at+3]=a;return out;
-}
-fn Disc(data:bytes,w:int32,h:int32,cx:int32,cy:int32,radius:int32,r:int32,g:int32,b:int32)->bytes {
-    const out=Bytes.New(data.Len());for i in 0..data.Len(){out[i]=data[i] as int32;}
+fn Disc(var out:bytes,w:int32,h:int32,cx:int32,cy:int32,radius:int32,r:int32,g:int32,b:int32){
     for dy in -radius..radius+1{for dx in -radius..radius+1{if(dx*dx+dy*dy<=radius*radius){const x=cx+dx;const y=cy+dy;if(x>=0&&y>=0&&x<w&&y<h){const at=(y*w+x)*4;out[at]=r;out[at+1]=g;out[at+2]=b;out[at+3]=255;}}}}
-    return out;
 }
-fn Line(data:bytes,w:int32,h:int32,x0:int32,y0:int32,x1:int32,y1:int32,r:int32,g:int32,b:int32)->bytes {
-    const out=Bytes.New(data.Len());for i in 0..data.Len(){out[i]=data[i] as int32;}
+fn Line(var out:bytes,w:int32,h:int32,x0:int32,y0:int32,x1:int32,y1:int32,r:int32,g:int32,b:int32){
     var x:int32=x0;var y:int32=y0;const dx:float64=Math.Abs((x1-x0) as float64);const dy:float64=Math.Abs((y1-y0) as float64);
     var sx:int32=-1;if(x0<x1){sx=1;}var sy:int32=-1;if(y0<y1){sy=1;}var err:float64=dx-dy;
     var guard:int32=0;while(guard<5000){for oy in 0..2{for ox in 0..2{const xx=x+ox;const yy=y+oy;if(xx>=0&&yy>=0&&xx<w&&yy<h){const at=(yy*w+xx)*4;out[at]=r;out[at+1]=g;out[at+2]=b;out[at+3]=255;}}}if(x==x1&&y==y1){break;}const e2:float64=err*2.0;if(e2>-dy){err-=dy;x+=sx;}if(e2<dx){err+=dx;y+=sy;}guard+=1;}
-    return out;
 }
-
-
-
-
-
-
-
-
-
-
-
-
 fn Mx(v:float64,min:float64,span:float64,range:float64)->int32{return (((v-min)/span)*range) as int32;}
 pub fn FrameCount(m:Project.Model)->int32 {if(m.Clips.Len()==0){return 1;}return 3;}
 pub fn Render(m:Project.Model,width:int32,height:int32,frameIndex:int32)->Frame {
+    if(!Size(width,height)||frameIndex<0||frameIndex>=FrameCount(m)){return new Frame{Width:0,Height:0,Pixels:b""};}
     var w=width;var h=height;var px:bytes=Bytes.New(w*h*4);for i in 0..(w*h){px[i*4]=17;px[i*4+1]=24;px[i*4+2]=39;px[i*4+3]=255;}
     if(m.Bones.Len()==0){return new Frame{Width:w,Height:h,Pixels:px};}
     var clipIndex:int32=-1;var t:float64=0.0;if(m.Clips.Len()>0){clipIndex=0;const d=m.Clips[0].Duration;if(frameIndex==1){t=d*0.5;}else if(frameIndex>=2){t=d;}}
@@ -77,272 +46,148 @@ pub fn Render(m:Project.Model,width:int32,height:int32,frameIndex:int32)->Frame 
     var minX:float64=poses[0].X;var maxX:float64=poses[0].X;var minY:float64=poses[0].Y;var maxY:float64=poses[0].Y;
     for i in 0..poses.Len(){const p=poses[i];if(p.X<minX){minX=p.X;}if(p.X>maxX){maxX=p.X;}if(p.Y<minY){minY=p.Y;}if(p.Y>maxY){maxY=p.Y;}}
     var span:float64=maxX-minX;if(maxY-minY>span){span=maxY-minY;}if(span<1.0){span=1.0;}
-    const margin:int32=6;const usable:int32=width-12;
+    const margin:int32=6;const usable:int32=Math.Imin(width,height) as int32-12;
     const colors=[[56,189,248],[248,113,113],[74,222,128],[250,204,21]];
     const cc=colors[frameIndex%4];
     for i in 0..poses.Len(){
         const range:float64=(usable-margin) as float64;const p=poses[i];const cx=margin+Mx(p.X,minX,span,range);const cy=h-margin-Mx(p.Y,minY,span,range);
-        if(m.Bones[i].Parent>=0&&m.Bones[i].Parent<poses.Len()){const q=poses[m.Bones[i].Parent];const qx=margin+Mx(q.X,minX,span,range);const qy=h-margin-Mx(q.Y,minY,span,range);px=Line(px,w,h,qx,qy,cx,cy,cc[0],cc[1],cc[2]);}
-        const len:float64=p.Length;if(len>0.0){const rad=p.Rotation*0.0174532925199433;const ex:float64=p.X+Math.Cos(rad)*len;const ey:float64=p.Y+Math.Sin(rad)*len;const tx=margin+Mx(ex,minX,span,range);const ty=h-margin-Mx(ey,minY,span,range);px=Line(px,w,h,cx,cy,tx,ty,250,250,250);}
-        px=Disc(px,w,h,cx,cy,2,cc[0],cc[1],cc[2]);
+        if(m.Bones[i].Parent>=0&&m.Bones[i].Parent<poses.Len()){const q=poses[m.Bones[i].Parent];const qx=margin+Mx(q.X,minX,span,range);const qy=h-margin-Mx(q.Y,minY,span,range);Line(px,w,h,qx,qy,cx,cy,cc[0],cc[1],cc[2]);}
+        const len:float64=p.Length;if(len>0.0){const rad=p.Rotation*0.0174532925199433;const ex:float64=p.X+Math.Cos(rad)*len;const ey:float64=p.Y+Math.Sin(rad)*len;const tx=margin+Mx(ex,minX,span,range);const ty=h-margin-Mx(ey,minY,span,range);Line(px,w,h,cx,cy,tx,ty,250,250,250);}
+        Disc(px,w,h,cx,cy,2,cc[0],cc[1],cc[2]);
     }
     for i in 0..m.Slots.Len(){
         const s=m.Slots[i];if(s.BoneIndex<0||s.BoneIndex>=poses.Len()){continue;}
         const range:float64=(usable-margin) as float64;const p=poses[s.BoneIndex];
         const cx=margin+Mx(p.X,minX,span,range);const cy=h-margin-Mx(p.Y,minY,span,range);
         const rw:float64=s.Width*0.5;const rh:float64=s.Height*0.5;
-        if(rw>0.0&&rh>0.0){const x0=margin+Mx(p.X-rw,minX,span,range);const x1=margin+Mx(p.X+rw,minX,span,range);const y0=h-margin-Mx(p.Y+rh,minY,span,range);const y1=h-margin-Mx(p.Y-rh,minY,span,range);px=Line(px,w,h,x0,y0,x1,y0,110,231,183);px=Line(px,w,h,x1,y0,x1,y1,110,231,183);px=Line(px,w,h,x1,y1,x0,y1,110,231,183);px=Line(px,w,h,x0,y1,x0,y0,110,231,183);}
+        if(rw>0.0&&rh>0.0){const x0=margin+Mx(p.X-rw,minX,span,range);const x1=margin+Mx(p.X+rw,minX,span,range);const y0=h-margin-Mx(p.Y+rh,minY,span,range);const y1=h-margin-Mx(p.Y-rh,minY,span,range);Line(px,w,h,x0,y0,x1,y0,110,231,183);Line(px,w,h,x1,y0,x1,y1,110,231,183);Line(px,w,h,x1,y1,x0,y1,110,231,183);Line(px,w,h,x0,y1,x0,y0,110,231,183);}
     }
     return new Frame{Width:w,Height:h,Pixels:px};
 }
 pub fn RenderFrames(m:Project.Model,width:int32,height:int32)->[Frame] {
+    if(!Size(width,height)){return [];}
     var out:[Frame]=[];const n=FrameCount(m);for i in 0..n{out.Push(Render(m,width,height,i));}return out;
 }
 
-// ---- APNG ----
-fn PngChunk(kind:string,data:bytes)->bytes {
-    const total=12+data.Len();const out=Bytes.New(total);const len=data.Len() as int64;
-    out[0]=((len/16777216)%256) as int32;out[1]=((len/65536)%256) as int32;out[2]=((len/256)%256) as int32;out[3]=(len%256) as int32;
-    const k=kind.AsBytes();out[4]=k[0] as int32;out[5]=k[1] as int32;out[6]=k[2] as int32;out[7]=k[3] as int32;
-    for i in 0..data.Len(){out[8+i]=data[i] as int32;}
-    const crc=Crc32(out.Slice(4,8+data.Len()));out[8+data.Len()]=((crc/16777216)%256) as int32;out[9+data.Len()]=((crc/65536)%256) as int32;out[10+data.Len()]=((crc/256)%256) as int32;out[11+data.Len()]=(crc%256) as int32;
-    return out;
-}
-fn ZlibStored(raw:bytes)->bytes {
-    const n=raw.Len();const out=Bytes.New(2+5+n+4);out[0]=120;out[1]=1;out[2]=1;out[3]=(n%256) as int32;out[4]=((n/256)%256) as int32;const nl=Xor(n as int64,65535);out[5]=(nl%256) as int32;out[6]=((nl/256)%256) as int32;
-    for i in 0..n{out[7+i]=raw[i] as int32;}const a=Adler32(raw);out[7+n]=((a/16777216)%256) as int32;out[8+n]=((a/65536)%256) as int32;out[9+n]=((a/256)%256) as int32;out[10+n]=(a%256) as int32;return out;
-}
-pub fn EncodeApng(frames:[Frame])->bytes {
-    if(frames.Len()==0){return Bytes.New(0);}const w=frames[0].Width;const h=frames[0].Height;
-    // Build all chunks first.
-    const ihdrData=Bytes.New(13);ihdrData[0]=((w/256)%256) as int32;ihdrData[1]=(w%256) as int32;ihdrData[2]=((h/256)%256) as int32;ihdrData[3]=(h%256) as int32;ihdrData[8]=8;ihdrData[9]=6;
-    const ihdr=PngChunk("IHDR",ihdrData);
-    const actlData=Bytes.New(8);const fc=frames.Len() as int64;actlData[0]=((fc/16777216)%256) as int32;actlData[1]=((fc/65536)%256) as int32;actlData[2]=((fc/256)%256) as int32;actlData[3]=(fc%256) as int32;
-    const actl=PngChunk("acTL",actlData);
-    const rawLen=h*(1+w*4);const zLen=rawLen+11;const fcLen=38;const idLen=12+zLen;const fdLen=16+zLen;
-    const total=8+ihdr.Len()+actl.Len()+frames.Len()*(fcLen+idLen+fdLen)+12;
-    const out=Bytes.New(total);var at:int32=0;
-    const sig=[137,80,78,71,13,10,26,10];for i in 0..8{out[at]=sig[i];at+=1;}
-    for j in 0..ihdr.Len(){out[at+j]=ihdr[j] as int32;}at+=ihdr.Len();for j in 0..actl.Len(){out[at+j]=actl[j] as int32;}at+=actl.Len();
-    var seq:int32=0;
-    for f in 0..frames.Len(){
-        const fr=frames[f];const fctlData=Bytes.New(26);const sn=seq as int64;fctlData[0]=((sn/16777216)%256) as int32;fctlData[1]=((sn/65536)%256) as int32;fctlData[2]=((sn/256)%256) as int32;fctlData[3]=(sn%256) as int32;
-        fctlData[4]=((w/256)%256) as int32;fctlData[5]=(w%256) as int32;fctlData[6]=((h/256)%256) as int32;fctlData[7]=(h%256) as int32;fctlData[20]=0;fctlData[21]=7;fctlData[22]=0;fctlData[23]=0;
-        const fctl=PngChunk("fcTL",fctlData);for j in 0..fctl.Len(){out[at+j]=fctl[j] as int32;}at+=fctl.Len();seq+=1;
-        const raw=Bytes.New(rawLen);for y in 0..h{const base=y*(1+w*4);raw[base]=0;for x in 0..w*4{raw[base+1+x]=fr.Pixels[y*w*4+x] as int32;}}
-        const z=ZlibStored(raw);
-        if(f==0){const idat=PngChunk("IDAT",z);for j in 0..idat.Len(){out[at+j]=idat[j] as int32;}at+=idat.Len();}
-        else{const fdatData=Bytes.New(4+z.Len());const sn2=seq as int64;fdatData[0]=((sn2/16777216)%256) as int32;fdatData[1]=((sn2/65536)%256) as int32;fdatData[2]=((sn2/256)%256) as int32;fdatData[3]=(sn2%256) as int32;for i in 0..z.Len(){fdatData[4+i]=z[i] as int32;}const fdat=PngChunk("fdAT",fdatData);for j in 0..fdat.Len(){out[at+j]=fdat[j] as int32;}at+=fdat.Len();}
-        seq+=1;
-    }
-    const iend=PngChunk("IEND",Bytes.New(0));for j in 0..iend.Len(){out[at+j]=iend[j] as int32;}at+=iend.Len();return out.Slice(0,at);
-}
 
-// ---- GIF89a ----
-pub fn EncodeGif(frames:[Frame],delayCs:int32)->bytes {
-    if(frames.Len()==0){return Bytes.New(0);}const w=frames[0].Width;const h=frames[0].Height;const pixels=w*h;
-    // LZW stream is encoded per frame below.    const gct=768;const ext=19;const frameHdr=10;
-    // allocate generously then slice
-    const gct=768;const ext=19;const frameHdr=10;const maxLzw=((pixels/250)+1)*20+pixels*2+16;const cap=13+gct+ext+frames.Len()*(8+frameHdr+8+maxLzw+maxLzw/255+2);const out=Bytes.New(cap);var at:int32=0;
-    const hdr=[71,73,70,56,57,97];for i in 0..6{out[at]=hdr[i];at+=1;}out[at]=(w%256) as int32;out[at+1]=((w/256)%256) as int32;out[at+2]=(h%256) as int32;out[at+3]=((h/256)%256) as int32;out[at+4]=247;out[at+5]=0;out[at+6]=0;at+=7;
-    for i in 0..256{const r=(i/32)*36;const g=((i/4)%8)*36;const b=(i%4)*85;out[at]=(r%256) as int32;at+=1;out[at]=(g%256) as int32;at+=1;out[at]=(b%256) as int32;at+=1;}
-    const loop=[33,255,11,78,69,84,83,67,65,80,69,50,46,48,3,1,0,0,0];for i in 0..loop.Len(){out[at]=loop[i];at+=1;}
-    for f in 0..frames.Len(){
-        const gce=[33,249,4,0,delayCs%256,(delayCs/256)%256,0,0];for i in 0..gce.Len(){out[at]=gce[i];at+=1;}
-        out[at]=44;out[at+1]=0;out[at+2]=0;out[at+3]=0;out[at+4]=0;out[at+5]=(w%256) as int32;out[at+6]=((w/256)%256) as int32;out[at+7]=(h%256) as int32;out[at+8]=((h/256)%256) as int32;out[at+9]=0;at+=10;
-        const lz=EncodeGifLzwFrame(frames[f],w,h);out[at]=8;at+=1;var i:int32=0;while(i<lz.Len()){var n:int32=lz.Len()-i;if(n>255){n=255;}out[at]=n;at+=1;for k in 0..n{out[at]=lz[i+k] as int32;at+=1;}i+=255;}out[at]=0;at+=1;
+pub fn EncodeApng(frames:[Frame])->bytes{
+    if(!Sequence(frames)){return b"";}
+    const w=Image.NewApngWriter(frames[0].Width,frames[0].Height,frames.Len(),0,262144,8388608,100000000);
+    if(!w.Ready()){return b"";}
+    for i in 0..frames.Len(){
+        if(!w.Append(frames[i].Pixels,7,100)){w.Cancel();return b"";}
     }
-    out[at]=59;at+=1;return out.Slice(0,at);
+    const result=w.Finish();if(!result.Ok){return b"";}return result.Data;
 }
-fn EncodeGifLzwFrame(frame:Frame,w:int32,h:int32)->bytes {
-    const pixels=w*h;const codesCount=((pixels/250)+1)*2+pixels;const lzwCap=codesCount*2+16;const lzw=Bytes.New(lzwCap);var lzwLen:int32=0;var bitBuf:int64=0;var bitCount:int32=0;var pos:int32=0;
-    while(pos<pixels){
-        var code:int64=256;for k in 0..9{bitBuf=bitBuf+((code/pow2(k))%2)*pow2(bitCount);bitCount+=1;if(bitCount==8){lzw[lzwLen]=(bitBuf%256) as int32;lzwLen+=1;bitBuf=0;bitCount=0;}}
-        var take:int32=pixels-pos;if(take>250){take=250;}
-        for q in 0..take{const pxAt=(pos+q)*4;const r=frame.Pixels[pxAt] as int32;const g=frame.Pixels[pxAt+1] as int32;const b=frame.Pixels[pxAt+2] as int32;code=((r/32)*32)+((g/32)*4)+(b/64) as int64;for k in 0..9{bitBuf=bitBuf+((code/pow2(k))%2)*pow2(bitCount);bitCount+=1;if(bitCount==8){lzw[lzwLen]=(bitBuf%256) as int32;lzwLen+=1;bitBuf=0;bitCount=0;}}}
-        pos+=take;
+pub fn EncodeGif(frames:[Frame],delayCs:int32)->bytes{
+    if(!Sequence(frames)||delayCs<1||delayCs>65535){return b"";}
+    const palette=Bytes.New(768);
+    for i in 0..256{
+        palette[i*3]=(i/32)*36;palette[i*3+1]=((i/4)%8)*36;palette[i*3+2]=(i%4)*85;
     }
-    var ec:int64=257;for k in 0..9{bitBuf=bitBuf+((ec/pow2(k))%2)*pow2(bitCount);bitCount+=1;if(bitCount==8){lzw[lzwLen]=(bitBuf%256) as int32;lzwLen+=1;bitBuf=0;bitCount=0;}}
-    if(bitCount>0){lzw[lzwLen]=(bitBuf%256) as int32;lzwLen+=1;}
-    return lzw.Slice(0,lzwLen);
+    const w=Image.NewGifIndexedWriter(frames[0].Width,frames[0].Height,frames.Len(),0,palette,8388608,100000000);
+    if(!w.Ready()){return b"";}
+    const indices=Bytes.New(frames[0].Width*frames[0].Height);
+    for i in 0..frames.Len(){
+        const rgba=frames[i].Pixels;
+        for j in 0..indices.Len(){
+            indices[j]=(rgba[4*j]/32)*32+(rgba[4*j+1]/32)*4+rgba[4*j+2]/64;
+        }
+        if(!w.Append(indices,delayCs)){w.Cancel();return b"";}
+    }
+    const result=w.Finish();if(!result.Ok){return b"";}return result.Data;
 }
-fn pow2(n:int32)->int64 {var v:int64=1;for i in 0..n{v=v*2;}return v;}
-
 // ---- PSD (uncompressed RGB merged image) ----
 pub fn EncodePsd(frame:Frame)->bytes {
+    if(!Valid(frame)){return b"";}
     const w=frame.Width;const h=frame.Height;const total=26+4+4+4+2+h*w*3;const out=Bytes.New(total);
     out[0]=56;out[1]=66;out[2]=80;out[3]=83;out[4]=0;out[5]=1; // 8BPS v1
-    out[12]=0;out[13]=0;out[14]=0;out[15]=3; // channels
-    out[16]=0;out[17]=0;out[18]=((h/256)%256) as int32;out[19]=(h%256) as int32;out[20]=0;out[21]=0;out[22]=((w/256)%256) as int32;out[23]=(w%256) as int32;out[24]=0;out[25]=8;
-    var at:int32=26; // three length-0 sections => 12 zero bytes already
-    at=38;out[at]=0;out[at+1]=0;at+=2; // raw compression
+    Binary.write_be(out,12,2,3);
+    Binary.write_be(out,14,4,h);
+    Binary.write_be(out,18,4,w);
+    Binary.write_be(out,22,2,8);
+    Binary.write_be(out,24,2,3);
+    var at:int32=40; // Three empty sections and raw compression.
     for c in 0..3{for i in 0..w*h{out[at]=frame.Pixels[i*4+c] as int32;at+=1;}}
     return out;
 }
 
-// ---- JPEG / WebP previews (valid bounded 64x64 templates) ----
-fn JpegTemplate()->bytes {
-    const codec=BaseEnc.base64(true);
-    const decoded=codec.decode_limited(r#"/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMUFRUVDA8XGBYUGBIUFRT/2wBDAQMEBAUEBQkFBQkUDQsNFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBT/wAARCAAIAAgDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD0uiiiv6LP5CP/2Q=="#,1048576);if(!decoded.ok){return Bytes.New(0);}return decoded.data;
+
+pub fn EncodeJpeg(frame:Frame)->bytes{
+    if(!Valid(frame)){return b"";}
+    const encoded=Image.EncodeJpegRgb24(frame.Pixels,frame.Width,frame.Height,95,0,8388608,4096);
+    if(!encoded.Ok){return b"";}return encoded.Data;
 }
-fn Pow2i(n:int32)->int32 {var v:int32=1;for i in 0..n{v=v*2;}return v;}
-fn Zero64()->[int32] {var out:[int32]=[];for i in 0..64{out.Push(0);}return out;}
-fn EmptyHuff()->JpegHuff {var code:[int32]=[];var bits:[int32]=[];for i in 0..256{code.Push(0);bits.Push(0);}return new JpegHuff{Code:code,Bits:bits};}
-fn ParseDht(seg:bytes)->JpegHuff {
-    const h=EmptyHuff();if(seg.Len()<20){return h;}const tc=seg[4];const base:int32=5;var counts:[int32]=[];var total:int32=0;
-    for i in 0..16{const c=seg[base+i] as int32;counts.Push(c);total+=c;}
-    if(base+16+total>seg.Len()){return h;}
-    var p:int32=base+16;var code:int32=0;
-    for len in 1..17{for j in 0..counts[len-1]{if(p>=seg.Len()){return h;}const sym=seg[p] as int32;p+=1;if(sym<256){h.Code[sym]=code;h.Bits[sym]=len;}code+=1;}code=code*2;}
-    return h;
+pub fn EncodeWebp(frame:Frame)->bytes{
+    if(!Valid(frame)){return b"";}
+    const encoded=Image.EncodeWebpLosslessRgba8(frame.Pixels,frame.Width,frame.Height,262144,8388608);
+    if(!encoded.Ok){return b"";}return encoded.Data;
 }
-fn JpegTables()->JpegTables {
-    const b=JpegTemplate();const hdr=Bytes.New(b.Len());var hlen:int32=0;var lq=Zero64();var cq=Zero64();
-    var t=new JpegTables{Header:Bytes.New(0),LumQ:lq,ChrQ:cq,DcLum:EmptyHuff(),AcLum:EmptyHuff(),DcChr:EmptyHuff(),AcChr:EmptyHuff()};
-    var pos:int32=2;
-    while(pos+4<=b.Len()&&b[pos]==255){
-        const marker=b[pos+1] as int32;const segLen=(b[pos+2] as int32)*256+(b[pos+3] as int32);if(segLen<2||pos+2+segLen>b.Len()||marker==218){break;}
-        const seg=b.Slice(pos,pos+2+segLen);
-        if(marker==224||marker==219||marker==196){for i in 0..seg.Len(){if(hlen<hdr.Len()){hdr[hlen]=seg[i] as int32;hlen+=1;}}}
-        if(marker==219){const pq=(b[pos+4] as int32)/16;const table=(b[pos+4] as int32)%16;if(pq==0&&(table==0||table==1)){for z in 0..64{const v=b[pos+5+z] as int32;if(table==0){lq[z]=v;}else{cq[z]=v;}}}}
-        if(marker==196){
-            if(seg.Len()>4){
-                const tc=seg[4] as int32;const h=ParseDht(seg);
-                if(tc==0){t.DcLum=h;}else if(tc==16){t.AcLum=h;}else if(tc==1){t.DcChr=h;}else if(tc==17){t.AcChr=h;}
-            }
-        }
-        pos+=2+segLen;
-    }
-    t.Header=hdr.Slice(0,hlen);t.LumQ=lq;t.ChrQ=cq;return t;
+pub fn EncodeAvi(frames:[Frame])->bytes{
+    if(!Sequence(frames)){return b"";}
+    var rgba:[bytes]=[];
+    for i in 0..frames.Len(){const pixels=frames[i].Pixels;rgba.Push(pixels.Slice(0,pixels.Len()));}
+    const encoded=Av.EncodeAviRgb24(rgba,frames[0].Width,frames[0].Height,30,1,0,8388608);
+    if(!encoded.Ok){return b"";}return encoded.Data;
 }
-fn JpegSeg(marker:int32,payload:bytes)->bytes {
-    const out=Bytes.New(4+payload.Len());const n=payload.Len()+2;out[0]=255;out[1]=marker;out[2]=(n/256)%256;out[3]=n%256;
-    for i in 0..payload.Len(){out[4+i]=payload[i] as int32;}return out;
-}
-fn MagCat(v:int32)->int32 {var a:int32=v;if(a<0){a=-a;}var n:int32=0;while(a>0){a=a/2;n+=1;}return n;}
-fn EmitHuff(sink:BitSink,h:JpegHuff,sym:int32) {
-    if(sym<0||sym>=256){return;}const bits=h.Bits[sym];if(bits>0){sink.Put(h.Code[sym],bits);}
-}
-fn EmitMag(sink:BitSink,v:int32,cat:int32) {
-    if(cat<=0){return;}var bits:int32=v;if(v<0){bits=v+Pow2i(cat)-1;}sink.Put(bits,cat);
-}
-fn CosTable()->[float64] {
-    const pi:float64=3.14159265358979323846;var out:[float64]=[];
-    for x in 0..8{for u in 0..8{out.Push(Math.Cos(((2*x+1) as float64)*(u as float64)*pi/16.0));}}
-    return out;
-}
-fn FillBlock(frame:Frame,mx:int32,my:int32,comp:int32)->[float64] {
-    var out:[float64]=[];
-    for y in 0..8{for x in 0..8{
-        var sx:float64=0.0;var sy:float64=0.0;var sz:float64=0.0;
-        var xx:int32=mx*8+x;var yy:int32=my*8+y;
-        if(xx>=frame.Width){xx=frame.Width-1;}if(yy>=frame.Height){yy=frame.Height-1;}if(xx<0){xx=0;}if(yy<0){yy=0;}
-        if(frame.Pixels.Len()>=frame.Width*frame.Height*4&&frame.Width>0&&frame.Height>0){
-            const at=(yy*frame.Width+xx)*4;
-            sx=frame.Pixels[at] as float64;sy=frame.Pixels[at+1] as float64;sz=frame.Pixels[at+2] as float64;
-        }
-        var v:float64=0.0;
-        if(comp==0){v=0.299*sx+0.587*sy+0.114*sz;}
-        else if(comp==1){v=-0.168736*sx-0.331264*sy+0.5*sz;}
-        else{v=0.5*sx-0.418688*sy-0.081312*sz;}
-        if(v<0.0){v=0.0;}if(v>255.0){v=255.0;}
-        out.Push(v-128.0);
-    }}
-    return out;
-}
-fn JpegBlock(sink:BitSink,blk:[float64],q:[int32],qoff:int32,dcPred:int32,dcH:JpegHuff,acH:JpegHuff,cos:[float64])->int32 {
-    var tmp:[float64]=[];for i in 0..64{tmp.Push(0.0);}var outc:[float64]=[];for i in 0..64{outc.Push(0.0);}
-    for y in 0..8{for u in 0..8{var s:float64=0.0;for x in 0..8{s+=blk[y*8+x]*cos[x*8+u];}var cu:float64=1.0;if(u==0){cu=0.7071067811865476;}tmp[y*8+u]=0.5*cu*s;}}
-    for u in 0..8{for v in 0..8{var s:float64=0.0;for y in 0..8{s+=tmp[y*8+u]*cos[y*8+v];}var cv:float64=1.0;if(v==0){cv=0.7071067811865476;}outc[v*8+u]=0.5*cv*s;}}
-    const zz=[0,1,8,16,9,2,3,10,17,24,32,25,18,11,4,5,12,19,26,33,40,48,41,34,27,20,13,6,7,14,21,28,35,42,49,56,57,50,43,36,29,22,15,23,30,37,44,51,58,59,52,45,38,31,39,46,53,60,61,54,47,55,62,63];
-    var coeff:[int32]=[];for i in 0..64{coeff.Push(0);}
-    for z in 0..64{const val:float64=outc[zz[z]]/((q[qoff+z] as float64)*8.0);if(val>=0.0){coeff[z]=(val+0.5) as int32;}else{coeff[z]=(val-0.5) as int32;}}
-    const diff:int32=coeff[0]-dcPred;const cat=MagCat(diff);EmitHuff(sink,dcH,cat);EmitMag(sink,diff,cat);
-    var run:int32=0;
-    for z in 1..64{const v=coeff[z];if(v==0){run+=1;}else{while(run>=16){EmitHuff(sink,acH,240);run-=16;}const c=MagCat(v);EmitHuff(sink,acH,run*16+c);EmitMag(sink,v,c);run=0;}}
-    if(run>0){EmitHuff(sink,acH,0);}
-    return coeff[0];
-}
-pub fn EncodeJpeg(frame:Frame)->bytes {
-    const w=frame.Width;const h=frame.Height;if(w<=0||h<=0||w>512||h>512||w*h>262144||frame.Pixels.Len()<w*h*4){return Bytes.New(0);}
-    const jt=JpegTables();const cos=CosTable();const mw=(w+7)/8;const mh=(h+7)/8;
-    const cap=w*h*6+65536;const sink=new BitSink{Data:Bytes.New(cap),At:0,Acc:0,Count:0,Cap:cap};
-    var pred0:int32=0;var pred1:int32=0;var pred2:int32=0;
-    for my in 0..mh{for mx in 0..mw{
-        var blk=FillBlock(frame,mx,my,0);pred0=JpegBlock(sink,blk,jt.LumQ,0,pred0,jt.DcLum,jt.AcLum,cos);
-        blk=FillBlock(frame,mx,my,1);pred1=JpegBlock(sink,blk,jt.ChrQ,0,pred1,jt.DcChr,jt.AcChr,cos);
-        blk=FillBlock(frame,mx,my,2);pred2=JpegBlock(sink,blk,jt.ChrQ,0,pred2,jt.DcChr,jt.AcChr,cos);
-    }}
-    sink.Finish();const scan=sink.Data.Slice(0,sink.At);
-    const sof=Bytes.New(15);sof[0]=8;sof[1]=((h/256)%256) as int32;sof[2]=(h%256) as int32;sof[3]=((w/256)%256) as int32;sof[4]=(w%256) as int32;sof[5]=3;
-    sof[6]=1;sof[7]=17;sof[8]=0;sof[9]=2;sof[10]=17;sof[11]=1;sof[12]=3;sof[13]=17;sof[14]=1;
-    const sos=Bytes.New(10);sos[0]=3;sos[1]=1;sos[2]=0;sos[3]=2;sos[4]=17;sos[5]=3;sos[6]=17;sos[7]=0;sos[8]=63;sos[9]=0;
-    const out=Cat(Cat(Cat(Cat(Bytes.New(2),jt.Header),JpegSeg(192,sof)),JpegSeg(218,sos)),Cat(scan,Bytes.New(2)));
-    out[0]=255;out[1]=216;const e=out.Len();out[e-2]=255;out[e-1]=217;return out;
-}
-fn EncodeWebpFrame(frame:Frame)->bytes {
-    const w=frame.Width;const h=frame.Height;
-    if(w<=0||h<=0||w>512||h>512||w*h>262144||frame.Pixels.Len()!=w*h*4){return Bytes.New(0);}
-    const enc=Image.EncodeWebpLosslessRgba8(frame.Pixels,w,h,262144,8388608);
-    if(!enc.Ok){return Bytes.New(0);}
-    return enc.Data;
-}
-pub fn EncodeWebp(frame:Frame)->bytes{return EncodeWebpFrame(frame);}
-fn EncodeWebmFrames(frames:[Frame])->bytes{
-    if(frames.Len()==0){return Bytes.New(0);}
+pub fn EncodeWebm(frames:[Frame])->bytes{
+    if(!Sequence(frames)){return b"";}
     const w=frames[0].Width;const h=frames[0].Height;
-    if(w<=0||h<=0||w>512||h>512||w*h>262144){return Bytes.New(0);}
-    var packets:[bytes]=[];
-    for i in 0..frames.Len(){const f=frames[i];if(f.Width!=w||f.Height!=h||f.Pixels.Len()!=w*h*4){return Bytes.New(0);}
-        const enc=Vp8.EncodeKeyframe(f.Pixels,w,h,8388608);if(!enc.Ok){return Bytes.New(0);}packets.Push(enc.Data);}
+    var packets:[bytes]=[];var remaining=8388608;
+    for i in 0..frames.Len(){
+        const rgba=frames[i].Pixels;
+        if(w%16==0&&h%16==0){
+            const yuv=Av.Rgba8ToI420Bt601Limited(rgba,w,h,0,262144,393216);
+            if(!yuv.Ok){return b"";}
+            const key=Av.EncodeVp8KeyframeIntraYuv420(yuv.I420,w,h,12,262144,1048576);
+            if(!key.Ok||key.Data.Len()>remaining){return b"";}
+            remaining-=key.Data.Len();packets.Push(key.Data);
+        }else{
+            // The original Wang intra writer handles partial edge macroblocks.
+            const edge=Vp8.EncodeKeyframe(rgba,w,h,1048576);
+            if(!edge.Ok||edge.Data.Len()>remaining){return b"";}
+            remaining-=edge.Data.Len();packets.Push(edge.Data);
+        }
+    }
     const muxed=Av.MuxWebmVp8Intra(packets,w,h,25,1,8388608,1048576);
-    if(!muxed.Ok){return Bytes.New(0);}
-    return muxed.Data;
-}pub fn Supported(format:string)->bool {const f=format.ToLower();return f=="apng"||f=="gif"||f=="psd"||f=="jpeg"||f=="jpg"||f=="webp"||f=="avi"||f=="mov"||f=="webm";}
-pub fn Encode(format:string,frames:[Frame])->MediaResult {
-    const f=format.ToLower();
-    if(f=="apng"){return Good("apng",frames.Len(),frames[0].Width,frames[0].Height,EncodeApng(frames));}
-    if(f=="gif"){return Good("gif",frames.Len(),frames[0].Width,frames[0].Height,EncodeGif(frames,7));}
-    if(f=="psd"){return Good("psd",1,frames[0].Width,frames[0].Height,EncodePsd(frames[0]));}
-    if(f=="jpeg"||f=="jpg"){if(frames.Len()==0){return Bad("no frames");}return Good("jpeg",1,frames[0].Width,frames[0].Height,EncodeJpeg(frames[0]));}
-    if(f=="webp"){if(frames.Len()==0){return Bad("no frames");}const w=EncodeWebp(frames[0]);if(w.Len()==0){return Bad("WebP lossless encoding failed");}return Good("webp",1,frames[0].Width,frames[0].Height,w);}
-    if(f=="avi"){if(frames.Len()==0){return Bad("no frames");}return Good("avi",frames.Len(),frames[0].Width,frames[0].Height,EncodeAvi(frames));}
-    if(f=="mov"){if(frames.Len()==0){return Bad("no frames");}return Good("mov",frames.Len(),frames[0].Width,frames[0].Height,EncodeMov(frames));}
-    if(f=="webm"){if(frames.Len()==0){return Bad("no frames");}const w=EncodeWebmFrames(frames);if(w.Len()==0){return Bad("WebM VP8 encoding failed");}return Good("webm",frames.Len(),frames[0].Width,frames[0].Height,w);}
-    return Bad("unsupported format: "+format);
+    if(!muxed.Ok){return b"";}return muxed.Data;
 }
-pub fn Version()->string {return "openspine-formats/1";}// ---- Shared container helpers ----
+
+pub fn Supported(format:string)->bool {
+    const f=format.ToLower();
+    return f=="png"||f=="qoi"||f=="apng"||f=="gif"||f=="psd"||f=="jpeg"||f=="jpg"||
+           f=="webp"||f=="avi"||f=="mov"||f=="webm";
+}
+pub fn Encode(format:string,frames:[Frame])->MediaResult{
+    if(!Supported(format)){return Bad("unsupported format: "+format);}
+    if(!Sequence(frames)){return Bad("invalid RGBA8 frame dimensions, count or byte extent");}
+    const f=format.ToLower();const first=frames[0];const w=first.Width;const h=first.Height;
+    if(f=="png"){
+        const result=Image.EncodePngRgba8(first.Pixels,w,h,262144,8388608);
+        if(!result.Ok){return Bad(result.Error);}return Good(f,1,w,h,result.Data);
+    }
+    if(f=="qoi"){
+        const result=Image.EncodeQoiRgba8(first.Pixels,w,h,4,0,262144,8388608);
+        if(!result.Ok){return Bad(result.Error);}return Good(f,1,w,h,result.Data);
+    }
+    if(f=="psd"){return Good(f,1,w,h,EncodePsd(first));}
+    if(f=="jpeg"||f=="jpg"){return Good("jpeg",1,w,h,EncodeJpeg(first));}
+    if(f=="webp"){return Good(f,1,w,h,EncodeWebp(first));}
+    if(f=="apng"){return Good(f,frames.Len(),w,h,EncodeApng(frames));}
+    if(f=="gif"){return Good(f,frames.Len(),w,h,EncodeGif(frames,7));}
+    if(f=="avi"){return Good(f,frames.Len(),w,h,EncodeAvi(frames));}
+    if(f=="mov"){return Good(f,frames.Len(),w,h,EncodeMov(frames));}
+    return Good(f,frames.Len(),w,h,EncodeWebm(frames));
+}
+pub fn Version()->string {return "openspine-formats/1";}
+
+// Single video track, JPEG samples in one QuickTime chunk.
 fn Cat(a:bytes,b:bytes)->bytes {const out=Bytes.New(a.Len()+b.Len());for i in 0..a.Len(){out[i]=a[i] as int32;}for i in 0..b.Len(){out[a.Len()+i]=b[i] as int32;}return out;}
 fn Cat3(a:bytes,b:bytes,c:bytes)->bytes {return Cat(Cat(a,b),c);}
 fn Cat4(a:bytes,b:bytes,c:bytes,d:bytes)->bytes {return Cat(Cat(a,b),Cat(c,d));}
-fn B16le(v:int32)->bytes {const b=Bytes.New(2);b[0]=v%256;b[1]=(v/256)%256;return b;}
-fn B32le(v:int64)->bytes {const b=Bytes.New(4);b[0]=(v%256) as int32;b[1]=((v/256)%256) as int32;b[2]=((v/65536)%256) as int32;b[3]=((v/16777216)%256) as int32;return b;}
 fn B32be(v:int64)->bytes {const b=Bytes.New(4);b[0]=((v/16777216)%256) as int32;b[1]=((v/65536)%256) as int32;b[2]=((v/256)%256) as int32;b[3]=(v%256) as int32;return b;}
 fn AsciiBytes(text:string)->bytes {return Ascii(text);}
-fn ChunkLE(id:string,data:bytes)->bytes {const h=Cat(AsciiBytes(id),B32le(data.Len() as int64));var out=Cat(h,data);if(data.Len()%2==1){out=Cat(out,Bytes.New(1));}return out;}
-fn ListLE(kind:string,children:bytes)->bytes {return Cat3(AsciiBytes("LIST"),B32le((4+children.Len()) as int64),Cat(AsciiBytes(kind),children));}
 fn AtomBE(kind:string,payload:bytes)->bytes {return Cat3(B32be((8+payload.Len()) as int64),AsciiBytes(kind),payload);}
-fn SetLE32(data:bytes,at:int32,v:int64)->bytes{const out=Bytes.New(data.Len());for i in 0..data.Len(){out[i]=data[i] as int32;}out[at]=(v%256) as int32;out[at+1]=((v/256)%256) as int32;out[at+2]=((v/65536)%256) as int32;out[at+3]=((v/16777216)%256) as int32;return out;}
-fn SetLE16(data:bytes,at:int32,v:int32)->bytes{const out=Bytes.New(data.Len());for i in 0..data.Len(){out[i]=data[i] as int32;}out[at]=v%256;out[at+1]=(v/256)%256;return out;}
-fn SetAscii(data:bytes,at:int32,text:string)->bytes{const out=Bytes.New(data.Len());for i in 0..data.Len(){out[i]=data[i] as int32;}const raw=text.AsBytes();for i in 0..raw.Len(){out[at+i]=raw[i] as int32;}return out;}
-fn RawBgr(frame:Frame)->bytes {
-    const w=frame.Width;const h=frame.Height;const stride=((w*3)+3)-(((w*3)+3)%4);const out=Bytes.New(stride*h);
-    for y in 0..h{const srcRow=(h-1-y)*w*4;const dstRow=y*stride;for x in 0..w{const s=srcRow+x*4;const d=dstRow+x*3;out[d]=frame.Pixels[s+2] as int32;out[d+1]=frame.Pixels[s+1] as int32;out[d+2]=frame.Pixels[s] as int32;}}
-    return out;
-}
-pub fn EncodeAvi(frames:[Frame])->bytes {
-    if(frames.Len()==0){return Bytes.New(0);}const w=frames[0].Width;const h=frames[0].Height;
-    var chunks=Bytes.New(0);var idx=Bytes.New(0);var maxVideo:int32=0;
-    for f in 0..frames.Len(){const raw=RawBgr(frames[f]);if(raw.Len()>maxVideo){maxVideo=raw.Len();}const off=chunks.Len();chunks=Cat(chunks,ChunkLE("00dc",raw));idx=Cat(idx,Cat3(AsciiBytes("00dc"),B32le(16),Cat(B32le((off+4) as int64),B32le(raw.Len() as int64))));}
-    var avih=Bytes.New(56);avih=SetLE32(avih,0,33333);avih=SetLE32(avih,4,(maxVideo as int64)*30);avih=SetLE32(avih,12,16);avih=SetLE32(avih,16,frames.Len() as int64);avih=SetLE32(avih,24,1);avih=SetLE32(avih,28,maxVideo as int64);avih=SetLE32(avih,32,w as int64);avih=SetLE32(avih,36,h as int64);
-    var strh=Bytes.New(56);strh=SetAscii(strh,0,"vids");strh=SetAscii(strh,4,"DIB ");strh=SetLE32(strh,20,1);strh=SetLE32(strh,24,30);strh=SetLE32(strh,32,frames.Len() as int64);strh=SetLE32(strh,36,maxVideo as int64);strh=SetLE32(strh,40,4294967295);strh=SetLE16(strh,52,w);strh=SetLE16(strh,54,h);
-    var strf=Bytes.New(40);strf=SetLE32(strf,0,40);strf=SetLE32(strf,4,w as int64);strf=SetLE32(strf,8,h as int64);strf=SetLE16(strf,12,1);strf=SetLE16(strf,14,24);strf=SetLE32(strf,20,(w*h*3) as int64);
-    const strl=ListLE("strl",Cat(ChunkLE("strh",strh),ChunkLE("strf",strf)));
-    const hdrl=Cat(ChunkLE("avih",avih),strl);
-    const body=Cat3(ListLE("hdrl",hdrl),ListLE("movi",chunks),ChunkLE("idx1",idx));
-    return Cat3(AsciiBytes("RIFF"),B32le((4+body.Len()) as int64),Cat(AsciiBytes("AVI "),body));
-}fn SetBE32(data:bytes,at:int32,v:int64)->bytes {const out=Bytes.New(data.Len());for i in 0..data.Len(){out[i]=data[i] as int32;}out[at]=((v/16777216)%256) as int32;out[at+1]=((v/65536)%256) as int32;out[at+2]=((v/256)%256) as int32;out[at+3]=(v%256) as int32;return out;}
-fn RawRgb(frame:Frame)->bytes {const w=frame.Width;const h=frame.Height;const out=Bytes.New(w*h*3);for y in 0..h{for x in 0..w{const s=(y*w+x)*4;const d=(y*w+x)*3;out[d]=frame.Pixels[s] as int32;out[d+1]=frame.Pixels[s+1] as int32;out[d+2]=frame.Pixels[s+2] as int32;}}return out;}
 fn MovMatrix()->bytes {return Cat(Cat(Cat(B32be(65536),B32be(0)),Cat(B32be(0),B32be(0))),Cat(Cat(Cat(B32be(65536),B32be(0)),Cat(B32be(0),B32be(0))),B32be(1073741824)));}
 fn MovSampleEntry(w:int32,h:int32)->bytes {
     const comp=Bytes.New(32);comp[0]=4;comp[1]=74;comp[2]=80;comp[3]=69;comp[4]=71;
@@ -357,8 +202,8 @@ fn PatchNthStco(moov:bytes,nth:int32,value:int64)->bytes {
     return out;
 }
 pub fn EncodeMov(frames:[Frame])->bytes {
-    if(frames.Len()==0){return Bytes.New(0);}const w=frames[0].Width;const h=frames[0].Height;const n=frames.Len();const timescale=30;const delta=1;const duration=n;
-    var mdat=Bytes.New(0);var sizes:[int32]=[];for f in 0..n{const jpg=EncodeJpeg(frames[f]);if(jpg.Len()==0){return Bytes.New(0);}sizes.Push(jpg.Len());mdat=Cat(mdat,jpg);}
+    if(!Sequence(frames)){return b"";}const w=frames[0].Width;const h=frames[0].Height;const n=frames.Len();const timescale=30;const delta=1;const duration=n;
+    var mdat=Bytes.New(0);var sizes:[int32]=[];for f in 0..n{const jpg=EncodeJpeg(frames[f]);if(jpg.Len()==0||jpg.Len()>8388608-mdat.Len()-4096){return Bytes.New(0);}sizes.Push(jpg.Len());mdat=Cat(mdat,jpg);}
     const ftyp=AtomBE("ftyp",Cat3(AsciiBytes("qt  "),B32be(512),AsciiBytes("qt  ")));
     const stco=AtomBE("stco",Cat3(B32be(0),B32be(1),B32be(0)));
     var stszP=Cat3(B32be(0),B32be(0),B32be(n));for f in 0..n{stszP=Cat(stszP,B32be(sizes[f] as int64));}
@@ -379,16 +224,4 @@ pub fn EncodeMov(frames:[Frame])->bytes {
     var moov=AtomBE("moov",Cat(mvhd,trak));
     const offset=ftyp.Len()+moov.Len()+8;moov=PatchNthStco(moov,1,offset as int64);
     return Cat3(ftyp,moov,AtomBE("mdat",mdat));
-}fn Vint(n:int64)->bytes {
-    if(n<127){const b=Bytes.New(1);b[0]=(128+n) as int32;return b;}
-    if(n<16383){const b=Bytes.New(2);b[0]=(64+(n/256)) as int32;b[1]=(n%256) as int32;return b;}
-    if(n<2097151){const b=Bytes.New(3);b[0]=(32+(n/65536)) as int32;b[1]=((n/256)%256) as int32;b[2]=(n%256) as int32;return b;}
-    if(n<268435455){const b=Bytes.New(4);b[0]=(16+(n/16777216)) as int32;b[1]=((n/65536)%256) as int32;b[2]=((n/256)%256) as int32;b[3]=(n%256) as int32;return b;}
-    const b=Bytes.New(8);b[0]=1;var v:int64=n;for i in 0..7{const div=pow2((6-i)*8);b[7-i]=(v/div) as int32;v=v-(v/div)*div;}return b;
 }
-fn Ebml1(a:int32,payload:bytes)->bytes {const id=Bytes.New(1);id[0]=a;return Cat3(id,Vint(payload.Len() as int64),payload);}
-fn Ebml2(a:int32,b:int32,payload:bytes)->bytes {const id=Bytes.New(2);id[0]=a;id[1]=b;return Cat3(id,Vint(payload.Len() as int64),payload);}
-fn Ebml3(a:int32,b:int32,c:int32,payload:bytes)->bytes {const id=Bytes.New(3);id[0]=a;id[1]=b;id[2]=c;return Cat3(id,Vint(payload.Len() as int64),payload);}
-fn Ebml4(a:int32,b:int32,c:int32,d:int32,payload:bytes)->bytes {const id=Bytes.New(4);id[0]=a;id[1]=b;id[2]=c;id[3]=d;return Cat3(id,Vint(payload.Len() as int64),payload);}
-fn U16be(v:int32)->bytes {return B16be(v);}
-pub fn EncodeWebm(frames:[Frame])->bytes {return EncodeWebmFrames(frames);}

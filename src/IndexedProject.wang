@@ -1,0 +1,142 @@
+// Explicit bounded bridge between the SPX codec and immutable paged storage.
+// A batch may change one indexed bone row. No directory or asset enumeration.
+import FileSystem;
+import Utf8;
+import "./Batch.wang" as Batch;
+import "../runtime/src/Project.wang" as Project;
+import "../storage/src/Store.wang" as Store;
+import "../storage/src/Manifest.wang" as Manifest;
+
+pub class Report { Ok:bool;Error:string;Text:string; }
+fn Reject(reason:string)->Report{return new Report{Ok:false,Error:reason,Text:""};}
+fn Success(value:json)->Report{return new Report{Ok:true,Error:"",Text:Json.Stringify(value)};}
+fn Info(m:Manifest.Manifest)->json{
+    const value=Json.Object();
+    Json.Set(value,"generation",Json.FromI64(m.Generation));
+    Json.Set(value,"rootSha256",Json.FromString(m.Root));
+    Json.Set(value,"bones",Json.FromI64(m.Ids.Len()));
+    Json.Set(value,"bytes",Json.FromI64(m.Chunks[0].Length));
+    return value;
+}
+fn Directory(path:string)->bool{
+    return path.EndsWith(".spxstore")&&path.AsBytes().Len()<=4000;
+}
+// Scan only through the last bone. Offsets count UTF-8 bytes, not scalars.
+fn Rows(raw:bytes,m:Project.Model)->[Manifest.IdEntry]{
+    var rows:[Manifest.IdEntry]=[];
+    var start=0;
+    for i in 0..raw.Len(){
+        if(raw[i]!=10){continue;}
+        if(i-start>=5&&raw.Slice(start,start+5)==b"bone\t"){
+            const guid=Project.BoneGuid(m,rows.Len());if(guid==""){return [];}
+            rows.Push(new Manifest.IdEntry{Id:guid,ChunkId:"doc",Offset:start,Length:i-start,
+                TokenSha:Crypto.Sha256(raw.Slice(start,i).AsString())});
+            if(rows.Len()==m.Bones.Len()){return rows;}
+        }
+        start=i+1;
+    }
+    return [];
+}
+fn ValidShape(m:Manifest.Manifest)->bool{
+    return m.Generation>0&&m.PageSize==16384&&m.Chunks.Len()==1&&m.Chunks[0].Id=="doc"&&
+        m.Chunks[0].Kind=="spx"&&m.Chunks[0].Length>0&&m.Chunks[0].Length<=1048576&&
+        m.Ids.Len()>0&&m.Ids.Len()<=256&&m.Assets.Len()==0;
+}
+pub fn Create(path:string,dir:string)->Report{
+    if(!Directory(dir)||!path.EndsWith(".spx")||FileSystem.exists(dir)){return Reject("expected SPX and new .spxstore directory");}
+    const input=FileSystem.read_byte_buf_limited(path,1048576);
+    if(!input.ok||Utf8.first_error(input.data)>=0){return Reject("invalid SPX input");}
+    const text=input.data.AsString();const parsed=Project.Decode(text);
+    if(!parsed.Ok||parsed.Value.BoneGuidSeed==""||Project.Encode(parsed.Value)!=text){
+        return Reject("expected canonical SPX with persistent bone GUIDs");
+    }
+    const rows=Rows(input.data,parsed.Value);
+    if(rows.Len()==0){return Reject("no indexed bones");}
+    const d=Store.EmptyDraft(16384);
+    if(!d.PutText("doc","spx",text)){return Reject(d.Code);}
+    // One seal at Publish instead of re-sorting after each individual row.
+    d.M.Ids=rows;
+    if(!Json.AsBool(Json.Get(Sys.FsMkdir(dir),"ok"))){return Reject("cannot create new store");}
+    const store=Store.Open(dir,262144);
+    const written=store.Publish(d,0,"");
+    if(!written.Ok){return Reject(written.Code);}
+    const info=Info(written.M);
+    Json.Set(info,"sourceSha256",Json.FromString(Crypto.Sha256(text)));
+    return Success(info);
+}
+pub fn Inspect(dir:string,guid:string)->Report{
+    if(!Directory(dir)){return Reject("expected .spxstore");}
+    const store=Store.Bind(dir,262144);const head=Store.LoadHead(store);
+    if(!head.Ok||!ValidShape(head.M)){return Reject("invalid store head");}
+    const value=Info(head.M);
+    if(guid!=""){
+        const i=Manifest.FindId(head.M,guid);
+        if(!Project.CanonicalGuid(guid)||i<0){return Reject("unknown bone GUID");}
+        const entry=head.M.Ids[i];
+        const row=Store.ReadRange(store,head.M,"doc",entry.Offset,entry.Length);
+        if(!row.Ok||Utf8.first_error(row.Data)>=0||!row.Data.AsString().StartsWith("bone\t")||
+            Crypto.Sha256(row.Data.AsString())!=entry.TokenSha){return Reject("invalid bone row");}
+        Json.Set(value,"guid",Json.FromString(guid));
+        Json.Set(value,"row",Json.FromString(row.Data.AsString()));
+        Json.Set(value,"tokenSha256",Json.FromString(entry.TokenSha));
+        Json.Set(value,"pagesRead",Json.FromI64(store.Loads));
+    }
+    return Success(value);
+}
+fn ExactDocument(store:Store.Store,m:Manifest.Manifest)->string{
+    if(!ValidShape(m)){return "";}
+    const read=Store.ReadRange(store,m,"doc",0,m.Chunks[0].Length);
+    if(!read.Ok||Utf8.first_error(read.Data)>=0){return "";}
+    const text=read.Data.AsString();const parsed=Project.Decode(text);
+    if(!parsed.Ok||Project.Encode(parsed.Value)!=text){return "";}
+    const rows=Rows(read.Data,parsed.Value);
+    if(rows.Len()!=m.Ids.Len()){return "";}
+    for i in 0..rows.Len(){
+        const row=rows[i];const idx=Manifest.FindId(m,row.Id);if(idx<0){return "";}
+        const e=m.Ids[idx];if(e.Offset!=row.Offset||e.Length!=row.Length||e.TokenSha!=row.TokenSha){return "";}
+    }
+    return text;
+}
+pub fn Export(dir:string,path:string,root:string)->Report{
+    if(!Directory(dir)||!path.EndsWith(".spx")||path.AsBytes().Len()>4096){return Reject("invalid store or output path");}
+    const store=Store.Bind(dir,262144);const head=Store.LoadHead(store);
+    if(!head.Ok||head.M.Root!=root){return Reject("stale root");}
+    const text=ExactDocument(store,head.M);if(text==""){return Reject("invalid indexed document");}
+    if(!Json.AsBool(Json.Get(Sys.FsWriteTextNewAtomic(path,text),"ok"))){return Reject("expected new SPX destination");}
+    return Success(Info(head.M));
+}
+pub fn Review(dir:string,guid:string,requestPath:string,apply:bool,expected:string)->Report{
+    if(!Directory(dir)||!Project.CanonicalGuid(guid)){return Reject("invalid store or GUID");}
+    const store=Store.Bind(dir,262144);const head=Store.LoadHead(store);
+    if(!head.Ok||!ValidShape(head.M)){return Reject("invalid store head");}
+    const idx=Manifest.FindId(head.M,guid);if(idx<0){return Reject("unknown GUID");}
+    const e=head.M.Ids[idx];const source=ExactDocument(store,head.M);
+    if(source==""){return Reject("invalid indexed document");}
+    const req=Batch.ReadRequest(requestPath);if(!req.Ok){return Reject(req.Error);}
+    const batch=Batch.Plan(source,req.Text);if(!batch.Ok){return Reject(batch.Error);}
+    const before=source.AsBytes();const after=batch.ModelText.AsBytes();
+    const start=e.Offset as int32;const stop=start+(e.Length as int32);
+    const end=after.Len()-(before.Len()-stop);
+    if(end<=start||before.Slice(0,start)!=after.Slice(0,start)||before.Slice(stop,before.Len())!=after.Slice(end,after.Len())){
+        return Reject("batch exceeds selected bone row");
+    }
+    const row=after.Slice(start,end).AsString();
+    if(!row.StartsWith("bone\t")||row.Contains("\n")){return Reject("expected one setup bone row");}
+    const plan=store.PlanEdit(head.M,Store.ReplaceRequest(guid,e.TokenSha,row));
+    if(!plan.Ok||!plan.Canonical){return Reject("invalid indexed candidate: "+plan.Code);}
+    const digest=Crypto.Sha256("openspine-indexed-batch/1\n"+batch.PlanSha256+"\n"+plan.PlanSha);
+    const value=Info(head.M);
+    Json.Set(value,"batch",Batch.Report(batch));
+    Json.Set(value,"guid",Json.FromString(guid));
+    Json.Set(value,"planSha256",Json.FromString(digest));
+    Json.Set(value,"resultRootSha256",Json.FromString(plan.ResultRootSha));
+    Json.Set(value,"applied",Json.FromBool(apply));
+    if(apply){
+        if(expected!=digest){return Reject("indexed plan SHA-256 mismatch");}
+        const result=store.ApplyEdit(Store.NewHistory(1,4096),plan);
+        if(!result.Ok){return Reject(result.Code);}
+        Json.Set(value,"published",Info(result.M));
+        Json.Set(value,"newPages",Json.FromI64(result.Pages));
+    }
+    return Success(value);
+}

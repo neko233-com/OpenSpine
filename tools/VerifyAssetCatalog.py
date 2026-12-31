@@ -3,16 +3,13 @@ from __future__ import annotations
 import argparse
 import hashlib
 from pathlib import Path
-import struct
 import tempfile
-import zlib
+from WangFixtures import pattern
 from VerifyDrawOrder import ROOT,run
 from VerifyGlassFrames import pixels
 
 def png_bytes():
-    def chunk(kind,data):
-        return struct.pack(">I",len(data))+kind+data+struct.pack(">I",zlib.crc32(kind+data)&0xffffffff)
-    return b"\x89PNG\r\n\x1a\n"+chunk(b"IHDR",struct.pack(">IIBBBBB",2,1,8,6,0,0,0))+chunk(b"IDAT",zlib.compress(b"\x00\xff\x00\x00\xff\x00\xff\x00\xff"))+chunk(b"IEND",b"")
+    return pattern("pair")
 
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument("core",type=Path);p.add_argument("--ui",type=Path)

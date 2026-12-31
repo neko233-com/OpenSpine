@@ -6,6 +6,30 @@ locked dependencies, synthetic bounded fixtures, scoped validation while
 implementing, and a single frozen final comprehensive validation after a
 coherent feature wave. No private source or assets in public commits.
 
+## 纯 Wang 视觉链路与无音频边界（项目所有者要求）
+
+开始前读 [Agent 开发手册](docs/AgentGuide.md)。本节适用于编辑器、CLI、MCP、
+运行时、Dev、独立预览、样例生成、验收、CI 和交付。历史记录只说明当时结果，
+不得用旧脚本、旧安装器或曾经的依赖绕过当前规则。
+
+- **只做二维骨骼动画、图片与无声视频。** 不实现音频导入、资源、事件路径、
+  轨道、预览、设备、同步、混音、编解码或封装。不要增加可选开关、隐藏命令、
+  MCP 工具、示例素材或相关依赖。游戏事件只传递整数、浮点和文本，不触发播放。
+  对带声音语义的导入明确拒绝，禁止静默丢弃。协议要求的空占位和拒绝测试例外。
+- **从像素到文件再回读均用 Wang，显式 CWANG=0。** 先查游戏引擎共用的
+  `WangImage` 和 `WangAV` 锁定源码，分别通过 `Image` 与 `Av` 的视觉 API 复用。
+  通用编解码能力优先在共享库补齐。OpenSpine 负责场景取样、预算、格式适配和发布。
+  共享库有其他能力不代表本项目可以启用。禁止新增私有平行编解码器。
+- 禁止调用、探测、下载、打包或回退到 FFmpeg、ffprobe、ImageMagick、系统媒体框架、
+  C ABI、外部播放器或其他宿主编解码器。验证和样例同样适用。脚本可调度、
+  比较原始字节与摘要，不得承担媒体编解码。无原生能力时返回明确错误并记录缺口。
+- 新格式同步检查 CLI 与 MCP、文档和反例。验证真实像素、透明通道、帧序、
+  时间基、单视频轨、尺寸与工作量上限、截断拒绝、目标不覆盖。仅检查文件头不够。
+  区分缩略预览、工作区、场景和实际窗口。用无工具搜索路径的原生程序复查。
+- 不保留旧版安装包、压缩包和归档副本。验证完只清理本次创建的临时文件。
+  不删除用户文件、在用安装、源码、Git 历史和远端发布。优先本机验证与打包，
+  跨平台复用相同提交且已核验的产物。
+
 ## Wang native toolchain policy (owner)
 
 - All ordinary build, check, test, CI, packaging and cross-platform verification
@@ -35,11 +59,11 @@ coherent feature wave. No private source or assets in public commits.
   streaming over repeated complete source/asset enumeration or copies;
   distinguish finite preview acceptance from production-scale evidence.
 
-## Windows local install and unified executable (owner workflow)
+## Windows delivery
 
-- `build\appstage\build\openspine.exe` is the single unified executable: no arguments / `.spx` / `--new FILE.spx` opens the wang-gui editor; any other arguments dispatch to the CLI; `mcp` runs the stdio JSON-RPC MCP server. There is no separate shipped CLI executable.
-- Build from `build\appstage` with `$env:CWANG='0'` and `wang build-bin src\EditorMain.wang --mode server --no-plugins -o build`; use the staged copy after syncing `src/`, `runtime/`, `tests/`, `examples/`, `storage/`.
-- Package with `wang run tools\PackageWindows.wang -- --setup-engine <wang-pc-installer setup.exe> --output dist\OpenSpine-<version>-setup.exe`. The setup bundles `openspine.exe`, `icons\openspine.ico`, LICENSE, README and examples.
-- Idempotent local install: `powershell -ExecutionPolicy Bypass -File tools\InstallOpenSpine.ps1` (optional `-Setup <setup.exe>` / `-Dir <dir>`). It inspects the newest `dist\OpenSpine-*-setup.exe`, runs `install --silent --no-launch`, then verifies the icon, bundled example validation, and `production-check`. Re-running with the same or newer setup is safe.
-- Window icon is loaded from `icons/openspine.ico` (installed), falling back to `assets/openspine.ico` (repo) or `openspine.ico`.
-- Report binary sizes in MB with 2 decimals; increment patch versions only for small releases.
+- Use [StockDesktop](docs/StockDesktop.md) and the pinned Windows profile.
+  Build the unified editor/CLI/MCP executable from the isolated release stage.
+  Keep Dev inspection separate. Use the portable distribution with fonts,
+  OFL, icon, license and examples. The experimental setup engine disables
+  installation until ownership and rollback are verified. Never substitute
+  an older installer. Report binary sizes in MB with two decimal places.

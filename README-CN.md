@@ -2,6 +2,13 @@
 
 OpenSpine 是用 Wang 编写的二维骨骼动画编辑器。它编辑原生 SPX 工程，也支持部分 Spine 4.3 JSON 和二进制交换格式。
 
+当前源码只处理图像与无声动画。编解码、封装、回读和样例生成均使用 Wang。
+游戏事件只传递整数、浮点和文本。含音频语义的导入会明确失败。
+详见 [Agent 开发手册](docs/AgentGuide.md) 和[批量与分页编辑协议](docs/AgentBatch.md)。
+
+用当前源码构建后，可用 `openspine export-media examples/ClockworkBird.spx Bird.webm webm`
+导出三帧骨架预览，或用 `openspine convert-image Input.png New.webp` 做无损转码。输出必须是新路径。
+
 ## 直接使用 0.2.0
 
 Windows x64 用户解压整个便携包，保留 `fonts`、`icons` 和 `examples`，双击 `openspine.exe` 即可打开样例。选择 **Animation**，点击时间线或按空格播放。切到 **Modeling** 编辑骨骼，保存前可以撤销。指定 `--new` 可以在新路径创建工程。关闭窗口不会自动保存。
@@ -96,7 +103,7 @@ SPX/3 加权网格编辑器预览已落地：真实 CPU 蒙皮坐标投影为 GP
 
 ### JSON 编辑器工程转换
 
-两种不同格式共用 .spx 后缀：本工程 SPX/1–22 与 JSON 编辑器工程 v1
+两种不同格式共用 .spx 后缀：本工程 SPX/1–31 与 JSON 编辑器工程 v1
 不可混用，普通打开/验证会拒绝 JSON。显式 inspect-editor-project 检查
 可转换性，import-editor-project 将受限绑定姿势、刚性挂件与线性平移/旋转轨道转换为新的目标文件，不写源文件。
 `wang run src/Main.wang -- import-editor-project Original.spx NewNative.spx`

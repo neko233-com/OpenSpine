@@ -1,0 +1,62 @@
+// Portable, explicit memory surface. No OS window or injected system input.
+import OperatingSystem;
+import Input;
+import "../src/Desktop.wang" as Desktop;
+import "../src/Editor.wang" as Editor;
+import "../src/EditorState.wang" as State;
+import "../runtime/src/Project.wang" as Project;
+import "../src/WorkspaceExport.wang" as Workspace;
+
+fn Event(n:int64,kind:int32,x:int64,y:int64,a:int32)->Input.InputEvent{
+    return new Input.InputEvent{Kind:kind,Flags:0,Modifiers:0,Sequence:n,TimeMicros:n,
+        XQ8:(x*256) as int32,YQ8:(y*256) as int32,A:a,B:0,C:0,D:0,Text:""};
+}
+fn Frame(v:Desktop.Ui,s:State.State,p:Editor.PreviewSession,path:string,output:string){
+    Editor.Draw(v,s,path,p);
+    const rgba=Workspace.Flatten(v.canvas);
+    AssertEq(rgba.Len(),4096000);
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufNewAtomic(output,rgba),"ok")));
+}
+fn Next(v:Desktop.Ui,s:State.State,p:Editor.PreviewSession,path:string){
+    Assert(v.PollReplay());
+    AssertEq(Editor.DispatchInput(v,s,path,p),1);
+}
+fn main(){
+    const args=OperatingSystem.args();AssertEq(args.Len(),7);
+    const path=args.Get(0);const s=State.Create();s.Reload(path);
+    const initial=Project.Encode(s.Model);
+    const guid=Project.BoneGuid(s.Model,1);const parent=Project.BoneGuid(s.Model,0);
+    const v=Desktop.Offscreen(1280,800,args.Get(6));Assert(!v.close);
+    const p=Editor.NewPreview();Assert(s.SelectBone(1));
+    Frame(v,s,p,path,args.Get(2));
+    const id="boneRotate:"+guid;
+    var x:int64= -1;var y:int64= -1;
+    for i in 0..v.hits.Len(){
+        const h=v.hits[i];
+        if(h.id==id){x=h.x+h.w/2;y=h.y+h.h/2;}
+    }
+    Assert(x>=0&&v.At(x,y)==id);
+    const start:List<Input.InputEvent> = [Event(1,2,x,y,1)];
+    Assert(v.host.Replay(Input.Encode(1,0,0,start).Data));
+    Next(v,s,p,path);Assert(Desktop.HasCapture(v)&&s.BoneRotation.Active);
+    const px=s.BoneRotation.PivotX;const py=s.BoneRotation.PivotY;
+    const tx=px+y-py;const ty=py-x+px;
+    const drag:List<Input.InputEvent> = [Event(2,1,tx,ty,0),Event(3,14,0,0,0),
+        Event(4,2,x,y,1),Event(5,1,tx,ty,0),Event(6,3,tx,ty,1)];
+    Assert(v.host.Replay(Input.Encode(1,1,1,drag).Data));
+    Next(v,s,p,path);Assert(Math.Abs(s.BoneRotation.Delta-90.0)<0.000001);
+    const angle=Project.FloatHex(s.BoneRotation.Origin+s.BoneRotation.Delta);
+    Frame(v,s,p,path,args.Get(3));AssertEq(Project.Encode(s.Model),initial);
+    Next(v,s,p,path);Assert(!s.BoneRotation.Active&&!s.CanUndo()&&!Desktop.HasCapture(v));
+    AssertEq(Project.Encode(s.Model),initial);
+    Editor.Draw(v,s,path,p);
+    Next(v,s,p,path);Next(v,s,p,path);Next(v,s,p,path);
+    Assert(!Desktop.HasCapture(v)&&!v.host.pending&&!s.BoneRotation.Active);
+    AssertEq(s.History.Snapshots.Len(),2);
+    Frame(v,s,p,path,args.Get(4));
+    Editor.Action(v,s,args.Get(1),513,"save",p);
+    AssertEq(Project.Encode(Project.Load(args.Get(1)).Value),Project.Encode(s.Model));
+    Assert(s.Undo());AssertEq(Project.Encode(s.Model),initial);
+    Frame(v,s,p,path,args.Get(5));p.Clear(v);v.CloseMemory();
+    Io.Println("world-rotation-hex "+guid+" "+parent+" "+angle);
+}

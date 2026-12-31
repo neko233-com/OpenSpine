@@ -1,13 +1,13 @@
 """Strict project-local PNG copy and stable GUID attach, actual native thumbnail/region."""
 from pathlib import Path
-import argparse, hashlib, struct, tempfile, zlib
+import argparse, hashlib, tempfile
+from WangFixtures import pattern
 from VerifyDrawOrder import ROOT,run
 from VerifyGlassFrames import pixels
 def png(w,h):
-    def chunk(tag,data):
-        return struct.pack(">I",len(data))+tag+data+struct.pack(">I",zlib.crc32(tag+data))
-    raw=b"".join(b"\x00"+b"".join((b"\xff\x00\xff\xff" if x<w//2 else b"\x00\xff\x00\xff") for x in range(w)) for y in range(h))
-    return b"\x89PNG\r\n\x1a\n"+chunk(b"IHDR",struct.pack(">IIBBBBB",w,h,8,6,0,0,0))+chunk(b"IDAT",zlib.compress(raw))+chunk(b"IEND",b"")
+    assert (w,h)==(32,16)
+    return pattern("local")
+
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument("core",type=Path);p.add_argument("--ui",type=Path);a=p.parse_args();core=a.core.resolve()
     with tempfile.TemporaryDirectory(prefix="verified-local-image-",dir=ROOT/"build") as temp:

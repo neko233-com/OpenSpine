@@ -1,10 +1,9 @@
 """Small asymmetric rotated/trimmed atlas: native CLI, runtime package, actual UI pixels."""
 from pathlib import Path
 import argparse
-import binascii
 import struct
 import tempfile
-import zlib
+from WangFixtures import pattern
 import re
 from VerifyDrawOrder import ROOT, run, source_text
 from VerifyGlassFrames import pixels
@@ -12,14 +11,8 @@ from VerifyGlassFrames import pixels
 COLORS = ((245, 10, 20), (18, 240, 30), (30, 32, 235), (235, 220, 12))
 NEIGHBOR=(235,20,235)
 def image():
-    def chunk(tag,data):
-        return struct.pack(">I",len(data))+tag+data+struct.pack(">I",binascii.crc32(tag+data)&0xffffffff)
-    def color(x,y):
-        if 1<=x<5 and 1<=y<3:
-            return COLORS[(y-1)*2+(x-1)//2]
-        return NEIGHBOR
-    raw=b"".join(b"\0"+bytes(c for x in range(8) for c in (*color(x,y),255)) for y in range(8))
-    return b"\x89PNG\r\n\x1a\n"+chunk(b"IHDR",struct.pack(">IIBBBBB",8,8,8,6,0,0,0))+chunk(b"IDAT",zlib.compress(raw))+chunk(b"IEND",b"")
+    return pattern("frame")
+
 def fixture():
     def hx(x):return struct.pack(">d",x).hex()
     rows=[]
