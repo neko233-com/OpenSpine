@@ -1,0 +1,54 @@
+name: Windows MSI acceptance
+on: workflow_dispatch
+permissions:
+  contents: read
+concurrency:
+  group: windows-msi-acceptance
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: github.repository == 'neko233-com/OpenSpine' && github.ref == 'refs/heads/main' && github.event.repository.private == false
+    runs-on: windows-2025
+    timeout-minutes: 40
+    env:
+      CWANG: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      WANG_REV: a7056fb606a99b522dc1fe6d8ffa2b50c5eaca09
+      INSTALLER_REV: 4b1646dbd29368c36bea50dfe05880e86f039734
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Preserve locked bytes
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Bootstrap the exact Wang compiler in the disposable VM
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          function Get-PinnedSource($name,$rev) {
+            $dir = Join-Path $env:RUNNER_TEMP $name
+            git init -q $dir
+            git -C $dir fetch --quiet --no-tags --depth=1 "https://github.com/neko233-com/$name.git" $rev
+            git -C $dir checkout -q --detach FETCH_HEAD
+            if ((git -C $dir rev-parse HEAD) -cne $rev -or (git -C $dir status --porcelain)) { throw "Unexpected $name source" }
+          }
+          Get-PinnedSource wang-mig $env:WANG_REV
+          Get-PinnedSource wang-pc-installer $env:INSTALLER_REV
+          Set-Location "$env:RUNNER_TEMP/wang-mig"
+          rustup toolchain install 1.97.0 --profile minimal --no-self-update
+          cargo +1.97.0 build --locked -p wang-cli --bin wang
+          $compiler = (Resolve-Path target/debug/wang.exe).Path
+          & $compiler --version
+          "COMPILER=$compiler" >> $env:GITHUB_ENV
+          "COMPILER_SHA=$((Get-FileHash $compiler).Hash.ToLowerInvariant())" >> $env:GITHUB_ENV
+      - name: Build stock editor and MSI
+        run: |
+          "Wang $env:WANG_REV $env:COMPILER_SHA CWANG=$env:CWANG"
+          ./tools/BuildWindows.ps1 -Compiler $env:COMPILER -CompilerSha256 $env:COMPILER_SHA -InstallExact -Msi -InstallerSource "$env:RUNNER_TEMP/wang-pc-installer" -PackageDirectory "$PWD/build/delivery"
+          git diff --exit-code
+      - name: Verify Windows Installer on NTFS
+        run: ./tools/VerifyWindowsMsi.ps1
