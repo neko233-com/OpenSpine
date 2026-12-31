@@ -1,0 +1,61 @@
+// Grayscale height atlas and bounded CPU fragment shader. White is near.
+import "./Raster.wang" as Raster;
+
+pub class Material{
+    LightX:int32;LightY:int32;Gain:int32;Rim:int32;Line:int32;Ink:int64;Mode:int32;
+}
+pub fn Default()->Material{
+    return new Material{LightX:145,LightY:40,Gain:80,Rim:24,Line:1,Ink:0x725981,Mode:1};
+}
+pub fn Heights(src:bytes,w:int32,h:int32)->bytes{
+    Assert(w>=1&&h>=1&&w<=4096&&h<=4096&&w*h<=524288&&src.Len()==w*h*4);
+    const d=Bytes.New(w*h);const out=Bytes.New(src.Len());
+    for y in 0..h{for x in 0..w{
+        const i=y*w+x;
+        if(src[i*4+3]>8){
+            var a=0;var b=0;if(x>0){a=d[i-1];}if(y>0){b=d[i-w];}
+            d[i]=Math.Imin(28,1+Math.Imin(a,b)) as int32;
+        }
+    }}
+    for k in 0..w*h{
+        const i=w*h-k-1;const j=i*4;
+        if(d[i]==0){continue;}
+        var a=0;var b=0;if(i%w<w-1){a=d[i+1];}if(i/w<h-1){b=d[i+w];}
+        const v=Math.Imin(d[i],1+Math.Imin(a,b)) as int32;
+        d[i]=v;
+        const z=50+v*(56-v)/5+(src[j]+2*src[j+1]+src[j+2])/24;
+        out[j]=z;out[j+1]=z;out[j+2]=z;out[j+3]=src[j+3];
+    }
+    return out;
+}
+fn Channel(c:int64,q:int64,r:int64)->int64{return Math.Imin(255,Math.Imax(0,(c*q+128)/256+r));}
+pub fn Shade(dst:Raster.Canvas,z:bytes,m:Material){
+    const w=dst.width as int32;const h=dst.height as int32;
+    Assert(w>=3&&h>=3&&w<=4096&&h<=4096&&w*h<=4194304&&z.Len()==w*h);
+    Assert(m.Mode>=0&&m.Mode<=3&&m.Line>=0&&m.Line<=3&&m.Gain>=0&&m.Gain<=200&&m.Rim>=0&&m.Rim<=100);
+    Assert(m.LightX>= -4096&&m.LightX<=8192&&m.LightY>= -4096&&m.LightY<=8192&&m.Ink>=0&&m.Ink<=16777215);
+    if(m.Mode==0){return;}
+    for y in 1..h-1{for x in 1..w-1{
+        const i=y*w+x;const v=z[i];
+        if(m.Mode==2){dst.Pixel(x,y,v*65793,255);continue;}
+        if(v<12){
+            for j in 1..m.Line+1{
+                if(x<j||y<j||x+j>=w||y+j>=h){break;}
+                if(z[i-j]>24||z[i+j]>24||z[i-j*w]>24||z[i+j*w]>24){
+                    dst.Pixel(x,y,m.Ink,200/j);break;
+                }
+            }
+            continue;
+        }
+        const dx=m.LightX-x;const dy=m.LightY-y;
+        const nx=z[i-1]-z[i+1];const ny=z[i-w]-z[i+w];
+        const d=dx*dx+dy*dy;
+        const attenuation=65536/(256+d/128);
+        const diffuse=Math.Imax(-128,Math.Imin(128,(nx*dx+ny*dy)/36)) as int32;
+        var gain=256+(attenuation*(80+diffuse)/256-42)*m.Gain/100;
+        if(m.Mode==3){gain=224;if(diffuse>0){gain=266;}if(diffuse>60){gain=304;}}
+        const edge=Math.Imax(0,100-v)*m.Rim/100;
+        const p=dst.Rgb(x,y);
+        dst.Pixel(x,y,Channel(p/65536,gain,edge)*65536+Channel(p/256%256,gain,edge)*256+Channel(p%256,gain,edge*2),255);
+    }}
+}

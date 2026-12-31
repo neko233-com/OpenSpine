@@ -5,12 +5,16 @@ import FileSystem;
 import JsonWire;
 import "../runtime/src/Project.wang" as P;
 import "../src/Interchange.wang" as Out;
+import "../src/SpineBinary.wang" as SpineBin;
+import "../src/SpineJson.wang" as SpineIn;
 import "../src/AtlasImport.wang" as Atlas;
 import "../src/VerifiedImage.wang" as Image;
 
 fn main(){
     const args=OperatingSystem.args();Assert(args.Len()==2||args.Len()==3);
-    const name=args[0];Assert(name=="Field"||name=="Portrait");
+    const name=args[0];Assert(name=="Field"||name=="Portrait"||name=="Creature"||name=="Motion");
+    const bundle=name=="Creature"||name=="Motion";
+    var texture=name+".png";if(bundle){texture="Atlas.png";}
     var root="examples/Vesper";if(args.Len()==3){root=args[2];}
     const path=root+"/"+name+".spx";
     const json=args[1]+"/"+name+".json";
@@ -19,13 +23,13 @@ fn main(){
     const read=P.Load(path);Assert(read.Ok);
     const m=read.Value;
     Assert(m.Slots.Len()==0&&m.Assets.Len()==1&&m.Curves.Len()==0);
-    const page=Image.Read(path,name+".png");Assert(page.Ok);
+    const page=Image.Read(path,texture);Assert(page.Ok);
     const dim=ToString(page.Width)+","+ToString(page.Height);
-    var layout=name+".png\nsize: "+dim+"\nfilter: Linear,Linear\nrepeat: none\npma: false\n";
+    var layout=texture+"\nsize: "+dim+"\nfilter: Linear,Linear\nrepeat: none\npma: false\n";
     // Give each attachment its own atlas region, keeping the UVs crop-local.
     for i in 0..m.Meshes.Len(){
         const mesh=m.Meshes[i];
-        AssertEq(mesh.AssetPath,name+".png");
+        AssertEq(mesh.AssetPath,texture);
         const index=P.AtlasIndex(m,mesh.Id);
         var rect="0,0,"+dim;
         if(index>=0){
@@ -51,6 +55,22 @@ fn main(){
     const raw=wire.AsBytes();
     Assert(JsonWire.scan_window(raw,0,raw.Len(),262144,16,65536).ok);
     Assert(wire.Contains(r#""type":"mesh""#)&&!wire.Contains(".png"));
+    if(bundle){
+        const target=args[1]+"/"+name+".bytes";Assert(!FileSystem.exists(target));
+        const parsed=SpineIn.Import(wire,"Review");
+        if(!parsed.Ok){Panic(parsed.Error);}
+        AssertEq(parsed.Value.Meshes.Len(),m.Meshes.Len());
+        // The atlas sidecar now owns crop information. The copy references
+        // regions by ID, so the source page bindings are no longer applicable.
+        m.AssetRevision=0;m.Assets=[];m.AssetBindings=[];m.Atlas=[];
+        const encoded=SpineBin.EncodeForPath(m,"4.3.26",target);if(!encoded.Ok){Panic(encoded.Error);}
+        const check=SpineBin.DecodeCore(encoded.Data,"Review");
+        if(!check.Ok){Panic(check.Error);}
+        AssertEq(check.Value.Meshes.Len(),m.Meshes.Len());
+        AssertEq(check.Value.Clips.Len(),m.Clips.Len());
+        AssertEq(check.Value.Bones.Len(),m.Bones.Len());
+        Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufNewAtomic(target,encoded.Data),"ok")));
+    }
     Assert(Json.AsBool(Json.Get(Sys.FsWriteTextNewAtomic(atlas,layout),"ok")));
     Assert(Json.AsBool(Json.Get(Sys.FsWriteTextNewAtomic(json,wire),"ok")));
 }

@@ -1,0 +1,47 @@
+// Native particle sampling and window submission are measured separately.
+// Present counts do not imply panel scanout or a mobile GPU measurement.
+import OperatingSystem;
+import FileSystem;
+import "../runtime/src/Particles.wang" as FX;
+import "../runtime/src/Playback.wang" as Playback;
+import "../src/NativeWindow.wang" as Window;
+import "../src/Raster.wang" as Raster;
+import "../src/ParticlePaint.wang" as Paint;
+
+fn main(){
+    const args=OperatingSystem.args();Assert(args.Len()==1||(args.Len()==2&&args[1]=="--window"));
+    const file=FileSystem.read_byte_buf_limited_large(args[0],8192);Assert(file.ok);
+    const effect=FX.Read(file.data.AsString());const pool=FX.Create(512);
+    const rates=[1,2,4];
+    for n in 0..rates.Len(){
+        var visited=0;var peak=0;var dropped=0;
+        const start=Time.NowUs();
+        for j in 0..2400{
+            pool.Sample(effect,(j*1000/120)%effect.Duration,480,216,rates[n]);
+            visited+=pool.Visited;dropped+=pool.Dropped;if(pool.Count>peak){peak=pool.Count;}
+        }
+        const elapsed=Time.NowUs()-start;
+        Io.Println("stride="+ToString(rates[n])+" samples=2400 visited="+ToString(visited)+" peak="+ToString(peak)+" dropped="+ToString(dropped)+" totalUs="+ToString(elapsed));
+    }
+    if(args.Len()==1){return;}
+    const window=Window.Open("OpenSpine   /   Particle probe",480,216,false);Assert(!window.closed);
+    var count=0;var steps=0;
+    const r=Raster.Create(window.width,window.height,window.extent,1);
+    const start=Time.NowUs();const clock=Playback.Start(start);
+    while(!window.closed){
+        window.Poll();if(window.closed){break;}
+        const now=Time.NowUs();clock.Advance(now,true);steps+=clock.Ticks;
+        if(clock.Due){
+            Assert(window.width==r.width&&window.height==r.height);
+            r.Box(0,0,480,216,0x080c17);
+            const ms=((steps*1000/30)+(clock.FractionSeconds()*1000.0) as int32)%effect.Duration;
+            pool.Sample(effect,ms,480,216,1);Paint.Draw(r,pool,0,0);
+            Assert(window.Present(r.tiles));count+=1;
+            if(count==1||now-start>=2000000){Assert(window.Readback(0)==r.tiles[0]);}
+        }
+        if(now-start>=2000000){break;}
+        const delay=clock.WaitMs();if(delay>0){Time.SleepMs(delay);}
+    }
+    const us=Time.NowUs()-start;window.Close();
+    Io.Println("elapsedUs="+ToString(us)+" logic="+ToString(steps)+" presented="+ToString(count)+" missed="+ToString(clock.Skipped));
+}

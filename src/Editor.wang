@@ -1,3 +1,4 @@
+import "../runtime/src/Playback.wang" as Playback;
 import "../runtime/src/Geometry.wang" as Geometry;
 import "./Desktop.wang" as Desktop;
 import "./CanvasTexture.wang" as Texture;
@@ -1747,18 +1748,23 @@ pub fn RunSized(initialPath:string,newFile:bool,startWidth:int64,startHeight:int
     var state=Editor.Create();state.Model=model;state.Bone=0;state.Clip=-1;if(state.Model.Clips.Len()>0){state.Clip=0;}state.ResetHistory();
     var view=Desktop.Window("OpenSpine",startWidth,startHeight);
     var preview=NewPreview();
-    var previous=OperatingSystem.monotonic_ms();var lastDraw:int64=0;
+    const clock=Playback.Start(Time.NowUs());
     while(!view.close){
         Desktop.Poll(view);
         const input=HandleInput(view,state,initialPath,preview);if(input<0){break;}if(input==1){view.dirty=true;}
         var now=OperatingSystem.monotonic_ms();
-        if(state.Playing && now-lastDraw>=33){state.Tick((now-previous) as float64/1000.0);view.dirty=true;previous=now;}
-        if(!state.Playing){previous=now;}if(preview.NeedsTextureRedraw(now)){view.dirty=true;}
+        clock.Advance(Time.NowUs(),state.Playing);
+        for step in 0..clock.Ticks{state.Tick(1.0/30.0);}
+        if(clock.Due){view.dirty=true;}
+        if(preview.NeedsTextureRedraw(now)){view.dirty=true;}
         if(view.dirty && view.width>0 && view.height>0){
+            const logicTime=state.Time;
+            if(state.Playing){state.Time=PresentationTime(state,clock);}
             Draw(view,state,initialPath,preview);
-            Desktop.Present(view);lastDraw=now;
+            state.Time=logicTime;
+            Desktop.Present(view);
         }
-        if(!view.host.pending){Time.SleepMs(12);}
+        if(!view.host.pending){if(state.Playing){Time.SleepMs(clock.WaitMs());}else{Time.SleepMs(12);}}
     }
     preview.Clear(view);Desktop.Shutdown(view);
     if(view.host.error!=""){Io.Println("CPU window: "+view.host.error);OperatingSystem.exit(2);}
@@ -2955,4 +2961,12 @@ pub fn RunBoneRotationSmoke(input:string,output:string,beforeCapture:string,prev
     Draw(view,state,input,preview);Desktop.Present(view);ProbeClick(view,state,input,"undo",preview);AssertEq(Project.Encode(state.Model),initial);AssertEq(state.SelectedBoneGuid,guid);
     Draw(view,state,input,preview);view.capture_path=undoCapture;Desktop.Present(view);preview.Clear(view);Desktop.Shutdown(view);
     Io.Println("world-rotation-hex "+guid+" "+old+" "+angle);Io.Println("registered rotation ring exact 90 degrees, read-only candidate/cancel/one Undo and Save");
+}
+
+// Sample the continuous pose without firing events between fixed ticks.
+pub fn PresentationTime(state:Editor.State,clock:Playback.Clock)->float64{
+    const duration=state.Duration();
+    if(duration<=0.0){return state.Time;}
+    const t=state.Time+clock.FractionSeconds();
+    return t-Math.Floor(t/duration)*duration;
 }

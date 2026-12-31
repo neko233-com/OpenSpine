@@ -1,0 +1,90 @@
+// Loopback-only frame inspector. The browser passes small integer controls.
+// Never read a path from a request, never serve project files or accept writes.
+import OperatingSystem;
+import FileSystem;
+import "./CreatureScene.wang" as Scene;
+import "../src/CanvasTexture.wang" as Texture;
+import "../src/Relief.wang" as Relief;
+import "../runtime/src/Project.wang" as P;
+import "../runtime/src/Avatar.wang" as Avatar;
+import "../runtime/src/Particles.wang" as FX;
+
+fn Send(s:int64,data:bytes)->bool{
+    var at=0;
+    while(at<data.Len()){
+        const n=Net.TryTcpSendWindow(s,data,at,data.Len()-at);
+        if(n<=0){return false;}at+=n as int32;
+    }
+    return true;
+}
+fn Reply(s:int64,typeName:string,data:bytes){
+    const header="HTTP/1.1 200 OK\r\nConnection: close\r\nCache-Control: no-store\r\nX-Frame-Options: DENY\r\nX-Content-Type-Options: nosniff\r\nCross-Origin-Resource-Policy: same-origin\r\nContent-Type: "+typeName+"\r\nContent-Length: "+ToString(data.Len())+"\r\n\r\n";
+    if(Send(s,header.AsBytes())){Send(s,data);}
+}
+fn Target(s:int64,address:string)->string{
+    const buf=Bytes.New(4096);var at=0;
+    while(at<buf.Len()){
+        const n=Net.TryTcpRecvInto(s,buf,at,buf.Len()-at);
+        if(n<=0){break;}at+=n as int32;
+        if(at<4||buf[at-4]!=13||buf[at-3]!=10||buf[at-2]!=13||buf[at-1]!=10){continue;}
+        const rows=buf.Slice(0,at).AsString().Split("\r\n");
+        const request=rows[0].Split(" ");
+        if(request.Len()!=3||request[0]!="GET"||request[2]!="HTTP/1.1"){return "";}
+        var host=0;
+        for i in 1..rows.Len(){
+            const row=rows[i].ToLower();
+            if(row.StartsWith("host:")){if(row!="host: "+address){return "";}host+=1;}
+            if(row.StartsWith("sec-fetch-site:")&&row!="sec-fetch-site: none"&&row!="sec-fetch-site: same-origin"){return "";}
+        }
+        if(host==1){return request[1];}break;
+    }
+    return "";
+}
+fn File(path:string,limit:int32)->bytes{
+    const f=FileSystem.read_byte_buf_limited_large(path,limit);Assert(f.ok);return f.data;
+}
+fn main(){
+    const args=OperatingSystem.args();AssertEq(args.Len(),1);const dir=args[0]+"/";
+    const project=P.Load(dir+"Creature.spx");Assert(project.Ok);
+    const model=project.Value;
+    Assert(model.Meshes.Len()<=16&&model.Clips.Len()>0&&model.Atlas.Len()==model.Meshes.Len());
+    for i in 0..model.Meshes.Len(){
+        Assert(P.AtlasIndex(model,model.Meshes[i].Id)>=0&&model.Meshes[i].Indices.Len()<=600);
+    }
+    const page=File("tools/AvatarWeb.html",16384);
+    const tex=Texture.Decode(1,File(dir+"Atlas.png",4194304));
+    const depth=Texture.Decode(2,File(dir+"Depth.png",4194304));
+    Assert(Texture.Owns(1,tex)&&Texture.Owns(2,depth)&&tex.width==depth.width&&tex.height==depth.height);
+    const effect=FX.Read(File(dir+"Particles.opfx",8192).AsString());
+    const pool=FX.Create(512);const mat=Relief.Default();const face=Avatar.Neutral();
+    const listener=Net.TcpListen("127.0.0.1:0");Assert(listener>0);
+    const address=Net.LocalAddr(listener);Net.TcpSetNonblocking(listener,true);
+    Io.Println("http://"+address+"/");
+    const until=Time.NowUs()+900000000;
+    const lo=[0,0,0,0,0,0,0,-100,-100,-100,0,0,0];
+    const hi=[1999,3,479,215,200,100,3,100,100,100,100,100,100];
+    while(Time.NowUs()<until){
+        const s=Net.TcpAccept(listener);if(s<=0){Time.SleepMs(3);continue;}
+        Net.TcpSetNonblocking(s,false);Net.SetTimeout(s,400);
+        const path=Target(s,address);
+        if(path=="/"){Reply(s,"text/html; charset=utf-8",page);}
+        else if(path.StartsWith("/frame/")){
+            const fields=path.Split("/");
+            if(fields.Len()==lo.Len()+2){
+                var v:[int32]=[];
+                for i in 0..lo.Len(){
+                    const n=FX.Number(fields[i+2]);if(n<lo[i]||n>hi[i]){break;}v.Push(n);
+                }
+                if(v.Len()==lo.Len()){
+                    mat.Mode=v[1];mat.LightX=v[2];mat.LightY=v[3];mat.Gain=v[4];mat.Rim=v[5];mat.Line=v[6];
+                    face.Yaw=(v[7] as float64)/100.0;face.Pitch=(v[8] as float64)/100.0;face.Roll=(v[9] as float64)/100.0;
+                    face.BlinkLeft=(v[10] as float64)/100.0;face.BlinkRight=(v[11] as float64)/100.0;face.Jaw=(v[12] as float64)/100.0;
+                    const frame=Scene.Frame(model,tex,depth,mat,face,effect,pool,v[0],model.Name=="Astral");
+                    Reply(s,"application/octet-stream",frame.Pixels);
+                }
+            }
+        }
+        Net.Close(s);
+    }
+    Net.Close(listener);Texture.Release(1,tex);Texture.Release(2,depth);
+}

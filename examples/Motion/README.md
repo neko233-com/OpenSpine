@@ -1,6 +1,6 @@
 # 用 spine-character 制作二维动画
 
-从仓库根目录运行 [制作脚本](../../.agents/skills/spine-character/scripts/make.sh)。[技能入口](../../.agents/skills/spine-character/SKILL.md)列出了各类对象的制作方法。下面五个样例用几何画材演示绑定与时序，换成自己的分层 PNG 后可以复用动作。
+从仓库根目录运行 [制作脚本](../../.agents/skills/spine-character/scripts/make.sh)。[技能入口](../../.agents/skills/spine-character/SKILL.md)列出了各类对象的制作方法。[原画与粒子制作](../Atelier/README.md)使用当前默认入口。这里的五个几何样例只用于回归测试，演示绑定与时序，换成自己的分层 PNG 后可以复用动作。
 
 | [动物 · 月下狐狸](animal.motion) | [怪物 · 守望翼兽](monster.motion) |
 | :---: | :---: |
@@ -25,7 +25,9 @@ sh "$make_spine" battle build/impact examples/Starfall/Live.json build/hero
 
 | 模式 | 可选第三、四参数 | 产物 |
 | --- | --- | --- |
-| animal、monster、ui、vfx、scene | 自定义 .motion、分层 PNG 目录 | 单个 SPX 工程、图集、预览和检查报告 |
+| animal、monster、creature | 原画 PNG、特效 .opfx。creature 必传原画 | Creature.spx、蒙版、图集、深度图、动图 |
+| vfx | 特效 .opfx | Particles.opfx 和动图 |
+| animal、monster、ui、vfx、scene | 显式传 .motion，可加分层 PNG 目录 | 单个 SPX 工程、图集、预览和检查报告 |
 | gallery | 无 | 一次编译生成上述五个示例 |
 | human、human-auto | 单张原画 | [持械或自适应人物](../Vesper/README.md)的 Field.spx、图集、交换文件与双向六组动图 |
 | gacha、battle | [Stage JSON](../Starfall/README.md)、角色资产目录 | 场景副本与 Preview.gif。battle 未指定资产目录时构建默认持械示例 |

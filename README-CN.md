@@ -2,7 +2,26 @@
 
 ![暮星的全身立绘与左右突刺姿势](docs/Vesper.jpg)
 
-OpenSpine 是用 Wang 编写的二维骨骼动画编辑器。它编辑原生 SPX 工程，也支持部分 Spine 4.3 JSON 和二进制交换格式。
+OpenSpine 用 Wang 实现二维动画编辑、运行和命令行工具。使用 [SPX](docs/SPX.md) 创作，用 `.opfx` 单独维护特效，按需发布 SPXR 和配套资源。Spine 4.3 JSON、二进制是可选的交换目标，工程不需要 `.spine` 文件。
+
+## 从一张原画到可编辑的角色
+
+| [月狐 · 九层原画](examples/Atelier/Fox.png) | [星龙 · 七层原画](examples/Atelier/Wyrm.png) |
+| :---: | :---: |
+| ![月狐呼吸、摆尾，周围萤火浮动](docs/Atelier/Fox.gif) | ![星龙悬停、振翅，胸前星芒爆发](docs/Atelier/Wyrm.gif) |
+
+两张动图由实际绑定网格、动态光照与粒子合成。自动拆件目前适合侧身四足和正面双翼，发布前需复查分区和遮挡补边。
+
+```sh
+CWANG=0 sh tools/Atelier.sh auto examples/Atelier/Fox.png build/fox examples/Atelier/Ember.opfx --spine43
+CWANG=0 sh tools/Atelier.sh web build/fox
+```
+
+[单图制作、粒子编辑与 Web 试镜](examples/Atelier/README.md) · [制作技能](.agents/skills/spine-character/SKILL.md) · [UI 与场景模板](examples/Motion/README.md)
+
+![单独预览星芒的粒子发射器](docs/Atelier/Nova.gif)
+
+可在独立粒子编辑器里调节[星芒](examples/Atelier/Nova.opfx)。Web 试镜将姿态与材质参数发给本机 Wang 渲染器。以上工具从当前源码运行。
 
 ## 星落 · 抽卡亮相与实时换装
 
@@ -13,20 +32,6 @@ OpenSpine 是用 Wang 编写的二维骨骼动画编辑器。它编辑原生 SPX
 动图取自 [Reveal.json](examples/Starfall/Reveal.json) 和 [Live.json](examples/Starfall/Live.json)。按[场景制作手册](examples/Starfall/README.md)可以调整闪光曲线、校验摘要后只改一个字段，或单独查看大画布的一块。战斗演示按角色实例换装，物理模拟每 10 毫秒推进一次。
 
 普通透明底或纯色底单人全身图可试跑 `CWANG=0 sh tools/BuildBattle.sh examples/Vesper/Portrait.png build/portrait --auto`。先审查十块拆件的关节，再调 `Guides.json` 中的六条分界，用 `--guides` 重建。实时换装演示使用下方的 19 网格持械模板。
-
-## 动画样例
-
-| [动物 · 月下狐狸](examples/Motion/animal.motion) | [怪物 · 守望翼兽](examples/Motion/monster.motion) |
-| :---: | :---: |
-| ![狐狸四足交替小跑](docs/Motion/animal.gif) | ![翼兽展开预警后俯冲](docs/Motion/monster.gif) |
-| [UI · 蓄能确认](examples/Motion/ui.motion) | [特效 · 星芒爆发](examples/Motion/vfx.motion) |
-| ![宝石按下、蓄能并确认](docs/Motion/ui.gif) | ![光弧聚拢、爆发和消散](docs/Motion/vfx.gif) |
-
-[场景 · 灯塔黄昏](examples/Motion/scene.motion) 将远山、岬角、近岸、倒影和帆船分别设为独立轨道。
-
-![日落时的灯塔与帆船](docs/Motion/scene.gif)
-
-在仓库根目录执行 `CWANG=0 sh .agents/skills/spine-character/scripts/make.sh gallery build/gallery` 即可重建五个样例。[制作手册](examples/Motion/README.md)说明如何替换部件 PNG、修改指定关键帧和预览单帧。[spine-character](.agents/skills/spine-character/SKILL.md) 还提供人物、抽卡和多对象镜头的制作流程。
 
 ## 暮星的六组战斗动作
 

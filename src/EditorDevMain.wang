@@ -1,3 +1,4 @@
+import "../runtime/src/Playback.wang" as Playback;
 // Explicit Dev-only application. Never imported by EditorMain Release.
 import "./Desktop.wang" as Desktop;
 import "./Chrome.wang" as Chrome;
@@ -253,15 +254,24 @@ fn main(){
     if(!EnvelopeOk(Sys.FsWriteTextNewAtomic(path,initial))){session.Close();Io.Println("Dev document creation failed");OperatingSystem.exit(2);return;}
     var view=OpenView(instance,offscreen);var preview=App.NewPreview();var panel=new BatchPanel{Active:false,Ready:false,PlanHash:"",ResultHash:"",Lines:[],Error:"",Report:""};Desktop.Poll(view);
     if(!Render(session,view,state,preview,path,panel) || !Ready(session,instance,offscreen)){preview.Clear(view);Desktop.Shutdown(view);session.Close();Io.Println("Dev frame publication failed");OperatingSystem.exit(2);return;}
-    var captures:int32=0;var previous=OperatingSystem.monotonic_ms();var lastDraw=previous;var failed=false;
+    var captures:int32=0;const clock=Playback.Start(Time.NowUs());var failed=false;
     while(!view.close && session.IsOpen()){
         Desktop.Poll(view);if(view.close){break;}var input:int32=0;
         if(panel.Active){if(view.key==27){panel.Clear();input=1;}else if(view.key==513&&BatchTarget(view.target)){panel.Action(state,view.target);input=1;}}
         else if(view.key==513&&view.target=="devBatchReview"&&!Desktop.HasCapture(view)&&state.CanAgentBatch()){panel.Review(state);input=1;}
         else{input=App.HandleInput(view,state,path,preview);}
         if(input<0){break;}if(input==1){view.dirty=true;}
-        const now=OperatingSystem.monotonic_ms();if(state.Playing && now-lastDraw>=33){state.Tick((now-previous) as float64/1000.0);view.dirty=true;previous=now;}if(!state.Playing){previous=now;}if(preview.NeedsTextureRedraw(now)){view.dirty=true;}
-        if(view.dirty && view.width>0 && view.height>0){if(!Render(session,view,state,preview,path,panel)){failed=true;break;}lastDraw=now;}
+        const now=OperatingSystem.monotonic_ms();clock.Advance(Time.NowUs(),state.Playing);
+        for step in 0..clock.Ticks{state.Tick(1.0/30.0);}
+        if(clock.Due){view.dirty=true;}
+        if(preview.NeedsTextureRedraw(now)){view.dirty=true;}
+        if(view.dirty && view.width>0 && view.height>0){
+            const logicTime=state.Time;
+            if(state.Playing){state.Time=App.PresentationTime(state,clock);}
+            const ok=Render(session,view,state,preview,path,panel);
+            state.Time=logicTime;
+            if(!ok){failed=true;break;}
+        }
         const request=session.Poll();
         if(request.Ready){
             if(request.Operation=="close"){
@@ -275,7 +285,7 @@ fn main(){
                     if(!Render(session,view,state,preview,path,panel)){failed=true;break;}
                     var code="batch-refused";if(changed){code="batch-reviewed";if(request.Id=="devBatchApply"){code="batch-applied";}else if(request.Id=="devBatchCancel"){code="batch-cancelled";}}
                     const reply=Json.Parse(Context(state,preview,panel));if(panel.Report!=""){Json.Set(reply,"batchPlan",Json.Parse(panel.Report));}
-                    if(!session.Reply(changed,code,Json.Stringify(reply))){failed=true;break;}lastDraw=OperatingSystem.monotonic_ms();continue;
+                    if(!session.Reply(changed,code,Json.Stringify(reply))){failed=true;break;}continue;
                 }
                 const unsupported=panel.Active||request.Id.StartsWith("boneRotate:")||request.Id.StartsWith("boneMove:")||request.Id=="cameraPan" || request.Id.StartsWith("dock") || request.Id=="assetDraft";
                 if(unsupported || Desktop.HasCapture(view) || state.CameraDragging || state.KeyDragging || state.BoneRotation.Active||state.BoneMove.Active||state.MeshDrag.Active||state.Paint.Active||state.IkDrag.Active||state.CurveDrag.Active||state.TrackDrag.Active){
@@ -285,7 +295,7 @@ fn main(){
                     view.host.x=request.X;view.host.y=request.Y;view.text="";
                     App.Action(view,state,path,513,request.Id,preview);
                     if(!Render(session,view,state,preview,path,panel)){failed=true;break;}
-                    session.Reply(true,"dispatched",Context(state,preview,panel));lastDraw=OperatingSystem.monotonic_ms();
+                    session.Reply(true,"dispatched",Context(state,preview,panel));
                 }
             }else if(request.Operation=="set-value"||request.Operation=="set-text"||request.Operation=="toggle"){
                 var changed=false;
@@ -298,7 +308,7 @@ fn main(){
                     if(request.Operation=="toggle"&&request.Id=="timelineSnap"){state.ToggleTimelineSnap();changed=true;}
                 }
                 if(!Render(session,view,state,preview,path,panel)){failed=true;break;}
-                if(changed){session.Reply(true,"dispatched",Context(state,preview,panel));}else{session.Reply(false,"unsupported-interaction",Context(state,preview,panel));}lastDraw=OperatingSystem.monotonic_ms();
+                if(changed){session.Reply(true,"dispatched",Context(state,preview,panel));}else{session.Reply(false,"unsupported-interaction",Context(state,preview,panel));}
             }else if(request.Operation=="capture"){
                 if(captures>=8 || view.width<1 || view.height<1 || view.width>2048 || view.height>1536 || view.width*view.height>2097152){
                     session.Reply(false,"capture-limit",Context(state,preview,panel));
@@ -312,12 +322,11 @@ fn main(){
                             FileSystem.grant("delete");FileSystem.remove(name);FileSystem.revoke("delete");
                             session.Reply(false,"capture-stale",Context(state,preview,panel));
                         }else if(!ReplyCapture(session,state,preview,name,panel)){failed=true;break;}
-                        lastDraw=OperatingSystem.monotonic_ms();
                     }
                 }
             }
         }
-        Time.SleepMs(12);
+        if(state.Playing){Time.SleepMs(clock.WaitMs());}else{Time.SleepMs(12);}
     }
     session.Close();preview.Clear(view);Desktop.Shutdown(view);
     if(failed){Io.Println("Dev session frame failed");OperatingSystem.exit(1);}

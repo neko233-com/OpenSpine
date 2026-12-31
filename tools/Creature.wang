@@ -1,0 +1,331 @@
+// Silhouette and appearance guided layers. Guides operate on a tight crop.
+// +Y down in the image, +Y up in native SPX.
+import "./Matte.wang" as Background;
+import "../runtime/src/Project.wang" as P;
+
+pub class Plane{W:int32;H:int32;Pixels:bytes;}
+pub class Cut{Image:Plane;Mask:bytes;Ids:bytes;Winged:bool;Flip:bool;Feet:[int32];}
+pub class Rig{Model:P.Model;Page:Plane;Parts:string;Filled:int32;Visible:int32;}
+
+pub fn Normalize(pixels:bytes,w:int32,h:int32)->Plane{
+    Assert(w>=64&&h>=64&&w<=4096&&h<=4096&&w*h<=4194304&&pixels.Len()==4*w*h);
+    const src=Background.Matte(pixels,w,h);
+    var l=w;var r=0;var t=h;var b=0;
+    for y in 0..h{for x in 0..w{
+        if(src[4*(y*w+x)+3]<32){continue;}
+        if(x<l){l=x;}if(y<t){t=y;}if(x>=r){r=x+1;}if(y>=b){b=y+1;}
+    }}
+    const sw=r-l;const sh=b-t;
+    if(sw<48||sh<48||sw>4*sh||sh>sw*2){Panic("Expected an isolated creature with a clear silhouette");}
+    var width=560;var height=sh*560/sw;if(height>360){height=360;width=sw*360/sh;}
+    const data=Bytes.New(width*height*4);var clear=0;
+    for y in 0..height{for x in 0..width{
+        var red=0;var green=0;var blue=0;var sum=0;
+        for j in 0..3{for i in 0..3{
+            const index=4*((t+(6*y+2*j+1)*sh/(6*height))*w+l+(6*x+2*i+1)*sw/(6*width));
+            const a=src[index+3];sum+=a;
+            red+=a*src[index];green+=a*src[index+1];blue+=a*src[index+2];
+        }}
+        const d=4*(y*width+x);
+        if(sum<72){clear+=1;continue;}
+        data[d]=red/sum;data[d+1]=green/sum;data[d+2]=blue/sum;data[d+3]=(sum+4)/9;
+    }}
+    if(clear*20<width*height||clear*20>width*height*19){Panic("Ambiguous matte. Supply a transparent cutout");}
+    return new Plane{Pixels:data,W:width,H:height};
+}
+
+// Four separated weight-bearing silhouettes in the lower scan bands.
+fn Paws(a:Plane)->[int32]{
+    const w=a.W;const h=a.H;
+    for band in 0..19{
+        const y=h*(94-band)/100;
+        var centers:[int32]=[];var start= -1;
+        for x in 0..w+1{
+            if(x<w&&a.Pixels[(y*w+x)*4+3]>=96){if(start<0){start=x;}}
+            else if(start>=0){
+                if(x-start>=w/55){centers.Push((x+start)/2);}start= -1;
+            }
+        }
+        if(centers.Len()==4&&centers[3]-centers[0]>w/3){return centers;}
+    }
+    return [];
+}
+
+// Minimum-cost connected seam. Prefer air, then a strong colour edge or
+// dark outlines. A quadratic positional cost limits drift into internal ink.
+fn Seam(a:Plane,top:int32,bottom:int32,flip:bool)->[int32]{
+    const w=a.W;const h=a.H;const pix=a.Pixels;
+    const radius=w/27;const span=radius*2+1;
+    var scores:[int32]=[];for i in 0..span{scores.Push(0);}
+    const back=Bytes.New(span*h);
+    for y in 0..h{
+        const mid=top+(bottom-top)*y/h;
+        var next:[int32]=[];
+        for j in 0..span{
+            const x=mid+j-radius;
+            var k=(y*w+x)*4;if(flip){k=(y*w+w-1-x)*4;}
+            var ink=(pix[k]+pix[k+1]*2+pix[k+2])/5;
+            var edge=0;
+            for c in 0..3{const diff=pix[k+4+c]-pix[k-4+c];if(diff<0){edge-=diff;}else{edge+=diff;}}
+            ink=90+ink-edge/5;if(pix[k+3]<48){ink=0;}
+            var cost=scores[j];var parent=j;
+            for d in -2..3{
+                const i=j+d;
+                if(i>=0&&i<span&&scores[i]+d*d*8<cost){cost=scores[i]+d*d*8;parent=i;}
+            }
+            back[y*span+j]=parent;
+            next.Push(cost+ink+(j-radius)*(j-radius)*100/(radius*radius));
+        }
+        scores=next;
+    }
+    var best=0;var out:[int32]=[];
+    for i in 0..span{if(scores[i]<scores[best]){best=i;}}
+    for i in 0..h{out.Push(0);}
+    for i in 0..h{
+        const y=h-i-1;out[y]=top+(bottom-top)*y/h+best-radius;best=back[y*span+best];
+    }
+    return out;
+}
+pub fn Palette()->[int32]{return [0xff875c,0x3485d9,0x21bc98,0xf9d453,0xc869dc,0x585579,0xff456b,0x51defa,0xb2e47d];}
+// Grow labels from separated paws, following bent legs through the matte
+// instead of bisecting the hock with a vertical cut.
+fn Legs(a:Plane,feet:[int32],flip:bool)->bytes{
+    const w=a.W;const h=a.H;const map=Bytes.New(w*h);
+    var queue:[int32]=[];
+    for i in 0..4{
+        var px=feet[i];if(flip){px=w-1-px;}
+        var best=100000;var found= -1;
+        for y in h*76/100..h{for x in 0..w{
+            if(a.Pixels[(y*w+x)*4+3]<100){continue;}
+            const d=(x-px)*(x-px)+(y-h*94/100)*(y-h*94/100);
+            if(d<best){best=d;found=y*w+x;}
+        }}
+        if(found>=0&&map[found]==0){map[found]=2+i;queue.Push(found);}
+    }
+    const shift=[1,-1,w,-w];var next=0;
+    while(next<queue.Len()){
+        const k=queue[next];next+=1;
+        for j in 0..4{
+            const n=k+shift[j];
+            if(n<(h*70/100)*w||n>=w*h||(j<2&&n/w!=k/w)){continue;}
+            if(map[n]>0||a.Pixels[4*n+3]<8){continue;}
+            map[n]=map[k];queue.Push(n);
+        }
+    }
+    return map;
+}
+pub fn Separate(a:Plane,mode:string,mask:bytes)->Cut{
+    Assert(mode=="auto"||mode=="animal"||mode=="right"||mode=="winged");
+    const w=a.W;const h=a.H;const feet=Paws(a);
+    var same=0;var occupied=0;
+    for y in 0..h{for x in 0..w/2{
+        const l=a.Pixels[(y*w+x)*4+3]>64;const r=a.Pixels[(y*w+w-1-x)*4+3]>64;
+        if(l||r){occupied+=1;}if(l&&r){same+=1;}
+    }}
+    const winged=mode=="winged"||(mode=="auto"&&same*100>occupied*71);
+    const flip=mode=="right"||(mode=="auto"&&!winged&&feet.Len()==4&&feet[0]+feet[3]>w);
+    if(!winged&&feet.Len()!=4){
+        if(mode=="auto"){Panic("No reliable four-paw or symmetric wing profile. Select an explicit profile and review the mask");}
+        feet.Push(w*14/100);feet.Push(w*25/100);feet.Push(w*46/100);feet.Push(w*64/100);
+    }else if(flip&&feet.Len()==4){
+        const reversed=[w-1-feet[3],w-1-feet[2],w-1-feet[1],w-1-feet[0]];
+        for j in 0..4{feet[j]=reversed[j];}
+    }
+    var left=Seam(a,w*28/100,w*25/100,flip);
+    var right=Seam(a,w*51/100,w*76/100,flip);
+    if(winged){left=Seam(a,w*47/100,w*28/100,false);right=Seam(a,w*53/100,w*72/100,false);}
+    const ids=Bytes.New(w*h);const preview=Bytes.New(w*h*4);
+    var legs=Bytes.New(0);if(!winged){legs=Legs(a,feet,flip);}
+    Assert(mask.Len()==0||mask.Len()==preview.Len());
+    const palette=Palette();
+    for y in 0..h{for px in 0..w{
+        const at=y*w+px;const k=at*4;
+        if(a.Pixels[k+3]==0){continue;}
+        var x=px;if(flip){x=w-1-px;}
+        const u=x*100/w;const v=y*100/h;
+        var id=5;
+        if(winged){
+            if(x<left[y]){id=0;}else if(x>=right[y]){id=1;}
+            if(v<35&&u>=36&&u<64){id=6;}
+            if(v>=48&&v<82){
+                if(u>=31&&u<44&&u+v/5>=46){id=2;}
+                if(u>=56&&u<69&&99-u+v/5>=46){id=3;}
+            }
+            if(v>=61&&u>=44&&u<56){id=4;}
+        }else{
+            if(x>=right[y]&&v<78){id=0;}
+            if(x<left[y]&&v<39-u/4){
+                id=6;
+                if(v<14&&u>=4&&u<20){id=7;if(u>=11){id=8;}}
+            }
+            if(legs[at]>0){id=legs[at]-1;}
+            else if(v>=70){if(u<62){id=5;}else{id=0;}}
+            else if(v>=64){
+                var leg=0;
+                while(leg<3&&2*x>feet[leg]+feet[leg+1]){leg+=1;}
+                if(x<feet[3]+w/48&&x>feet[0]-w/50){id=1+leg;}
+            }
+        }
+        if(mask.Len()>0&&mask[k+3]>0){
+            const color=mask[k]*65536+mask[k+1]*256+mask[k+2];id= -1;
+            for i in 0..palette.Len(){if(color==palette[i]){id=i;}}
+            Assert(id>=0&&(!winged||id<=6));
+        }
+        ids[at]=id+1;const rgb=palette[id];
+        preview[k]=rgb/65536;preview[k+1]=rgb/256%256;preview[k+2]=rgb%256;preview[k+3]=255;
+    }}
+    const image=new Plane{W:w,H:h,Pixels:a.Pixels.Slice(0,w*h*4)};return new Cut{Image:image,Ids:ids,Mask:preview,Winged:winged,Flip:flip,Feet:feet};
+}
+
+class Layer{Id:int32;L:int32;T:int32;W:int32;H:int32;X:int32;Y:int32;Pixels:bytes;Hidden:int32;Count:int32;}
+
+// Only extend behind a nearer layer. Reflect a patch across its nearest
+// same-part boundary, falling back to the boundary if the patch leaves it.
+fn Recover(c:Cut,id:int32)->Layer{
+    const w=c.Image.W;const h=c.Image.H;const src=c.Image.Pixels;
+    var l=w;var t=h;var right=0;var bottom=0;var count=0;
+    for i in 0..w*h{
+        if(c.Ids[i]!=id+1){continue;}count+=1;
+        const x=i%w;const y=i/w;
+        if(x<l){l=x;}if(y<t){t=y;}if(x>=right){right=x+1;}if(y>=bottom){bottom=y+1;}
+    }
+    if(count<12){Panic("Missing anatomical region "+ToString(id)+". Supply a corrected semantic mask.");}
+    l=Math.Imax(0,l-12) as int32;t=Math.Imax(0,t-12) as int32;
+    const width=(Math.Imin(w,right+12) as int32)-l;
+    const height=(Math.Imin(h,bottom+12) as int32)-t;
+    const out=Bytes.New(width*height*4);const dist=Bytes.New(width*height);
+    const dx=Bytes.New(width*height);const dy=Bytes.New(width*height);
+    var q:[int32]=[];
+    for k in 0..width*height{
+        const i=(t+k/width)*w+l+k%width;
+        if(c.Ids[i]!=id+1){continue;}
+        for j in 0..4{out[k*4+j]=src[i*4+j];}
+        dist[k]=1;dx[k]=16;dy[k]=16;
+        if(src[i*4+3]>=222){q.Push(k);}
+    }
+    var hidden=0;const dirs=[1,-1,width,-width];var at=0;
+    while(at<q.Len()){
+        const k=q[at];at+=1;if(dist[k]>12){continue;}
+        const sx=k%width+dx[k]-16;const sy=k/width+dy[k]-16;
+        for j in 0..4{
+            const n=k+dirs[j];if(n<0||n>=width*height||dist[n]!=0||(j<2&&n/width!=k/width)){continue;}
+            const x=n%width;const y=n/width;const target=(t+y)*w+l+x;
+            if(c.Ids[target]<=id+1||src[target*4+3]<160){continue;}
+            const mx=l+2*sx-x;const my=t+2*sy-y;
+            var sample=(t+sy)*w+l+sx;
+            if(mx>=0&&mx<w&&my>=0&&my<h&&c.Ids[my*w+mx]==id+1&&src[(my*w+mx)*4+3]>220){sample=my*w+mx;}
+            for channel in 0..4{out[4*n+channel]=src[4*sample+channel];}
+            dist[n]=dist[k]+1;dx[n]=16+sx-x;dy[n]=16+sy-y;hidden+=1;q.Push(n);
+        }
+    }
+    return new Layer{Id:id,L:l,T:t,W:width,H:height,X:0,Y:0,Pixels:out,Hidden:hidden,Count:count};
+}
+
+fn Angles(wing:bool,id:int32)->[int32]{
+    if(wing){
+        if(id==0){return [0,4,10,16,1,-10,-7,-3,0];}
+        if(id==1){return [0,-4,-10,-16,-1,10,7,3,0];}
+        if(id==2){return [0,3,7,9,-6,-8,-4,0,0];}
+        if(id==3){return [0,-3,-7,-9,6,8,4,0,0];}
+        if(id==4){return [0,4,8,5,0,-6,-9,-4,0];}
+        return [0,-2,-3,0,3,1,0,1,0];
+    }
+    if(id==0){return [0,4,6,5,1,-3,-5,-4,0];}
+    if(id==6){return [0,-2,-3,-2,0,2,2,1,0];}
+    if(id==7){return [0,0,0,-8,2,0,0,0,0];}
+    if(id==8){return [0,0,0,1,-6,0,0,0,0];}
+    return [0,0,0,0,0,0,0,0,0];
+}
+
+pub fn Bind(c:Cut)->Rig{
+    const w=c.Image.W;const h=c.Image.H;
+    var names=["Tail","ForeFar","ForeNear","HindFar","HindNear","Chest","Head","EarFar","EarNear"];
+    var px=[61,15,27,45,58,38,22,9,16];var py=[54,64,63,63,63,54,31,13,13];
+    var title="Ember";
+    if(c.Winged){
+        names=["WingL","WingR","ClawL","ClawR","Tail","Chest","Head"];
+        px=[42,58,42,58,50,50,50];py=[42,42,49,49,61,47,31];title="Astral";
+    }
+    const m=P.NewEmpty(title);
+    const key=Crypto.Sha256("openspine/creature/"+title).Substr(0,32);m.BoneGuidSeed=key;
+    m.Bones.Push(new P.Bone{Name:"Root",Parent: -1,X:0.0,Y:0.0,Length:10.0,Rotation:0.0});
+    const scale=Math.Min(387.0/(w as float64),176.0/(h as float64));
+    const clip=new P.Clip{Name:"Idle",Duration:2.0,Keys:[]};m.Clips.Push(clip);
+    var order=[5,0,1,2,3,4,6,7,8];if(c.Winged){order=[5,0,1,2,3,4,6];}
+    var index=[0,0,0,0,0,0,0,0,0];
+    for n in 0..order.Len(){
+        const id=order[n];index[id]=n+1;
+        var parent=1;if(id==5){parent=0;}if(id>=7){parent=index[6];}
+        var x=px[id]*w/100;
+        if(!c.Winged&&id>=1&&id<=4){x=c.Feet[id-1];}
+        if(c.Flip){x=w-1-x;}
+        const y=py[id]*h/100;const poses=P.Evaluate(m,-1,0.0);
+        const bx=((x-w/2) as float64)*scale-poses[parent].X;
+        const by=((h/2-y) as float64)*scale-poses[parent].Y;
+        m.Bones.Push(new P.Bone{Name:names[id],Parent:parent,X:bx,Y:by,Length:12.0,Rotation:0.0});
+        const tilt=Angles(c.Winged,id);
+        const floatY=[0,3,8,10,-3,-8,-6,-3,0];const breath=[0,1,2,1,0,-1,-2,-1,0];
+        for j in 0..9{
+            var delta=0;var angle=tilt[j];
+            if(c.Flip){angle= -angle;}
+            if(id==5){angle=0;delta=breath[j];if(c.Winged){delta=floatY[j];}}
+            if(!c.Winged&&id>0&&id<5){delta= -breath[j];}
+            clip.Keys.Push(new P.Key{BoneIndex:n+1,Time:(j as float64)*0.25,X:bx,Y:by+(delta as float64),Rotation:angle as float64,StepMask:0});
+        }
+    }
+    for i in 0..m.Bones.Len(){m.BoneGuids.Push(P.GenerateBoneGuid(key,i+1,m.Bones[i].Name));}
+    m.BoneGuidNext=m.Bones.Len()+1;
+    const poses=P.Evaluate(m,-1,0.0);
+    const pixels=Bytes.New(1024*512*4);var sky:[int32]=[];
+    for j in 0..1024{sky.Push(0);}
+    var height=0;var hidden=0;var visible=0;
+    var report="part\tmaskRGB\tleft\ttop\twidth\theight\tatlasX\tatlasY\tvisible\trepaired\n";
+    const palette=Palette();
+    for i in 0..names.Len(){
+        const a=Recover(c,i);var start=0;var top=513;var left=0;
+        while(start+a.W+2<=1024){
+            var bottom=0;var next=start+1;
+            for col in start..start+a.W+2{if(sky[col]>=bottom){bottom=sky[col];next=col+1;}}
+            if(bottom<top){top=bottom;left=start;}
+            if(top==0){break;}start=next;
+        }
+        Assert(top+a.H+2<=512);
+        a.X=left+1;a.Y=top+1;
+        for col in left..left+a.W+2{sky[col]=top+a.H+2;}
+        if(height<top+a.H+2){height=top+a.H+2;}
+        hidden+=a.Hidden;visible+=a.Count;
+        for y in 0..a.H{for x in 0..a.W*4{pixels[((y+a.Y)*1024+a.X)*4+x]=a.Pixels[y*a.W*4+x];}}
+        const name=names[i];const bone=index[i];const parent=m.Bones[bone].Parent;
+        report+=name+"\t"+ToString(palette[i])+"\t"+ToString(a.L)+"\t"+ToString(a.T)+"\t"+ToString(a.W)+"\t"+ToString(a.H)+"\t"+ToString(a.X)+"\t"+ToString(a.Y)+"\t"+ToString(a.Count)+"\t"+ToString(a.Hidden)+"\n";
+        const mesh=new P.MeshSlot{Id:name,Name:name,AssetPath:"Atlas.png",Vertices:[],Indices:[]};
+        // Pin the root of a moving cutout, then ease into the distal bone.
+        var steps=2;if(i==0||(c.Winged&&i==1)||i==6){steps=4;}if(i==5){steps=1;}
+        for y in 0..steps+1{for x in 0..steps+1{
+            const u=(x as float64)/(steps as float64);const v=(y as float64)/(steps as float64);
+            const wx=(((a.L-w/2) as float64)+u*(a.W as float64))*scale;
+            const wy=(((h/2-a.T) as float64)-v*(a.H as float64))*scale;
+            const dx=wx-poses[bone].X;const dy=wy-poses[bone].Y;
+            var weight=1000000;
+            if(i!=5){
+                var fade=21.0;if(i>=7){fade=12.0;}if(c.Winged&&i<2){fade=47.0;}
+                weight=10000+(990000.0*Math.Min(1.0,Math.Sqrt(dx*dx+dy*dy)/fade)) as int32;
+            }
+            const point=new P.MeshVertex{U:u,V:v,Influences:[]};
+            if(weight<1000000){point.Influences.Push(new P.MeshInfluence{BoneIndex:parent,X:wx-poses[parent].X,Y:wy-poses[parent].Y,WeightUnits:1000000-weight});}
+            point.Influences.Push(new P.MeshInfluence{BoneIndex:bone,X:dx,Y:dy,WeightUnits:weight});
+            const at=mesh.Vertices.Len();mesh.Vertices.Push(point);
+            if(x>0&&y>0){
+                const t=mesh.Indices;t.Push(at-steps-2);t.Push(at-steps-1);t.Push(at-1);
+                t.Push(at-1);t.Push(at-steps-1);t.Push(at);
+            }
+        }}
+        m.Meshes.Push(mesh);m.DrawOrder.Push(name);
+        m.Atlas.Push(new P.AtlasRect{Id:name,X:a.X,Y:a.Y,Width:a.W,Height:a.H,OriginalWidth:0,OriginalHeight:0,OffsetX:0,OffsetY:0,Rotation:0});
+    }
+    const page=pixels.Slice(0,height*4096);m.AssetRevision=1;
+    const guid=Crypto.Sha256Hex(Crypto.HexEncode(page)).Substr(0,32);
+    m.Assets.Push(new P.AssetRecord{Guid:guid,Path:"Atlas.png"});
+    for i in 0..names.Len(){Assert(m.BindAssetPath(names[i],"Atlas.png"));}
+    AssertEq(P.Validate(m),"");
+    return new Rig{Model:m,Page:new Plane{Pixels:page,W:1024,H:height},Parts:report,Filled:hidden,Visible:visible};
+}

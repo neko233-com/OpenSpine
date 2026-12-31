@@ -1,0 +1,65 @@
+import "../runtime/src/Avatar.wang" as Avatar;
+import "../src/Relief.wang" as Relief;
+import "./CreatureScene.wang" as Scene;
+import FileSystem;
+import OperatingSystem;
+import Image;
+import "./ArtInput.wang" as Art;
+import "./Creature.wang" as Creature;
+import "./PreviewGif.wang" as Preview;
+import "../runtime/src/Project.wang" as P;
+import "../runtime/src/Runtime.wang" as RuntimeLib;
+import "../runtime/src/Particles.wang" as FX;
+import "../src/CanvasTexture.wang" as Texture;
+import "../src/Formats.wang" as Formats;
+
+fn Save(path:string,data:bytes){
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufNewAtomic(path,data),"ok")));
+}
+fn Png(pixels:bytes,w:int32,h:int32)->bytes{
+    const png=Image.EncodePngRgba8(pixels,w,h,524288,4194304);Assert(png.Ok);
+    const check=Image.DecodePngRgba8(png.Data,524288,4194304,100000000);
+    Assert(check.Ok&&check.Data==pixels);return png.Data;
+}
+fn main(){
+    const args=OperatingSystem.args();
+    Assert(args.Len()==4||args.Len()==5);
+    const dir=args[3]+"/";const mode=args[0];
+    const file=FileSystem.read_byte_buf_limited_large(args[1],8388608);Assert(file.ok);
+    const art=Art.Decode(args[1],file.data);if(!art.Ok){Panic(art.Error);}
+    const plane=Creature.Normalize(art.Data,art.Width,art.Height);
+    var mask=Bytes.New(0);
+    if(args.Len()==5){
+        const override=FileSystem.read_byte_buf_limited_large(args[4],2097152);Assert(override.ok);
+        const img=Art.Decode(args[4],override.data);
+        Assert(img.Ok&&img.Width==plane.W&&img.Height==plane.H);mask=img.Data;
+    }
+    const cut=Creature.Separate(plane,mode,mask);const rig=Creature.Bind(cut);
+    const input=FileSystem.read_byte_buf_limited_large(args[2],8192);Assert(input.ok);
+    const fx=FX.Read(input.data.AsString());AssertEq(fx.Duration,2000);
+    const pool=FX.Create(512);
+    const spx=P.Encode(rig.Model);const read=P.Decode(spx);Assert(read.Ok&&P.Encode(read.Value)==spx);
+    const pack=RuntimeLib.PackProject(spx);Assert(pack.Ok&&RuntimeLib.Parse(pack.Data).Ok);
+    const page=Png(rig.Page.Pixels,rig.Page.W,rig.Page.H);
+    const tex=Texture.Decode(1,page);Assert(Texture.Owns(1,tex));
+    const relief=Png(Relief.Heights(rig.Page.Pixels,rig.Page.W,rig.Page.H),rig.Page.W,rig.Page.H);
+    const depth=Texture.Decode(2,relief);Assert(Texture.Owns(2,depth));
+    const mat=Relief.Default();const face=Avatar.Neutral();
+    var frames:[Formats.Frame]=[];var peak=0;var drops=0;
+    for i in 0..20{
+        mat.LightX=240+(Math.Sin((i as float64)*0.31415926536)*180.0) as int32;
+        frames.Push(Scene.Frame(read.Value,tex,depth,mat,face,fx,pool,i*100,cut.Winged));
+        if(pool.Count>peak){peak=pool.Count;}drops+=pool.Dropped;
+    }
+    Assert(Texture.Release(1,tex)&&Texture.Release(2,depth));
+    Save(dir+"Depth.png",relief);
+    const gif=Preview.Gif(frames);
+    const info="profile="+read.Value.Name+" visible="+ToString(rig.Visible)+" repaired="+ToString(rig.Filled)+
+        " peakParticles="+ToString(peak)+" dropped="+ToString(drops)+" particleMS=100\n";
+    Save(dir+"Atlas.png",page);Save(dir+"Mask.png",Png(cut.Mask,plane.W,plane.H));
+    Save(dir+"Creature.spx",spx.AsBytes());Save(dir+"Creature.spxr",pack.Data);
+    Save(dir+"Resources.json",pack.Manifest.AsBytes());Save(dir+"Particles.opfx",input.data);
+    Save(dir+"Parts.tsv",rig.Parts.AsBytes());Save(dir+"Audit.txt",info.AsBytes());
+    Save(dir+"Preview.gif",gif);Save(dir+"Frame800.png",Png(frames[8].Pixels,480,216));
+    Io.Println(info);
+}

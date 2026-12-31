@@ -1,0 +1,55 @@
+import "../runtime/src/Avatar.wang" as Avatar;
+import "../src/Relief.wang" as Relief;
+import "../runtime/src/Project.wang" as P;
+import "../runtime/src/Skinning.wang" as Skin;
+import "../runtime/src/Particles.wang" as FX;
+import "../src/ParticlePaint.wang" as Paint;
+import "../src/CanvasTexture.wang" as Texture;
+import "../src/Raster.wang" as Raster;
+import "../src/Formats.wang" as Formats;
+
+pub fn Frame(m:P.Model,tex:Texture.Texture,depth:Texture.Texture,mat:Relief.Material,face:Avatar.Face,e:FX.Effect,pool:FX.Pool,ms:int32,cool:bool)->Formats.Frame{
+    const bg=Raster.Create(480,216,128,1);Paint.Backdrop(bg,cool);
+    const r=Raster.Create(960,432,128,1);
+    for y in 0..216{for x in 0..480{r.Box(2*x,2*y,2,2,bg.Rgb(x,y));}}
+    const height=Raster.Create(960,432,128,2);
+    const z=Bytes.New(480*216);
+    const pose=Avatar.Drive(m,0,(ms as float64)/1000.0,face);
+    Assert(pose.Len()==m.Bones.Len());
+    for i in 0..m.Meshes.Len(){
+        const mesh=m.Meshes[i];const a=m.Atlas[P.AtlasIndex(m,mesh.Id)];
+        const shape=Skin.TransformMesh(pose,mesh);Assert(shape.Ok);
+        const p=shape.Points;
+        for j in 0..mesh.Indices.Len()/3{
+            const u=mesh.Indices[j*3];const v=mesh.Indices[j*3+1];const w=mesh.Indices[j*3+2];
+            Assert(Texture.Triangle(r,tex,a.X,a.Y,a.Width,a.Height,
+                480.0+2.0*p[u].X,216.0-2.0*p[u].Y,1.0,mesh.Vertices[u].U,mesh.Vertices[u].V,
+                480.0+2.0*p[v].X,216.0-2.0*p[v].Y,1.0,mesh.Vertices[v].U,mesh.Vertices[v].V,
+                480.0+2.0*p[w].X,216.0-2.0*p[w].Y,1.0,mesh.Vertices[w].U,mesh.Vertices[w].V,0xffffff,255));
+            if(mat.Mode!=0){
+                Assert(Texture.Triangle(height,depth,a.X,a.Y,a.Width,a.Height,
+                480.0+2.0*p[u].X,216.0-2.0*p[u].Y,1.0,mesh.Vertices[u].U,mesh.Vertices[u].V,
+                480.0+2.0*p[v].X,216.0-2.0*p[v].Y,1.0,mesh.Vertices[v].U,mesh.Vertices[v].V,
+                480.0+2.0*p[w].X,216.0-2.0*p[w].Y,1.0,mesh.Vertices[w].U,mesh.Vertices[w].V,0xffffff,255));
+            }
+        }
+    }
+    for y in 0..216{for x in 0..480{
+        var value=0;var red:int64=0;var green:int64=0;var blue:int64=0;
+        for j in 0..4{
+            if(mat.Mode!=0){value+=(height.Rgb(2*x+j%2,2*y+j/2)%256) as int32;}
+            const q=r.Rgb(2*x+j%2,2*y+j/2);red+=q/65536;green+=q/256%256;blue+=q%256;
+        }
+        z[y*480+x]=value/4;
+        bg.Pixel(x,y,(red/4)*65536+(green/4)*256+blue/4,255);
+    }}
+    Relief.Shade(bg,z,mat);
+    pool.Sample(e,ms,480,216,1);if(mat.Mode!=2){Paint.Draw(bg,pool,0,0);}
+    const rgba=Bytes.New(414720);
+    for y in 0..216{for x in 0..480{
+        const rgb=bg.Rgb(x,y);const n=(y*480+x)*4;
+        rgba[n]=(rgb/65536) as int32;rgba[n+1]=(rgb/256%256) as int32;
+        rgba[n+2]=(rgb%256) as int32;rgba[n+3]=255;
+    }}
+    return new Formats.Frame{Width:480,Height:216,Pixels:rgba};
+}

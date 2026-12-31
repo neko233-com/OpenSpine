@@ -1,0 +1,156 @@
+import "../runtime/src/Playback.wang" as Playback;
+import OperatingSystem;
+import FileSystem;
+import Gui;
+import "../src/NativeWindow.wang" as Window;
+import "../src/Raster.wang" as Raster;
+import "../src/ParticlePaint.wang" as Paint;
+import "../runtime/src/Particles.wang" as FX;
+import "../src/Formats.wang" as Formats;
+import "./PreviewGif.wang" as Preview;
+
+class Panel{
+    Data:FX.Effect;Selected:int32;Playing:bool;At:int32;Step:int32;History:string;Status:string;
+    fn Click(x:int64,y:int64,shift:bool,path:string){
+        const e=self.Data;const old=FX.Encode(e);const em=e.Emitters[self.Selected];
+        if(y>=365&&y<415&&x>=24&&x<504){
+            self.Playing=false;self.At=((x-24)*e.Duration/480) as int32;return;
+        }
+        if(y>=62&&y<98&&x>=24&&x<504){
+            if(x<125){self.Playing=!self.Playing;}
+            else if(x<235){self.Step*=2;if(self.Step>4){self.Step=1;}}
+            else if(x<345){
+                if(self.History!=""){self.Data=FX.Read(self.History);self.History=old;self.Status="Restored";}
+            }else{
+                self.Status="Save refused";
+                if(Json.AsBool(Json.Get(Sys.FsWriteTextNewAtomic(path,old),"ok"))){self.Status="Saved";}
+            }
+            return;
+        }
+        if(x>=24&&x<504&&y>=112&&y<328){
+            em.Values[0]=(x-24) as int32;em.Values[1]=(y-112) as int32;
+        }else if(y>=456&&y<624&&x>=24&&x<504){
+            const i=((y-456)/28+(x-24)/240*6) as int32;
+            if(i<e.Emitters.Len()){self.Selected=i;}return;
+        }else if(x>=699&&x<889&&y>=90&&y<602){
+            const i=((y-90)/32) as int32;
+            var delta=1;if(shift){delta=10;}
+            if(x<742){delta= -delta;}
+            else if(x<842){
+                const lo=FX.Lower()[i];const hi=FX.Upper()[i];
+                delta=lo+(((x-742)*(hi-lo))/99) as int32-em.Values[i];
+            }
+            em.Values[i]+=delta;
+        }else{return;}
+        if(!FX.Valid(e)){self.Data=FX.Read(old);self.Status="Limit";return;}
+        self.History=old;self.Status="Edited";
+    }
+}
+fn Text(r:Raster.Canvas,font:Gui.OwnFontControl,x:int64,y:int64,s:string,color:int64){
+    var pen=x;const b=s.AsBytes();
+    for i in 0..b.Len(){
+        const g=font.Model.RasterScalar(b[i],15);Assert(g.Ok);
+        for j in 0..g.Height{for k in 0..g.Width{
+            r.Pixel(pen+g.OffsetX+k,y+g.OffsetY+j,color,g.Alpha[j*g.Width+k]);
+        }}
+        const a=font.Model.Metrics(b[i]);pen+=(a.Advance*15+a.Units/2)/a.Units+1;
+    }
+}
+fn View(r:Raster.Canvas,font:Gui.OwnFontControl,p:Panel,pool:FX.Pool){
+    const e=p.Data;const label=FX.Labels();const em=e.Emitters[p.Selected];
+    const ink=0xe6edf8;const teal=0x74efd2;
+    r.Box(0,0,r.width,r.height,0x10131f);
+    r.Box(528,0,392,650,0x191f2d);
+    Text(r,font,24,37,"OPENSPINE    /    PARTICLES",teal);
+    Text(r,font,390,37,p.Status,ink);
+    var play="Play";if(p.Playing){play="Pause";}
+    const buttons=[play,"LOD "+ToString(p.Step),"Undo/redo","Save new"];
+    for i in 0..4{
+        r.Box(24+i*107,62,103,36,0x243548);Text(r,font,32+i*107,86,buttons[i],ink);
+    }
+    r.Box(24,112,480,216,0x080c17);
+    pool.Sample(e,p.At,480,216,p.Step);
+    r.Clip(24,112,480,216);Paint.Draw(r,pool,24,112);
+    const cx=em.Values[0]+24;const cy=em.Values[1]+112;
+    r.Box(cx-4,cy,9,1,teal);r.Box(cx,cy-4,1,9,teal);r.Clip(0,0,0,0);
+    Text(r,font,24,353,ToString(p.At)+" ms   /   "+ToString(e.Duration)+"       live "+ToString(pool.Count)+"    dropped "+ToString(pool.Dropped),ink);
+    r.Box(24,375,480,10,0x39475c);r.Box(24,375,p.At*480/e.Duration,10,teal);
+    Text(r,font,24,438,"EMITTERS    /    Click preview to place",teal);
+    for i in 0..e.Emitters.Len(){
+        const x=24+240*(i/6);const y=456+28*(i%6);
+        if(i==p.Selected){r.Box(x,y,235,26,0x284653);}
+        Text(r,font,x+6,y+19,e.Emitters[i].Id.Substr(0,Math.Imin(19,e.Emitters[i].Id.AsBytes().Len()) as int32),ink);
+    }
+    Text(r,font,550,37,"INSPECTOR",teal);
+    Text(r,font,550,69,"Click a value or step with +/-    Shift x10",ink);
+    for i in 0..16{
+        const y=90+i*32;
+        r.Box(543,y,346,30,0x202a3c);
+        Text(r,font,553,y+21,label[i],ink);
+        Text(r,font,709,y+21,"-",teal);
+        Text(r,font,747,y+21,ToString(em.Values[i]),ink);
+        Text(r,font,855,y+21,"+",teal);
+        if(i==13){r.Box(656,y+5,28,20,em.Values[i]);}
+    }
+    Text(r,font,550,632,"0 glow       1 glint       2 trail",ink);
+}
+fn Editor(src:string,path:string,fontPath:string,check:bool){
+    const font=Gui.open_pinned_noto_sans_sc(fontPath);Assert(font.Model.Ok);
+    const p=new Panel{Data:FX.Read(src),Selected:0,Playing:true,At:0,Step:1,History:"",Status:"Ready"};
+    const pool=FX.Create(512);
+    const h=Window.Open("OpenSpine   /   Particle Studio",920,650,!check);
+    Assert(!h.closed);var frames=0;const clock=Playback.Start(Time.NowUs());var phase=0;
+    while(!h.closed){
+        h.Poll();if(h.closed){break;}
+        if(h.code==513){p.Click(h.x,h.y,h.shift,path);}
+        clock.Advance(Time.NowUs(),p.Playing);
+        if(p.Playing){
+            phase+=clock.Ticks*1000;
+            p.At=(p.At+phase/30)%p.Data.Duration;phase%=30;
+        }else{phase=0;}
+        if(check){
+            if(frames==0){p.Click(224,212,false,path);AssertEq(p.Data.Emitters[0].Values[0],200);}
+            if(frames==1){p.Click(280,78,false,path);AssertEq(FX.Encode(p.Data),FX.Encode(FX.Read(src)));p.Click(140,380,false,path);Assert(!p.Playing);}
+        }
+        if(check||frames==0||h.changed||h.code==513||clock.Due){
+            const r=Raster.Create(h.width,h.height,h.extent,1);
+            const at=p.At;
+            if(p.Playing){p.At=(at+(clock.FractionSeconds()*1000.0) as int32)%p.Data.Duration;}
+            View(r,font,p,pool);p.At=at;Assert(h.Present(r.tiles));frames+=1;
+            if(check){Assert(h.Readback(0)==r.tiles[0]);if(frames>=2){break;}}
+        }
+        if(!h.pending){if(p.Playing){Time.SleepMs(clock.WaitMs());}else{Time.SleepMs(16);}}
+    }
+    h.Close();font.Model.Close();if(check){AssertEq(frames,2);Io.Println("Particle window verified");}
+}
+fn main(){
+    const args=OperatingSystem.args();Assert(args.Len()>=1);
+    const file=FileSystem.read_byte_buf_limited_large(args[0],8192);Assert(file.ok);
+    const src=file.data.AsString();const e=FX.Read(src);
+    if(args.Len()==1){Io.Println(Crypto.Sha256(src));return;}
+    if(args[1]=="edit"||args[1]=="check"){
+        Assert(args.Len()==4&&args[3].EndsWith(".opfx")&&!FileSystem.exists(args[3]));
+        Editor(src,args[3],args[2],args[1]=="check");return;
+    }
+    if(args[1]=="patch"){
+        AssertEq(args.Len(),7);
+        const next=FX.Edit(src,args[2],args[3],args[4],FX.Number(args[5]));
+        Assert(next!=""&&args[6].EndsWith(".opfx"));
+        Assert(Json.AsBool(Json.Get(Sys.FsWriteTextNewAtomic(args[6],next),"ok")));
+        Io.Println(Crypto.Sha256(next));return;
+    }
+    Assert(args.Len()==3&&args[1]=="gif"&&e.Duration==2000);
+    const pool=FX.Create(512);var frames:[Formats.Frame]=[];
+    for i in 0..20{
+        const r=Raster.Create(480,216,128,1);r.Box(0,0,480,216,0x080c17);
+        pool.Sample(e,100*i,480,216,1);Paint.Draw(r,pool,0,0);
+        const pixels=Bytes.New(414720);
+        for y in 0..216{for x in 0..480{
+            const rgb=r.Rgb(x,y);const d=(y*480+x)*4;
+            pixels[d]=(rgb/65536) as int32;pixels[d+1]=(rgb/256%256) as int32;pixels[d+2]=(rgb%256) as int32;pixels[d+3]=255;
+        }}
+        frames.Push(new Formats.Frame{Width:480,Height:216,Pixels:pixels});
+    }
+    const gif=Preview.Gif(frames);
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufNewAtomic(args[2],gif),"ok")));
+}

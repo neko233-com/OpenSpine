@@ -3,8 +3,8 @@
 set -eu
 export CWANG=0
 usage() {
-    echo 'sh .agents/skills/spine-character/scripts/make.sh MODE NEW_DIR [SOURCE [ART_DIR]]' >&2
-    echo 'MODE = human | human-auto | animal | monster | ui | vfx | scene | gacha | battle | gallery' >&2
+    echo 'sh .agents/skills/spine-character/scripts/make.sh MODE NEW_DIR [SOURCE [EFFECT_OR_ART_DIR]]' >&2
+    echo 'MODE = human | human-auto | animal | monster | creature | ui | vfx | scene | gacha | battle | gallery' >&2
     exit 2
 }
 [ "$#" -ge 2 ] && [ "$#" -le 4 ] || usage
@@ -21,7 +21,16 @@ case "$mode" in
         fi
         exec sh tools/BuildBattle.sh "${3-docs/VesperMaster.png}" "$dest" ;;
     gallery) [ "$#" -eq 2 ] || usage ;;
-    animal|monster|ui|vfx|scene|gacha|battle) ;;
+    animal|monster|creature)
+        case "${3-}" in
+            *.motion) [ "$mode" != creature ] || usage ;;
+            *)
+                art=Fox fx=Ember
+                if [ "$mode" = monster ]; then art=Wyrm fx=Nova; fi
+                if [ "$mode" = creature ] && [ "$#" -lt 3 ]; then usage; fi
+                exec sh tools/Atelier.sh auto "${3-examples/Atelier/$art.png}" "$dest" "${4-examples/Atelier/$fx.opfx}" ;;
+        esac ;;
+    vfx|ui|scene|gacha|battle) ;;
     *) usage ;;
 esac
 mkdir -p build
@@ -31,6 +40,21 @@ trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 out=$tmp/out
 mkdir "$out"
+case "$mode" in
+    vfx)
+        case "${3-}" in
+            *.motion) ;;
+            *)
+                [ "$#" -le 3 ] || usage
+                src=${3-examples/Atelier/Nova.opfx}
+                sh tools/FxEditor.sh gif "$src" "$out/Preview.gif"
+                cp -- "$src" "$out/Particles.opfx"
+                mkdir -p -- "$(dirname "$dest")"
+                mkdir -- "$dest"
+                mv -- "$out"/* "$dest/"
+                exit ;;
+        esac ;;
+esac
 case "$mode" in
     gacha|battle)
         if [ "$mode" = gacha ]; then

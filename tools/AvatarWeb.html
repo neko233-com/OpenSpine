@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenSpine · 角色试镜</title><link rel="icon" href="data:,">
+<style>
+*{box-sizing:border-box}body{margin:5vh auto;padding:0 4vw;max-width:1120px;background:#0b0e17;color:#e4e9f8;font:15px/1.6 system-ui,sans-serif}
+header,nav,footer{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}header{margin-bottom:24px}
+b,button[aria-pressed=true]{color:#78f0ce}small,output{color:#abb9d1}
+canvas{background:#111627;width:100%;display:block;touch-action:none;cursor:crosshair;border-radius:12px}
+nav{margin:18px 0}button{background:#21293e;color:inherit;border:1px solid #384360;border-radius:7px;padding:9px 15px;cursor:pointer}button:hover{border-color:#78f0ce}
+input{accent-color:#78f0ce;width:100%}#time{width:auto;flex:1;min-width:110px}
+section{display:grid;grid-template-columns:repeat(auto-fit,minmax(195px,1fr));gap:16px 30px;margin:20px 0 32px}label{color:#bac7df}output{float:right;font-variant-numeric:tabular-nums}footer{border-top:1px solid #2c354e;padding-top:16px}
+</style>
+<header><b>OPENSPINE　/　角色试镜</b><small id="status" role="status">正在读取原生帧…</small></header>
+<canvas id="view" width="480" height="216" aria-label="角色与特效预览"></canvas>
+<nav><button id="play">播放</button><input id="time" aria-label="时间" type="range" min="0" max="1999" value="800"><output id="ms"></output><button id="reset">复位</button></nav>
+<nav id="modes"><button>原色</button><button>光照</button><button>深度</button><button>赛璐璐</button><button id="track">指针跟随</button></nav>
+<section id="panel"></section>
+<footer><small>拖动画面移动光源，开启跟随后控制头部。空格播放，方向键逐帧。<br>眼睑和下颌需要 EyeL、EyeR、Jaw 子骨。试镜参数不会写回工程。</small><b>Wang　/　RGBA8</b></footer>
+<script>
+const el=id=>document.getElementById(id), canvas=el('view'), ctx=canvas.getContext('2d');
+const controls=[['光源 X',0,479,145],['光源 Y',0,215,40],['受光强度',0,200,80],['边缘光',0,100,24],['描边',0,3,1],['转头',-100,100,0],['抬头',-100,100,0],['侧倾',-100,100,0],['左眼闭合',0,100,0],['右眼闭合',0,100,0],['下颌',0,100,0]];
+const inputs=controls.map(([name,min,max,value],i)=>{
+ const label=document.createElement('label'), input=document.createElement('input');
+ label.textContent=name;label.append(document.createElement('output'),input);
+ Object.assign(input,{type:'range',min,max,value,id:'p'+i});input.oninput=update;el('panel').append(label);return input
+});
+let mode=1,track=false,busy=false,again=false,playing=false,origin=0,frames=0;
+const time=el('time'), modes=[...el('modes').children].slice(0,4);
+async function update(){
+ inputs.forEach(i=>i.previousSibling.value=i.value);el('ms').value=time.value+' ms';
+ modes.forEach((b,i)=>b.setAttribute('aria-pressed',i===mode));el('track').setAttribute('aria-pressed',track);
+ if(busy){again=true;return}busy=true;
+ const values=[time.value,mode,...inputs.map(i=>i.value)];
+ try{
+  const r=await fetch('/frame/'+values.join('/'));if(!r.ok)throw Error();
+  const data=new Uint8ClampedArray(await r.arrayBuffer());
+  ctx.putImageData(new ImageData(data,480,216),0,0);canvas.dataset.presented=values.join('/');
+  el('status').textContent='480 × 216　/　已绘制 '+(++frames)+' 帧';
+ }catch{stop();el('status').textContent='连接中断，请重启本地试镜。'}
+ finally{busy=false;if(again){again=false;update()}}
+}
+function stop(){playing=false;el('play').textContent='播放'}
+function tick(now){if(!playing)return;if(!busy){time.value=Math.max(0,Math.floor(now-origin))%2000;update()}requestAnimationFrame(tick)}
+el('play').onclick=()=>{if(playing)return stop();playing=true;origin=performance.now()-Number(time.value);el('play').textContent='暂停';requestAnimationFrame(tick)};
+time.oninput=()=>{stop();update()};
+modes.forEach((b,i)=>b.onclick=()=>{mode=i;update()});
+el('track').onclick=()=>{track=!track;update()};
+el('reset').onclick=()=>{stop();mode=1;track=false;time.value=800;inputs.forEach((v,i)=>v.value=controls[i][3]);update()};
+canvas.onpointerdown=e=>{canvas.setPointerCapture(e.pointerId);point(e)};
+canvas.onpointermove=e=>{if(track||e.buttons)point(e)};
+function point(e){
+ const box=canvas.getBoundingClientRect(),x=(e.clientX-box.left)/box.width,y=(e.clientY-box.top)/box.height;
+ inputs[track?5:0].value=Math.round(track?200*x-100:479*x);
+ inputs[track?6:1].value=Math.round(track?100-200*y:215*y);update()
+}
+document.onkeydown=e=>{
+ if(e.target.matches('input,button'))return;
+ if(e.code==='Space'){e.preventDefault();el('play').click()}
+ if(e.key==='ArrowRight'||e.key==='ArrowLeft'){stop();time.value=(Math.round((Math.round(time.value*30/1000)+(e.key==='ArrowRight'?1:-1))*1000/30)+2000)%2000;update()}
+};
+update();
+if(location.hash==='#check'){
+ const result=document.createElement('p');result.id='check';document.body.append(result);
+ const check=async()=>{
+  const wait=async()=>{for(let n=0;n<300;n++){if(!busy&&!again)return;await new Promise(r=>setTimeout(r,20))}throw Error('timeout')};
+  const read=()=>ctx.getImageData(0,0,480,216).data;
+  await wait();const start=read();
+  const changed=()=>read().some((v,i)=>v!==start[i]);
+  for(const i of [0,2,3,1]){
+   modes[i].click();await wait();
+   if(changed()===(i===1))throw Error('shader '+i);
+  }
+  el('track').click();const rect=canvas.getBoundingClientRect();
+  canvas.dispatchEvent(new PointerEvent('pointermove',{clientX:rect.left+.85*rect.width,clientY:rect.top+.4*rect.height}));
+  await wait();if(!changed())throw Error('pointer');
+  el('reset').click();await wait();if(changed())throw Error('reset');
+  inputs[4].value=3;inputs[4].dispatchEvent(new Event('input'));
+  await wait();if(!changed())throw Error('outline');
+  el('reset').click();await wait();if(changed())throw Error('restore');
+  return 'PASS';
+ };
+ check().then(v=>result.textContent=v,e=>result.textContent='FAIL '+e.message);
+}
+</script></html>

@@ -1,0 +1,43 @@
+// Parameters apply to a fresh world pose, never the editable bind pose.
+// Head, eyes, ears and jaw are optional. A missing feature stays untouched.
+import "./Project.wang" as P;
+
+pub class Face{
+    Yaw:float64;Pitch:float64;Roll:float64;BlinkLeft:float64;BlinkRight:float64;Jaw:float64;
+}
+pub fn Neutral()->Face{
+    return new Face{Yaw:0.0,Pitch:0.0,Roll:0.0,BlinkLeft:0.0,BlinkRight:0.0,Jaw:0.0};
+}
+fn InRange(x:float64,lo:float64)->bool{return x>=lo&&x<=1.0;}
+pub fn Valid(f:Face)->bool{
+    return InRange(f.Yaw,-1.0)&&InRange(f.Pitch,-1.0)&&InRange(f.Roll,-1.0)&&
+        InRange(f.BlinkLeft,0.0)&&InRange(f.BlinkRight,0.0)&&InRange(f.Jaw,0.0);
+}
+pub fn Drive(m:P.Model,clip:int32,time:float64,face:Face)->[P.Pose]{
+    const poses=P.Evaluate(m,clip,time);
+    if(!Valid(face)||poses.Len()!=m.Bones.Len()){return [];}
+    var head= -1;
+    for i in 0..poses.Len(){if(m.Bones[i].Name=="Head"){head=i;break;}}
+    if(head<0){return [];}
+    const x=poses[head].X;const y=poses[head].Y;
+    const angle=face.Roll*12.0+face.Yaw*4.0;
+    const c=Math.Cos(angle*0.017453292519943295);const s=Math.Sin(angle*0.017453292519943295);
+    const attached=Bytes.New(poses.Len());
+    for i in head..poses.Len(){
+        const parent=m.Bones[i].Parent;
+        if(i!=head&&(parent<0||parent>=i||attached[parent]==0)){continue;}
+        attached[i]=1;
+        const p=poses[i];const dx=p.X-x;const dy=p.Y-y;
+        const a=P.PoseA(p);const b=P.PoseB(p);const u=P.PoseC(p);const v=P.PoseD(p);
+        p.X=x+dx*c-dy*s+face.Yaw*4.0;p.Y=y+dx*s+dy*c+face.Pitch*4.0;
+        p.A=c*a-s*u;p.B=c*b-s*v;p.C=s*a+c*u;p.D=s*b+c*v;
+        p.Affine=true;p.Rotation+=angle;
+        const name=m.Bones[i].Name;
+        var blink=0.0;
+        if(name=="EyeL"){blink=face.BlinkLeft;}
+        if(name=="EyeR"){blink=face.BlinkRight;}
+        p.B*=1.0-blink*0.96;p.D*=1.0-blink*0.96;
+        if(name=="Jaw"){p.Y-=face.Jaw*4.0;}
+    }
+    return poses;
+}

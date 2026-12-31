@@ -2,12 +2,33 @@
 
 ![Vesper, a duelist in a wine-red coat, alongside her left and right battle poses](docs/Vesper.jpg)
 
-OpenSpine is a Wang-native 2D skeletal animation editor and CLI. It edits
-SPX projects and supports a documented subset of Spine 4.3 interchange.
+OpenSpine is a Wang-native 2D animation editor, runtime and CLI. Author in
+[SPX](docs/SPX.md), keep procedural effects in `.opfx`, and ship SPXR with its resources.
+Spine 4.3 JSON and binary are optional exchange targets for supported data.
+No `.spine` project is required.
 
 [简体中文](README-CN.md) · [Development plan](PLAN.md) · [SPX format](docs/SPX.md)
 
 [Agent guide](docs/AgentGuide.md) · [Batch and indexed edits](docs/AgentBatch.md)
+
+## From painted creatures to animated rigs
+
+| [Ember · nine layers](examples/Atelier/Fox.png) | [Astral · seven layers](examples/Atelier/Wyrm.png) |
+| :---: | :---: |
+| ![Fox breathing and sweeping its tail among fireflies](docs/Atelier/Fox.gif) | ![Dragon hovering and flexing its wings around a nova](docs/Atelier/Wyrm.gif) |
+
+These loops use the actual weighted meshes, animated lighting and native particles. The single-image workflow targets side-view quadrupeds and front-facing winged creatures. Review the masks and hidden edges before shipping.
+
+```sh
+CWANG=0 sh tools/Atelier.sh auto examples/Atelier/Fox.png build/fox examples/Atelier/Ember.opfx --spine43
+CWANG=0 sh tools/Atelier.sh web build/fox
+```
+
+[Authoring and Web preview](examples/Atelier/README.md) · [Agent skill](.agents/skills/spine-character/SKILL.md) · [UI and scene recipes](examples/Motion/README.md)
+
+![Nova particle emitters rendered in isolation](docs/Atelier/Nova.gif)
+
+Edit [Nova](examples/Atelier/Nova.opfx) in the standalone particle inspector. The browser preview sends pose and material controls to a local Wang renderer. These tools run from source.
 
 ## Starfall · reveal and live equipment
 
@@ -18,20 +39,6 @@ SPX projects and supports a documented subset of Spine 4.3 interchange.
 These clips come from [Reveal.json](examples/Starfall/Reveal.json) and [Live.json](examples/Starfall/Live.json). [Rebuild or edit a scene](examples/Starfall/README.md) to retime the flash, change a single value by digest, or inspect one tile of a large UI. The battle sample changes equipment per actor and advances the physics simulation in 10 ms steps.
 
 For a full-body drawing on a transparent or flat background, try `CWANG=0 sh tools/BuildBattle.sh examples/Vesper/Portrait.png build/portrait --auto`. Review the ten sections, adjust the six cuts in `Guides.json`, then pass it back with `--guides`. This draft needs review at the joints. The live equipment demo uses the separate 19-mesh duelist rig.
-
-## Motion gallery
-
-| [Fox trot](examples/Motion/animal.motion) | [Boss warning and dive](examples/Motion/monster.motion) |
-| :---: | :---: |
-| ![Fox with alternating diagonal leg pairs](docs/Motion/animal.gif) | ![A winged eye telegraphs a dive](docs/Motion/monster.gif) |
-| [Charge indicator](examples/Motion/ui.motion) | [Impact effect](examples/Motion/vfx.motion) |
-| ![Gem and charge bar fill and confirm](docs/Motion/ui.gif) | ![Orbiting arcs, flash and shards](docs/Motion/vfx.gif) |
-
-[Lighthouse at dusk](examples/Motion/scene.motion) uses separate tracks for the hills, headland, shore, reflection and boat.
-
-![A sailboat passes the lighthouse at sunset](docs/Motion/scene.gif)
-
-Run `CWANG=0 sh .agents/skills/spine-character/scripts/make.sh gallery build/gallery` from the checkout. The [authoring guide](examples/Motion/README.md) covers editable SPX output, replacing individual parts with PNGs, changing a key by name and sampling a single frame. The [skill](.agents/skills/spine-character/SKILL.md) also covers character art and card reveals.
 
 ## Vesper in motion
 

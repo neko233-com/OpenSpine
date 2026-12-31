@@ -1,0 +1,129 @@
+// OpenSpine native effects. Absolute time in ms. Screen-space pixels, +Y down.
+// A system owns its storage. Sampling any frame, including backwards, is bounded.
+pub class Emitter{Id:string;Values:[int32];}
+pub class Effect{Seed:int32;Duration:int32;Emitters:[Emitter];}
+pub class Particle{X:float64;Y:float64;DX:float64;DY:float64;Size:int32;Alpha:int32;Color:int32;Kind:int32;}
+
+pub fn Labels()->[string]{
+    return ["x","y","start","span","count","life","speed","angle","spread","gravity","radius","size","endSize","color","kind","wind"];
+}
+pub fn Lower()->[int32]{return [-2048,-2048,0,0,1,40,0,-360,0,-2000,0,1,0,0,0,-2000];}
+pub fn Upper()->[int32]{return [4096,4096,30000,30000,512,10000,2000,360,360,2000,1024,32,32,16777215,2,2000];}
+pub fn Number(s:string)->int32{
+    const b=s.AsBytes();if(b.Len()==0||b.Len()>8){return -99999999;}
+    var at=0;var sign=1;if(b[0]==45){at=1;sign= -1;}
+    var n=0;while(at<b.Len()){if(b[at]<48||b[at]>57){return -99999999;}n=n*10+b[at]-48;at+=1;}
+    if(ToString(n*sign)!=s){return -99999999;}return n*sign;
+}
+pub fn Valid(e:Effect)->bool{
+    if(e.Seed<1||e.Seed>999999||e.Duration<100||e.Duration>30000||e.Emitters.Len()==0||e.Emitters.Len()>12){return false;}
+    const min=Lower();const max=Upper();var work=0;
+    for i in 0..e.Emitters.Len(){
+        const em=e.Emitters[i];const id=em.Id.AsBytes();const v=em.Values;
+        if(id.Len()<1||id.Len()>32||v.Len()!=min.Len()){return false;}
+        for j in 0..id.Len(){
+            const c=id[j];if(c!=95&&(c<48||c>57)&&(c<65||c>90)&&(c<97||c>122)){return false;}
+        }
+        for j in 0..i{if(e.Emitters[j].Id==em.Id){return false;}}
+        for j in 0..v.Len(){if(v[j]<min[j]||v[j]>max[j]){return false;}}
+        if(v[2]>=e.Duration||v[2]+v[3]>e.Duration){return false;}
+        work+=v[4];
+    }
+    return work<=2048;
+}
+pub fn Read(text:string)->Effect{
+    Assert(text.AsBytes().Len()<=8192);
+    const rows=text.Replace("\r\n","\n").Split("\n");Assert(rows.Len()<=32);
+    const h=rows[0].Split(" ");Assert(h.Len()==4&&h[0]=="opfx"&&h[1]=="1");
+    const e=new Effect{Seed:Number(h[2]),Duration:Number(h[3]),Emitters:[]};
+    for i in 1..rows.Len(){
+        if(rows[i]==""){continue;}
+        const a=rows[i].Split(" ");AssertEq(a.Len(),17);
+        var v:[int32]=[];
+        for j in 1..17{v.Push(Number(a[j]));}
+        e.Emitters.Push(new Emitter{Id:a[0],Values:v});
+    }
+    Assert(Valid(e));return e;
+}
+pub fn Encode(e:Effect)->string{
+    Assert(Valid(e));var s="opfx 1 "+ToString(e.Seed)+" "+ToString(e.Duration)+"\n";
+    for i in 0..e.Emitters.Len(){
+        const em=e.Emitters[i];s+=em.Id;
+        for j in 0..em.Values.Len(){s+=" "+ToString(em.Values[j]);}
+        s+="\n";
+    }
+    return s;
+}
+pub fn Edit(text:string,sha:string,id:string,field:string,value:int32)->string{
+    if(Crypto.Sha256(text)!=sha){return "";}
+    const e=Read(text);const labels=Labels();
+    for i in 0..e.Emitters.Len(){
+        if(e.Emitters[i].Id!=id){continue;}
+        for j in 0..labels.Len(){
+            if(labels[j]==field){
+                e.Emitters[i].Values[j]=value;if(!Valid(e)){return "";}
+                const rows=text.Split("\n");var result="";
+                for k in 0..rows.Len(){
+                    if(k>0){result+="\n";}
+                    if(!rows[k].StartsWith(id+" ")){result+=rows[k];continue;}
+                    const a=rows[k].Split(" ");
+                    for t in 0..a.Len(){
+                        if(t>0){result+=" ";}
+                        if(t!=j+1){result+=a[t];}else{result+=ToString(value);if(a[t].EndsWith("\r")){result+="\r";}}
+                    }
+                }
+                return result;
+            }
+        }
+    }
+    return "";
+}
+fn Noise(seed:int32,em:int32,id:int32,channel:int32)->float64{
+    var n=(seed as int64)*32771+(em as int64)*997+(id as int64)*313+(channel as int64)*1777;
+    n=(n*48271+17)%2147483647;n=(n*n+7919)%2147483647;
+    return (n as float64)/2147483647.0;
+}
+pub class Pool{
+    Items:[Particle];Count:int32;Dropped:int32;Culled:int32;Visited:int32;
+    // stride 1/2/4 keeps the same trajectories for surviving particles.
+    pub fn Sample(e:Effect,ms:int32,width:int32,height:int32,stride:int32){
+        self.Count=0;self.Dropped=0;self.Culled=0;self.Visited=0;
+        Assert(stride==1||stride==2||stride==4);
+        if(ms<0||ms>=e.Duration||width<1||height<1){return;}
+        for i in 0..e.Emitters.Len(){
+            const v=e.Emitters[i].Values;const now=ms-v[2];
+            if(now<0||now>=v[3]+v[5]){continue;}
+            var first=0;var end=v[4];
+            if(v[3]>0){
+                if(now>=v[5]){first=((now-v[5]+1)*v[4]+v[3]-1)/v[3];}
+                if(now<v[3]){end=((now+1)*v[4]+v[3]-1)/v[3];}
+            }
+            var index=(first+stride-1)/stride*stride;
+            while(index<end){
+                const j=index;index+=stride;self.Visited+=1;
+                if(self.Count>=self.Items.Len()){self.Dropped+=1+(end-1-j)/stride;break;}
+                const age=now-v[3]*j/v[4];
+                const t=(age as float64)*0.001;const k=(age as float64)/(v[5] as float64);
+                const rad=((v[7] as float64)+(Noise(e.Seed,i,j,1)-0.5)*(v[8] as float64))*0.017453292519943295;
+                const speed=(v[6] as float64)*(0.55+0.65*Noise(e.Seed,i,j,2));
+                const dx=Math.Cos(rad)*speed;const dy=Math.Sin(rad)*speed;
+                const theta=Noise(e.Seed,i,j,3)*6.283185307;
+                const dist=(v[10] as float64)*Math.Sqrt(Noise(e.Seed,i,j,4));
+                const wind=v[15] as float64;const g=v[9] as float64;
+                const x=(v[0] as float64)+dist*Math.Cos(theta)+dx*t+wind*t*t*0.5;
+                const y=(v[1] as float64)+dist*Math.Sin(theta)+dy*t+g*t*t*0.5;
+                if(x< -64.0||y< -64.0||x>(width as float64)+64.0||y>(height as float64)+64.0){self.Culled+=1;continue;}
+                const p=self.Items[self.Count];self.Count+=1;
+                p.X=x;p.Y=y;p.DX=dx+wind*t;p.DY=dy+g*t;
+                p.Size=((v[11] as float64)*(1.0-k)+(v[12] as float64)*k+0.5) as int32;
+                p.Alpha=(255.0*(1.0-k*k)) as int32;p.Color=v[13];p.Kind=v[14];
+            }
+        }
+    }
+}
+pub fn Create(capacity:int32)->Pool{
+    Assert(capacity>=1&&capacity<=2048);
+    var items:[Particle]=[];
+    for i in 0..capacity{items.Push(new Particle{X:0.0,Y:0.0,DX:0.0,DY:0.0,Size:0,Alpha:0,Color:0,Kind:0});}
+    return new Pool{Items:items,Count:0,Dropped:0,Culled:0,Visited:0};
+}

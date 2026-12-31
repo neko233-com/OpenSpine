@@ -6,6 +6,12 @@ locked dependencies, synthetic bounded fixtures, scoped validation while
 implementing, and a single frozen final comprehensive validation after a
 coherent feature wave. No private source or assets in public commits.
 
+## 原生工程与交换边界
+
+- 原生创作使用 SPX 和配套资源。粒子保留独立 `.opfx`，SPXR 供运行时消费。无需 `.spine` 工程。
+- Spine 4.3 JSON、二进制是可选交换目标。新增原生特性须保留可编辑源，说明交换子集和不会导出的内容。便携 `.bytes` 不能带原生扩展尾。
+- [原画与粒子流程](examples/Atelier/README.md)默认逻辑 30 fps，原生播放目标 120 Hz。逻辑事件只在固定步进触发。分开报告窗口提交、屏幕刷新与离线动图采样。
+
 ## 纯 Wang 视觉链路与无音频边界（项目所有者要求）
 
 开始前读 [Agent 开发手册](docs/AgentGuide.md)。本节适用于编辑器、CLI、MCP、

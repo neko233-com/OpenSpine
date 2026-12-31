@@ -1,9 +1,9 @@
 ---
 name: spine-character
-description: 制作、调试和审查 Spine 风格二维动画。用于人形立绘与战斗小人、动物步态、怪物和 Boss 攻击、游戏 UI 动效、技能特效、抽卡演出、视差场景。支持单张人物原画拆件补画、换装、布娃娃、OpenSpine SPX 与场景局部修改、动图审片和移动端预算评估。
+description: 制作、调试和审查 OpenSpine 二维动画。用于人形立绘与战斗小人、动物步态、怪物和 Boss 攻击、游戏 UI 动效、技能特效、抽卡演出、视差场景。支持单张人形、四足和翼兽原画拆件补边、深度图、2D 光照、描边、粒子编辑、VTuber 参数试镜、换装、布娃娃、OpenSpine SPX 与场景局部修改、动图审片和移动端预算评估。
 ---
 
-# Spine 动画制作与审片
+# OpenSpine 动画制作与审片
 
 先读用户的最新意见和现有工程，找出要改的是造型、动作意图、运行开销还是交付格式。工作室名只用于描述画面目标。拆解镜头、轮廓、材质、明暗、节奏等可检查的特征。创作原创角色，使用用户提供或获准使用的资产。不要下载商业游戏的模型来换皮。
 
@@ -20,6 +20,7 @@ description: 制作、调试和审查 Spine 风格二维动画。用于人形立
 | 法阵、斩击、爆发、拖尾、环境粒子 | [vfx](references/vfx.md) | 主峰、遮挡和透明覆盖 |
 | 抽卡、稀有度亮相、大 UI 分块 | [gacha](references/stage.md) | 抽取结果、可跳过节点和文字宽度 |
 | 海景、视差、天气、可循环背景 | [scene](references/scene.md) | 视差次序、画外余量和接缝 |
+| 深度图、光照、描边、VTuber、Web 试镜 | [角色材质与表演](references/atelier.md) | 姿态隔离、暗边、关节露底、输入复位 |
 | 换装、换武器、物理击飞 | [battle](references/equipment.md) | 实例隔离和接触 |
 
 多个对象同镜头先读[组合与交接](references/composition.md)。按主动作安排时间，再接子轨。若需求超出预设，按部件拓扑创建新的工程，明确哪些部分需要宿主实现。
@@ -32,10 +33,14 @@ OpenSpine 从仓库根按 [Agent 手册](../../../docs/AgentGuide.md) 核对锁�
 export CWANG=0
 make_spine=.agents/skills/spine-character/scripts/make.sh
 sh "$make_spine" animal build/fox
-sh "$make_spine" gallery build/motion-gallery
+sh "$make_spine" monster build/dragon
+sh "$make_spine" vfx build/nova
+sh tools/Atelier.sh web build/fox
 ```
 
-五种 `.motion` 模板可按 [工程与调试手册](../../../examples/Motion/README.md) 换同名透明 PNG、按部件改关键帧、单帧复查。用 `Parts.tsv` 对照尺寸和枢轴，核对 `Audit.txt` 及动图，交付源文件和所有外部画材。原画自动拆件仅用于下方人物流程。非人形单张画先标出遮挡、关节、运动轮廓并准备分层画材，不要强套人物模板。
+侧身四足、正面翼兽和未知单体先读[单图制作与试镜](references/atelier.md)。用 `creature 新目录 原画.png [特效.opfx]` 试分区，按 `Parts.tsv` 检查蒙版和图集。其它结构依照解剖重新分层。禁止把几何测试图当成角色交付。五种 `.motion` 回归模板仍可按[工程手册](../../../examples/Motion/README.md)更换同名 PNG、按部件改关键帧、单帧复查。
+
+原生工程保留 SPX、源画、蒙版、粒子与材质，运行时按需交付 SPXR 和资源。只在目标需要时导出 Spine 4.3 JSON 或 `.bytes`，逐项列出丢失的原生效果。不要为制作创建或要求 `.spine`。
 
 ## 单图战斗角色入口
 
