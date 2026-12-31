@@ -9,7 +9,7 @@ description: Develop or automate the OpenSpine Wang-native 2D skeleton editor an
 
 1. Read [the active agent guide](../../../docs/AgentGuide.md), root policy and
    PLAN first. Current gates supersede version-specific receipts below.
-   Use the reviewed Wang 1.1.0 candidate e0fd00e9, CWANG=0 and v3 Git locks.
+   Use the reviewed Wang 1.1.0 candidate a6eaeb61, CWANG=0 and v3 Git locks.
    Windows x64 and macOS arm64 use the typed CPU window. Run desktop-check
    on the installed binary and check both painted frame receipts. Historical CGL, setup and hosted runs cannot qualify this build.
 2. Visual only, including tools, experiments and tests. No audio features,

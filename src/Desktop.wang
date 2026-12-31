@@ -17,6 +17,37 @@ pub class Ui {
     private font:Text.Cache;
     edit:Field.Cursor;
     private fieldX:int64;private fieldH:int64;
+    private scrollX:int64;
+    private selecting:bool;
+    private dragAnchor:int32;
+    private dragCaret:int32;
+    pub fn BeginSelection(id:string,text:string){
+        if(!PointerFocused(self)||self.host.preedit!=""||self.captured){return;}
+        if(self.fieldH==0||self.edit.owner!=id){
+            // First click on a previously unfocused search field.
+            self.fieldH=0;
+            for i in 0..self.hits.Len(){
+                const hit=self.hits[i];
+                if(hit.id==id){self.fieldX=hit.x+6;self.fieldH=hit.h;break;}
+            }
+            self.scrollX=0;
+        }
+        self.edit.Bind(id,text);
+        if(self.fieldH<=0||!self.CapturePointer()){return;}
+        self.dragAnchor=self.edit.anchor;self.dragCaret=self.edit.caret;
+        self.PointCaret(id,text);self.selecting=true;
+    }
+    pub fn SelectionActive()->bool{return self.selecting;}
+    pub fn TrackSelection(){
+        if(!self.selecting){return;}
+        if(!self.captured||!PointerFocused(self)||self.key==27){
+            self.edit.anchor=self.dragAnchor;self.edit.caret=self.dragCaret;
+        }else if(self.key==512||self.key==514){
+            self.PointCaret(self.edit.owner,self.edit.value);
+            if(self.key==512){return;}
+        }else if(self.key==0&&self.host.preedit==""){return;}
+        self.selecting=false;self.ReleasePointer();
+    }
     pub fn PointCaret(id:string,text:string){
         if(self.fieldH<=0||self.edit.owner!=id||self.edit.value!=text){return;}
         const points=self.font.Positions(text,self.fieldH);
@@ -28,10 +59,12 @@ pub class Ui {
             if((self.host.x-self.fieldX)*2<points[index]+points[next]){break;}
             index=next;
         }
-        self.edit.caret=index;if(!self.host.shift){self.edit.anchor=index;}
+        self.edit.caret=index;if(!self.selecting&&!self.host.shift){self.edit.anchor=index;}
     }
     pub fn Field(id:string,x:int64,y:int64,w:int64,h:int64,text:string,ink:int64,accent:int64,selected:int64){
-        const c=self.edit;c.Bind(id,text);
+        const c=self.edit;
+        if(c.owner!=id){self.scrollX=0;}
+        c.Bind(id,text);
         const mark=self.host.preedit;var display=text;var caret=c.caret;
         var lo=c.Start();var hi=c.End();
         if(mark!=""){
@@ -41,9 +74,19 @@ pub class Ui {
         }
         const pos=self.font.Positions(display,h);
         if(pos.Len()!=display.AsBytes().Len()+1||hi>=pos.Len()||caret>=pos.Len()){return;}
-        const shift=Math.Imax(0,pos[caret]-w+3);
-        const start=x-shift;self.fieldX=start+self.canvas.dx;self.fieldH=h;
         const r=self.canvas;
+        const visibleLeft=Math.Imax(0,r.left-x-r.dx);
+        const visibleRight=Math.Imin(w,r.right-x-r.dx);
+        if(visibleRight-visibleLeft<3||h<7){return;}
+        // Keep the current viewport until the caret reaches an edge. The
+        // selection and IME insertion bar use the same scrolled origin.
+        const last=pos[pos.Len()-1];
+        const limit=Math.Imax(0,last-visibleRight+3);
+        self.scrollX=Math.Imin(self.scrollX,limit);
+        self.scrollX=Math.Imax(self.scrollX,pos[caret]-visibleRight+3);
+        self.scrollX=Math.Imax(0,Math.Imin(self.scrollX,pos[caret]-visibleLeft));
+        const shift=self.scrollX;
+        const start=x-shift;self.fieldX=start+r.dx;self.fieldH=h;
         const left=r.left;const right=r.right;const top=r.top;const bottom=r.bottom;
         r.left=Math.Imax(left,x+r.dx);r.right=Math.Imin(right,x+r.dx+w);
         r.top=Math.Imax(top,y+r.dy);r.bottom=Math.Imin(bottom,y+r.dy+h);
@@ -55,9 +98,13 @@ pub class Ui {
         }
         const cx=start+pos[caret];
         r.Box(cx,y+3,1,h-6,accent);
+        const barTop=Math.Imax(r.top,y+r.dy+3);
+        const barEnd=Math.Imin(r.bottom,y+r.dy+h-3);
+        if(cx+r.dx>=r.left&&cx+r.dx<r.right&&barTop<barEnd){
+            var owner:int64=1;if(id=="assetDraft"){owner=2;}
+            self.host.TextAnchor(owner,cx+r.dx,barTop,barEnd-barTop);
+        }
         r.left=left;r.right=right;r.top=top;r.bottom=bottom;
-        var owner:int64=1;if(id=="assetDraft"){owner=2;}
-        self.host.TextAnchor(owner,cx+r.dx,y+r.dy+3);
     }
     hits:List<Hit>;
     width:int64;height:int64;
@@ -77,7 +124,7 @@ pub class Ui {
     }
 
     pub fn Begin(){
-        self.host.TextAnchor(0,0,0);self.fieldH=0;
+        self.host.TextAnchor(0,0,0,0);self.fieldH=0;
         self.hits.Clear();self.canvas.dx=0;self.canvas.dy=0;self.canvas.Clip(0,0,0,0);
     }
 
@@ -132,7 +179,10 @@ pub class Ui {
 
     pub fn Present() {
         if(self.close||self.width<=0||self.height<=0){return;}
-        if(self.fieldH==0){self.edit.Bind("","");}
+        if(self.fieldH==0){
+            if(self.selecting){self.selecting=false;self.ReleasePointer();}
+            self.scrollX=0;self.edit.Bind("","");
+        }
         if(!self.host.Present(self.canvas.tiles)){self.close=true;return;}
         self.dirty=false;
         if(self.capture_path!=""){
@@ -179,7 +229,7 @@ pub fn Create(title:string,width:int64,height:int64,interactive:bool)->Ui {
     else if(Fs.Exists(name)){path=name;}
     const font=Text.Open(path,app,restore);
     const canvas=Raster.Create(host.width,host.height,host.extent,NextOwner);
-    const v=new Ui{edit:Field.Create(),fieldX:0,fieldH:0,host:host,canvas:canvas,font:font,
+    const v=new Ui{edit:Field.Create(),fieldX:0,fieldH:0,scrollX:0,selecting:false,dragAnchor:0,dragCaret:0,host:host,canvas:canvas,font:font,
         hits:List.New(),width:host.width,height:host.height,key:0,text:"",ctrl:false,wheel:0,target:"",
         dirty:true,close:host.closed,captured:false,capture_path:"",splitStart:0,splitFirst:0};
     if(font.error!=""&&!host.closed){v.Fail("Bundled Noto Sans SC unavailable: "+font.error);}
@@ -199,7 +249,7 @@ pub fn Offscreen(width:int64,height:int64,fontPath:string)->Ui {
     const host=Native.Memory(width,height);
     const font=Text.Open(fontPath,"","");
     const canvas=Raster.Create(width,height,host.extent,NextOwner);
-    const v=new Ui{edit:Field.Create(),fieldX:0,fieldH:0,host:host,canvas:canvas,font:font,
+    const v=new Ui{edit:Field.Create(),fieldX:0,fieldH:0,scrollX:0,selecting:false,dragAnchor:0,dragCaret:0,host:host,canvas:canvas,font:font,
         hits:List.New(),width:host.width,height:host.height,key:0,text:"",ctrl:false,wheel:0,target:"",
         dirty:true,close:host.closed,captured:false,capture_path:"",splitStart:0,splitFirst:0};
     if(font.error!=""){v.Fail("Bundled Noto Sans SC unavailable: "+font.error);}

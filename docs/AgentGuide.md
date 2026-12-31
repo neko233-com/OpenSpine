@@ -15,7 +15,7 @@
 
 ## 工具链和锁
 
-当前工具链为 Wang 1.1.0 候选源码 `e0fd00e9d6f535b237c954e6d968457aa9e46186`。Apple ARM64 本地编译器 SHA-256 为 `ca41ba1eb1fe3cc8b04c8240282ee427337e309c260c6ab537004e9f00b279c8`。独立核对目标平台、来源、版本和摘要。Windows 旧版桌面快照仍见 StockWindows.json，新打包入口需要显式提供 Windows 编译器及其独立摘要。不要替换系统工具链。
+当前工具链为 Wang 1.1.0 候选源码 `a6eaeb61f8f780cecf22120eb6aa56d0643beba7`。Apple ARM64 本地编译器 SHA-256 为 `dc88d44c4058109838ec7199960cabbd9400c867af90cddc46ca29cb2a273070`。独立核对目标平台、来源、版本和摘要。Windows 旧版桌面快照仍见 StockWindows.json，新打包入口需要显式提供 Windows 编译器及其独立摘要。不要替换系统工具链。
 
 在仓库根目录的独立 shell 中执行以下命令。示例使用已核验的本地路径。其他机器将 OPENSPINE_WANG 指到自行核验的同一源码版本。所有子进程继承 CWANG=0。PowerShell 先设 `$env:CWANG='0'`。
 
@@ -128,7 +128,7 @@ cp -R src runtime storage tests examples wang.toml wang.lock "$work/frozen/"
 ### 输入法与验收边界
 
 - 树搜索、骨骼重命名和资源路径共用 FieldEdit。选区按 UTF-8 字节记录，移动和删除使用锁定的字素分段器。预编辑只覆盖显示，确认候选后才写入草稿。资源路径变更必须撤销先前的图片检查。窗口失焦或取消不得改写工程。
-- Apple ARM64 通过 WGCP/2 随完整帧提交光标与焦点。Windows 保留 WGCP/1。运行 tests/NativeWindowProbe.wang 验证帧事务，运行 tests/DesktopShortcutProbe.wang 时工作目录放置锁定的 fonts/NotoSansSC-Regular.ttf。核对选区替换、取消、重命名和撤销重做。另用系统拼音输入法检查候选位置、选词回车、失焦和重新聚焦。
+- Apple ARM64 通过 WGCP/3 随完整帧提交光标与焦点。Windows 保留 WGCP/1。运行 tests/NativeWindowProbe.wang 验证帧事务，运行 tests/DesktopShortcutProbe.wang 时工作目录放置锁定的 fonts/NotoSansSC-Regular.ttf。核对选区替换、取消、重命名和撤销重做。另用系统拼音输入法检查候选位置、选词回车、失焦和重新聚焦。
 - Windows 隔离验收先用 VerifyWindowsMsi.ps1 的 -PreflightOnly，再按分发文档进行双路径安装卸载。收据只证明对应摘要与运行环境，禁止把托管虚拟机、内存事件回放写成物理设备验收。
 
 ### 系统拼音、图标和重复安装
@@ -136,3 +136,8 @@ cp -R src runtime storage tests examples wang.toml wang.lock "$work/frozen/"
 1. 在编译器维护者的独立 AppKit 窗口中使用系统简体拼音。仅向该窗口的 WangCanvas 提交由系统键码构造的测试事件，依次输入 nihao 空格、zhongwen 数字 1、ni Escape。用 wg_cpu_window_poll 读取完整 WGIE 包，关闭窗口前恢复原输入源。禁止记录用户输入，不将测试事件发布到系统事件流。
 2. 用原生方式编译 tests/SystemPinyinProbe.wang。临时工作目录中提供上述 pinyin.wgie 和锁定的 fonts/NotoSansSC-Regular.ttf。测试在内存表面绘制预编辑，检查两次选词、取消、草稿撤销与重做、骨骼改名和工程历史。输入法候选排序可能因用户词典而变化，不能把其他词强行改写成预期值。
 3. Mac 使用 neko233-com.openspine。tools/AppIcon.wang 生成七档 ICNS，BuildMacDmg 校验固定摘要并封印资源。重复运行安装脚本应保持已安装的相同副本。只在临时 HOME 测试改动资源后的拒绝行为。Windows 重新核算既有安装清单，更新 install.ps1 和 VerifyWindowsMsi.ps1 的两项固定摘要。
+
+### 候选定位与升级
+
+- WGCP/3 第 28 字节处的 32 位小端字段从低位依次记录 x、y、焦点编号、可见高度，各占 12、12、2、6 位。0 禁用。位置和高度来自裁剪后的光标，只有帧提交成功才生效。高度变化和窗口移动应保留当前拼音，切换输入框应取消。核对 16 点搜索框、26 点重命名框、移动窗口、底边、无效矩形与取消帧。AppKit 返回矩形与候选面板人工目测分别记录。
+- 桌面快捷键测试覆盖正反向拖选、取消恢复、中文替换、字段历史和工程历史。旧应用原位更新只接受已固定的前代清单和当前 DMG。验证用临时 HOME，测试重复安装、占用、用户额外文件、摘要不符和切换失败恢复。禁止清理未知应用或用户文件。

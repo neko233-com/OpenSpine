@@ -32,10 +32,56 @@ fn FieldPixels(view:Desktop.Ui){
     r.Box(10,8,64,22,0x101010);
     view.Field("treeSearch",10,8,64,22,"一二三四五六七八九十",0xFFFFFF,0x00FF00,0x334455);
     Assert(r.Rgb(111,23)==0x00FF00);
+    view.Present();Assert(!view.close);
+    Assert(view.host.CommittedTextAnchor()==16*67108864+16777216+23*4096+111);
+    Assert(view.edit.Apply(37,false,false,"",256));
+    view.Begin();r.dx=40;r.dy=12;
+    view.Field("treeSearch",10,8,64,22,view.edit.value,0xFFFFFF,0x00FF00,0x334455);
+    view.Present();
+    Assert(view.host.CommittedTextAnchor()%4096==96);
     for y in 20..42{Assert(r.Rgb(49,y)==0x101010&&r.Rgb(114,y)==0x101010);}
     view.Begin();view.host.shift=false;
 }
 
+fn Pointer(seq:int64,kind:int32,x:int64,y:int64)->Input.InputEvent{
+    const e=Key(seq,0,0);e.Kind=kind;if(kind!=1){e.A=1;}
+    e.XQ8=x as int32*256;e.YQ8=y as int32*256;return e;
+}
+
+fn DragSelection(){
+    const v=Desktop.Memory(960,640);const state=State.Create();const preview=Editor.NewPreview();
+    Assert(!v.close&&state.EnableBoneGuids());
+    Assert(v.host.Replay(Input.Encode(1,0,0,[Key(1,21,2)]).Data));
+    Assert(v.PollReplay()&&Editor.DispatchInput(v,state,"",preview)==1);
+    Assert(state.AssetMode==5&&v.edit.Start()==0&&v.edit.End()==state.AssetDraft.AsBytes().Len());
+    const original=state.AssetDraft.AsBytes().AsString();
+    Assert(state.EditDraft("左手指"));
+    Editor.Draw(v,state,"",preview);v.Present();
+    var x:int64=0;var y:int64=0;
+    for i in 0..v.hits.Len(){
+        const h=v.hits.Get(i);if(h.id=="assetDraft"){x=h.x+6;y=h.y+3;}
+    }
+    Assert(x>0&&y>0);
+    const anchor:int64=26 as int64*67108864+2*16777216+y*4096+x;
+    Assert(v.host.CommittedTextAnchor()==anchor+45);
+    const events:List<Input.InputEvent> = [
+        Pointer(2,2,x+15,y),Pointer(3,1,x+30,y),Pointer(4,3,x+30,y),
+        Pointer(5,2,x+45,y),Pointer(6,1,x,y),Key(7,41,0),
+        Text(8,8,"拼😀"),Text(9,7,"食"),Key(10,29,2),Key(11,41,0)];
+    Assert(v.host.Replay(Input.Encode(1,1,1,events).Data));
+    for i in 2..12{
+        Assert(v.PollReplay()&&Editor.DispatchInput(v,state,"",preview)>=0);
+        Editor.Draw(v,state,"",preview);v.Present();Assert(!v.close);
+        if(i==3){Assert(v.SelectionActive()&&v.edit.anchor==3&&v.edit.caret==6);}
+        if(i==4||i==7){Assert(!v.captured&&!v.SelectionActive()&&v.edit.Start()==3&&v.edit.End()==6);}
+        if(i==6){Assert(v.edit.anchor==9&&v.edit.caret==0);}
+        if(i==8){Assert(state.AssetDraft=="左手指"&&v.host.CommittedTextAnchor()>anchor+15);}
+        if(i==9){Assert(state.AssetDraft=="左食指"&&v.host.CommittedTextAnchor()==anchor+30);}
+        if(i==10){Assert(state.AssetDraft=="左手指"&&v.edit.Start()==3&&v.edit.End()==6);}
+    }
+    Assert(state.AssetMode==0&&state.Model.Bones[state.Bone].Name==original&&v.host.CommittedTextAnchor()==0);
+    preview.Clear(v);v.CloseMemory();
+}
 fn Composition(){
     const view=Desktop.Memory(960,640);Assert(!view.close);const state=State.Create();const preview=Editor.NewPreview();
     FieldPixels(view);
@@ -79,7 +125,7 @@ fn Composition(){
     preview.Clear(view);view.CloseMemory();
 }
 fn main(){
-    Composition();
+    DragSelection();Composition();
     const view=Desktop.Memory(960,640);Assert(!view.close);
     const state=State.Create();const preview=Editor.NewPreview();
     const events:List<Input.InputEvent> = [Key(1,44,0),Key(2,44,0),Key(3,30,2),

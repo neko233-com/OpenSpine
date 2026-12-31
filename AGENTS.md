@@ -91,7 +91,7 @@ coherent feature wave. No private source or assets in public commits.
 
 - 输入字段的焦点、选区和历史由 Wang 编辑器持有。WGIE 预编辑仅用于显示，
   取消、失焦或调整窗口不得提交内容。用锁定的 Input 字素边界处理移动与删除。
-  Apple WGCP/2 的候选位置随完整帧发布；Windows 保留 WGCP/1。
+  Apple WGCP/3 的候选位置随完整帧发布；Windows 保留 WGCP/1。
 - 先执行 tools/VerifyWindowsMsi.ps1 -PreflightOnly。手工模式只允许明确授权的
   独立测试机，并使用 -IsolatedTestMachine 和 -PackageDirectory。升级交付时同步
   更新 install.ps1 的 MSI 摘要与验收脚本的 MSI、清单摘要对。收据写入新文件。

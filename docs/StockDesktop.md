@@ -1,12 +1,16 @@
 # OpenSpine 0.2.0 stock desktop build
 
-Wang 1.1.0 e0fd00e9 supplies the Apple ARM64 AppKit CPU window and the
+Wang 1.1.0 a6eaeb61 supplies the Apple ARM64 AppKit CPU window and the
 Windows x64 Win32 CPU window. Both use the same Wang editor, 128/256 pixel
 tiles and bundled Noto Sans SC. Follow [installer builds](WindowsDistribution.md)
 for the exact package procedure. Run `openspine desktop-check` on the installed
 executable for two native paints, a resize and complete tile readback.
-The second paint exercises a Chinese search field. On Apple ARM64, WGCP/2
-commits the text owner and logical caret with the frame. AppKit sends marked
+The second paint exercises a Chinese search field. On Apple ARM64, WGCP/3
+commits the focus owner, x, y and visible caret height with the frame.
+The search and rename bars are 16 and 26 logical points high before
+clipping. Moving the window invalidates the input context coordinates.
+Height-only updates keep marked text. Empty or fully clipped bars are
+inactive. AppKit sends marked
 text, selection, commit and cancellation through WGIE. Windows uses WGCP/1.
 Manual IME interaction, reconversion, full shaping and Retina
 backing scale remain unverified.
@@ -20,6 +24,10 @@ Outside a field or drag, Command or Control + Z undoes a project transaction,
 Shift + Z with the same modifier redoes it and the modifier + S saves to
 the open project path.
 
+Drag through a field to select whole graphemes. Escape or focus loss
+during selection restores the original range. Long fields scroll as the
+caret reaches an edge. Command or Control + R selects the current name
+for replacement on an editable setup bone with a persistent GUID.
 Within a field, undo and redo restore text and selection for up to 32
 changes. Candidate confirmation counts as one change. Escape during
 composition drops the marked text. Once the field loses focus, project
