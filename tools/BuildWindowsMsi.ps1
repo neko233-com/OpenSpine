@@ -27,7 +27,7 @@ $dest = [IO.Path]::GetFullPath($NewDirectory)
 if ([IO.Path]::GetRelativePath($root,$dest).Replace('\','/') -notmatch '^build/[^/]' -or (Test-Path -LiteralPath $dest)) {
     throw 'Select a new directory under build/.'
 }
-if ($IsMacOS -and $CompilerSha256 -ne 'e78c4657f8cf0e3dde13ed68b65759aab4144fa6e2f7fa965314dba8b83dc054') {
+if ($IsMacOS -and $CompilerSha256 -ne 'd99d7a0664460c2260b47bd28f0dc7b06dec147e7f0ba47c56256e5129016daa') {
     throw 'Unexpected Apple ARM64 compiler SHA256.'
 }
 $previous = $env:CWANG

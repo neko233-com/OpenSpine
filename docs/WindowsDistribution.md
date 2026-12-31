@@ -69,6 +69,16 @@ tools/BuildMacDmg.sh build/stock-mac/release/openspine "$EDITOR_SHA256" build/st
 
 EDITOR_SHA256 是经核验的编辑器摘要。脚本从根锁取得字体，打包器独立核对字体和许可摘要。打包完成并验收后清理该临时输入。Wang 写入 HFSX、APM 和 UDIF。16 MiB 卷最多容纳 15 MiB 载荷。当前 15 项包括桌面程序、Info.plist、字体、文档、许可和样例。样例在 Contents/Resources/examples。VerifyMacDmg 独立检查 CRC、只读挂载、标识、版本、文件集合、逐文件摘要、644/755 权限和卸载后摘要。
 
+## Windows 独立测试机
+
+自动验收只运行在 GitHub 的公开仓库 Windows 虚拟机。以下命令仅限没有装过 OpenSpine 的专用 Windows x64 测试机。它会实际安装、逐文件校验、运行样例、检查拒绝覆盖、卸载并确认额外工程仍在。需要一份从可信构建取得的清单和 MSI，两者的独立摘要来自校验记录。不要在日常使用的电脑上执行。
+
+```powershell
+$env:CWANG = '0'
+./tools/VerifyWindowsMsi.ps1 -IsolatedTestMachine -PackageDirectory $Directory `
+  -ExpectedMsi $ReviewedMsiSha256 -ExpectedManifest $ReviewedManifestSha256
+```
+
 ## 验收和清理
 
 ```sh

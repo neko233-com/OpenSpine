@@ -6,7 +6,7 @@ umask 077
 [ "$#" -eq 3 ] || { echo 'usage: BuildMacDmg.sh editor EXPECTED_SHA256 NEW_DIRECTORY' >&2; exit 2; }
 : "${OPENSPINE_WANG:?set OPENSPINE_WANG to the reviewed Apple ARM64 compiler}"
 [ "$(uname -sm)" = 'Darwin arm64' ] || exit 2
-[ "$(shasum -a 256 "$OPENSPINE_WANG" | cut -d' ' -f1)" = e78c4657f8cf0e3dde13ed68b65759aab4144fa6e2f7fa965314dba8b83dc054 ] || {
+[ "$(shasum -a 256 "$OPENSPINE_WANG" | cut -d' ' -f1)" = d99d7a0664460c2260b47bd28f0dc7b06dec147e7f0ba47c56256e5129016daa ] || {
     echo 'Unexpected Apple compiler digest' >&2; exit 1;
 }
 case "$3" in /*|*/../*|../*|./*|*/./*|*/|*//*) echo 'Use a new repository-relative output directory' >&2; exit 2;; esac

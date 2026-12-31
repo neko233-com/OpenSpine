@@ -15,7 +15,7 @@
 
 ## 工具链和锁
 
-当前工具链为 Wang 1.1.0 候选源码 `46006d7bcb42d063bafcc1584d32ce6c0ab0bcd5`。Apple ARM64 本地编译器 SHA-256 为 `e78c4657f8cf0e3dde13ed68b65759aab4144fa6e2f7fa965314dba8b83dc054`。独立核对目标平台、来源、版本和摘要。Windows 旧版桌面快照仍见 StockWindows.json，新打包入口需要显式提供 Windows 编译器及其独立摘要。不要替换系统工具链。
+当前工具链为 Wang 1.1.0 候选源码 `5af4aa8c2799eca2c736112249934f4b83fbed65`。Apple ARM64 本地编译器 SHA-256 为 `d99d7a0664460c2260b47bd28f0dc7b06dec147e7f0ba47c56256e5129016daa`。独立核对目标平台、来源、版本和摘要。Windows 旧版桌面快照仍见 StockWindows.json，新打包入口需要显式提供 Windows 编译器及其独立摘要。不要替换系统工具链。
 
 在仓库根目录的独立 shell 中执行以下命令。示例使用已核验的本地路径。其他机器将 OPENSPINE_WANG 指到自行核验的同一源码版本。所有子进程继承 CWANG=0。PowerShell 先设 `$env:CWANG='0'`。
 
@@ -110,7 +110,7 @@ cp -R src runtime storage tests examples wang.toml wang.lock "$work/frozen/"
 
 - 桌面入口为 `src/EditorMain.wang`。无参数打开样例，`desktop-check` 只创建内存样例，在两种尺寸下等待系统绘制修订号追上当前提交，逐块比对内容后关闭。命令退出码必须为 0，且需要两条 painted 记录。不向用户窗口注入事件。
 - Mac 应用内字体放在 `Contents/Resources/fonts`。在应用目录之外调用二进制，避免工作目录中的字体掩盖漏包。工作区探针必须同时产出三个新画面，文件缺失时检查字体、根目录和写入权限。屏幕使用逻辑点坐标，本轮未验收输入法组合文本。
-- 使用 [Windows 验收工作流](../.github/workflows/windows-msi.yml) 在独立的 Windows Server 2025 环境构建并安装。核对两个 NTFS 目标、全部成员、HKCU 路径、样例、冲突和卸载后的额外工程。工作流不上传安装包。分别记录源码提交、编译器摘要、安装包摘要和运行环境。
+- 使用 [Windows 验收工作流](../.github/workflows/windows-msi.yml) 在独立的 Windows Server 2025 环境构建并安装。核对两个 NTFS 目标、全部成员、HKCU 路径、样例、冲突和卸载后的额外工程。默认只记录结果。显式选择 deliver_msi 时，仅传递已通过验收的单个 MSI，保留期一天。取回后核对安装日志、清单和包摘要，清理本轮临时传递副本。分别记录源码提交、编译器摘要、安装包摘要和运行环境。
 - MSI 1603 先看失败动作附近的安装服务诊断。检查 _Tables、_Columns 与业务表的编码主键顺序，特别是重复使用字符串编号的 AppSearch。只调整行序，保留每个动作原有的 Sequence 和 Condition。布局变化需更新包 GUID 种子。
 
 ## 故障处理与交付

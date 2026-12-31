@@ -1,6 +1,6 @@
 # OpenSpine 0.2.0 stock desktop build
 
-Wang 1.1.0 46006d7b supplies the Apple ARM64 AppKit CPU window and the
+Wang 1.1.0 5af4aa8c supplies the Apple ARM64 AppKit CPU window and the
 Windows x64 Win32 CPU window. Both use the same Wang editor, 128/256 pixel
 tiles and bundled Noto Sans SC. Follow [installer builds](WindowsDistribution.md)
 for the exact package procedure. Run `openspine desktop-check` on the installed
