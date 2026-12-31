@@ -19,6 +19,20 @@ These clips come from [Reveal.json](examples/Starfall/Reveal.json) and [Live.jso
 
 For a full-body drawing on a transparent or flat background, try `CWANG=0 sh tools/BuildBattle.sh examples/Vesper/Portrait.png build/portrait --auto`. Review the ten sections, adjust the six cuts in `Guides.json`, then pass it back with `--guides`. This draft needs review at the joints. The live equipment demo uses the separate 19-mesh duelist rig.
 
+## Motion gallery
+
+| [Fox trot](examples/Motion/animal.motion) | [Boss warning and dive](examples/Motion/monster.motion) |
+| :---: | :---: |
+| ![Fox with alternating diagonal leg pairs](docs/Motion/animal.gif) | ![A winged eye telegraphs a dive](docs/Motion/monster.gif) |
+| [Charge indicator](examples/Motion/ui.motion) | [Impact effect](examples/Motion/vfx.motion) |
+| ![Gem and charge bar fill and confirm](docs/Motion/ui.gif) | ![Orbiting arcs, flash and shards](docs/Motion/vfx.gif) |
+
+[Lighthouse at dusk](examples/Motion/scene.motion) uses separate tracks for the hills, headland, shore, reflection and boat.
+
+![A sailboat passes the lighthouse at sunset](docs/Motion/scene.gif)
+
+Run `CWANG=0 sh .agents/skills/spine-character/scripts/make.sh gallery build/gallery` from the checkout. The [authoring guide](examples/Motion/README.md) covers editable SPX output, replacing individual parts with PNGs, changing a key by name and sampling a single frame. The [skill](.agents/skills/spine-character/SKILL.md) also covers character art and card reveals.
+
 ## Vesper in motion
 
 Each GIF plays two clips from [Field.spx](examples/Vesper/Field.spx), facing right and left. All twelve clips share one 656 × 656 page and 19 weighted meshes.

@@ -14,6 +14,20 @@ OpenSpine 是用 Wang 编写的二维骨骼动画编辑器。它编辑原生 SPX
 
 普通透明底或纯色底单人全身图可试跑 `CWANG=0 sh tools/BuildBattle.sh examples/Vesper/Portrait.png build/portrait --auto`。先审查十块拆件的关节，再调 `Guides.json` 中的六条分界，用 `--guides` 重建。实时换装演示使用下方的 19 网格持械模板。
 
+## 动画样例
+
+| [动物 · 月下狐狸](examples/Motion/animal.motion) | [怪物 · 守望翼兽](examples/Motion/monster.motion) |
+| :---: | :---: |
+| ![狐狸四足交替小跑](docs/Motion/animal.gif) | ![翼兽展开预警后俯冲](docs/Motion/monster.gif) |
+| [UI · 蓄能确认](examples/Motion/ui.motion) | [特效 · 星芒爆发](examples/Motion/vfx.motion) |
+| ![宝石按下、蓄能并确认](docs/Motion/ui.gif) | ![光弧聚拢、爆发和消散](docs/Motion/vfx.gif) |
+
+[场景 · 灯塔黄昏](examples/Motion/scene.motion) 将远山、岬角、近岸、倒影和帆船分别设为独立轨道。
+
+![日落时的灯塔与帆船](docs/Motion/scene.gif)
+
+在仓库根目录执行 `CWANG=0 sh .agents/skills/spine-character/scripts/make.sh gallery build/gallery` 即可重建五个样例。[制作手册](examples/Motion/README.md)说明如何替换部件 PNG、修改指定关键帧和预览单帧。[spine-character](.agents/skills/spine-character/SKILL.md) 还提供人物、抽卡和多对象镜头的制作流程。
+
 ## 暮星的六组战斗动作
 
 每张 GIF 同时播放向右和向左的两个片段。动图取自 [Field.spx](examples/Vesper/Field.spx) 的 19 个网格，12 段动画共用一张 656 × 656 图集。

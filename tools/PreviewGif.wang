@@ -1,0 +1,59 @@
+import Image;
+import "../src/Formats.wang" as Formats;
+
+// A sequence-wide palette keeps flashes, ink and edge colours stable.
+// WangImage owns GIF encoding and the independent decode pass.
+fn Difference(a:int32,b:int32)->int32{
+    const x=a/65536-b/65536;const y=a/256%256-b/256%256;const z=a%256-b%256;
+    return x*x+y*y+z*z;
+}
+fn RGB(data:bytes,index:int32)->int32{
+    return data[4*index]*65536+data[4*index+1]*256+data[4*index+2];
+}
+pub fn Gif(frames:[Formats.Frame])->bytes{
+    AssertEq(frames.Len(),20);
+    for i in 0..20{Assert(frames[i].Width==480&&frames[i].Height==216&&frames[i].Pixels.Len()==414720);}
+    var colors=[0x111220,0xfff4df,0xffda96,0xece6e7,0x0d101f,0x19182a,0xffffff,0x100716,0xff346c];
+    for pass in 0..4{
+        const limits=[1500,570,200,50];
+        for i in 0..18000{
+            if(colors.Len()==256){break;}
+            const rgb=RGB(frames[i%frames.Len()].Pixels,i*3571%103680);
+            var fresh=true;
+            for j in 0..colors.Len(){if(Difference(colors[j],rgb)<limits[pass]){fresh=false;break;}}
+            if(fresh){colors.Push(rgb);}
+        }
+    }
+    const palette=Bytes.New(768);
+    for i in 0..colors.Len(){
+        palette[i*3]=colors[i]/65536;palette[i*3+1]=colors[i]/256%256;palette[i*3+2]=colors[i]%256;
+    }
+    const gif=Image.NewGifIndexedWriter(480,216,frames.Len(),0,palette,8388608,100000000);
+    Assert(gif.Ready());
+    const seen=Bytes.New(32768);const table=Bytes.New(32768);
+    var indices:[bytes]=[];
+    for i in 0..frames.Len(){
+        const pixels=Bytes.New(103680);
+        for j in 0..103680{
+            const rgb=RGB(frames[i].Pixels,j);
+            const key=rgb/524288*1024+rgb/2048%32*32+rgb/8%32;
+            if(seen[key]==0){
+                var best=200000;
+                for n in 0..colors.Len(){
+                    const d=Difference(rgb,colors[n]);
+                    if(d<best){best=d;table[key]=n;}
+                }
+                seen[key]=1;
+            }
+            pixels[j]=table[key];
+        }
+        Assert(gif.Append(pixels,10));indices.Push(pixels);
+    }
+    const out=gif.Finish();Assert(out.Ok);
+    const check=Image.NewGifAnimation(out.Data,103680,8388608,100000000,20,0);Assert(check.Ready());
+    for i in 0..frames.Len(){
+        const f=check.Next();Assert(f.Ok&&f.Index==i&&f.DelayCs==10);
+        for j in 0..103680{Assert(RGB(f.Data,j)==colors[indices[i][j]]&&f.Data[4*j+3]==255);}
+    }
+    Assert(check.Next().Done);check.Close();return out.Data;
+}

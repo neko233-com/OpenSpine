@@ -1,0 +1,212 @@
+// Author small cutout rigs in local screen coordinates. The only runtime
+// products are standard SPX transforms, rigid meshes and one RGBA page.
+import "../runtime/src/Project.wang" as P;
+import Utf8;
+
+pub class Draft{Model:P.Model;Pixels:bytes;Width:int32;Height:int32;Background:int32;}
+class Shape{Kind:string;Ink:int32;XY:[int32];L:int32;T:int32;R:int32;B:int32;}
+class Layer{Shapes:[Shape];L:int32;T:int32;R:int32;B:int32;}
+
+fn Num(s:string)->int32{
+    const b=s.AsBytes();Assert(b.Len()>0&&b.Len()<=5);
+    var i=0;var sign=1;if(b[0]==45){i=1;sign= -1;}
+    Assert(i<b.Len());
+    var n=0;
+    while(i<b.Len()){Assert(b[i]>=48&&b[i]<=57);n=n*10+b[i]-48;i+=1;}
+    Assert(n<=2000&&ToString(n*sign)==s);return n*sign;
+}
+
+pub fn Time(s:string)->float64{
+    const ms=Num(s);Assert(ms>=0);return (ms as float64)/1000.0;
+}
+
+pub fn PartName(id:string)->bool{
+    const b=id.AsBytes();if(b.Len()<1||b.Len()>48){return false;}
+    for i in 0..b.Len(){
+        const c=b[i];
+        if((c>=65&&c<=90)||(c>=97&&c<=122)||c==95||(i>0&&c>=48&&c<=57)){continue;}
+        return false;
+    }
+    return true;
+}
+
+fn Ink(s:string)->int32{
+    const b=s.ToLower().AsBytes();AssertEq(b.Len(),6);
+    var n=0;for i in 0..6{
+        var d=b[i]-48;
+        if(b[i]>=97&&b[i]<=102){d=b[i]-87;}else{Assert(d>=0&&d<=9);}
+        n=n*16+d;
+    }
+    return n;
+}
+
+fn ReadShape(f:[string])->Shape{
+    const op=f.Get(0);
+    Assert(f.Len()>=6&&f.Len()<=66&&f.Len()%2==0);
+    const pts:[int32]=[];
+    for j in 2..f.Len(){pts.Push(Num(f.Get(j)));}
+    var l=pts[0];var t=pts[1];var r=l;var b=t;
+    if(op=="poly"){
+        Assert(pts.Len()>=6);
+        for j in 1..pts.Len()/2{
+            const x=pts[2*j];const y=pts[2*j+1];
+            if(x<l){l=x;}if(x>r){r=x;}if(y<t){t=y;}if(y>b){b=y;}
+        }
+    }else{
+        Assert((op=="box"||op=="oval")&&pts.Len()==4&&pts[2]>0&&pts[3]>0);
+        r+=pts[2];b+=pts[3];
+        if(op=="oval"){l-=pts[2];t-=pts[3];}
+    }
+    Assert(r>l&&b>t&&r-l<=760&&b-t<=500);
+    return new Shape{Kind:op,Ink:Ink(f.Get(1)),XY:pts,L:l,T:t,R:r,B:b};
+}
+
+fn Inside(s:Shape,x:int32,y:int32)->bool{
+    if(s.Kind=="box"){return true;}
+    const p=s.XY;
+    if(s.Kind=="oval"){
+        const a=(2*(x-p[0])+1) as int64;const b=(2*(y-p[1])+1) as int64;
+        const w=p[2] as int64;const h=p[3] as int64;
+        return a*a*h*h+b*b*w*w<=4*w*w*h*h;
+    }
+    var odd=false;var j=p.Len()-2;
+    for i in 0..p.Len()/2{
+        const k=i*2;const dy=p[k+1]-p[j+1];
+        if((p[k+1]>y)!=(p[j+1]>y)){
+            const cross=(p[k]-p[j])*(2*(y-p[j+1])+1)-dy*(2*(x-p[j])+1);
+            if((cross>0&&dy>0)||(cross<0&&dy<0)){odd=!odd;}
+        }
+        j=k;
+    }
+    return odd;
+}
+
+fn Quad(id:string,bone:int32,a:Layer)->P.MeshSlot{
+    const mesh=new P.MeshSlot{Id:id,Name:id,AssetPath:"Atlas.png",Vertices:[],Indices:[0,1,2,2,1,3]};
+    for i in 0..4{
+        var x=a.L;var y=a.T;if(i%2==1){x=a.R;}if(i>=2){y=a.B;}
+        const bind=new P.MeshInfluence{BoneIndex:bone,X:x as float64,Y: -1.0*(y as float64),WeightUnits:1000000};
+        mesh.Vertices.Push(new P.MeshVertex{U:(i%2) as float64,V:(i/2) as float64,Influences:[bind]});
+    }
+    return mesh;
+}
+
+fn Find(m:P.Model,id:string)->int32{
+    for i in 0..m.Bones.Len(){if(m.Bones[i].Name==id){return i;}}return -1;
+}
+
+pub fn Build(text:string)->Draft{
+    const raw=text.AsBytes();
+    Assert(raw.Len()<=65536&&Utf8.first_error(raw)<0&&text.EndsWith("\n"));
+    const lines=text.Replace("\r\n","\n").Split("\n");Assert(lines.Len()<=1024);
+    const header=lines.Get(0).Split(" ");
+    Assert(header.Len()==4&&header.Get(0)=="motion"&&header.Get(1)=="1");
+    const m=P.NewEmpty(header.Get(2));
+    const clip=new P.Clip{Name:"Play",Duration:2.0,Keys:[]};m.Clips.Push(clip);
+    const layers:[Layer]=[];
+    const seed=Crypto.Sha256("motion/1/"+m.Name).Substr(0,32);
+    m.BoneGuidSeed=seed;
+    m.Bones.Push(new P.Bone{Name:"Root",Parent: -1,X:0.0,Y:0.0,Rotation:0.0,Length:0.0});
+    m.BoneGuids.Push(P.GenerateBoneGuid(seed,1,"Root"));
+    var work=0;var last= -1;
+    for i in 1..lines.Len(){
+        const line=lines.Get(i);
+        if(line==""||line.StartsWith("#")){continue;}
+        const f=line.Split(" ");const op=f.Get(0);
+        if(op=="part"){
+            Assert(f.Len()==5&&layers.Len()<48);
+            const name=f.Get(1);var parent=Find(m,f.Get(2));
+            Assert(PartName(name)&&Find(m,name)<0&&(parent>0||f.Get(2)=="-"));
+            for j in 0..m.Bones.Len(){Assert(m.Bones[j].Name.ToLower()!=name.ToLower());}
+            var x=Num(f.Get(3));var y=Num(f.Get(4));
+            if(parent<0){parent=0;x-=240;y-=108;}
+            m.Bones.Push(new P.Bone{Name:name,Parent:parent,X:x as float64,Y:(-y) as float64,Rotation:0.0,Length:8.0});
+            m.BoneGuids.Push(P.GenerateBoneGuid(seed,1,name));
+            layers.Push(new Layer{Shapes:[],L:4000,T:4000,R: -4000,B: -4000});
+            last= -1;
+        }else if(op=="key"){
+            Assert((f.Len()==5||f.Len()==7)&&layers.Len()>0&&clip.Keys.Len()<256);
+            const index=m.Bones.Len()-1;const b=m.Bones[index];const ms=Num(f.Get(1));
+            Assert(ms>last&&(last>=0||ms==0));last=ms;
+            const time=(ms as float64)/1000.0;
+            clip.Keys.Push(new P.Key{BoneIndex:index,Time:time,X:b.X+(Num(f.Get(2)) as float64),
+                Y:b.Y-(Num(f.Get(3)) as float64),Rotation:(-Num(f.Get(4))) as float64,StepMask:0});
+            for axis in 0..2{
+                var pct=100;if(f.Len()==7){pct=Num(f.Get(5+axis));}
+                Assert(pct>=1&&pct<=400);
+                m.ScaleKeys.Push(new P.ScaleKey{ClipIndex:0,BoneIndex:index,Axis:axis,Time:time,
+                    Source:false,Step:false,Value:(pct as float64)/100.0});
+            }
+        }else{
+            Assert(layers.Len()>0);
+            const a=layers[layers.Len()-1];const s=ReadShape(f);
+            work+=(s.R-s.L)*(s.B-s.T)*s.XY.Len();Assert(work<=12000000);
+            if(s.L<a.L){a.L=s.L;}if(s.R>a.R){a.R=s.R;}
+            if(s.T<a.T){a.T=s.T;}if(s.B>a.B){a.B=s.B;}
+            a.Shapes.Push(s);
+        }
+    }
+    Assert(clip.Keys.Len()>1);
+    const page=Bytes.New(768*512*4);
+    // Pack below existing edges without changing the draw order.
+    var height=0;
+    var skyline:[int32]=[];
+    for column in 0..768{skyline.Push(0);}
+    for i in 0..layers.Len(){
+        const a=layers[i];if(a.Shapes.Len()==0){continue;}
+        const w=a.R-a.L;const h=a.B-a.T;
+        Assert(w<=766&&h<=510);
+        var x=1;var y=513;
+        var start=0;
+        while(start+w+2<=768){
+            var top=0;var next=start+1;
+            for col in start..start+w+2{
+                if(skyline[col]>=top){top=skyline[col];next=col+1;}
+            }
+            if(top+1<y){x=start+1;y=top+1;}
+            if(top==0){break;}
+            start=next;
+        }
+        if(y+h>=512){Panic("Motion atlas exceeds 768 x 512");}
+        for col in x-1..x+w+1{skyline[col]=y+h+1;}
+        if(y+h+1>height){height=y+h+1;}
+        var painted=false;
+        for j in 0..a.Shapes.Len(){
+            const s=a.Shapes[j];
+            for py in s.T..s.B{for px in s.L..s.R{
+                if(!Inside(s,px,py)){continue;}
+                const d=((y+py-a.T)*768+x+px-a.L)*4;
+                page[d]=s.Ink/65536;page[d+1]=s.Ink/256%256;page[d+2]=s.Ink%256;page[d+3]=255;
+                painted=true;
+            }}
+        }
+        Assert(painted);
+        const id=m.Bones[i+1].Name;
+        m.Meshes.Push(Quad(id,i+1,a));m.DrawOrder.Push(id);
+        m.Atlas.Push(new P.AtlasRect{Id:id,X:x,Y:y,Width:w,Height:h,OriginalWidth:0,OriginalHeight:0,OffsetX:0,OffsetY:0,Rotation:0});
+    }
+    Assert(m.Meshes.Len()>0);m.BoneGuidNext=m.Bones.Len()+1;
+    const pixels=page.Slice(0,height*768*4);
+    const guid=Crypto.Sha256Hex(Crypto.HexEncode(pixels)).Substr(0,32);
+    m.AssetRevision=1;m.Assets.Push(new P.AssetRecord{Guid:guid,Path:"Atlas.png"});
+    for i in 0..m.Meshes.Len(){Assert(m.BindAssetPath(m.Meshes[i].Id,"Atlas.png"));}
+    AssertEq(P.Validate(m),"");
+    return new Draft{Model:m,Pixels:pixels,Width:768,Height:height,Background:Ink(header.Get(3))};
+}
+
+// A key is identified by part name and timestamp. Keep comments and CRLF intact.
+pub fn Patch(text:string,expected:string,part:string,row:string)->string{
+    if(text.AsBytes().Len()>65536||Crypto.Sha256(text)!=expected||row.Contains("\n")||row.Contains("\r")){return "";}
+    const f=row.Split(" ");if((f.Len()!=5&&f.Len()!=7)||f.Get(0)!="key"){return "";}
+    const lines=text.Split("\n");var active=false;var found=false;var output="";
+    for i in 0..lines.Len(){
+        var line=lines.Get(i);
+        if(line.StartsWith("part ")){const p=line.Split(" ");active=p.Len()==5&&p.Get(1)==part;}
+        if(active&&line.StartsWith("key "+f.Get(1)+" ")){
+            if(found){return "";}found=true;
+            if(line.EndsWith("\r")){line=row+"\r";}else{line=row;}
+        }
+        if(i>0){output+="\n";}output+=line;
+    }
+    if(!found){return "";}return output;
+}

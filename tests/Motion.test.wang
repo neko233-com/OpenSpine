@@ -1,0 +1,50 @@
+import "../tools/MotionRecipe.wang" as Motion;
+import "../runtime/src/Project.wang" as P;
+
+fn Source()->string{
+    return "motion 1 Kite 191330\n# Local y points down\npart Stick - 240 108\n"+
+        "box 123456 -1 -2 2 4\nkey 0 0 0 0\nkey 1000 6 0 0\n"+
+        "part Wing Stick 2 3\npoly ffccee 0 0 6 0 0 6\noval cc0000 2 2 1 1\n"+
+        "key 0 0 0 0\nkey 1000 0 2 30 150 80\n";
+}
+
+@Test
+fn MotionLocalTransformsAndAtlas(){
+    const rig=Motion.Build(Source());const m=rig.Model;
+    AssertEq(P.Validate(m),"");AssertEq(m.Bones.Len(),3);AssertEq(m.Meshes.Len(),2);
+    AssertEq(m.Bones[2].Parent,1);
+    const pose=P.Evaluate(m,0,1.0);
+    AssertEq(pose[2].X,8.0);AssertEq(pose[2].Y,-5.0);Assert(Math.Abs(pose[2].Rotation+30.0)<0.000001);
+    const a=m.Atlas[0];const b=m.Atlas[1];
+    Assert(a.X+a.Width<b.X||a.Y+a.Height<b.Y);
+    const first=(a.Y*rig.Width+a.X)*4;const second=(b.Y*rig.Width+b.X)*4;
+    AssertEq(rig.Pixels[first],18);AssertEq(rig.Pixels[first+3],255);
+    AssertEq(rig.Pixels[first-1],0);
+    AssertEq(rig.Pixels[second+3],255);
+    AssertEq(rig.Pixels[second+4*(5*rig.Width+5)+3],0);
+    const read=P.Decode(P.Encode(m));Assert(read.Ok);AssertEq(P.Encode(read.Value),P.Encode(m));
+    AssertEq(P.AttachmentAssetGuid(m,"Wing"),m.Assets[0].Guid);
+}
+
+@Test
+fn PatchPreservesUnrelatedRowsAndIdentity(){
+    const raw=Source().Replace("\n","\r\n");const sha=Crypto.Sha256(raw);
+    const row="key 1000 -4 1 22 95 96";
+    const next=Motion.Patch(raw,sha,"Wing",row);
+    AssertEq(next,raw.Replace("key 1000 0 2 30 150 80",row));
+    const before=Motion.Build(raw);const after=Motion.Build(next);
+    Assert(before.Pixels==after.Pixels);
+    AssertEq(P.BoneGuid(before.Model,2),P.BoneGuid(after.Model,2));
+    AssertEq(P.Evaluate(after.Model,0,1.0)[2].X,4.0);
+    AssertEq(Motion.Patch(next,sha,"Wing",row),"");
+    AssertEq(Motion.Patch(raw,sha,"Bad",row),"");
+    AssertEq(Motion.Patch(raw,sha,"Wing","key 7 0 0 0"),"");
+    AssertEq(Motion.Patch(raw,sha,"Wing",row+"\npart X - 1 1"),"");
+}
+
+@Test
+fn MotionNamesAndTime(){
+    Assert(Motion.PartName("Fin_02"));
+    Assert(!Motion.PartName("../suit")&&!Motion.PartName("")&&!Motion.PartName("a\\b"));
+    AssertEq(Motion.Time("1250"),1.25);
+}

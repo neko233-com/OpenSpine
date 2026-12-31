@@ -1,11 +1,41 @@
 ---
 name: spine-character
-description: 从单张原画拆件补画并审查左右待机、移动、攻击、受击、技能和死亡动画。适用于可编辑的 Spine 风格立绘、Q 版战斗小人、运行时换武器和换装、布娃娃碰撞、关节权重、移动端预算、抽卡亮相、大型 UI 动画分块审片和场景局部修改。提供 OpenSpine SPX 与场景 JSON 实例。
+description: 制作、调试和审查 Spine 风格二维动画。用于人形立绘与战斗小人、动物步态、怪物和 Boss 攻击、游戏 UI 动效、技能特效、抽卡演出、视差场景。支持单张人物原画拆件补画、换装、布娃娃、OpenSpine SPX 与场景局部修改、动图审片和移动端预算评估。
 ---
 
-# 角色原画、绑定与动作验收
+# Spine 动画制作与审片
 
 先读用户的最新意见和现有工程，找出要改的是造型、动作意图、运行开销还是交付格式。工作室名只用于描述画面目标。拆解镜头、轮廓、材质、明暗、节奏等可检查的特征。创作原创角色，使用用户提供或获准使用的资产。不要下载商业游戏的模型来换皮。
+
+## 先选动作对象
+
+只读本次需要的分支。已有工程优先保留原骨架、尺寸、部件名和时间基。用户没有要求重做时，先定位要动的部件和前后关键姿势。单纯网站布局、静态海报和安装器不走这个流程。
+
+| 用户意图 | 模式和制作依据 | 第一项检查 |
+| --- | --- | --- |
+| 人物立绘、Q 版战斗、左右六动作 | [画材与人物](references/illustration.md)、[human 或 human-auto](references/battle.md) | 身体比例、手势、持械侧 |
+| 宠物、四足、飞鸟、鱼、蛇 | [animal](references/animal.md) | 支撑相、关节方向、附肢延迟 |
+| 怪物、Boss、蓄力、冲撞、阶段变化 | [monster](references/monster.md) | 预警与命中窗口、弱点位置 |
+| 按钮、进度、确认、面板、HUD | [ui](references/ui.md) | 锚点、输入反馈、取消与重入 |
+| 法阵、斩击、爆发、拖尾、环境粒子 | [vfx](references/vfx.md) | 主峰、遮挡和透明覆盖 |
+| 抽卡、稀有度亮相、大 UI 分块 | [gacha](references/stage.md) | 抽取结果、可跳过节点和文字宽度 |
+| 海景、视差、天气、可循环背景 | [scene](references/scene.md) | 视差次序、画外余量和接缝 |
+| 换装、换武器、物理击飞 | [battle](references/equipment.md) | 实例隔离和接触 |
+
+多个对象同镜头先读[组合与交接](references/composition.md)。按主动作安排时间，再接子轨。若需求超出预设，按部件拓扑创建新的工程，明确哪些部分需要宿主实现。
+
+## 生成、修改、验证
+
+OpenSpine 从仓库根按 [Agent 手册](../../../docs/AgentGuide.md) 核对锁和 Wang。保持 `CWANG=0`，只走项目视觉接口。以下命令运行[制作脚本](scripts/make.sh)，示例用公开素材。处理用户素材时显式传入源路径，缺少素材时说明示例的用途。
+
+```sh
+export CWANG=0
+make_spine=.agents/skills/spine-character/scripts/make.sh
+sh "$make_spine" animal build/fox
+sh "$make_spine" gallery build/motion-gallery
+```
+
+五种 `.motion` 模板可按 [工程与调试手册](../../../examples/Motion/README.md) 换同名透明 PNG、按部件改关键帧、单帧复查。用 `Parts.tsv` 对照尺寸和枢轴，核对 `Audit.txt` 及动图，交付源文件和所有外部画材。原画自动拆件仅用于下方人物流程。非人形单张画先标出遮挡、关节、运动轮廓并准备分层画材，不要强套人物模板。
 
 ## 单图战斗角色入口
 
@@ -33,4 +63,4 @@ description: 从单张原画拆件补画并审查左右待机、移动、攻击�
 
 ## OpenSpine 实例
 
-在 OpenSpine 仓库根运行，使用 AGENTS.md 和 docs/AgentGuide.md 核验过的 Wang。先看 examples/Vesper/README.md，再看 tests/Vesper.test.wang 的实际断言。需要做新角色时替换假设和阈值，别复制暮星的时间线。参考资料和适用边界见 [公开来源](references/sources.md)。
+人物用例见 [暮星](../../../examples/Vesper/README.md) 和 [角色测试](../../../tests/Vesper.test.wang)。新角色需要重新标定比例和预算。通用部件测试见 [Motion.test.wang](../../../tests/Motion.test.wang)。参考资料和适用边界见 [公开来源](references/sources.md)。
