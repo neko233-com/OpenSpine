@@ -2,15 +2,33 @@
 // provider fixture. No production input injection or global key logger.
 // Expected system composition: nihao Space, zhongwen 1, ni Escape.
 import FileSystem;
+import OperatingSystem;
+import Input;
 import "../src/Desktop.wang" as Desktop;
 import "../src/Editor.wang" as Editor;
 import "../src/EditorState.wang" as State;
 
+fn Observation(sequence:int64,kind:int32,text:string,usage:int32,modifiers:int32)->Input.InputEvent{
+    return new Input.InputEvent{Kind:kind,Flags:0,Modifiers:modifiers,Sequence:sequence,
+        TimeMicros:sequence,XQ8:0,YQ8:0,A:usage,B:0,C:0,D:0,Text:text};
+}
+
 fn main(){
-    const packet=FileSystem.read_byte_buf_limited("pinyin.wgie",20528);
+    const args=OperatingSystem.args();
+    Assert(args.Len()==0||(args.Len()==1&&args[0]=="--synthetic"));
     const view=Desktop.Memory(960,640);
     const state=State.Create();const preview=Editor.NewPreview();
-    Assert(!view.close&&packet.ok&&view.host.Replay(packet.data));
+    Assert(!view.close);
+    if(args.Len()==0){
+        const packet=FileSystem.read_byte_buf_limited("pinyin.wgie",20528);
+        Assert(packet.ok&&view.host.Replay(packet.data));
+    }else{
+        const events:List<Input.InputEvent> = [
+            Observation(1,8,"ni hao",6,0),Observation(2,7,"你好",0,0),
+            Observation(3,8,"zhong wen",9,0),Observation(4,7,"中文",0,0),
+            Observation(5,8,"ni",2,0),Observation(6,9,"",0,0)];
+        Assert(view.host.Replay(Input.Encode(1,0,0,events).Data));
+    }
     Assert(state.EnableBoneGuids()&&state.BeginBoneRename());
     const old=state.AssetDraft.AsBytes().AsString();
     view.edit.Bind("assetDraft",state.AssetDraft);view.edit.SelectAll();
@@ -31,11 +49,23 @@ fn main(){
         Editor.Draw(view,state,"",preview);view.Present();Assert(!view.close);
     }
     Assert(cancelled&&!composing&&commits==2&&state.AssetDraft=="你好中文");
-    Assert(view.edit.Apply(90,true,false,"",128)&&view.edit.value=="你好");
-    Assert(view.edit.Apply(90,true,true,"",128)&&view.edit.value==state.AssetDraft);
-    Assert(state.CommitAsset()&&state.Model.Bones[state.Bone].Name=="你好中文");
-    state.Undo();Assert(state.Model.Bones[state.Bone].Name==old);
-    state.Redo();Assert(state.Model.Bones[state.Bone].Name=="你好中文");
-    preview.Clear(view);view.CloseMemory();
-    Io.Println("System Pinyin WGIE: Space, numeric choice, cancellation, draft and project history passed");
+    // Start a separate input surface for the editor shortcuts. Never
+    // attribute these deterministic keys to a system input source.
+    view.CloseMemory();
+    const keyboard=Desktop.Memory(960,640);Assert(!keyboard.close);
+    const keys:List<Input.InputEvent> = [
+        Observation(1,5,"",29,2),Observation(2,5,"",29,3),
+        Observation(3,5,"",40,0),Observation(4,5,"",29,2),Observation(5,5,"",29,3)];
+    keyboard.edit=view.edit;
+    Assert(keyboard.host.Replay(Input.Encode(1,0,0,keys).Data));
+    for i in 1..6{
+        Assert(keyboard.PollReplay()&&Editor.DispatchInput(keyboard,state,"",preview)==1);
+        if(i==1){Assert(state.AssetDraft=="你好"&&state.Model.Bones[state.Bone].Name==old);}
+        if(i==2){Assert(state.AssetDraft=="你好中文"&&state.AssetMode==5);}
+        if(i==3||i==5){Assert(state.AssetMode==0&&state.Model.Bones[state.Bone].Name=="你好中文");}
+        if(i==4){Assert(state.Model.Bones[state.Bone].Name==old);}
+    }
+    preview.Clear(keyboard);keyboard.CloseMemory();
+    if(args.Len()==0){Io.Println("Pinyin WGIE file, draft and project history passed");}
+    else{Io.Println("Synthetic composition and shortcut replay passed");}
 }

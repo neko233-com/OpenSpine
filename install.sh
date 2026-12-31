@@ -45,7 +45,7 @@ if [ -z "$package" ]; then
 fi
 case "$package" in /*) ;; *) package="$PWD/$package";; esac
 case "$package" in *.dmg) ;; *) exit 2;; esac
-if [ -z "$sha" ]; then sha=78a962a211677ba20f0e946bd1d28ceb4ce33c3f7b6726f4faf9e50f9c18fe05; fi
+if [ -z "$sha" ]; then sha=bb81ee72656bae6cbbb36177952c0f2b60e82d9994735373e7779053842cae71; fi
 [ -f "$package" ] && [ ! -L "$package" ] && [ "$(shasum -a 256 < "$package" | cut -d' ' -f1)" = "$sha" ] ||
     { echo 'Missing DMG or unexpected SHA256.' >&2; exit 1; }
 if [ -n "$link" ]; then

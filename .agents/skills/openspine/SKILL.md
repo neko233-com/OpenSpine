@@ -200,3 +200,10 @@ provider check. Verify field-local undo independently of project history.
 Check the sealed ICNS, neko233-com.openspine identity, repeat install and
 modified target refusal. Pair the Windows MSI and manifest pins in both
 PowerShell entry points. Keep only the current installers and their records.
+
+SystemPinyinProbe --synthetic needs only the locked font under fonts/.
+Its default mode requires the temporary isolated provider pinyin.wgie.
+Never substitute the synthetic mode as proof of a system input method.
+Build tests/AppIconProbe.wang and pass the installed Resources/OpenSpine.icns
+path relative to the selected working root. Check seven decoded PNG levels,
+the transparent corners, white joints and blue bars and two malformed inputs.

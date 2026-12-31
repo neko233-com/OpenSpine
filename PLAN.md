@@ -9,12 +9,14 @@ fixtures are original synthetic bounded data.
 
 [MSI and DMG](docs/WindowsDistribution.md) are the only distribution formats.
 Use Wang 1.1.0 at e0fd00e9 with explicit `CWANG=0` and the v3 Installer
-and Dmg aliases at cb9a424. The frozen Apple ARM64 application at 5b21723 passed
-258/258 VM and 258/258 native across 74 files. The packaging project
+and Dmg aliases at cb9a424. The frozen Apple ARM64 application at 59324ef passed
+260/260 VM and 260/260 native across 74 files. The packaging project
 passed 7/7 VM and native, the CAB profile passed 3/3 in each mode and
 native MSI admission passed 2/2. The installed macOS executable passed
 CLI/MCP byte comparison for 10 exports and 15 conversions with an empty
-tool search path.
+tool search path. Upstream Wang ef883da7 changes maintainer tooling,
+platform release policy and a Win64 FFI test. The compiler and stock
+provider sources used here match that revision.
 
 - Apple AppKit callbacks now report marked text, UTF-8 selection, commit
   and cancellation. The Wang editor draws the span and publishes a logical
@@ -22,22 +24,36 @@ tool search path.
   incomplete frames, anchor-only frames, cancellation and readback.
   DesktopShortcutProbe checks selection pixels, pointer placement, clipping,
   preedit underline, cancellation, committed Chinese text, GUID rename and
-  project undo/redo. A separate local window rendered 48 animation frames.
-  These tests exercise callbacks and synthetic events. System input source
-  candidate selection by a human and surrounding-text reconversion remain open.
-- [Windows Server 2025 acceptance](https://github.com/neko233-com/OpenSpine/actions/runs/52941210303)
+  project undo/redo. Left and Right now step a 30 fps preview grid, Shift
+  jumps to adjacent selected-bone keys and Home/End follow clip boundaries.
+- The isolated Apple provider used the enabled system Simplified Pinyin
+  input source with synthetic key codes sent directly to its own view.
+  Space selected 你好, numeric choice 1 selected 中文 and Escape cancelled
+  the next marked span. The previous input source was restored. Replay
+  of the resulting WGIE packet through SystemPinyinProbe confirmed two
+  commits, cancellation, field-local undo and redo, GUID rename and project
+  undo and redo. Use --synthetic to check the editor independently. Manual
+  keyboard use, visual inspection of candidate placement, other input methods
+  and surrounding-text reconversion remain separate checks.
+- [Windows Server 2025 acceptance](https://github.com/neko233-com/OpenSpine/actions/runs/52943716092)
   installed the MSI through PowerShell on NTFS at the default D drive and
   a custom path with spaces. Read-only preflight and wrong hash refusal passed.
   Both runs checked 16 hashes, ProductState, HKCU location,
-  self-check, sample, conflict refusal and uninstall preserving an extra SPX.
+  self-check, sample, repeat no-op, wrong manifest refusal and uninstall
+  preserving an extra SPX.
   The hosted VM verified a new JSON receipt against both digests.
   Independent CAB readback verified 468 blocks and 16 payload hashes.
   C-only selection passed a separate PowerShell function check.
   A dedicated physical PC remains open. The manual verifier
   requires a disposable machine and independently reviewed installer and
   manifest digests. Use the Windows-produced and installed MSI for delivery.
-- Apple ARM64 GUI, CLI and MCP share one binary. The 16.81 MB DMG has 15
-  payload members plus CodeResources. Wang creates the ad hoc SHA-256
+- Apple ARM64 GUI, CLI and MCP share one binary. The 16.81 MB DMG has 16
+  payload members plus CodeResources. The bundle identifier and seal use
+  neko233-com.openspine. AppIconProbe decodes all seven ICNS PNG sizes
+  with WangImage, checks transparency and two landmarks and rejects
+  truncation or a corrupt chunk length. Repeated installs kept the same
+  bundle directory, executable and command link. Modified copies were
+  refused. Wang creates the ad hoc SHA-256
   application seal. Apple verifies the mounted image, permissions, exact
   member identities and strict application seal. A changed resource fails
   verification. Default and custom installs, symlink launch, LaunchServices,

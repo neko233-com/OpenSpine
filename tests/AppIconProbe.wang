@@ -1,0 +1,39 @@
+// Read the released icon, not the generator's intermediate RGBA buffers.
+import Image;
+import Binary;
+import FileSystem;
+import OperatingSystem;
+
+fn Inspect(data:bytes)->bool{
+    if(data.Len()<8||data.Slice(0,4)!=b"icns"||Binary.read_be(data,4,4)!=data.Len()){return false;}
+    const types=["icp4","icp5","icp6","ic07","ic08","ic09","ic10"];
+    var size:int32=16;var at:int32=8;
+    for name in types{
+        if(data.Len()-at<8||data.Slice(at,at+4)!=name.AsBytes()){return false;}
+        const length=Binary.read_be(data,at+4,4);
+        if(length<16||length>data.Len()-at){return false;}
+        const next=at+(length as int32);
+        const image=Image.DecodePngRgba8(data.Slice(at+8,next),1048576,8388608,100000000);
+        if(!image.Ok||image.Width!=size||image.Height!=size||image.Data.Len()!=4*size*size){return false;}
+        const rgba=image.Data;
+        const joint=((size*11/16)*size+size*5/16)*4;
+        const bar=((size*11/16)*size+size/2)*4;
+        // The 16 px bar covers three of the four vertical subsamples.
+        if(rgba[3]!=0||rgba[joint+3]!=255||rgba[bar+3]!=255){return false;}
+        if(size==16){
+            if(rgba[joint]!=239||rgba[bar]!=24||rgba[bar+2]!=197){return false;}
+        }else if(rgba[joint]!=255||rgba[bar]!=28||rgba[bar+2]!=248){return false;}
+        at=next;size*=2;
+    }
+    return at==data.Len();
+}
+
+fn main(){
+    const args=OperatingSystem.args();Assert(args.Len()==1);
+    const source=FileSystem.read_byte_buf_limited(args[0],524288);
+    Assert(source.ok&&Inspect(source.data));
+    Assert(!Inspect(source.data.Slice(0,source.data.Len()-1)));
+    Binary.write_be(source.data,12,4,4294967295);
+    Assert(!Inspect(source.data));
+    Io.Println("Seven ICNS PNG levels verified including alpha, joint and bar pixels");
+}
