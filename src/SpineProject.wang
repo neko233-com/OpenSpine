@@ -1,0 +1,135 @@
+// Source-preserving project edits. Never send skeleton data to this codec.
+// Wire observations: neko233-com/spine233-file-parser (see docs/SpineProject.md).
+import Deflate;
+import FileSystem;
+import Binary;
+
+pub class Clip{ Name:string; Offset:int32; }
+pub class Directory{ Error:string; Version:string; Clips:[Clip]; }
+pub class Result{ Error:string; Report:string; Data:bytes; }
+fn Failed(s:string)->Result{return new Result{Error:s,Report:"",Data:b""};}
+fn Invalid(s:string)->Directory{return new Directory{Error:s,Version:"",Clips:[]};}
+fn Match(d:bytes,at:int32,pattern:bytes)->bool{
+    if(at<0||at+pattern.Len()>d.Len()){return false;}
+    for i in 0..pattern.Len(){if(d[at+i]!=pattern[i]){return false;}}
+    return true;
+}
+fn NameAt(d:bytes,at:int32)->string{
+    for j in 0..63{
+        if(at+j>=d.Len()){break;}
+        const c=d[at+j];const v=c%128;
+        if(v<32||v>126){break;}
+        if(c>=128){
+            if(j==0){break;}
+            const copy=d.Slice(at,at+j+1);copy[j]=v;return copy.AsString();
+        }
+    }
+    return "";
+}
+// Recognize a single, complete animation map. Descriptors repeat on every
+// entry in the 4.3.00 wire layout. 4.3.26 carries a typed value preamble.
+pub fn DirectoryOf(d:bytes)->Directory{
+    if(d.Len()<96||d.Len()>1048576||!Match(d,0,Crypto.HexDecodeBytes("3fb020b020"))){
+        return Invalid("unsupported Spine project envelope");
+    }
+    const version=NameAt(d,5);const latest=version=="4.3.26";
+    if(!latest&&version!="4.3.00"){return Invalid("unsupported project layout: "+version);}
+    if(!Match(d,11,Crypto.HexDecodeBytes("01011b000f01010b01"))||!Match(d,d.Len()-4,Bytes.New(4))){
+        return Invalid("expected a complete single-skeleton 4.3 project");
+    }
+    const map=Crypto.HexDecodeBytes("070f01");const type=Crypto.HexDecodeBytes("12010a");
+    const record=Crypto.HexDecodeBytes("12010a00030101");const value=Crypto.HexDecodeBytes("020f01");
+    const key=Crypto.HexDecodeBytes("0101");const meta=Crypto.HexDecodeBytes("0501090003");
+    const tail=Crypto.HexDecodeBytes("0a1e01");
+    var first= -1;var count=0;
+    for i in 20..d.Len()-10{
+        if(d[i]!=7||!Match(d,i,map)){continue;}
+        var n=d[i+3];var next=i+4;
+        if(n>=128){n=n%128+128*d[next];if(d[next]==0||d[next]>=128){continue;}next+=1;}
+        if(n==0||n>512||!Match(d,next,type)){continue;}
+        if(first>=0){return Invalid("ambiguous project animation directory");}
+        first=next;count=n;
+    }
+    if(first<0){return Invalid("no supported animation map");}
+    var clips:[Clip]=[];var seen:Map<string,bool> = Map.New();
+    var cursor=first;if(latest){cursor+=3;}
+    while(cursor<d.Len()-5){
+        var at= -1;
+        if(!latest&&d[cursor]==18&&Match(d,cursor,record)){at=cursor+7;}
+        if(latest&&d[cursor]==1&&Match(d,cursor,key)){at=cursor+2;}
+        cursor+=1;if(at<0){continue;}
+        const name=NameAt(d,at);if(name==""){continue;}
+        const end=at+name.AsBytes().Len();
+        if(latest){
+            if(!Match(d,end,meta)||!Match(d,end+6,tail)||d[end+5]>1){continue;}
+        }else if(!Match(d,end,value)){continue;}
+        if(clips.Len()==0&&((latest&&at!=first+5)||(!latest&&at!=first+7))){return Invalid("unrecognized first animation");}
+        if(seen.Has(name.ToLower())||clips.Len()>=count){return Invalid("duplicate or ambiguous animation record");}
+        seen.Set(name.ToLower(),true);clips.Push(new Clip{Name:name,Offset:at});cursor=end+3;
+    }
+    if(clips.Len()!=count){return Invalid("incomplete animation directory");}
+    return new Directory{Error:"",Version:version,Clips:clips};
+}
+fn Report(d:Directory,digest:string)->string{
+    const obj=Json.Object();const names=Json.Array();
+    for i in 0..d.Clips.Len(){Json.Push(names,Json.FromString(d.Clips[i].Name));}
+    Json.Set(obj,"animations",names);Json.Set(obj,"version",Json.FromString(d.Version));
+    Json.Set(obj,"payloadSha256",Json.FromString(digest));return Json.Stringify(obj);
+}
+fn CheckName(name:string)->bool{
+    const raw=name.AsBytes();if(raw.Len()<2||raw.Len()>63){return false;}
+    for i in 0..raw.Len(){
+        const c=raw[i];
+        if(!(c>=65&&c<=90||c>=97&&c<=122||c>=48&&c<=57||c==45||c==95)){return false;}
+    }
+    return true;
+}
+pub fn Process(data:bytes,write:bool,digest:string,old:string,next:string)->Result{
+    if(data.Len()<1||data.Len()>1048576){return Failed("project compressed size limit");}
+    const unpack=Deflate.InflateRawLimited(Crypto.HexEncode(data),-1,1048576);
+    if(!unpack.Ok||unpack.ConsumedBytes!=data.Len()){return Failed("invalid or trailing project stream");}
+    const source=Crypto.HexDecodeBytes(unpack.Hex);const directory=DirectoryOf(source);
+    if(directory.Error!=""){return Failed(directory.Error);}
+    const hash=Crypto.Sha256Hex(unpack.Hex);
+    if(!write){return new Result{Error:"",Report:Report(directory,hash),Data:b""};}
+    if(hash!=digest){return Failed("stale project payload SHA-256");}
+    if(!CheckName(next)||old==next||old.AsBytes().Len()!=next.AsBytes().Len()){
+        return Failed("expected a different equal-length ASCII animation ID");
+    }
+    var index= -1;
+    for i in 0..directory.Clips.Len(){
+        const c=directory.Clips[i];if(c.Name==old){index=i;}
+        if(c.Name.ToLower()==next.ToLower()&&c.Name!=old){return Failed("animation name collision");}
+    }
+    if(index<0){return Failed("missing source animation");}
+    const at=directory.Clips[index].Offset;const size=next.AsBytes().Len();
+    const edited=source.Slice(0,source.Len());
+    if(!Binary.copy(edited,at,next.AsBytes(),0,size)){return Failed("animation write failed");}
+    edited[at+size-1]+=128;
+    const result=DirectoryOf(edited);
+    if(result.Error!=""||result.Clips.Len()!=directory.Clips.Len()){return Failed("project reparse failed");}
+    for i in 0..result.Clips.Len(){
+        var expect=directory.Clips[i].Name;if(i==index){expect=next;}
+        if(result.Clips[i].Offset!=directory.Clips[i].Offset||result.Clips[i].Name!=expect){return Failed("project record mismatch");}
+    }
+    for i in 0..source.Len(){
+        if((i<at||i>=at+size)&&source[i]!=edited[i]){return Failed("unexpected project change");}
+    }
+    const hex=Crypto.HexEncode(edited);const pack=Deflate.CompressRaw(hex);
+    if(!pack.Ok||pack.OutputBytes>1048576){return Failed("project compression failed");}
+    const verify=Deflate.InflateRawLimited(pack.Hex,source.Len(),1048576);
+    if(!verify.Ok||verify.Hex!=hex||verify.ConsumedBytes!=pack.OutputBytes){return Failed("project verification failed");}
+    return new Result{Error:"",Report:Report(result,Crypto.Sha256Hex(hex)),Data:Crypto.HexDecodeBytes(pack.Hex)};
+}
+pub fn Run(path:string,output:string,write:bool,digest:string,old:string,next:string)->Result{
+    if(!path.EndsWith(".spine")||path.AsBytes().Len()>4096){return Failed("expected existing .spine project");}
+    if(write&&(!output.EndsWith(".spine")||output.AsBytes().Len()>4096||FileSystem.exists(output))){
+        return Failed("expected new .spine output");
+    }
+    const file=FileSystem.read_byte_buf_limited_large(path,1048576);if(!file.ok){return Failed("project read failed");}
+    const result=Process(file.data,write,digest,old,next);
+    if(result.Error==""&&write&&!Json.AsBool(Json.Get(Sys.FsWriteByteBufNewAtomic(output,result.Data),"ok"))){
+        return Failed("project publication refused");
+    }
+    return result;
+}

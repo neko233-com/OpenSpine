@@ -1,0 +1,74 @@
+// Read the outputs of the synthetic exchange through the public SPX codec.
+// Check specific semantics after serialization, independent of generated IDs.
+import OperatingSystem;
+import FileSystem;
+import Image;
+import "../runtime/src/Project.wang" as P;
+
+fn Check(path:string,baked:bool,root:string){
+    const result=P.Load(path);Assert(result.Ok);
+    const m=result.Value;AssertEq(m.Bones.Len(),6);
+    AssertEq(m.Skins.Len(),2);AssertEq(m.Skins[1].Name,"Winter");
+    AssertEq(m.Ik.Len(),1);AssertEq(m.Ik[0].Bend,1);AssertEq(P.IkTargetBone(m,"Reach"),3);
+    AssertEq(m.TransformConstraints.Len(),1);const follow=m.TransformConstraints[0];
+    Assert(follow.Local&&follow.OffsetX==3.0&&follow.MixX==0.5);
+    AssertEq(m.PhysicsConstraints.Len(),1);AssertEq(m.PhysicsConstraints[0].Strength,100.0);
+    AssertEq(m.Clips[0].Keys[1].X,17.0);
+    AssertEq(m.Meshes.Len(),1);const mesh=m.Meshes[0];
+    AssertEq(mesh.Indices.Len(),12);AssertEq(mesh.Vertices.Len(),5);
+    var center=0;
+    if(baked){
+        center=4;AssertEq(m.MeshMetadata[0].EdgeScale,2);AssertEq(m.MeshMetadata[0].Hull,4);AssertEq(m.MeshMetadata[0].Edges.Len(),16);
+        AssertEq(m.SkinKeys.Len(),84);AssertEq(m.Slots.Len(),76);
+        AssertEq(m.SlotGroups[0].Id,"FxBehind");AssertEq(m.SlotGroups[3].Id,"FxFront");
+        for i in 0..m.Slots.Len()+1{
+            var asset=mesh.AssetPath;if(i<m.Slots.Len()){asset=m.Slots[i].AssetPath;}
+            Assert(asset.StartsWith("images/")&&!asset.Contains(".."));
+            const png=FileSystem.read_byte_buf_limited_large(root+"/"+asset+".png",8388608);Assert(png.ok);
+            const decoded=Image.DecodePngRgba8(png.data,4194304,8388608,1000000000);Assert(decoded.Ok);
+            if(asset.StartsWith("images/Fx")){
+                AssertEq(m.Slots[i].Width,(decoded.Width as float64)*2.0);
+                AssertEq(m.Slots[i].Height,(decoded.Height as float64)*2.0);
+            }
+        }
+    }else{AssertEq(m.SkinKeys.Len(),4);}
+    const v=mesh.Vertices[center];AssertEq(v.U,0.5);AssertEq(v.V,0.5);
+    AssertEq(v.Influences.Len(),2);AssertEq(v.Influences[0].WeightUnits,750000);
+    AssertEq(v.Influences[1].WeightUnits,250000);AssertEq(v.Influences[1].BoneIndex,2);
+    AssertEq(m.DeformKeys.Len(),3);const mid=m.DeformKeys[1];AssertEq(mid.Time,1.0);
+    AssertEq(mid.Values.Len(),12);
+    for i in 0..12{
+        var expected=0.0;
+        if(i>=center*2&&i<center*2+4){expected=(i-center*2+2) as float64;}
+        AssertEq(mid.Values[i],expected);
+    }
+    // Binary and JSON enumerate slot timelines in different orders.
+    const times=[0.0,0.5,1.5,2.0];const names=["Sword","Staff","","Sword"];
+    var hand=0;var front=0;var behind=0;var visible=0;
+    for i in 0..m.SkinKeys.Len(){
+        const key=m.SkinKeys[i];
+        var name="";
+        if(key.PlaceholderId!=""){
+            name="?";
+            for j in 0..m.SkinPlaceholders.Len(){
+                const ph=m.SkinPlaceholders[j];if(ph.Id==key.PlaceholderId){name=ph.Name;}
+            }
+        }
+        if(key.GroupId=="FxFront"||key.GroupId=="FxBehind"){
+            var frame=behind;
+            if(key.GroupId=="FxFront"){frame=front;front+=1;}else{behind+=1;}
+            Assert(Math.Abs(key.Time-(frame as float64)/20.0)<0.000001);
+            if(name!=""){AssertEq(name,key.GroupId+"_"+ToString(frame));visible+=1;}
+            continue;
+        }
+        AssertEq(key.GroupId,"Hand");Assert(hand<4);AssertEq(key.Time,times[hand]);
+        AssertEq(name,names[hand]);hand+=1;
+    }
+    AssertEq(hand,4);if(baked){AssertEq(front,40);AssertEq(behind,40);AssertEq(visible,72);}
+}
+fn main(){
+    const args=OperatingSystem.args();AssertEq(args.Len(),1);const dir=args[0];
+    Check(dir+"/binary.spx",false,dir);Check(dir+"/loose.spx",true,dir+"/out");
+    Check(dir+"/baked.spx",true,dir+"/out");
+    Io.Println("Verified 4.3 binary and loose JSON round trips, weighted deform, constraints, skins, swap, 77 PNGs and 84 attachment keys.");
+}

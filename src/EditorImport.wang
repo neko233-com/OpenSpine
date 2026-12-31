@@ -241,13 +241,14 @@ fn ImportMultiSkins(scan:JsonWire.Scan,slots:int32,skins:int32,model:Project.Mod
                     const mesh=ImportMesh(scan,entry,id,bone,model.Bones.Len(),prefix);if(!mesh.Ok || result.Meshes.Len()>=32){return RegionFailure("unsupported skin mesh");}
                     result.Meshes.Push(mesh.Value);result.Layouts.Push(mesh.Layout);if(mesh.Metadata.Mask>0){result.Metadata.Push(mesh.Metadata);}
                 }else{
-                    const region=Strictjson.Object(scan,entry.Value,"type|path|x|y|rotation|width|height|color");const kind=Strictjson.FieldAt(region,"type");
+                    const region=Strictjson.Object(scan,entry.Value,"type|path|x|y|rotation|width|height|color|scaleX|scaleY");const kind=Strictjson.FieldAt(region,"type");
                     if(!region.Ok || (kind>=0 && Strictjson.Text(scan,kind)!="region") || result.Slots.Len()>=256){return RegionFailure("unsupported skin attachment type");}
                     const path=Strictjson.Text(scan,Strictjson.FieldAt(region,"path"));const local=FileSystem.virtual_path(path);if(path=="" || !local.ok || local.value!=path){return RegionFailure("invalid skin relative asset path");}
                     const x=Strictjson.Numeric(scan,Strictjson.FieldAt(region,"x"),0.0);const y=Strictjson.Numeric(scan,Strictjson.FieldAt(region,"y"),0.0);const rot=Strictjson.Numeric(scan,Strictjson.FieldAt(region,"rotation"),0.0);
                     const w=Strictjson.Numeric(scan,Strictjson.FieldAt(region,"width"),0.0);const h=Strictjson.Numeric(scan,Strictjson.FieldAt(region,"height"),0.0);
-                    if(!x.Ok || !y.Ok || !rot.Ok || !w.Ok || !h.Ok){return RegionFailure("invalid skin region geometry");}
-                    result.Slots.Push(new Project.RegionSlot{Id:id,Name:entry.Name,BoneIndex:bone,AssetPath:prefix+path,X:x.Value,Y:y.Value,Rotation:rot.Value,Width:w.Value,Height:h.Value});
+                    const regionX=Strictjson.Numeric(scan,Strictjson.FieldAt(region,"scaleX"),1.0);const regionY=Strictjson.Numeric(scan,Strictjson.FieldAt(region,"scaleY"),1.0);
+                    if(!regionX.Ok||!regionY.Ok||regionX.Value<=0.0||regionY.Value<=0.0||!x.Ok || !y.Ok || !rot.Ok || !w.Ok || !h.Ok){return RegionFailure("invalid skin region geometry");}
+                    result.Slots.Push(new Project.RegionSlot{Id:id,Name:entry.Name,BoneIndex:bone,AssetPath:prefix+path,X:x.Value,Y:y.Value,Rotation:rot.Value,Width:w.Value*regionX.Value,Height:h.Value*regionY.Value});
                 }
                 members.Push(id);result.Order.Push(id);result.Variants.Push(new Project.SkinVariant{SkinId:source.Record.Id,PlaceholderId:placeholder,GeometryId:id});
             }
@@ -321,14 +322,15 @@ fn ImportRegions(scan:JsonWire.Scan,slots:int32,skins:int32,model:Project.Model,
                 meshes.Push(mesh.Value);layouts.Push(mesh.Layout);if(mesh.Metadata.Mask>0){metadata.Push(mesh.Metadata);}members.Push(id);order.Push(id);if(entry.Name==reference){setup=id;}continue;
             }
             if(regions.Len()>=256){return RegionFailure("native region count limit");}
-            const region=Strictjson.Object(scan,entry.Value,"type|path|x|y|rotation|width|height|color");
+            const region=Strictjson.Object(scan,entry.Value,"type|path|x|y|rotation|width|height|color|scaleX|scaleY");
             const kind=Strictjson.FieldAt(region,"type");if(!region.Ok || (kind>=0 && Strictjson.Text(scan,kind)!="region")){return RegionFailure("unsupported alternate attachment fields/type");}
             const path=Strictjson.Text(scan,Strictjson.FieldAt(region,"path"));const local=FileSystem.virtual_path(path);
             if(path=="" || !local.ok || local.value!=path){return RegionFailure("invalid region relative asset path");}
             const x=Strictjson.Numeric(scan,Strictjson.FieldAt(region,"x"),0.0);const y=Strictjson.Numeric(scan,Strictjson.FieldAt(region,"y"),0.0);
             const rotation=Strictjson.Numeric(scan,Strictjson.FieldAt(region,"rotation"),0.0);const width=Strictjson.Numeric(scan,Strictjson.FieldAt(region,"width"),0.0);const height=Strictjson.Numeric(scan,Strictjson.FieldAt(region,"height"),0.0);
-            if(!x.Ok || !y.Ok || !rotation.Ok || !width.Ok || !height.Ok){return RegionFailure("invalid region geometry");}
-            regions.Push(new Project.RegionSlot{Id:id,Name:entry.Name,BoneIndex:bone,AssetPath:prefix+path,X:x.Value,Y:y.Value,Rotation:rotation.Value,Width:width.Value,Height:height.Value});
+            const regionX=Strictjson.Numeric(scan,Strictjson.FieldAt(region,"scaleX"),1.0);const regionY=Strictjson.Numeric(scan,Strictjson.FieldAt(region,"scaleY"),1.0);
+            if(!regionX.Ok||!regionY.Ok||regionX.Value<=0.0||regionY.Value<=0.0||!x.Ok || !y.Ok || !rotation.Ok || !width.Ok || !height.Ok){return RegionFailure("invalid region geometry");}
+            regions.Push(new Project.RegionSlot{Id:id,Name:entry.Name,BoneIndex:bone,AssetPath:prefix+path,X:x.Value,Y:y.Value,Rotation:rotation.Value,Width:width.Value*regionX.Value,Height:height.Value*regionY.Value});
             members.Push(id);order.Push(id);if(entry.Name==reference){setup=id;}
         }
         if(reference!="" && setup=="" && !hasPath){return RegionFailure("setup attachment missing from default skin");}
@@ -1027,7 +1029,7 @@ fn SourceIkConstraints(scan:JsonWire.Scan,index:int32,m:Project.Model,version:st
         }
         if(elementKind=="transform"){
             if(result.Transform.Len()>=32){return SourceIkFailure();}
-            const fields=Strictjson.Object(scan,i,"type|name|source|target|bones|mixRotate|mixX|mixY|mixScaleX|mixScaleY|mixShearY|offsetRotation|offsetX|offsetY|offsetScaleX|offsetScaleY|offsetShearY|relative|local|properties|skin|order|rotateMix|translateMix|scaleMix|shearMix");
+            const fields=Strictjson.Object(scan,i,"type|name|source|target|bones|mixRotate|mixX|mixY|mixScaleX|mixScaleY|mixShearY|offsetRotation|offsetX|offsetY|offsetScaleX|offsetScaleY|offsetShearY|relative|local|properties|localSource|localTarget|additive|rotation|x|y|scaleX|scaleY|shearY|skin|order|rotateMix|translateMix|scaleMix|shearMix");
             if(!fields.Ok){return SourceIkFailure();}
             const id=Strictjson.Text(scan,Strictjson.FieldAt(fields,"name"));if(id==""){return SourceIkFailure();}
             var sourceName=Strictjson.Text(scan,Strictjson.FieldAt(fields,"source"));if(sourceName==""){sourceName=Strictjson.Text(scan,Strictjson.FieldAt(fields,"target"));}
@@ -1035,15 +1037,36 @@ fn SourceIkConstraints(scan:JsonWire.Scan,index:int32,m:Project.Model,version:st
             const bones=SourceBoneList(scan,Strictjson.FieldAt(fields,"bones"),m,source);if(!bones.Ok){return SourceIkFailure();}
             const skinAt=Strictjson.FieldAt(fields,"skin");if(skinAt>=0&&Strictjson.Raw(scan,skinAt)!="false"){return SourceIkFailure();}
             const propAt=Strictjson.FieldAt(fields,"properties");if(propAt>=0&&Strictjson.Kind(scan,propAt)!="object_start"){return SourceIkFailure();}
-            const relative=SourceBoolField(scan,fields,"relative",false);const local=SourceBoolField(scan,fields,"local",false);if(!relative.Ok||!local.Ok){return SourceIkFailure();}
+            const modern=propAt>=0&&!Strictjson.EmptyOrAbsent(scan,propAt,"object");
+            if(!modern&&(Strictjson.FieldAt(fields,"additive")>=0||Strictjson.FieldAt(fields,"localSource")>=0||
+                Strictjson.FieldAt(fields,"localTarget")>=0||Strictjson.FieldAt(fields,"rotation")>=0||
+                Strictjson.FieldAt(fields,"x")>=0||Strictjson.FieldAt(fields,"y")>=0||Strictjson.FieldAt(fields,"scaleX")>=0||
+                Strictjson.FieldAt(fields,"scaleY")>=0||Strictjson.FieldAt(fields,"shearY")>=0)){return SourceIkFailure();}
+            var rel="relative";var loc="local";var offsets=["offsetRotation","offsetX","offsetY","offsetScaleX","offsetScaleY","offsetShearY"];
+            if(modern){
+                for alias in ["relative","local","offsetRotation","offsetX","offsetY","offsetScaleX","offsetScaleY","offsetShearY"]{
+                    if(Strictjson.FieldAt(fields,alias)>=0){return SourceIkFailure();}
+                }
+                const props=Strictjson.Object(scan,propAt,"rotate|x|y|scaleX|scaleY|shearY");
+                if(!props.Ok||props.Value.Len()!=6){return SourceIkFailure();}
+                for axis in ["rotate","x","y","scaleX","scaleY","shearY"]{
+                    const entry=Strictjson.Object(scan,Strictjson.FieldAt(props,axis),"to");
+                    const links=Strictjson.Object(scan,Strictjson.FieldAt(entry,"to"),axis);
+                    if(!entry.Ok||!links.Ok||links.Value.Len()!=1||!Strictjson.EmptyOrAbsent(scan,links.Value[0].Value,"object")){return SourceIkFailure();}
+                }
+                rel="additive";loc="localSource";offsets=["rotation","x","y","scaleX","scaleY","shearY"];
+            }
+            const relative=SourceBoolField(scan,fields,rel,false);const local=SourceBoolField(scan,fields,loc,false);
+            const localTarget=SourceBoolField(scan,fields,"localTarget",false);
+            if(!relative.Ok||!local.Ok||!localTarget.Ok||(modern&&localTarget.Value!=local.Value)){return SourceIkFailure();}
             const mr=Strictjson.Numeric(scan,Strictjson.FieldAt(fields,"mixRotate"),Strictjson.Numeric(scan,Strictjson.FieldAt(fields,"rotateMix"),1.0).Value);
             const mx=Strictjson.Numeric(scan,Strictjson.FieldAt(fields,"mixX"),Strictjson.Numeric(scan,Strictjson.FieldAt(fields,"translateMix"),1.0).Value);
             const my=Strictjson.Numeric(scan,Strictjson.FieldAt(fields,"mixY"),Strictjson.Numeric(scan,Strictjson.FieldAt(fields,"translateMix"),1.0).Value);
             const msx=Strictjson.Numeric(scan,Strictjson.FieldAt(fields,"mixScaleX"),Strictjson.Numeric(scan,Strictjson.FieldAt(fields,"scaleMix"),1.0).Value);
             const msy=Strictjson.Numeric(scan,Strictjson.FieldAt(fields,"mixScaleY"),Strictjson.Numeric(scan,Strictjson.FieldAt(fields,"scaleMix"),1.0).Value);
             const msh=Strictjson.Numeric(scan,Strictjson.FieldAt(fields,"mixShearY"),Strictjson.Numeric(scan,Strictjson.FieldAt(fields,"shearMix"),1.0).Value);
-            const orot=Strictjson.Numeric(scan,Strictjson.FieldAt(fields,"offsetRotation"),0.0);const ox=Strictjson.Numeric(scan,Strictjson.FieldAt(fields,"offsetX"),0.0);const oy=Strictjson.Numeric(scan,Strictjson.FieldAt(fields,"offsetY"),0.0);
-            const osx=Strictjson.Numeric(scan,Strictjson.FieldAt(fields,"offsetScaleX"),0.0);const osy=Strictjson.Numeric(scan,Strictjson.FieldAt(fields,"offsetScaleY"),0.0);const osh=Strictjson.Numeric(scan,Strictjson.FieldAt(fields,"offsetShearY"),0.0);
+            const orot=Strictjson.Numeric(scan,Strictjson.FieldAt(fields,offsets[0]),0.0);const ox=Strictjson.Numeric(scan,Strictjson.FieldAt(fields,offsets[1]),0.0);const oy=Strictjson.Numeric(scan,Strictjson.FieldAt(fields,offsets[2]),0.0);
+            const osx=Strictjson.Numeric(scan,Strictjson.FieldAt(fields,offsets[3]),0.0);const osy=Strictjson.Numeric(scan,Strictjson.FieldAt(fields,offsets[4]),0.0);const osh=Strictjson.Numeric(scan,Strictjson.FieldAt(fields,offsets[5]),0.0);
             if(!mr.Ok||!mx.Ok||!my.Ok||!msx.Ok||!msy.Ok||!msh.Ok||!orot.Ok||!ox.Ok||!oy.Ok||!osx.Ok||!osy.Ok||!osh.Ok){return SourceIkFailure();}
             result.Transform.Push(new Project.TransformConstraint{Id:id,SourceBone:source,Bones:bones.Value,MixRotate:mr.Value,MixX:mx.Value,MixY:my.Value,MixScaleX:msx.Value,MixScaleY:msy.Value,MixShearY:msh.Value,OffsetRotation:orot.Value,OffsetX:ox.Value,OffsetY:oy.Value,OffsetScaleX:osx.Value,OffsetScaleY:osy.Value,OffsetShearY:osh.Value,Relative:relative.Value,Local:local.Value});
             i=Strictjson.Next(scan,i);if(Strictjson.Kind(scan,i)=="comma"){i+=1;}else if(Strictjson.Kind(scan,i)!="array_end"){return SourceIkFailure();}continue;
@@ -1113,9 +1136,19 @@ fn SourceIkConstraints(scan:JsonWire.Scan,index:int32,m:Project.Model,version:st
     return result;
 }
 pub fn ConvertLegacy(text: string) -> ImportResult {
+    return ConvertEnvelope(text,8192);
+}
+// Match the bounded Spine JSON scanner plus the fixed adapter envelope.
+// Legacy project imports retain their original token limit.
+pub fn ConvertSpineDocument(text:string)->ImportResult{
+    if(text.AsBytes().Len()>262144){return Error("Spine JSON document too large");}
+    const wrapped=r#"{"format":"spine-editor-x-project","version":1,"skeletons":[{"name":"Imported","document":"#+text+"}]}";
+    return ConvertEnvelope(wrapped,65568);
+}
+fn ConvertEnvelope(text:string,tokens:int32)->ImportResult{
     const raw = text.AsBytes();
     if (raw.Len() == 0 || raw.Len() > 1048576 || Utf8.first_error(raw) >= 0) { return Error("invalid input size or UTF-8"); }
-    const scan = JsonWire.scan_window(raw,0,raw.Len(),1048576,32,8192);
+    const scan = JsonWire.scan_window(raw,0,raw.Len(),1048576,32,tokens);
     if (!scan.ok) { return Error("invalid or unsupported JSON envelope"); }
     const root = Strictjson.Object(scan,0,"format|version|activeSkeleton|skeletons");
     if (!root.Ok || Strictjson.Text(scan,Strictjson.FieldAt(root,"format")) != "spine-editor-x-project" || Strictjson.Kind(scan,Strictjson.FieldAt(root,"version")) != "number" || Strictjson.Raw(scan,Strictjson.FieldAt(root,"version")) != "1") { return Error("unsupported envelope version, fields or format"); }

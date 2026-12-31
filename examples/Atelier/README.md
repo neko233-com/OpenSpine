@@ -8,7 +8,7 @@
 
 ## 交给 Spine 动画师
 
-给下方第一条生成命令加 `--spine` 或 `--spine-fx`，替换原有的 `--spine43`。打开输出目录下的 `Spine/Creature.spine`，一起保留 `Spine/images/`。已有工程可直接[生成新项目并回读](../../docs/SpineProject.md)。
+给下方第一条生成命令加 `--prepare43` 或 `--prepare43-fx`，替换原有的 `--spine43`。交付 `Spine/Project.json` 和同级 `images/`。已有 .spine 的局部改名见[工程手册](../../docs/SpineProject.md)。
 
 ## 发布到游戏
 

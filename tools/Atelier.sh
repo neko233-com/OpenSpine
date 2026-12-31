@@ -3,7 +3,7 @@
 set -eu
 export CWANG=0
 usage() {
-    echo 'sh tools/Atelier.sh auto|animal|right|winged ART NEW_DIR FX.opfx [--space gamma|linear] [--mask PNG] [--spine|--spine-fx|--spine43|--spine43-fx] | web DIR' >&2
+    echo 'sh tools/Atelier.sh auto|animal|right|winged ART NEW_DIR FX.opfx [--space gamma|linear] [--mask PNG] [--prepare43|--prepare43-fx|--spine43|--spine43-fx] | web DIR' >&2
     exit 2
 }
 [ "$#" -ge 2 ] && [ -r wang.lock ] || usage
@@ -35,8 +35,8 @@ while [ "$#" -gt 0 ]; do
                  shift 2 ;;
         --mask) [ "$#" -ge 2 ] && [ -z "$mask" ] && [ -f "$2" ] || usage
                 mask=$2; shift 2 ;;
-        --spine) [ "$exchange" -eq 0 ] || usage; exchange=3; shift ;;
-        --spine-fx) [ "$exchange" -eq 0 ] || usage; exchange=4; shift ;;
+        --prepare43) [ "$exchange" -eq 0 ] || usage; exchange=3; shift ;;
+        --prepare43-fx) [ "$exchange" -eq 0 ] || usage; exchange=4; shift ;;
         --spine43-fx) [ "$exchange" -eq 0 ] || usage; exchange=2; shift ;;
         --spine43) [ "$exchange" -eq 0 ] || usage; exchange=1; shift ;;
         *) usage ;;
@@ -54,8 +54,7 @@ PATH=/nonexistent "$tmp/MobileRigAudit/openspine" "$out/Creature.spx" >> "$out/A
 if [ "$exchange" -ge 3 ]; then
     set -- "$out" "$out/Spine"
     if [ "$exchange" -eq 4 ]; then set -- "$@" --bake-fx; fi
-    sh tools/SpineProject.sh "$@" > "$tmp/import.log" || exit 1
-    grep '^Verified Spine ' "$tmp/import.log"
+    sh tools/SpineProject.sh --prepare "$@" > "$tmp/import.log"
 elif [ "$exchange" -gt 0 ]; then
     set -- Creature "$out" "$out"
     if [ "$exchange" -eq 2 ]; then set -- "$@" --bake; fi
@@ -65,4 +64,4 @@ mkdir -p -- "$(dirname "$dest")"
 mkdir -- "$dest"
 mv -- "$out"/* "$dest/"
 cat "$dest/Audit.txt"
-if [ "$exchange" -ge 3 ]; then echo "$dest/Spine/Creature.spine"; fi
+if [ "$exchange" -ge 3 ]; then echo "$dest/Spine/Project.json"; fi

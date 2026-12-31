@@ -2,7 +2,7 @@
 
 ![Vesper, a duelist in a wine-red coat, alongside her left and right battle poses](docs/Vesper.jpg)
 
-OpenSpine is a Wang-native 2D animation editor, runtime and CLI. Keep the editable [SPX](docs/SPX.md), artwork and effects together. **For continued work in Spine, export a `.spine` project and its `images/` folder.** Game builds can use SPXR or the separate Spine 4.3 runtime formats.
+OpenSpine is a Wang-native 2D animation editor, runtime and CLI. Keep the editable [SPX](docs/SPX.md), artwork and effects together. [Spine 4.3 exchange](docs/SpineProject.md) supports equal-length animation renames in selected existing `.spine` files. New rigs export to JSON with PNGs. Creating a native `.spine` from SPX remains open.
 
 [简体中文](README-CN.md) · [Development plan](PLAN.md) · [SPX format](docs/SPX.md)
 
@@ -17,11 +17,11 @@ OpenSpine is a Wang-native 2D animation editor, runtime and CLI. Keep the editab
 These loops use weighted meshes and native particles with the original painted shading. The single-image workflow targets side-view quadrupeds and front-facing winged creatures. Review the masks and hidden edges before shipping.
 
 ```sh
-CWANG=0 sh tools/Atelier.sh auto examples/Atelier/Fox.png build/fox examples/Atelier/Ember.opfx --spine
+CWANG=0 sh tools/Atelier.sh auto examples/Atelier/Fox.png build/fox examples/Atelier/Ember.opfx --prepare43
 CWANG=0 sh tools/Atelier.sh web build/fox
 ```
 
-Open `build/fox/Spine/Creature.spine`. This uses your licensed Spine Professional 4.2.43 for project serialization and a separate readback. Use `--spine-fx` to include the particle animation as editable attachment keys. Without Spine, omit the flag and run `sh tools/SpineProject.sh --prepare build/fox build/import` for loose images and import JSON. [Supported rigs and verification](docs/SpineProject.md).
+The import data is in `build/fox/Spine/Project.json` with a sibling `images/` folder. Choose `--prepare43-fx` to include editable particle attachment keys. Both modes run entirely in Wang. [Native project commands and limits](docs/SpineProject.md).
 
 [Authoring and Web preview](examples/Atelier/README.md) · [Agent skill](.agents/skills/spine-character/SKILL.md) · [UI and scene recipes](examples/Motion/README.md)
 
@@ -29,14 +29,14 @@ Open `build/fox/Spine/Creature.spine`. This uses your licensed Spine Professiona
 
 Edit [Nova](examples/Atelier/Nova.opfx) in the standalone particle inspector. The browser preview sends pose and material controls to a local Wang renderer. These tools run from source.
 
-## From vector artwork to an editable Spine project
+## From vector artwork to Spine 4.3 import data
 
 ![Luna, a gold and turquoise moth animated from bound Bézier paths](docs/Atelier/Luna.gif)
 
 The Wang renderer sampled this loop from [SVG paths](examples/Vector/Luna.svg) and [five animated bones](examples/Vector/Luna.spx). Change the final density to regenerate sharper PNGs from the curves. Spine receives five meshes, with their animation intact. The SVG stays editable in the source project.
 
 ```sh
-CWANG=0 sh tools/SpineProject.sh examples/Vector/Luna.spx build/luna --vector examples/Vector/Luna.svg 3
+CWANG=0 sh tools/SpineProject.sh --prepare examples/Vector/Luna.spx build/luna --vector examples/Vector/Luna.svg 3
 ```
 
 ## Spine 4.3 runtime export

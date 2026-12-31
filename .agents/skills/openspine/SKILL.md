@@ -41,11 +41,13 @@ description: Develop or automate the OpenSpine Wang-native 2D skeleton editor an
 
 ## Editable Spine handoff
 
-Use [SpineProject.sh](../../../docs/SpineProject.md) for the supported editor
-profiles. Keep SPX and SVG as authoring sources. Verify the actual .spine using
-the installed Spine Professional 4.2.43 and a second data-only export.
-Keep its relative images folder. Report --prepare as import data only.
-Use attachment keys for authored particles. Never run an external media exporter.
+Follow the [project guide](../../../docs/SpineProject.md). Use CWANG=0 without
+the official editor or its CLI. Inspect a supported source .spine and bind
+the new equal-width animation name to its payload digest. Verify untouched
+bytes and keep relative images. SPX, SVG and particle sources stay editable.
+Use --prepare for 4.3 JSON and loose images. Test with VerifySpine43.sh.
+Report synthetic records separately from verified native project samples.
+Never present import data as a newly authored .spine.
 
 ## Atelier game delivery
 

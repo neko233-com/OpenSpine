@@ -122,7 +122,7 @@ fn IndependentAttachmentRows(m:Project.Model,editor:bool)->string{
                     // The editor uses the dimensions of each loose PNG. FX cells
                     // are authored at half resolution, so persist their scale.
                     var size=r#","width":"#+Num(r.Width)+r#","height":"#+Num(r.Height);
-                    if(editor){size=r#","scaleX":2,"scaleY":2,"width":"#+Num(r.Width/2.0)+r#","height":"#+Num(r.Height/2.0);}
+                    if(editor&&(g.Id=="FxFront"||g.Id=="FxBehind")&&r.Id.StartsWith(g.Id+"_")&&r.AssetPath==r.Id){size=r#","scaleX":2,"scaleY":2,"width":"#+Num(r.Width/2.0)+r#","height":"#+Num(r.Height/2.0);}
                     if(!firstMem){out+=",";}firstMem=false;out+=Quote(mid)+r#":{"x":"#+Num(r.X)+r#","y":"#+Num(r.Y)+r#","rotation":"#+Num(r.Rotation)+size+r#","path":"#+Quote(r.AssetPath)+"}";}
                 else if(mAt>=0){if(!firstMem){out+=",";}firstMem=false;out+=Quote(mid)+":"+AppendMeshAttachment(m,m.Meshes[mAt]);}
             }
@@ -148,7 +148,9 @@ fn IndependentAttachmentRows(m:Project.Model,editor:bool)->string{
             if(!first){out+=",";}first=false;
             out+=Quote(a.Name)+r#":{"type":"path","vertexCount":"#+ToString(a.Points.Len()/2)+r#","vertices":["#;
             for q in 0..a.Points.Len(){if(q>0){out+=",";}out+=Num(a.Points[q]);}
-            out+="]";if(a.Closed){out+=r#","closed":true"#;}out+="}";
+            out+="]";if(editor){out+=r#","constantSpeed":true,"lengths":["#;
+                for q in 0..a.Points.Len()/6{if(q>0){out+=",";}out+="0";}out+="]";}
+            if(a.Closed){out+=r#","closed":true"#;}out+="}";
         }
         out+="}";
     }
@@ -193,11 +195,11 @@ fn DeformAttachments(m:Project.Model,clip:int32)->string{
     return out+"}";
 }
 pub fn ExportSpineJson(m:Project.Model)->string {return SkeletonJson(m,false);}
-// Only for the project tool's validated mesh + half-density FX profile.
+// The loose image profile uses a separate texture per attachment.
 pub fn ExportEditorImport(m:Project.Model)->string {return SkeletonJson(m,true);}
 fn SkeletonJson(m:Project.Model,editor:bool)->string {
     var out=r#"{"skeleton":{"hash":"","spine":"4.3.26","x":0,"y":0,"width":0,"height":0},"bones":["#;
-    if(editor){out=r#"{"skeleton":{"spine":"4.2.43","fps":60,"images":"./images/"},"bones":["#;}
+    if(editor){out=r#"{"skeleton":{"spine":"4.3.26","fps":60,"images":"images/"},"bones":["#;}
     for i in 0..m.Bones.Len(){
         const b=m.Bones[i];if(i>0){out+=",";}
         out+=r#"{"name":"#+Quote(b.Name);
@@ -238,11 +240,11 @@ fn SkeletonJson(m:Project.Model,editor:bool)->string {
     for ai in 0..m.PathAttachments.Len(){const a=m.PathAttachments[ai];if(seenSlots.Has(a.Slot)){continue;}seenSlots.Set(a.Slot,true);var boneName="";if(m.Bones.Len()>0){boneName=m.Bones[0].Name;}if(!firstSlot){out+=",";}firstSlot=false;out+=r#"{"name":"#+Quote(a.Slot)+r#","bone":"#+Quote(boneName)+r#","attachment":"#+Quote(a.Name)+"}";}
     out+="]";
     if(m.EventDefinitions.Len()>0){
-        out+=r#","events":["#;
+        out+=r#","events":{"#;
         for i in 0..m.EventDefinitions.Len(){const d=m.EventDefinitions[i];if(i>0){out+=",";}
-            out+=r#"{"name":"#+Quote(d.Name)+r#","int":"#+ToString(d.Integer)+r#","float":"#+Num(d.Number)+r#","string":"#+Quote(d.Text)+"}";
+            out+=Quote(d.Name)+r#":{"int":"#+ToString(d.Integer)+r#","float":"#+Num(d.Number)+r#","string":"#+Quote(d.Text)+"}";
         }
-        out+="]";
+        out+="}";
     }
     var constraintCount=m.Ik.Len()+m.TransformConstraints.Len()+m.PathConstraints.Len()+m.PhysicsConstraints.Len();if(m.ConstraintsRaw!=""){constraintCount+=1;}
     if(constraintCount>0){
@@ -252,13 +254,26 @@ fn SkeletonJson(m:Project.Model,editor:bool)->string {
             }
             if(!firstConstraint){out+=",";}firstConstraint=false;
             out+=r#"{"type":"ik","name":"#+Quote(chain.Id)+r#","bones":["#+Quote(m.Bones[chain.Root].Name)+","+Quote(m.Bones[chain.Child].Name)+r#"],"target":"#+Quote(targetName);
-            if(chain.Bend<0){out+=r#","bendPositive":false"#;}
+            if(chain.Bend>0){out+=r#","bendPositive":false"#;}
             for k in 0..m.IkMixes.Len(){if(m.IkMixes[k].Id==chain.Id&&Math.Abs(m.IkMixes[k].Value-1.0)>0.000001){out+=r#","mix":"#+Num(m.IkMixes[k].Value);}}
             out+="}";
         }
         for i in 0..m.TransformConstraints.Len(){const c=m.TransformConstraints[i];if(!firstConstraint){out+=",";}firstConstraint=false;
             out+=r#"{"type":"transform","name":"#+Quote(c.Id)+r#","source":"#+Quote(m.Bones[c.SourceBone].Name)+r#","bones":["#;for j in 0..c.Bones.Len(){if(j>0){out+=",";}out+=Quote(m.Bones[c.Bones[j]].Name);}out+="]";
             out+=r#","mixRotate":"#+Num(c.MixRotate)+r#","mixX":"#+Num(c.MixX)+r#","mixY":"#+Num(c.MixY)+r#","mixScaleX":"#+Num(c.MixScaleX)+r#","mixScaleY":"#+Num(c.MixScaleY)+r#","mixShearY":"#+Num(c.MixShearY);
+            if(editor){
+                out+=r#","properties":{"#;
+                const axes=["rotate","x","y","scaleX","scaleY","shearY"];
+                for a in 0..axes.Len(){
+                    if(a!=0){out+=",";}
+                    out+=Quote(axes[a])+r#":{"to":{"#+Quote(axes[a])+r#":{}}}"#;
+                }
+                out+=r#"},"rotation":"#+Num(c.OffsetRotation)+r#","x":"#+Num(c.OffsetX)+r#","y":"#+Num(c.OffsetY);
+                out+=r#","scaleX":"#+Num(c.OffsetScaleX)+r#","scaleY":"#+Num(c.OffsetScaleY)+r#","shearY":"#+Num(c.OffsetShearY);
+                if(c.Relative){out+=r#","additive":true"#;}
+                if(c.Local){out+=r#","localSource":true,"localTarget":true"#;}
+                out+="}";continue;
+            }
             out+=r#","offsetRotation":"#+Num(c.OffsetRotation)+r#","offsetX":"#+Num(c.OffsetX)+r#","offsetY":"#+Num(c.OffsetY)+r#","offsetScaleX":"#+Num(c.OffsetScaleX)+r#","offsetScaleY":"#+Num(c.OffsetScaleY)+r#","offsetShearY":"#+Num(c.OffsetShearY);
             if(c.Relative){out+=r#","relative":true"#;}if(c.Local){out+=r#","local":true"#;}out+="}";
         }
@@ -294,6 +309,8 @@ fn SkeletonJson(m:Project.Model,editor:bool)->string {
             out+="}}";
         }
         out+=r#"],"animations":{"#;
+    }else if(editor&&independent==""){
+        out+=r#","skins":[],"animations":{"#;
     }else{
         out+=r#","skins":[{"name":"default","attachments":{"#+independent+r#"}}],"animations":{"#;
     }
@@ -383,7 +400,25 @@ fn SkeletonJson(m:Project.Model,editor:bool)->string {
         var hasEvents=false;for k in 0..m.EventKeys.Len(){if(m.EventKeys[k].ClipIndex==c){hasEvents=true;}}
         if(hasEvents){out+=r#","events":["#;var fe=true;for k in 0..m.EventKeys.Len(){const kk=m.EventKeys[k];if(kk.ClipIndex!=c){continue;}if(!fe){out+=",";}fe=false;out+=r#"{"time":"#+Num(kk.Time)+r#","name":"#+Quote(kk.Name);if(kk.OverrideMask%2!=0){out+=r#","int":"#+ToString(kk.Integer);}if((kk.OverrideMask/2)%2!=0){out+=r#","float":"#+Num(kk.Number);}if((kk.OverrideMask/4)%2!=0){out+=r#","string":"#+Quote(kk.Text);}out+="}";}out+="]";}
         out+=DeformAttachments(m,c);
-        out+=RawConstraintFields(m,m.Clips[c].Name);
+        const extras=RawConstraintFields(m,m.Clips[c].Name);
+        if(!extras.Contains(r#""ik":"#)){
+            var wrote=false;
+            for j in 0..m.Ik.Len(){
+                const chain=m.Ik[j];if(!Project.IkHasTrack(m,c,chain.Id,2)){continue;}
+                if(wrote){out+=",";}else{out+=r#","ik":{"#;wrote=true;}
+                out+=Quote(chain.Id)+":[";var first=true;
+                for k in 0..m.IkKeys.Len(){
+                    const key=m.IkKeys[k];if(key.ClipIndex!=c||key.Id!=chain.Id||key.Channel!=2){continue;}
+                    if(!first){out+=",";}first=false;
+                    out+=r#"{"time":"#+Num(key.Time)+r#","mix":"#+Num(key.Value);
+                    if(chain.Bend>0){out+=r#","bendPositive":false"#;}
+                    if(key.Step){out+=r#","curve":"stepped""#;}out+="}";
+                }
+                out+="]";
+            }
+            if(wrote){out+="}";}
+        }
+        out+=extras;
         out+="}";
     }
     out+="}";out+="}";

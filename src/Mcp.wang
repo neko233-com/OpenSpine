@@ -11,6 +11,7 @@ import "./Interchange.wang" as Interchange;
 import "./Formats.wang" as Formats;
 import "./ImageConvert.wang" as ImageConvert;
 import "./SpineBinary.wang" as Spinebin;
+import "./SpineProject.wang" as NativeSpine;
 import "./SpineJson.wang" as Spinejson;
 import "./Edit.wang" as Edit;
 
@@ -21,6 +22,7 @@ fn Tool(name:string,description:string,properties:string)->json {
     else if(name=="openspine_set_color_space"){required=r#"["path","output","space"]"#;}
     else if(name=="openspine_convert_image"){required=r#"["path","output"]"#;}
     else if(name=="openspine_export_media"){required=r#"["path","output","format"]"#;}
+    else if(name=="openspine_export_spine_project"){required=r#"["path","output","payloadSha256","clip","newClip"]"#;}
     else if(name=="openspine_export_vector"){required=r#"["path","art","output","clip","time","scale"]"#;}
     else if(name=="openspine_export_workspace"){required=r#"["path","output","font","mode"]"#;}
     const schema=Json.Parse(r#"{"type":"object","properties":"#+properties+r#","required":"#+required+r#"}"#);
@@ -30,6 +32,8 @@ fn ToolsResult()->json {
     const list=Json.Array();
     Json.Push(list,Tool("openspine_validate","Validate a .spx project file.",r#"{"path":{"type":"string","description":"Path to .spx"}}"#));
     Json.Push(list,Tool("openspine_set_color_space","Write a new native project with gamma or linear RGB math. Preserve sRGB artwork and data maps.",r#"{"path":{"type":"string"},"output":{"type":"string"},"space":{"type":"string","enum":["gamma","linear"]}}"#));
+    Json.Push(list,Tool("openspine_inspect_spine_project","Inspect an existing supported .spine animation map and obtain the payload digest.",r#"{"path":{"type":"string"}}"#));
+    Json.Push(list,Tool("openspine_export_spine_project","Write a new .spine from an existing project, renaming one equal-width animation. Use the inspected payload digest.",r#"{"path":{"type":"string"},"output":{"type":"string"},"payloadSha256":{"type":"string"},"clip":{"type":"string"},"newClip":{"type":"string"}}"#));
     Json.Push(list,Tool("openspine_inspect","Return bone/slot/clip/key counts of a .spx Project.",r#"{"path":{"type":"string","description":"Path to .spx"}}"#));
     Json.Push(list,Tool("openspine_export_spine_json","Export Spine-compatible 4.3 skeleton JSON.",r#"{"path":{"type":"string","description":"Input .spx"},"output":{"type":"string","description":"New .json path"}}"#));
     Json.Push(list,Tool("openspine_export_offline_html","Export standalone offline HTML viewer.",r#"{"path":{"type":"string","description":"Input .spx"},"output":{"type":"string","description":"New .html path"},"clip":{"type":"string","description":"Optional clip name"}}"#));
@@ -121,6 +125,10 @@ fn CallResult(name:string,args:json)->json {
     if(name=="openspine_convert_image"){
         const dest=ArgString(args,"output");const error=ImageConvert.Convert(path,dest);
         if(error!=""){return TextResult(error,true);}return TextResult("converted still image -> "+dest,false);
+    }
+    if(name=="openspine_inspect_spine_project"||name=="openspine_export_spine_project"){
+        const result=NativeSpine.Run(path,ArgString(args,"output"),name=="openspine_export_spine_project",ArgString(args,"payloadSha256"),ArgString(args,"clip"),ArgString(args,"newClip"));
+        if(result.Error!=""){return TextResult(result.Error,true);}return TextResult(result.Report,false);
     }
     if(name=="openspine_export_vector"){
         if(!Json.Has(args,"time")||Json.Type(Json.Get(args,"scale"))!="int"||ArgFloat(args,"scale")<1.0||ArgFloat(args,"scale")>64.0){
@@ -244,7 +252,7 @@ fn CallResult(name:string,args:json)->json {
         if(!loaded.Ok){return TextResult(loaded.Error,true);}const output=ArgString(args,"output");const format=ArgString(args,"format").ToLower();if(output==""||!Formats.Supported(format)){return TextResult("missing output or unsupported format",true);}const frames=Formats.RenderFrames(loaded.Value,64,64);if(frames.Len()==0){return TextResult("no frames",true);}const media=Formats.Encode(format,frames);if(!media.Ok){return TextResult(media.Error,true);}if(FileSystem.exists(output)){return TextResult("output exists",true);}const written=Sys.FsWriteByteBufNewAtomic(output,media.Data);if(!Json.AsBool(Json.Get(written,"ok"))){return TextResult("write failed",true);}return TextResult("exported "+media.Format+" "+ToString(media.Width)+"x"+ToString(media.Height)+" "+ToString(media.Frames)+" frames -> "+output,false);
     }
     if(name=="openspine_export_spine_binary"){
-        if(!loaded.Ok){return TextResult(loaded.Error,true);}const output=ArgString(args,"output");if(!output.EndsWith(".skel")&&!output.EndsWith(".bytes")){return TextResult("output must be .skel or .bytes",true);}const encoded=Spinebin.EncodeForPath(loaded.Value,"4.3.00",output);if(!encoded.Ok){return TextResult(encoded.Error,true);}if(FileSystem.exists(output)){return TextResult("output exists",true);}const written=Sys.FsWriteByteBufNewAtomic(output,encoded.Data);if(!Json.AsBool(Json.Get(written,"ok"))){return TextResult("write failed",true);}return TextResult("exported Spine 4.3 binary -> "+output,false);
+        if(!loaded.Ok){return TextResult(loaded.Error,true);}const output=ArgString(args,"output");if(!output.EndsWith(".skel")&&!output.EndsWith(".bytes")){return TextResult("output must be .skel or .bytes",true);}const encoded=Spinebin.EncodeForPath(loaded.Value,"4.3.26",output);if(!encoded.Ok){return TextResult(encoded.Error,true);}if(FileSystem.exists(output)){return TextResult("output exists",true);}const written=Sys.FsWriteByteBufNewAtomic(output,encoded.Data);if(!Json.AsBool(Json.Get(written,"ok"))){return TextResult("write failed",true);}return TextResult("exported Spine 4.3 binary -> "+output,false);
     }
     if(name=="openspine_export_spine_json"||name=="openspine_export_offline_html"){
         if(!loaded.Ok){return TextResult(loaded.Error,true);}

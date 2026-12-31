@@ -7,13 +7,13 @@ fixtures are original synthetic bounded data.
 
 ## Current source verification
 
-[Editable Spine projects](docs/SpineProject.md) are the primary animator
-handoff. The stock Wang tools prepare data and loose images. The installed
-Spine Professional 4.2.43 saved and reopened the bird skeleton, the fox,
-the dragon with two particle attachment tracks, and the five-layer SVG moth
-on Apple ARM64. A data-only export checked hierarchy, geometry, weights and
-animation keys. Other editor versions, arbitrary SPX projects, visual parity
-in the editor and XR hardware remain unverified.
+[Spine 4.3 exchange](docs/SpineProject.md) runs in Wang without an editor.
+Equal-length animation renames preserve unrelated payload bytes in three
+public 4.3.00 projects. The 4.3.26 directory tests are synthetic. Building
+a private project graph from SPX and verifying a real 4.3.26 project remain
+open. The separate JSON and PNG path handles weighted mesh reordering,
+deform, constraints, skins, equipment swaps and baked particle keys.
+Run `CWANG=0 sh tools/VerifySpine43.sh` to check data round trips.
 
 [Atelier delivery](docs/SpineDelivery.md) keeps painted shading by default.
 The single-page rig can publish one 4.3 skeleton with optional foreground and
@@ -22,7 +22,9 @@ checked both skeleton encodings, meshes, UVs and Gamma/Linear test vectors.
 The final four-file sample also passed Runtime.Load, Play and 120 Update ticks.
 Keep its v2 compiler/lock isolated from the v3 OpenSpine application.
 
-Wang 1.1.0 with CWANG=0 passed 299/299 VM and native tests across 81 files.
+Wang 1.1.0 with CWANG=0 passed 301/301 VM and native tests across 82 files.
+The subsequent binary edge-index fix passed a 41-test VM and native subset
+plus the baked JSON to portable binary round trip.
 The previous desktop checks painted both Mac sizes and cross-built Windows Release and Dev.
 [Particle window measurements](examples/Atelier/README.md#复验和预算)
 cover application submissions. Physical scanout, target phones, the full

@@ -126,6 +126,13 @@ fn ImportCore(text:string,name:string)->Project.DecodeResult {
     const top=Strictjson.Object(scan,0,"*");if(!top.Ok){return Fail(name,"Spine JSON root must be an object");}
     if(Strictjson.FieldAt(top,"audio")>=0){return Fail(name,"unsupported audio");}
     const skelAt=Strictjson.FieldAt(top,"skeleton");if(skelAt>=0){const sk=Strictjson.Object(scan,skelAt,"*");if(!sk.Ok||Strictjson.FieldAt(sk,"audio")>=0){return Fail(name,"invalid skeleton or unsupported audio path");}}
+    // The simple importer has no constraint model and reads local keys.
+    // Route rich documents and our loose offset-key profile before it can
+    // accept the bones while dropping the richer channels.
+    if(Strictjson.FieldAt(top,"constraints")>=0){return Fail(name,"requires rich constraint importer");}
+    if(skelAt>=0&&Str(scan,Strictjson.Object(scan,skelAt,"*"),"images")=="images/"){
+        return Fail(name,"requires loose project importer");
+    }
     const bonesAt=Strictjson.FieldAt(top,"bones");if(bonesAt<0||Strictjson.Kind(scan,bonesAt)!="array_start"){return Fail(name,"missing bones array");}
     var m=Project.NewEmpty(name);
     // bones (setup transform including optional affine scale/shear)
@@ -144,10 +151,17 @@ fn ImportCore(text:string,name:string)->Project.DecodeResult {
     if(m.Bones.Len()==0){return Fail(name,"skeleton has no bones");}
     // events definitions
     const eventsAt=Strictjson.FieldAt(top,"events");if(eventsAt>=0){
-        if(Strictjson.Kind(scan,eventsAt)!="array_start"){return Fail(name,"expected event array");}
-        var ei=eventsAt+1;while(Strictjson.Kind(scan,ei)!="array_end"&&ei<scan.tokens.Len()){
-            const ef=Strictjson.Object(scan,ei,"name|int|float|string");if(!ef.Ok){return Fail(name,"unsupported event metadata or audio");}
-            const en=Str(scan,ef,"name");if(en==""){return Fail(name,"event name missing");}
+        const keyed=Strictjson.Kind(scan,eventsAt)=="object_start";
+        var end="array_end";var fields="name|int|float|string";
+        if(keyed){
+            if(!Strictjson.Object(scan,eventsAt,"*").Ok){return Fail(name,"invalid event definitions");}
+            end="object_end";fields="int|float|string";
+        }else if(Strictjson.Kind(scan,eventsAt)!="array_start"){return Fail(name,"expected event object or array");}
+        var ei=eventsAt+1;while(ei<scan.tokens.Len()&&Strictjson.Kind(scan,ei)!=end){
+            var en="";if(keyed){en=Strictjson.Text(scan,ei);ei+=2;}
+            const ef=Strictjson.Object(scan,ei,fields);if(!ef.Ok){return Fail(name,"unsupported event metadata or audio");}
+            if(!keyed){en=Str(scan,ef,"name");}
+            if(en==""){return Fail(name,"event name missing");}
             const inum=Num(scan,ef,"int",0.0) as int32;
             m.EventDefinitions.Push(new Project.EventDefinition{Name:en,Integer:inum,Number:Num(scan,ef,"float",0.0),Text:Str(scan,ef,"string")});
             ei=Strictjson.Next(scan,ei);if(Strictjson.Kind(scan,ei)=="comma"){ei+=1;}
@@ -196,9 +210,11 @@ fn ImportCore(text:string,name:string)->Project.DecodeResult {
                             const typ=Str(scan,af,"type");
                             if(typ==""||typ=="region"){
                                 const w=Num(scan,af,"width",-1.0);const h=Num(scan,af,"height",-1.0);if(w<=0.0||h<=0.0){return Fail(name,"region attachment needs positive width and height");}
+                                const sx=Num(scan,af,"scaleX",1.0);const sy=Num(scan,af,"scaleY",1.0);
+                                if(!(sx>0.0&&sy>0.0&&sx<=1000000.0&&sy<=1000000.0)){return Fail(name,"invalid region scale");}
                                 var path=Str(scan,af,"path");if(path==""){path=attName;}
                                 if(m.Slots.Len()>=256){return Fail(name,"too many region slots");}
-                                m.Slots.Push(new Project.RegionSlot{Id:attName,Name:attName,BoneIndex:slot.Bone,AssetPath:path,X:Num(scan,af,"x",0.0),Y:Num(scan,af,"y",0.0),Rotation:Num(scan,af,"rotation",0.0),Width:w,Height:h});
+                                m.Slots.Push(new Project.RegionSlot{Id:attName,Name:attName,BoneIndex:slot.Bone,AssetPath:path,X:Num(scan,af,"x",0.0),Y:Num(scan,af,"y",0.0),Rotation:Num(scan,af,"rotation",0.0),Width:w*sx,Height:h*sy});
                             }else if(typ=="mesh"){
                                 if(m.Meshes.Len()>=32){return Fail(name,"too many meshes");}
                                 const pm=ParseMesh(scan,af,attName,slot.Bone,m);if(!pm.Ok){return Fail(name,pm.Error);}m.Meshes.Push(pm.Value);if(pm.HasMeta){m.MeshMetadata.Push(pm.Meta);}
@@ -415,14 +431,13 @@ pub fn Version()->string {return "openspine-spine-json/1";}
 // Rich Spine 4.3 importer: reuse the full conservative legacy-document adapter
 // for non-default skins, constraints, clipping, deform/tint/draw-order and curves.
 fn ImportRich(text:string,name:string)->Project.DecodeResult {
-    const wrapped=r#"{"format":"spine-editor-x-project","version":1,"skeletons":[{"name":"Imported","document":"#+text+"}]}";
-    const res=Legacy.ConvertLegacy(wrapped);
+    const res=Legacy.ConvertSpineDocument(text);
     if(!res.Ok){return Fail(name,res.Error);}
     res.Value.Name=name;
     return new Project.DecodeResult{Ok:true,Value:res.Value,Error:""};
 }
 pub fn Import(text:string,name:string)->Project.DecodeResult {
     const core=ImportCore(text,name);if(core.Ok){return core;}
-    const rich=ImportRich(text,name);if(rich.Ok){return rich;}
+    const rich=ImportRich(text,name);if(rich.Ok||core.Error.StartsWith("requires ")){return rich;}
     return core;
 }

@@ -1,0 +1,118 @@
+// Loose 4.3 import data from an isolated SPX + verified PNG tree.
+import OperatingSystem;
+import FileSystem;
+import Image;
+import "../src/VerifiedImage.wang" as Verified;
+import "../runtime/src/Project.wang" as P;
+import "../runtime/src/Particles.wang" as FX;
+import "../src/AtlasImport.wang" as Atlas;
+import "./SpineAuthor.wang" as Author;
+import "./ParticleBake.wang" as Bake;
+import "./MeshLayout.wang" as Layout;
+
+fn Texture(path:string)->string{
+    var name=path;if(!name.EndsWith(".png")){name+=".png";}
+    const raw=name.AsBytes();Assert(raw.Len()>4&&raw.Len()<=256);
+    const parts=raw.Slice(0,raw.Len()-4).AsString().Split("/");
+    Assert(parts.Len()<=8);
+    for i in 0..parts.Len(){if(!Author.Safe(parts.Get(i))){Panic("Expected safe relative PNG paths");}}
+    return name;
+}
+fn main(){
+    const args=OperatingSystem.args();Assert(args.Len()==2||args.Len()==3);
+    const read=P.Load(args[0]);if(!read.Ok){Panic(read.Error);}
+    const m=read.Value;const out=args[1];const bake=args.Len()==3;
+    var files:[string]=[];var ids:[string]=[];var sources:[string]=[];
+    for i in 0..m.Slots.Len()+m.Meshes.Len(){
+        var name="";var id="";
+        if(i<m.Slots.Len()){name=m.Slots[i].AssetPath;id=m.Slots[i].Id;}
+        else{const mesh=m.Meshes[i-m.Slots.Len()];name=mesh.AssetPath;id=mesh.Id;}
+        const file=Texture(name);var found=false;
+        for j in 0..files.Len(){if(files[j]==file){found=true;break;}}
+        if(!found){files.Push(file);}
+        sources.Push(file);ids.Push(id);
+    }
+    Assert(files.Len()<=64&&ids.Len()<=256);
+    if(out=="--list"){for i in 0..files.Len(){Io.Println(files[i]);}return;}
+    if(m.Curves.Len()+m.ScaleCurves.Len()+m.ShearCurves.Len()+m.Tints.Len()+m.TintKeys.Len()>0){
+        Panic("Unsupported bone curves or tint data in loose 4.3 export");
+    }
+    for i in 0..m.Ik.Len(){if(P.IkTargetBone(m,m.Ik[i].Id)<0){Panic("Bind IK to a target bone first");}}
+    for i in 0..m.IkKeys.Len(){if(m.IkKeys[i].Channel!=2){Panic("Animate the IK target bone");}}
+    for i in 0..m.PathConstraints.Len(){
+        const c=m.PathConstraints[i];
+        if(c.TargetOffsetX!=0.0||c.TargetOffsetY!=0.0){Panic("Bake path offsets into the source path first");}
+    }
+    const root=Verified.RootPrefix(args[0]);
+    var pixels:int64=0;var inputs:int64=0;
+    for j in 0..files.Len(){
+        const f=FileSystem.read_byte_buf_limited_large(root+files[j],8388608);Assert(f.ok);
+        const page=Image.DecodePngRgba8(f.data,4194304,8388608,1000000000);Assert(page.Ok);
+        inputs+=page.Width*page.Height;Assert(inputs<=16777216);
+        for i in 0..sources.Len(){
+            if(sources[i]!=files[j]){continue;}
+            const id=ids[i];var x=0;var y=0;var w=page.Width as int32;var h=page.Height as int32;
+            const ai=P.AtlasIndex(m,id);
+            if(ai>=0){
+                const a=m.Atlas[ai];
+                if(a.Rotation!=0||a.OriginalWidth!=0||a.OriginalHeight!=0){Panic("Expected an untrimmed, unrotated crop");}
+                x=a.X;y=a.Y;w=a.Width;h=a.Height;
+            }
+            Assert(x>=0&&y>=0&&x+w<=page.Width&&y+h<=page.Height);
+            pixels+=w*h;Assert(pixels<=8388608);
+            const label="Part"+ToString(i);
+            Author.Crop(page.Data,page.Width as int32,x,y,w,h,out+"/images/"+label+".png");
+            if(i<m.Slots.Len()){
+                m.Slots[i].AssetPath=label;
+            }else{
+                const k=i-m.Slots.Len();const mesh=m.Meshes[k];
+                const layout=Layout.Trace(mesh);if(layout.Error!=""){Panic(layout.Error+" on "+id);}
+                const sorted=Layout.Reorder(mesh,layout);sorted.AssetPath=label;
+                for z in 0..m.DeformKeys.Len(){
+                    const d=m.DeformKeys[z];if(d.MeshId!=id){continue;}
+                    const values=Layout.Remap(layout,d.Values);Assert(values.Len()==d.Values.Len());
+                    d.Values=values;
+                }
+                m.Meshes[k]=sorted;
+                const edges=Author.Edges(sorted);Assert(edges.Len()<=6144);
+                const md=new P.MeshMetadata{Id:id,Mask:15,Hull:layout.Hull,EdgeScale:2,Edges:edges,Width:w as float64,Height:h as float64};
+                const mi=P.MeshMetadataIndex(m,id);
+                if(mi<0){m.MeshMetadata.Push(md);}else{m.MeshMetadata[mi]=md;}
+            }
+        }
+    }
+    m.Assets=[];m.AssetBindings=[];m.AssetRevision=0;m.Atlas=[];
+    if(bake){
+        Assert(args[2]=="--bake"&&m.DrawKeys.Len()==0&&m.Bones.Len()>0&&m.Clips.Len()==1);
+        const b=m.Bones[0];Assert(b.X==0.0&&b.Y==0.0&&b.Rotation==0.0&&!P.HasAffine(m));
+        for j in 0..m.Clips[0].Keys.Len(){
+            const k=m.Clips[0].Keys[j];Assert(k.BoneIndex!=0||(k.X==0.0&&k.Y==0.0&&k.Rotation==0.0));
+        }
+        const data=FileSystem.read_byte_buf_limited_large(root+"Particles.opfx",8192);Assert(data.ok);
+        const sheet=Bake.Build(m,FX.Read(data.data.AsString()));
+        const catalog=Atlas.Parse(sheet.Layout);Assert(catalog.Ok);
+        for i in 0..catalog.Regions.Len(){
+            const a=catalog.Regions[i];
+            Author.Crop(sheet.Data,sheet.Width,a.X,a.Y,a.Width,a.Height,out+"/images/"+a.Name+".png");
+        }
+        const original=P.AttachmentOrder(m);var order:[string]=[];
+        for side in 0..2{
+            if(side==1){for i in 0..original.Len(){order.Push(original[i].Id);}}
+            const group=sheet.Groups[side];if(group.Members.Len()==0){continue;}
+            m.SlotGroups.Push(group);
+            for i in 0..group.Members.Len(){order.Push(group.Members[i]);}
+        }
+        for i in 0..sheet.Slots.Len(){m.Slots.Push(sheet.Slots[i]);}
+        for i in 0..sheet.Keys.Len(){if(sheet.Groups[i%2].Members.Len()>0){m.AttachmentKeys.Push(sheet.Keys[i]);}}
+        m.DrawOrder=order;
+    }
+    const error=P.Validate(m);if(error!=""){Panic(error);}
+    for i in 0..m.Clips.Len(){
+        const clip=m.Clips[i];
+        for j in 0..clip.Keys.Len(){
+            const k=clip.Keys[j];const b=m.Bones[k.BoneIndex];
+            k.X-=b.X;k.Y-=b.Y;k.Rotation-=b.Rotation;
+        }
+    }
+    Author.Write(m,out+"/Project.json");
+}

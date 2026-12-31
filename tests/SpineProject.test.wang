@@ -1,0 +1,53 @@
+import "../src/SpineProject.wang" as Native;
+import "../src/Mcp.wang" as Mcp;
+import "../src/SpineJson.wang" as Spine;
+import "../tools/MeshLayout.wang" as Layout;
+import Deflate;
+import FileSystem;
+
+// Synthetic typed directory, not a complete authoring project.
+fn Wire(id:string)->string{
+    return "3fb020b020342e332e32b601011b000f01010b01070f010212010a0101"+id+
+        "0501090003000a1e0101014d6f76e50501090003010a1e01"+Crypto.HexEncode(Bytes.New(48));
+}
+@Test
+fn TypedDirectoryPreservesOpaquePayload(){
+    const hex=Wire("49646ce5");const pack=Deflate.CompressRaw(hex);Assert(pack.Ok);
+    const input=Crypto.HexDecodeBytes(pack.Hex);const hash=Crypto.Sha256Hex(hex);
+    const inspect=Native.Process(input,false,"","","");
+    AssertEq(inspect.Error,"");Assert(inspect.Report.Contains(hash)&&inspect.Report.Contains("4.3.26"));
+    const result=Native.Process(input,true,hash,"Idle","Rest");AssertEq(result.Error,"");
+    const decode=Deflate.InflateRawLimited(Crypto.HexEncode(result.Data),-1,1024);
+    Assert(decode.Ok);AssertEq(decode.Hex,Wire("526573f4"));
+    Assert(Native.Process(input,true,"","Idle","Rest").Error!="");
+    Assert(Native.Process(input,true,hash,"Idle","move").Error!="");
+    Assert(Native.Process(input,true,hash,"Idle","Longer").Error!="");
+    Assert(Native.Process(input,true,hash,"Idle","R/st").Error!="");
+    Assert(Native.Process(Crypto.HexDecodeBytes(pack.Hex+"00"),false,"","","").Error!="");
+    Assert(Native.DirectoryOf(Crypto.HexDecodeBytes(hex.Replace("070f0102","070f0103"))).Error!="");
+    Assert(Native.DirectoryOf(Crypto.HexDecodeBytes(hex+"070f010112010a000000000000")).Error!="");
+    Assert(Native.DirectoryOf(Crypto.HexDecodeBytes(hex.Replace("3fb0","00b0"))).Error!="");
+    Assert(Native.DirectoryOf(Crypto.HexDecodeBytes(hex.Replace("12010a","12010a00"))).Error!="");
+    Assert(Native.DirectoryOf(Crypto.HexDecodeBytes(hex.Replace("32b6","32b7"))).Error!="");
+    const list=Mcp.Dispatch(r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#);
+    Assert(list.Contains("openspine_export_spine_project")&&list.Contains("openspine_inspect_spine_project"));
+}
+@Test
+fn InteriorVertexKeepsInfluencesAndOffsets(){
+    const raw=FileSystem.read_byte_buf_limited_large("tests/fixtures/Exchange43.json",8192);Assert(raw.ok);
+    const r=Spine.Import(raw.data.AsString(),"Rig");Assert(r.Ok);
+    const m=r.Value;AssertEq(m.Skins.Len(),2);AssertEq(m.Ik.Len(),1);
+    AssertEq(m.TransformConstraints.Len(),1);AssertEq(m.PhysicsConstraints.Len(),1);
+    AssertEq(m.SkinKeys.Len(),4);AssertEq(m.DeformKeys.Len(),3);
+    const mesh=m.Meshes[0];const layout=Layout.Trace(mesh);AssertEq(layout.Error,"");
+    AssertEq(layout.Hull,4);AssertEq(layout.Inverse[0],4);
+    const ordered=Layout.Reorder(mesh,layout);
+    AssertEq(ordered.Vertices[4].Influences[0].WeightUnits,750000);
+    AssertEq(ordered.Vertices[4].Influences[1].WeightUnits,250000);
+    const values=Layout.Remap(layout,m.DeformKeys[1].Values);
+    AssertEq(values.Len(),12);AssertEq(values[0],0.0);
+    AssertEq(values[8],2.0);AssertEq(values[11],5.0);
+    AssertEq(Layout.Remap(layout,[1.0]).Len(),0);
+    mesh.Indices.Push(0);mesh.Indices.Push(1);mesh.Indices.Push(2);
+    Assert(Layout.Trace(mesh).Error!="");
+}

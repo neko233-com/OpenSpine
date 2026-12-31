@@ -1,9 +1,9 @@
 // Editor import profile. All files are generated inside a fresh staging directory.
 import Image;
-import FileSystem;
+import "../src/SpineJson.wang" as Reader;
 import JsonWire;
 import "../runtime/src/Project.wang" as P;
-import "../src/AtlasImport.wang" as Atlas;
+import "./MeshLayout.wang" as Layout;
 import "../src/Interchange.wang" as Out;
 
 pub fn Safe(id:string)->bool{
@@ -26,62 +26,22 @@ pub fn Crop(data:bytes,stride:int32,x:int32,y:int32,w:int32,h:int32,path:string)
     Assert(read.Ok&&read.Width==w&&read.Height==h&&read.Data==rgba);
     Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufNewAtomic(path,png.Data),"ok")));
 }
-pub fn Unpack(c:Atlas.Catalog,root:string,out:string){
-    Assert(c.Pages.Len()<=2&&c.Regions.Len()<=128);
-    var area:int64=0;
-    for i in 0..c.Pages.Len(){
-        const page=c.Pages[i];
-        var path=root+"/Atlas.png";
-        if(i==1){Assert(page.Name=="Fx.png");path=out+"/Fx.png";}else{Assert(page.Name=="Atlas.png");}
-        const f=FileSystem.read_byte_buf_limited_large(path,8388608);Assert(f.ok);
-        const img=Image.DecodePngRgba8(f.data,4194304,8388608,1000000000);
-        Assert(img.Ok&&img.Width==page.Width&&img.Height==page.Height);
-        for j in 0..c.Regions.Len(){
-            const a=c.Regions[j];if(a.PageIndex!=i){continue;}
-            Assert(Safe(a.Name)&&a.Rotation==0&&a.OriginalWidth==a.Width&&a.OriginalHeight==a.Height);
-            area+=a.Width*a.Height;Assert(area<=8388608);
-            Crop(img.Data,page.Width,a.X,a.Y,a.Width,a.Height,out+"/images/"+a.Name+".png");
-        }
-    }
-}
 pub fn Edges(mesh:P.MeshSlot)->[int32]{
     var out:[int32]=[];var seen:Map<int32,bool> = Map.New();
     for i in 0..mesh.Indices.Len(){
         const a=mesh.Indices[i];const b=mesh.Indices[i-i%3+(i+1)%3];
-        const key=(Math.Imin(a,b)*256+Math.Imax(a,b)) as int32;
+        const key=(Math.Imin(a,b)*2048+Math.Imax(a,b)) as int32;
         if(!seen.Has(key)){seen.Set(key,true);out.Push(a*2);out.Push(b*2);}
     }
     return out;
 }
-pub fn Hull(mesh:P.MeshSlot)->int32{return 4*((Math.Sqrt(mesh.Vertices.Len() as float64) as int32)-1);}
-// Spine expects the first hull vertices in perimeter order. Keep interior
-// weights and remap the original triangles, including the chosen diagonals.
+pub fn Hull(mesh:P.MeshSlot)->int32{return Layout.Trace(mesh).Hull;}
 pub fn Grid(mesh:P.MeshSlot)->P.MeshSlot{
-    const count=mesh.Vertices.Len();const n=Math.Sqrt(count as float64) as int32;
-    Assert(n>=2&&n<=16&&n*n==count&&mesh.Indices.Len()==6*(n-1)*(n-1));
-    var order:[int32]=[];var map:[int32]=[];
-    for i in 0..n-1{order.Push(i);}
-    for i in 0..n-1{order.Push(i*n+n-1);}
-    for i in 0..n-1{order.Push(count-1-i);}
-    for i in 0..n-1{order.Push((n-1-i)*n);}
-    for j in 1..n-1{for i in 1..n-1{order.Push(j*n+i);}}
-    const grid=new P.MeshSlot{Id:mesh.Id.AsBytes().AsString(),Name:mesh.Name.AsBytes().AsString(),
-        AssetPath:mesh.AssetPath.AsBytes().AsString(),Vertices:[],Indices:[]};
-    for i in 0..count{map.Push(0);}
-    for i in 0..count{
-        const k=order[i];map[k]=i;const v=mesh.Vertices[k];
-        Assert(Math.Abs(v.U*((n-1) as float64)-((k%n) as float64))<0.00001&&Math.Abs(v.V*((n-1) as float64)-((k/n) as float64))<0.00001);
-        const point=new P.MeshVertex{U:v.U,V:v.V,Influences:[]};
-        for j in 0..v.Influences.Len(){
-            const a=v.Influences[j];point.Influences.Push(new P.MeshInfluence{BoneIndex:a.BoneIndex,X:a.X,Y:a.Y,WeightUnits:a.WeightUnits});
-        }
-        grid.Vertices.Push(point);
-    }
-    for i in 0..mesh.Indices.Len(){grid.Indices.Push(map[mesh.Indices[i]]);}
-    return grid;
+    const layout=Layout.Trace(mesh);if(layout.Error!=""){Panic(layout.Error);}
+    return Layout.Reorder(mesh,layout);
 }
 pub fn Write(m:P.Model,path:string){
-    Assert(m.Bones.Len()>0&&m.Clips.Len()>0);
+    Assert(m.Bones.Len()>0);
     for i in 0..m.Bones.Len(){Assert(Safe(m.Bones[i].Name)&&(i==0||m.Bones[i].Parent>=0));}
     for i in 0..m.Clips.Len(){
         const c=m.Clips[i];Assert(Safe(c.Name));var end=0.0;
@@ -89,11 +49,25 @@ pub fn Write(m:P.Model,path:string){
             const mask=c.Keys[j].StepMask;
             if(mask%2!=(mask/2)%2){Panic("Mixed axis step keys require separate channels");}
             const t=c.Keys[j].Time;end=Math.Max(t,end);
-            if(Math.Abs(t*60.0-Math.Round(t*60.0))>0.00001){Panic("Snap keys to 60 fps before editor import");}
+
         }
-        Assert(end==c.Duration);
+        if(end<c.Duration){
+            for j in 0..m.DeformKeys.Len(){if(m.DeformKeys[j].ClipIndex==i){end=Math.Max(end,m.DeformKeys[j].Time);}}
+            for j in 0..m.SkinKeys.Len(){if(m.SkinKeys[j].ClipIndex==i){end=Math.Max(end,m.SkinKeys[j].Time);}}
+            for j in 0..m.AttachmentKeys.Len(){if(m.AttachmentKeys[j].ClipIndex==i){end=Math.Max(end,m.AttachmentKeys[j].Time);}}
+            for j in 0..m.DrawKeys.Len(){if(m.DrawKeys[j].ClipIndex==i){end=Math.Max(end,m.DrawKeys[j].Time);}}
+            for j in 0..m.IkKeys.Len(){if(m.IkKeys[j].ClipIndex==i){end=Math.Max(end,m.IkKeys[j].Time);}}
+        }
+        if(end!=c.Duration){Panic("Key the last frame before exchange");}
     }
     const text=Out.ExportEditorImport(m).Replace(r#""angle":"#,r#""value":"#);
     const raw=text.AsBytes();Assert(JsonWire.scan_window(raw,0,raw.Len(),262144,16,65536).ok);
+    const review=Reader.Import(text,"Review");if(!review.Ok){Panic(review.Error);}
+    const r=review.Value;
+    Assert(r.Bones.Len()==m.Bones.Len()&&r.Meshes.Len()==m.Meshes.Len()&&r.Slots.Len()==m.Slots.Len());
+    Assert(r.Clips.Len()==m.Clips.Len()&&r.DeformKeys.Len()==m.DeformKeys.Len());
+    Assert(r.Ik.Len()==m.Ik.Len()&&r.TransformConstraints.Len()==m.TransformConstraints.Len());
+    Assert(r.PathConstraints.Len()==m.PathConstraints.Len()&&r.PhysicsConstraints.Len()==m.PhysicsConstraints.Len());
+    Assert(r.SkinKeys.Len()+r.AttachmentKeys.Len()==m.SkinKeys.Len()+m.AttachmentKeys.Len());
     Assert(Json.AsBool(Json.Get(Sys.FsWriteTextNewAtomic(path,text),"ok")));
 }

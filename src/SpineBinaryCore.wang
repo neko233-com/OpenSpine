@@ -956,7 +956,29 @@ fn DecodeReadSkin(r:BinCursor2,t:DecTmp,skin:int32)->SkinRead{
         for it in 0..items{const one=DecodeReadOneAtt(r,t,skin,si);if(!r.Ok){return out;}out.Atts.Push(one.Value);}
     }
     return out;
-}fn EdgeScaleOf(a:DecAtt)->int32{if(a.Edges.Len()>0){return 1;}return 0;}
+}
+// Binary edge lists can address vertices directly or by interleaved XY
+// offset. Prefer direct indices for ambiguous partial edge lists, unless
+// doubled indices describe the entire hull. Project.Validate checks pairs.
+pub fn EdgeScaleOf(edges:[int32],count:int32,hull:int32)->int32{
+    if(edges.Len()==0){return 0;}
+    var direct=true;
+    for i in 0..edges.Len(){
+        const v=edges[i];if(v<0||v%2!=0||v/2>=count){return 1;}
+        if(v>=count){direct=false;}
+    }
+    if(!direct){return 2;}
+    if(hull<3||edges.Len()<hull*2){return 1;}
+    var boundary:Map<int32,bool> = Map.New();
+    for i in 0..edges.Len()/2{
+        const a=edges[2*i]/2;const b=edges[2*i+1]/2;
+        if(a>=hull||b>=hull){continue;}
+        if((a+1)%hull==b){boundary.Set(a,true);}
+        if((b+1)%hull==a){boundary.Set(b,true);}
+    }
+    for i in 0..hull{if(!boundary.Has(i)){return 1;}}
+    return 2;
+}
 fn GroupOrSelfId(m:Project.Model,id:string)->string{const g=Project.AttachmentGroupIndex(m,id);if(g>=0){return m.SlotGroups[g].Id;}return id;}
 class ConstraintReadSet { Ik:[Project.IkConstraint]; IkBindings:[Project.IkBinding]; IkMixes:[Project.IkMix]; TransformConstraints:[Project.TransformConstraint]; PathConstraints:[Project.PathConstraint]; PhysicsConstraints:[Project.PhysicsConstraint]; ConstraintsRaw:string; }
 fn ReadConstraints(r:BinCursor2,m:Project.Model,slotIds:[string])->ConstraintReadSet{
@@ -1133,7 +1155,7 @@ fn BuildModelFromAtts(t:DecTmp,pre:Project.Model)->Project.DecodeResult{
             const dflt=mesh.Vertices.Len()*2-mesh.Indices.Len()/3-2;
             if(a.Edges.Len()>0||a.MW!=0.0||a.MH!=0.0||a.Hull!=dflt){
                 var mask=0;if(a.Hull>0){mask+=1;}if(a.Edges.Len()>0){mask+=2;}if(a.MW!=0.0){mask+=4;}if(a.MH!=0.0){mask+=8;}if(mask==0){mask=1;}
-                m.MeshMetadata.Push(new Project.MeshMetadata{Id:gid,Mask:mask,Hull:a.Hull,EdgeScale:EdgeScaleOf(a),Edges:CloneInts(a.Edges),Width:a.MW,Height:a.MH});
+                m.MeshMetadata.Push(new Project.MeshMetadata{Id:gid,Mask:mask,Hull:a.Hull,EdgeScale:EdgeScaleOf(a.Edges,mesh.Vertices.Len(),a.Hull),Edges:CloneInts(a.Edges),Width:a.MW,Height:a.MH});
             }
         }
     }

@@ -68,8 +68,8 @@ coherent feature wave. No private source or assets in public commits.
 
 ## 动画工程交接
 
-- 优先按[工程手册](docs/SpineProject.md)交付可继续修改的 `.spine` 和相对路径 `images/`。保留源 SPX、SVG 和 .opfx。粒子辅助制作，按需烘焙成附件切换。游戏 4.3 数据单独输出。
-- Wang 负责图像、动画、网格和验证。只有明确导出官方工程时，才用已授权的 Spine 编辑器做项目序列化和 JSON 回读，不调用其媒体导出、图集或解包功能。缺少编辑器时明确报告。`--prepare` 只生成导入材料。拒绝重命名伪装、覆盖已有工程或提交本地工程、许可信息和日志。
+- 按[工程手册](docs/SpineProject.md)区分已有 .spine 的保留式改写、4.3 JSON 加散图和游戏运行时资源。保留 SPX、SVG 和 .opfx。按需将粒子烘焙为附件切换。
+- 全程 CWANG=0。禁止调用官方编辑器及其 CLI。已有 .spine 先检查版本、动作目录和解压载荷摘要，只在支持范围内新建副本，回读并验证改动区域。区分真实工程和合成记录测试。禁止覆盖、伪装扩展名或提交外部工程。用 `sh tools/VerifySpine43.sh` 复核导入材料。
 
 ## 安装和交付
 

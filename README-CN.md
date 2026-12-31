@@ -2,7 +2,7 @@
 
 ![暮星的全身立绘与左右突刺姿势](docs/Vesper.jpg)
 
-OpenSpine 用 Wang 实现二维动画编辑、运行和命令行工具。用 [SPX](docs/SPX.md) 保存源工程。**交给 Spine 动画师时优先导出 `.spine` 和同目录的 `images/`**。游戏端另选 SPXR 或 Spine 4.3 运行时格式。
+OpenSpine 用 Wang 实现二维动画编辑、运行和命令行工具。源工程用 [SPX](docs/SPX.md) 保存。[Spine 4.3 交换工具](docs/SpineProject.md) 可对部分已有 `.spine` 做等长动作改名。新角色可导出 JSON 和 PNG，暂不能从 SPX 新建原生 `.spine`。
 
 ## 从一张原画到可编辑的角色
 
@@ -13,11 +13,11 @@ OpenSpine 用 Wang 实现二维动画编辑、运行和命令行工具。用 [SP
 两张动图使用绑定网格和原生粒子，保留原画明暗。自动拆件目前适合侧身四足和正面双翼，发布前需复查分区和遮挡补边。
 
 ```sh
-CWANG=0 sh tools/Atelier.sh auto examples/Atelier/Fox.png build/fox examples/Atelier/Ember.opfx --spine
+CWANG=0 sh tools/Atelier.sh auto examples/Atelier/Fox.png build/fox examples/Atelier/Ember.opfx --prepare43
 CWANG=0 sh tools/Atelier.sh web build/fox
 ```
 
-打开 `build/fox/Spine/Creature.spine`。最后一步由已授权的 Spine Professional 4.2.43 保存工程，随后重新载入核对。要在时间轴微调粒子换帧，把 `--spine` 改为 `--spine-fx`。没有官方编辑器时，先省略选项，再执行 `sh tools/SpineProject.sh --prepare build/fox build/import` 生成导入数据和散图。详见[工程导出与验收](docs/SpineProject.md)。
+导入数据位于 `build/fox/Spine/Project.json`，图片在同级的 `images/` 中。需要粒子换帧时改用 `--prepare43-fx`。两种方式都由 Wang 完成，无需安装官方编辑器。[原生工程命令与限制](docs/SpineProject.md)。
 
 [单图制作、粒子编辑与 Web 试镜](examples/Atelier/README.md) · [制作技能](.agents/skills/spine-character/SKILL.md) · [UI 与场景模板](examples/Motion/README.md)
 
@@ -25,14 +25,14 @@ CWANG=0 sh tools/Atelier.sh web build/fox
 
 可在独立粒子编辑器里调节[星芒](examples/Atelier/Nova.opfx)。Web 试镜将姿态与材质参数发给本机 Wang 渲染器。以上工具从当前源码运行。
 
-## 把矢量原画做成可编辑的 Spine 工程
+## 从矢量原画生成 Spine 4.3 导入数据
 
 ![月蛾的翅膀、尾翼随骨骼摆动](docs/Atelier/Luna.gif)
 
-上图由 Wang 从 [SVG 曲线](examples/Vector/Luna.svg) 和 [5 根骨骼的关键帧](examples/Vector/Luna.spx) 实际采样。最后的 `3` 表示从曲线按三倍密度重绘。打开 `build/luna/Project.spine` 可分别调整左右翅膀、尾翼和身体。继续放大时回到 SVG 源稿重新出图。
+上图由 Wang 从 [SVG 曲线](examples/Vector/Luna.svg) 和 [5 根骨骼的关键帧](examples/Vector/Luna.spx) 实际采样。最后的 `3` 表示从曲线按三倍密度重绘。`build/luna/Project.json` 包含左右翅膀、尾翼和身体的五个网格。继续放大时回到 SVG 源稿重新出图。
 
 ```sh
-CWANG=0 sh tools/SpineProject.sh examples/Vector/Luna.spx build/luna --vector examples/Vector/Luna.svg 3
+CWANG=0 sh tools/SpineProject.sh --prepare examples/Vector/Luna.spx build/luna --vector examples/Vector/Luna.svg 3
 ```
 
 ## 导出 Spine 4.3 游戏资源

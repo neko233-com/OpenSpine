@@ -8,7 +8,7 @@
 
 | 任务 | 入口和约束 | 首选验证 |
 | --- | --- | --- |
-| 兼容导出 .spine、矢量绑定和粒子换帧 | [工程手册](SpineProject.md)，交付目录保留 images/，官方编辑器只做工程写入与数据回读 | Vector.test.wang、CheckSpineProject.wang |
+| 已有 .spine 改名、4.3 导入数据、矢量绑定和粒子换帧 | [工程手册](SpineProject.md)，禁止调用官方编辑器，按产物类型单独验收 | SpineProject.test.wang、Vector.test.wang、VerifySpine43.sh |
 | Atelier 发布到普通 Spine 播放器 | [Spine43.sh 与 BlackEngine 验证](SpineDelivery.md)，仅导出受支持的单页网格，按需烘焙粒子 | verify-atelier.sh、VerifyBlackEngine.sh、CanvasTexture、Atelier |
 | 工作色彩空间与宿主对接 | [Gamma、Linear 与校准](ColorSpace.md)、[运行时](../runtime/src/ColorSpace.wang)。CLI 用 set-color-space，新建输出。MCP 用 openspine_set_color_space 的 path、output 和 space | ColorSpace、Tint、Atelier。核对 sRGB 图集和数值图不变、混合差异、复位与外部引擎证据 |
 | 单图四足和翼兽、粒子、深度、试镜 | [制作与验证](../examples/Atelier/README.md)、[原生参数](../runtime/src/Avatar.wang)、[粒子](../runtime/src/Particles.wang) | Atelier.test、verify-atelier.sh、Web 逐帧复位和 ParticleProbe |
@@ -35,10 +35,11 @@ export PATH="$(dirname "$OPENSPINE_WANG"):$PATH"
 shasum -a 256 "$OPENSPINE_WANG" wang.lock profiles/Dev/wang.lock
 ```
 
-根目录与 Dev 各使用自己的 v3 锁，禁止改成路径依赖。首次安装按每个包的完整 commit 获取。以下是根项目已核验的八个别名。安装前后对照锁摘要，出现漂移立即停止。后续构建复用匹配的安装缓存。
+根目录与 Dev 各使用自己的 v3 锁，禁止改成路径依赖。首次安装按每个包的完整 commit 获取。以下是根项目已核验的十个别名（含 Deflate 引入的 Crc）。安装前后对照锁摘要，出现漂移立即停止。后续构建复用匹配的安装缓存。
 
 ```sh
 wang get . --reachable \
+  --install Deflate --commit 0a5b91b310934a78c3777cf46f2e45b4d746c65a \
   --install Apple --commit f2fa951e265b5723a523fa62a8728261cd1b02f0 \
   --install Gui --commit cb86c5af4fd1cae878ac7fc9d0466a6e9d8be2cd \
   --install Input --commit cb86c5af4fd1cae878ac7fc9d0466a6e9d8be2cd \
@@ -106,7 +107,7 @@ python3 tools/VerifyVisualCli.py "$exe"
 ```sh
 mkdir -p "$work/frozen/build" "$work/frozen/tools"
 cp -R src runtime storage tests examples wang.toml wang.lock "$work/frozen/"
-cp tools/Battle*.wang tools/Adaptive.wang tools/MotionRecipe.wang tools/Creature.wang tools/Matte.wang tools/SpineAuthor.wang "$work/frozen/tools/"
+cp tools/Battle*.wang tools/Adaptive.wang tools/MotionRecipe.wang tools/Creature.wang tools/Matte.wang tools/SpineAuthor.wang tools/MeshLayout.wang "$work/frozen/tools/"
 (cd "$work/frozen" && wang test tests --strict -j 1)
 (cd "$work/frozen" && wang test tests --strict --native -j 1)
 ```
