@@ -1,14 +1,14 @@
 // OpenSpine native effects. Absolute time in ms. Screen-space pixels, +Y down.
 // A system owns its storage. Sampling any frame, including backwards, is bounded.
 pub class Emitter{Id:string;Values:[int32];}
-pub class Effect{Seed:int32;Duration:int32;Emitters:[Emitter];}
-pub class Particle{X:float64;Y:float64;DX:float64;DY:float64;Size:int32;Alpha:int32;Color:int32;Kind:int32;}
+pub class Effect{Version:int32;Seed:int32;Duration:int32;Emitters:[Emitter];}
+pub class Particle{X:float64;Y:float64;DX:float64;DY:float64;Size:int32;Alpha:int32;Color:int32;Kind:int32;Blend:int32;Layer:int32;EndColor:int32;Progress:int32;Turn:float64;}
 
 pub fn Labels()->[string]{
-    return ["x","y","start","span","count","life","speed","angle","spread","gravity","radius","size","endSize","color","kind","wind"];
+    return ["x","y","start","span","count","life","speed","angle","spread","gravity","radius","size","endSize","color","kind","wind","opacity","fadeIn","endColor","blend","orbit","drag","layer","pulse"];
 }
-pub fn Lower()->[int32]{return [-2048,-2048,0,0,1,40,0,-360,0,-2000,0,1,0,0,0,-2000];}
-pub fn Upper()->[int32]{return [4096,4096,30000,30000,512,10000,2000,360,360,2000,1024,32,32,16777215,2,2000];}
+pub fn Lower()->[int32]{return [-2048,-2048,0,0,1,40,0,-360,0,-2000,0,1,0,0,0,-2000,0,0,0,0,-720,0,0,0];}
+pub fn Upper()->[int32]{return [4096,4096,30000,30000,512,10000,2000,360,360,2000,1024,32,32,16777215,5,2000,100,99,16777215,2,720,100,1,12];}
 pub fn Number(s:string)->int32{
     const b=s.AsBytes();if(b.Len()==0||b.Len()>8){return -99999999;}
     var at=0;var sign=1;if(b[0]==45){at=1;sign= -1;}
@@ -17,10 +17,13 @@ pub fn Number(s:string)->int32{
 }
 pub fn Valid(e:Effect)->bool{
     if(e.Seed<1||e.Seed>999999||e.Duration<100||e.Duration>30000||e.Emitters.Len()==0||e.Emitters.Len()>12){return false;}
+    if(e.Version!=1&&e.Version!=2){return false;}
     const min=Lower();const max=Upper();var work=0;
     for i in 0..e.Emitters.Len(){
         const em=e.Emitters[i];const id=em.Id.AsBytes();const v=em.Values;
-        if(id.Len()<1||id.Len()>32||v.Len()!=min.Len()){return false;}
+        if(id.Len()<1||id.Len()>32){return false;}
+        if(e.Version==1){if(v.Len()!=16||v[14]>2){return false;}}
+        else if(v.Len()!=min.Len()){return false;}
         for j in 0..id.Len(){
             const c=id[j];if(c!=95&&(c<48||c>57)&&(c<65||c>90)&&(c<97||c>122)){return false;}
         }
@@ -34,19 +37,19 @@ pub fn Valid(e:Effect)->bool{
 pub fn Read(text:string)->Effect{
     Assert(text.AsBytes().Len()<=8192);
     const rows=text.Replace("\r\n","\n").Split("\n");Assert(rows.Len()<=32);
-    const h=rows[0].Split(" ");Assert(h.Len()==4&&h[0]=="opfx"&&h[1]=="1");
-    const e=new Effect{Seed:Number(h[2]),Duration:Number(h[3]),Emitters:[]};
+    const h=rows[0].Split(" ");Assert(h.Len()==4&&h[0]=="opfx"&&(h[1]=="1"||h[1]=="2"));
+    const e=new Effect{Version:Number(h[1]),Seed:Number(h[2]),Duration:Number(h[3]),Emitters:[]};
     for i in 1..rows.Len(){
         if(rows[i]==""){continue;}
-        const a=rows[i].Split(" ");AssertEq(a.Len(),17);
+        const a=rows[i].Split(" ");AssertEq(a.Len(),9+e.Version*8);
         var v:[int32]=[];
-        for j in 1..17{v.Push(Number(a[j]));}
+        for j in 1..a.Len(){v.Push(Number(a[j]));}
         e.Emitters.Push(new Emitter{Id:a[0],Values:v});
     }
     Assert(Valid(e));return e;
 }
 pub fn Encode(e:Effect)->string{
-    Assert(Valid(e));var s="opfx 1 "+ToString(e.Seed)+" "+ToString(e.Duration)+"\n";
+    Assert(Valid(e));var s="opfx "+ToString(e.Version)+" "+ToString(e.Seed)+" "+ToString(e.Duration)+"\n";
     for i in 0..e.Emitters.Len(){
         const em=e.Emitters[i];s+=em.Id;
         for j in 0..em.Values.Len(){s+=" "+ToString(em.Values[j]);}
@@ -59,7 +62,7 @@ pub fn Edit(text:string,sha:string,id:string,field:string,value:int32)->string{
     const e=Read(text);const labels=Labels();
     for i in 0..e.Emitters.Len(){
         if(e.Emitters[i].Id!=id){continue;}
-        for j in 0..labels.Len(){
+        for j in 0..e.Emitters[i].Values.Len(){
             if(labels[j]==field){
                 e.Emitters[i].Values[j]=value;if(!Valid(e)){return "";}
                 const rows=text.Split("\n");var result="";
@@ -78,9 +81,13 @@ pub fn Edit(text:string,sha:string,id:string,field:string,value:int32)->string{
     }
     return "";
 }
-fn Noise(seed:int32,em:int32,id:int32,channel:int32)->float64{
+fn Noise(version:int32,seed:int32,em:int32,id:int32,channel:int32)->float64{
     var n=(seed as int64)*32771+(em as int64)*997+(id as int64)*313+(channel as int64)*1777;
     n=(n*48271+17)%2147483647;n=(n*n+7919)%2147483647;
+    if(version==2){
+        // Break correlations between radial speed, angle, phase and birth order.
+        n=(n*n+104729)%2147483647;n=(n*n+7919)%2147483647;
+    }
     return (n as float64)/2147483647.0;
 }
 pub class Pool{
@@ -104,19 +111,48 @@ pub class Pool{
                 if(self.Count>=self.Items.Len()){self.Dropped+=1+(end-1-j)/stride;break;}
                 const age=now-v[3]*j/v[4];
                 const t=(age as float64)*0.001;const k=(age as float64)/(v[5] as float64);
-                const rad=((v[7] as float64)+(Noise(e.Seed,i,j,1)-0.5)*(v[8] as float64))*0.017453292519943295;
-                const speed=(v[6] as float64)*(0.55+0.65*Noise(e.Seed,i,j,2));
-                const dx=Math.Cos(rad)*speed;const dy=Math.Sin(rad)*speed;
-                const theta=Noise(e.Seed,i,j,3)*6.283185307;
-                const dist=(v[10] as float64)*Math.Sqrt(Noise(e.Seed,i,j,4));
+                const rad=((v[7] as float64)+(Noise(e.Version,e.Seed,i,j,1)-0.5)*(v[8] as float64))*0.017453292519943295;
+                const speed=(v[6] as float64)*(0.55+0.65*Noise(e.Version,e.Seed,i,j,2));
+                var dx=Math.Cos(rad)*speed;var dy=Math.Sin(rad)*speed;
+                const theta=Noise(e.Version,e.Seed,i,j,3)*6.283185307;
+                const dist=(v[10] as float64)*Math.Sqrt(Noise(e.Version,e.Seed,i,j,4));
                 const wind=v[15] as float64;const g=v[9] as float64;
-                const x=(v[0] as float64)+dist*Math.Cos(theta)+dx*t+wind*t*t*0.5;
-                const y=(v[1] as float64)+dist*Math.Sin(theta)+dy*t+g*t*t*0.5;
+                var x=(v[0] as float64)+dist*Math.Cos(theta)+dx*t+wind*t*t*0.5;
+                var y=(v[1] as float64)+dist*Math.Sin(theta)+dy*t+g*t*t*0.5;
+                var turn=0.0;
+                if(e.Version==2){
+                    turn=(v[20] as float64)*0.017453292519943295;
+                    const drag=(v[21] as float64)*0.01;
+                    const travel=t*(1.0-0.5*drag*k);
+                    const rx=dist*Math.Cos(theta)+dx*travel;
+                    const ry=dist*Math.Sin(theta)+dy*travel;
+                    const ca=Math.Cos(turn*t);const sa=Math.Sin(turn*t);
+                    const u=rx*ca-ry*sa;const z=rx*sa+ry*ca;
+                    x=(v[0] as float64)+u+wind*t*t*0.5;
+                    y=(v[1] as float64)+z+g*t*t*0.5;
+                    const vx=(dx*ca-dy*sa)*(1.0-drag*k)-turn*z;
+                    dy=(dx*sa+dy*ca)*(1.0-drag*k)+turn*u;dx=vx;
+                }
                 if(x< -64.0||y< -64.0||x>(width as float64)+64.0||y>(height as float64)+64.0){self.Culled+=1;continue;}
                 const p=self.Items[self.Count];self.Count+=1;
                 p.X=x;p.Y=y;p.DX=dx+wind*t;p.DY=dy+g*t;
                 p.Size=((v[11] as float64)*(1.0-k)+(v[12] as float64)*k+0.5) as int32;
                 p.Alpha=(255.0*(1.0-k*k)) as int32;p.Color=v[13];p.Kind=v[14];
+                p.Blend=0;p.Layer=0;p.Progress=0;p.EndColor=p.Color;p.Turn=turn;
+                if(e.Version==2){
+                    const attack=(v[17] as float64)*0.01;
+                    var envelope=1.0;
+                    if(k<attack){envelope=k/attack;}
+                    else{envelope=(1.0-k)/(1.0-attack);}
+                    envelope=envelope*envelope*(3.0-2.0*envelope);
+                    if(v[23]>0){
+                        const phase=Noise(e.Version,e.Seed,i,j,5);
+                        envelope*=0.68+0.32*Math.Cos((phase+k*(v[23] as float64))*6.283185307);
+                    }
+                    p.Alpha=(255.0*envelope*(v[16] as float64)*0.01+0.5) as int32;
+                    p.Progress=(255.0*k+0.5) as int32;p.EndColor=v[18];
+                    p.Blend=v[19];p.Layer=v[22];
+                }
             }
         }
     }
@@ -124,6 +160,6 @@ pub class Pool{
 pub fn Create(capacity:int32)->Pool{
     Assert(capacity>=1&&capacity<=2048);
     var items:[Particle]=[];
-    for i in 0..capacity{items.Push(new Particle{X:0.0,Y:0.0,DX:0.0,DY:0.0,Size:0,Alpha:0,Color:0,Kind:0});}
+    for i in 0..capacity{items.Push(new Particle{X:0.0,Y:0.0,DX:0.0,DY:0.0,Size:0,Alpha:0,Color:0,Kind:0,Blend:0,Layer:0,Progress:0,EndColor:0,Turn:0.0});}
     return new Pool{Items:items,Count:0,Dropped:0,Culled:0,Visited:0};
 }

@@ -1,0 +1,38 @@
+// Engine handoff probes. Do not infer a color role from the PNG container.
+import FileSystem;
+import OperatingSystem;
+import Image;
+import "../runtime/src/ColorSpace.wang" as Color;
+
+fn Save(path:string,pixels:bytes){
+    const file=Image.EncodePngRgba8(pixels,256,64,16384,131072);Assert(file.Ok);
+    const check=Image.DecodePngRgba8(file.Data,16384,131072,4000000);
+    Assert(check.Ok&&check.Width==256&&check.Height==64&&check.Data==pixels);
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufNewAtomic(path,file.Data),"ok")));
+}
+
+fn main(){
+    const args=OperatingSystem.args();AssertEq(args.Len(),1);
+    const dir=args[0]+"/";
+    const names=["Color.png","Data.png","OverBlack.png"];
+    for i in 0..names.Len(){Assert(!FileSystem.exists(dir+names[i]));}
+    const gamma=Color.Create(false);const linear=Color.Create(true);
+    const rgb=Bytes.New(65536);const data=Bytes.New(65536);const result=Bytes.New(65536);
+    for x in 0..256{
+        const a=gamma.Over(255,0,x) as int32;
+        const b=linear.Over(255,0,x) as int32;
+        AssertEq(a,x);AssertEq(b,(Color.Encode((x as float64)/255.0)*255.0+0.5) as int32);
+        if(x==128){AssertEq(b,188);}
+        for y in 0..64{
+            const at=(y*256+x)*4;
+            var code=x;var opacity=255;var ref=a;
+            if(y>=32){code=255;opacity=x;ref=b;}
+            for i in 0..3{
+                rgb[at+i]=code;data[at+i]=x;result[at+i]=ref;
+            }
+            rgb[at+3]=opacity;data[at+3]=255;result[at+3]=255;
+        }
+    }
+    Save(dir+names[0],rgb);Save(dir+names[1],data);Save(dir+names[2],result);
+    Io.Println("256 codes verified. White at alpha 128 over black: gamma 128, linear 188.");
+}

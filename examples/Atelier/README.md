@@ -1,10 +1,16 @@
 # 从原画到角色试镜
 
-从仓库根运行，使用[锁定的 Wang](../../docs/AgentGuide.md)。以下路径都指向源码工具，当前上架的安装包未包含这些独立窗口。公开样例是为本项目生成的两张原创透明原画。动图由 Wang 的骨架求值、三角形绘制、材质和粒子合成，WangImage 编码后逐帧回读。每段 2 秒，共 20 帧，480 × 216。
+从仓库根运行，使用[锁定的 Wang](../../docs/AgentGuide.md)。以下路径都指向源码工具，当前上架的安装包未包含这些独立窗口。公开样例是为本项目生成的两张原创透明原画。动图由 Wang 的骨架求值、三角形绘制、材质和粒子合成，WangImage 编码后逐帧回读。每段 2 秒，共 40 帧，480 × 216。
 
 | [月狐原画](Fox.png) | [星龙原画](Wyrm.png) |
 | --- | --- |
 | ![Ember](../../docs/Atelier/Fox.gif) | ![Astral](../../docs/Atelier/Wyrm.gif) |
+
+## 选择颜色与光照
+
+工程默认 Gamma。需要线性混光时在生成命令末尾加 `--space linear`。每个输出目录的 `GammaLinear.png` 都在同一时刻并排展示两种合成结果。[选择指南与游戏引擎校准图](../../docs/ColorSpace.md)说明如何检查透明度、染色和贴图导入。
+
+![左侧 Gamma，右侧 Linear](../../docs/Atelier/GammaLinear.png)
 
 ## 生成和修改
 
@@ -38,16 +44,16 @@ sh tools/Atelier.sh web build/fox
 ```sh
 export CWANG=0
 src=examples/Atelier/Nova.opfx
-sh tools/FxEditor.sh edit "$src" build/edited.opfx
+sh tools/FxEditor.sh edit "$src" build/edited.opfx --space linear
 sha=$(sh tools/FxEditor.sh digest "$src")
-sh tools/FxEditor.sh patch "$src" "$sha" comets count 47 build/fewer.opfx
+sh tools/FxEditor.sh patch "$src" "$sha" comets count 16 build/fewer.opfx
 sh tools/FxEditor.sh gif build/fewer.opfx build/fewer.gif
 sh tools/FxEditor.sh check "$src" build/probe.opfx
 ```
 
-窗口读取本机默认安装的固定字体，或用 `OPENSPINE_FONT` 指向核验过的 NotoSansSC-Regular.ttf。选择发射器后在预览中点击定位，点击时间轴暂停并跳转。右侧点减号、加号或中间范围调值，Shift 加速十倍。支持单步撤销与重做。Save new 只写一次新路径。check 在独立窗口检查两帧、改位置、撤销和跳转。无需窗口时用摘要补丁，过期摘要、未知字段、越界值和覆盖写入均拒绝。
+编辑器右上按钮切换 Gamma / Linear，仅影响当前试镜。edit、check、gif 可在末尾加 `--space gamma|linear`。窗口读取本机默认安装的固定字体，或用 `OPENSPINE_FONT` 指向核验过的 NotoSansSC-Regular.ttf。选择发射器后在预览中点击定位，点击时间轴暂停并跳转。右侧点减号、加号或中间范围调值，Shift 加速十倍。支持单步撤销与重做。Save new 只写一次新路径。check 在独立窗口检查两帧、改位置、撤销和跳转。无需窗口时用摘要补丁，过期摘要、未知字段、越界值和覆盖写入均拒绝。
 
-`.opfx` 使用空格分隔的十进制整数。首行 `opfx 1 seed durationMs`，种子 1–999999，时长 100–30000 ms。每行一个发射器，列顺序如下。
+`.opfx` 使用空格分隔的十进制整数。首行 `opfx 1 seed durationMs` 或 `opfx 2 seed durationMs`，种子 1–999999，时长 100–30000 ms。每行一个发射器。第一版字段如下。
 
 ```text
 id x y start span count life speed angle spread gravity radius size endSize color kind wind
@@ -55,14 +61,31 @@ id x y start span count life speed angle spread gravity radius size endSize colo
 
 ID 唯一，由 1–32 个英文字母、数字或下划线组成。坐标以左上为原点，Y 向下。时间为毫秒，跨度为零时齐射。速度以像素每秒表示，重力和水平风为像素每平方秒，角度用度。颜色为 RGB24 十进制，kind 0 为光晕、1 为星芒、2 为速度拖尾。精确范围见 [Particles](../../runtime/src/Particles.wang)。最多 12 个发射器，每个最多 512 个粒子，每轮总数不超过 2048。当前 GIF 及原画预览要求 2000 ms。
 
+第二版在每一行末尾追加八个整数。点击检查器底部的 Motion 或 Light and dynamics 翻页。第一版继续使用原字段和原有运动采样，不接受第二版专属字段。拖尾和光点使用新版亚像素覆盖，旧预览可因着色改进而变化。
+
+```text
+opacity fadeIn endColor blend orbit drag layer pulse
+```
+
+| 字段 | 范围与含义 |
+| --- | --- |
+| opacity / fadeIn | 峰值不透明度百分比 0–100、达到峰值的寿命百分比 0–99，峰值两侧平滑衰减 |
+| endColor | 结束 RGB24，按当前空间从 color 插值 |
+| blend | 0 普通覆盖，1 加色，2 滤色。亮底优先检查高光是否被加色截断 |
+| orbit / drag | 每秒旋转 −720 至 720 度、寿命结束时初始径向速度的衰减比例 0–100% |
+| layer | 0 角色前，1 角色后。发射器在同层按文件顺序绘制 |
+| pulse | 0 关闭，1–12 为一生中的闪烁次数，各粒子有独立初相位 |
+
+第二版 kind 另有 3 弧形流光、4 柔焦光斑、5 横向耀斑。新建发射器时复制一行并改成唯一 ID。调星龙时先只保留后景 veil、wings 和 comets，再逐层放回胸前 core 和 ray，最后加入少量前景 flecks。月狐采用偏暖的逆光和有方向的尾部流光。先检查眼睛与手爪的轮廓，再调光效亮度。
+
 按绝对时间采样，同一时间可逆跳转。每个实例复用自己的有界池，跳过未出生和已消失的粒子。采样步长 1、2、4 保留相同编号的轨迹。池满、视口剔除和访问次数分别统计。修改种子或发射器顺序会改变轨迹。
 
 ## Web 试镜和材质
 
-打开命令打印的本机地址。追加 `#check` 运行像素自检，页面底部应显示 PASS。只绑定回环随机端口，15 分钟退出，Ctrl+C 提前结束。浏览器传入有限范围的整数，原生 Wang 返回 RGBA8。浏览器负责控件、显示和自检，无上传、保存、相机或麦克风。可拖动光源、切换指针跟随、调转头和侧倾、拖时间轴、暂停和复位。焦点在页面时按空格播放，左右键按 30 fps 步进。
+打开命令打印的本机地址。追加 `#check` 运行像素自检，页面底部应显示 PASS。只绑定回环随机端口，15 分钟退出，Ctrl+C 提前结束。浏览器传入有限范围的整数，原生 Wang 返回 RGBA8。浏览器负责控件、显示和自检，无上传、保存、相机或麦克风。可更换主光和轮廓光颜色、切换月夜 / 夕照 / 中性白、修改光照半径、拖动光源、切换指针跟随、调转头和侧倾、拖时间轴、暂停和复位。焦点在页面时按空格播放，左右键按 30 fps 步进。
 
 - [Avatar](../../runtime/src/Avatar.wang) 在每次新姿态中驱动 Head 子树。转头、抬头、侧倾为 −1 至 1。独立闭眼与下颌为 0 至 1，要求 EyeL、EyeR、Jaw 子骨。两个公开样例只有头部表演。这里没有面捕或 VRM 模型导入。
-- [Relief](../../src/Relief.wang) 是固定功能 Wang CPU 着色器。原色、受光、深度、赛璐璐四种模式共用加权网格。深度来自部件边缘距离和明暗估计，白近黑远。可在独立工作副本中换成同尺寸同裁切、同透明度的灰阶 RGBA8 深度图。支持移动光源、受光、边缘光和 0–3 像素外描边。深度模式隐藏粒子。参数在本次试镜有效。
+- [Relief](../../src/Relief.wang) 是固定功能 Wang CPU 着色器。原色、受光、深度、赛璐璐四种模式共用加权网格。深度来自部件边缘距离和明暗估计，白近黑远。可在独立工作副本中换成同尺寸同裁切、同透明度的灰阶 RGBA8 深度图。使用 Sobel 高度梯度、距离衰减、定向轮廓光和柔和的高光压缩。默认关闭描边，可设为 1–3 像素。深度模式隐藏粒子。参数在本次试镜有效。
 
 ## 复验和预算
 
@@ -73,7 +96,7 @@ wang build tools/ParticleProbe.wang -o build/particle-probe
 PATH=/nonexistent build/particle-probe/openspine examples/Atelier/Nova.opfx --window
 ```
 
-无窗口时省略 `--window`。逻辑默认 30 fps，原生播放按 120 Hz 调度，错过的画面不排队。逻辑单次最多补算 250 ms。事件只在逻辑步触发。浏览器预览按请求返回最新输入，GIF 按 100 ms 采样。
+无窗口时省略 `--window`。逻辑默认 30 fps，原生播放按 120 Hz 调度，错过的画面不排队。逻辑单次最多补算 250 ms。事件只在逻辑步触发。浏览器预览按请求返回最新输入，本页 GIF 按 50 ms 采样。
 
 | 样例 | 补边像素 | 网格 | 顶点 / 三角形 | 单张 RGBA8 字节 | 最小有向面积比 |
 | --- | ---: | ---: | ---: | ---: | ---: |

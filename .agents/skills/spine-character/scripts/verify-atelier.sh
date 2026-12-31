@@ -15,6 +15,18 @@ for f in Creature.spx Creature.spxr Atlas.png Mask.png Depth.png Preview.gif; do
 done
 sh tools/Atelier.sh auto examples/Atelier/Wyrm.png "$tmp/wyrm" examples/Atelier/Nova.opfx --spine43
 cmp "$tmp/wyrm/Preview.gif" docs/Atelier/Wyrm.gif
+cmp "$tmp/wyrm/GammaLinear.png" docs/Atelier/GammaLinear.png
+sh tools/Atelier.sh auto examples/Atelier/Wyrm.png "$tmp/linear" examples/Atelier/Nova.opfx --space linear --spine43
+for f in Atlas.png Mask.png Depth.png Particles.opfx GammaLinear.png Creature.json Creature.bytes Creature.atlas; do
+    cmp "$tmp/wyrm/$f" "$tmp/linear/$f"
+done
+for f in Preview.gif Frame800.png Creature.spx Creature.spxr Resources.json; do
+    if cmp -s "$tmp/wyrm/$f" "$tmp/linear/$f"; then exit 1; fi
+done
+grep -q '"workingSpace":"linear"' "$tmp/linear/Resources.json"
+grep -q '"workingSpace":"gamma"' "$tmp/wyrm/Resources.json"
+if sh tools/Atelier.sh auto examples/Atelier/Fox.png "$tmp/bad" examples/Atelier/Ember.opfx --space hdr; then exit 1; fi
+test ! -e "$tmp/bad"
 for dir in "$tmp/redo" "$tmp/wyrm"; do
     for ext in json atlas bytes; do test -s "$dir/Creature.$ext"; done
 done

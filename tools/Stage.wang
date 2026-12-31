@@ -122,7 +122,8 @@ fn Star(r:Raster.Canvas,x:int64,y:int64,size:int64,ink:int64){
         r.Box(x-h,y-i,2*h+1,1,ink);r.Box(x-h,y+i,2*h+1,1,ink);
     }
 }
-fn Blend(a:int64,b:int64,k:int64)->int64{
+fn Blend(r:Raster.Canvas,a:int64,b:int64,k:int64)->int64{
+    if(r.Space.IsLinear()){return r.Space.MixRGB(b,a,k);}
     const j=255-k;
     return (a/65536*j+b/65536*k)/255*65536+
         (a/256%256*j+b/256%256*k)/255*256+(a%256*j+b%256*k)/255;
@@ -130,10 +131,10 @@ fn Blend(a:int64,b:int64,k:int64)->int64{
 fn Sky(r:Raster.Canvas,p:Spec.Stage,ms:int32,k:int64,cx:int64){
     for y in 0..432{
         const d=y-202;
-        const ink=Blend(0x271530,0x0d101f,d*d/210);
+        const ink=Blend(r,0x271530,0x0d101f,d*d/210);
         r.Box(0,y*k,960*k,k,ink);
         const w=295-d*d/244;
-        r.Box((cx-w)*k,y*k,w*2*k,k,Blend(ink,p.Accent,(w-74)/3));
+        r.Box((cx-w)*k,y*k,w*2*k,k,Blend(r,ink,p.Accent,(w-74)/3));
     }
     for i in 0..100{
         const x=(i*173+p.Seed*23)%960;
@@ -242,7 +243,7 @@ fn Battle(r:Raster.Canvas,p:Spec.Stage,hero:Actor,font:Gui.OwnFontControl,ms:int
 }
 
 fn Render(p:Spec.Stage,hero:Actor,font:Gui.OwnFontControl,ms:int32,shrink:int32)->Formats.Frame{
-    const r=Raster.Create(960,432,128,1);const k=p.Scale as int64;
+    const r=Raster.Create(960,432,128,1);r.UseLinear(hero.Model.Linear);const k=p.Scale as int64;
     r.dx= -960*(p.TileX as int64);r.dy= -432*(p.TileY as int64);
     if(p.Scene=="reveal"){Reveal(r,p,hero,font,ms,k);}
     else{Battle(r,p,hero,font,ms,k);}
@@ -252,10 +253,10 @@ fn Render(p:Spec.Stage,hero:Actor,font:Gui.OwnFontControl,ms:int32,shrink:int32)
         var red:int64=0;var green:int64=0;var blue:int64=0;
         for j in 0..shrink{for i in 0..shrink{
             const color=r.Rgb(x*shrink+i,y*shrink+j);
-            red+=color/65536;green+=color/256%256;blue+=color%256;
+            red+=r.Space.Read(color/65536);green+=r.Space.Read(color/256%256);blue+=r.Space.Read(color%256);
         }}
         const n=(shrink*shrink) as int64;const d=4*(y*w+x);
-        data[d]=(red/n) as int32;data[d+1]=(green/n) as int32;data[d+2]=(blue/n) as int32;data[d+3]=255;
+        data[d]=r.Space.Average(red,n) as int32;data[d+1]=r.Space.Average(green,n) as int32;data[d+2]=r.Space.Average(blue,n) as int32;data[d+3]=255;
     }}
     return new Formats.Frame{Width:w,Height:h,Pixels:data};
 }
@@ -273,10 +274,11 @@ fn main(){
         Assert(Json.AsBool(Json.Get(Sys.FsWriteTextNewAtomic(args[5],next),"ok")));
         Io.Println(Crypto.Sha256(next));return;
     }
-    AssertEq(args.Len(),5);const format=args[4].ToLower();Assert(Formats.Supported(format));
+    Assert(args.Len()==5||args.Len()==6);const format=args[4].ToLower();Assert(Formats.Supported(format));
     Assert(!FileSystem.exists(args[3]));
     var id="Portrait";if(p.Scene=="battle"){id="Field";}
     const hero=Load(args[1],id);
+    if(args.Len()==6){Assert(args[5]=="linear"||args[5]=="gamma");hero.Model.Linear=args[5]=="linear";}
     const font=Gui.open_pinned_noto_sans_sc(args[2]);Assert(font.Model.Ok);
     var count=1;var delay=0;var shrink=2;
     if(format=="gif"){count=20;delay=100;}

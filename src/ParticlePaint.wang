@@ -1,41 +1,91 @@
 import "../runtime/src/Particles.wang" as FX;
 import "./Raster.wang" as Raster;
 
-// Direct premultiplied coverage calculation, no temporary particle bitmaps.
-pub fn Draw(r:Raster.Canvas,pool:FX.Pool,ox:int64,oy:int64){
-    for i in 0..pool.Count{
-        const p=pool.Items[i];const s=p.Size as int64;if(s<1){continue;}
-        const x=ox+(p.X as int64);const y=oy+(p.Y as int64);
-        if(p.Kind==2){
-            const k=Math.Sqrt(p.DX*p.DX+p.DY*p.DY+0.01);
-            for j in 0..s*2{
-                const t=(j as float64)/k;
-                const a=x-((p.DX*t) as int64);const b=y-((p.DY*t) as int64);
-                r.Pixel(a,b,p.Color,(p.Alpha as int64)*(2*s-j)/(2*s));
-            }
-            continue;
-        }
-        const n=s*s;
-        for dy in -s..s+1{for dx in -s..s+1{
-            const d=dx*dx+dy*dy;if(d>=n){continue;}
-            var a=(n-d)*(n-d)*p.Alpha/(n*n);
-            if(p.Kind==1){
-                const denom=1+dx*dx*dy*dy;
-                a=a/denom;
-            }
-            r.Pixel(x+dx,y+dy,p.Color,a);
+// Subpixel coverage for filaments and fading spark tails. Sweep backwards
+// along the tangent, turning with the emitter, and feather both sides.
+fn Filament(r:Raster.Canvas,p:FX.Particle,x:float64,y:float64,rgb:int64){
+    const v=Math.Sqrt(p.DX*p.DX+p.DY*p.DY);
+    if(v<0.1){return;}
+    var u=p.DX/v;var w=p.DY/v;
+    const length=Math.Imin(60,3*p.Size) as int32;
+    const step= -p.Turn/Math.Max(70.0,v);
+    const c=Math.Cos(step);const s=Math.Sin(step);
+    var a=x;var b=y;
+    for j in 0..length{
+        const k=1.0-(j as float64)/(length as float64);
+        const alpha=(p.Alpha as float64)*k*k;
+        const l=Math.Floor(a) as int64;const t=Math.Floor(b) as int64;
+        for row in -1..3{for col in -1..3{
+            const dx=(l+col) as float64-a;const dy=(t+row) as float64-b;
+            const d=dx*dx+dy*dy;
+            if(d>4.0){continue;}
+            const f=1.0/(1.0+d*2.6);
+            r.Emit(l+col,t+row,rgb,(alpha*(0.86*f*f+0.14*f)) as int64,p.Blend);
         }}
+        a-=u;b-=w;const old=u;u=c*u-s*w;w=s*old+c*w;
     }
 }
 
+pub fn Layer(r:Raster.Canvas,pool:FX.Pool,ox:int64,oy:int64,layer:int32){
+    for i in 0..pool.Count{
+        const p=pool.Items[i];
+        if(p.Layer!=layer||p.Size<1||p.Alpha<=0){continue;}
+        const rgb=r.Space.MixRGB(p.EndColor,p.Color,p.Progress);
+        const x=(ox as float64)+p.X;const y=(oy as float64)+p.Y;
+        if(p.Kind==2||p.Kind==3){Filament(r,p,x,y,rgb);if(p.Kind==2){continue;}}
+        var size=p.Size;
+        if(p.Kind==3){size=Math.Imax(2,size/3) as int32;}
+        const s=size as float64;
+        const l=Math.Floor(x) as int64;const t=Math.Floor(y) as int64;
+        const radius=s*s;
+        for row in -size..size+2{for col in -size..size+2{
+            const dx=(l+col) as float64-x;const dy=(t+row) as float64-y;
+            const d=dx*dx+dy*dy;
+            if(d>=radius){continue;}
+            const v=d/radius;const f=1.0-v;
+            // A soft skirt and a narrow core. The flare axes taper continuously.
+            var coverage=f*f/(1.0+10.0*v);
+            if(p.Kind==1||p.Kind==5){
+                const u=dx*0.96891+dy*0.24740;
+                const w=dy*0.96891-dx*0.24740;
+                var a=1.0/(1.0+5.0*w*w);var b=1.0/(1.0+5.0*u*u);
+                if(p.Kind==5){a=1.0/(1.0+2.7*dy*dy);b=0.16/(1.0+2.5*dx*dx);}
+                coverage=f*f*(0.25/(1.0+20.0*v)+0.85*(a+b));
+            }else if(p.Kind==4){
+                // Diffuse out-of-focus discs with a feathered lens edge.
+                coverage=f*f/(0.7+f);
+            }
+            const alpha=Math.Min(1.0,coverage)*(p.Alpha as float64);
+            if(alpha>=0.5){r.Emit(l+col,t+row,rgb,(alpha+0.5) as int64,p.Blend);}
+        }}
+    }
+}
+pub fn Draw(r:Raster.Canvas,pool:FX.Pool,ox:int64,oy:int64){
+    Layer(r,pool,ox,oy,1);Layer(r,pool,ox,oy,0);
+}
+
+// A soft, directional falloff behind the silhouette, authored in sRGB.
+// Both working spaces begin with the same backdrop.
 pub fn Backdrop(r:Raster.Canvas,cool:bool){
     for y in 0..216{
         for x in 0..480{
-            const d=(x-240)*(x-240)+(y-108)*(y-108)*2;
-            const a=Math.Imax(0,32000-d);
-            const v=a*a/24000000;
-            var rgb=(17+v)*65536+(15+v/2)*256+29+v/3;
-            if(cool){rgb=(7+v/4)*65536+(14+v/2)*256+30+v;}
+            const u=x-240;const v=y-98;
+            const halo=1240000/(8200+u*u+v*v*2);
+            const lane=x+y*3/5;
+            const sky=(216-y)*(216-y);
+            const beam=sky/(900+(lane-214)*(lane-214)/6)+sky/(1850+(lane-267)*(lane-267)/3);
+            const ground=(y-191)*(y-191);
+            var rgb:int64=0;
+            if(cool){
+                const haze=halo*3/5+beam;
+                rgb=(5+halo/16+beam/10)*65536+(8+haze/5)*256+19+haze*2/5+halo/6;
+            }else{
+                const glow=halo/4+beam/2;
+                const reflection=420000/(18200+ground*22+u*u);
+                const contact=9000/(450+ground*14+(x-182)*(x-182)/20);
+                const dusk=Math.Imax(0,reflection-contact);
+                rgb=(13+glow+dusk)*65536+(11+glow/2+dusk/2)*256+23+glow/3+dusk/3;
+            }
             r.Pixel(x,y,rgb,255);
         }
     }

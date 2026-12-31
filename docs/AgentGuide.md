@@ -8,10 +8,11 @@
 
 | 任务 | 入口和约束 | 首选验证 |
 | --- | --- | --- |
+| 工作色彩空间与宿主对接 | [Gamma、Linear 与校准](ColorSpace.md)、[运行时](../runtime/src/ColorSpace.wang)。CLI 用 set-color-space，新建输出。MCP 用 openspine_set_color_space 的 path、output 和 space | ColorSpace、Tint、Atelier。核对 sRGB 图集和数值图不变、混合差异、复位与外部引擎证据 |
 | 单图四足和翼兽、粒子、深度、试镜 | [制作与验证](../examples/Atelier/README.md)、[原生参数](../runtime/src/Avatar.wang)、[粒子](../runtime/src/Particles.wang) | Atelier.test、verify-atelier.sh、Web 逐帧复位和 ParticleProbe |
 | 分层动画、UI、场景模板 | [动画制作手册](../examples/Motion/README.md)、[分类入口](../.agents/skills/spine-character/SKILL.md)、[可编辑源](../tools/MotionRecipe.wang) | Motion 与 [verify.sh](../.agents/skills/spine-character/scripts/verify.sh)。核对关节方向、同名分层图、图集不变性、时刻与审片结果 |
 | 单图拆件、运行时换装、抽卡和大型 UI | [星落操作手册](../examples/Starfall/README.md)、[实例与碰撞](../runtime/src/LiveBattle.wang)、[场景字段](../src/StageProject.wang) | Stage、Battle。先查源摘要，单字段写新文件。复核换装前后、接触、分块、陈旧摘要拒绝和动图回读 |
-| 工程识别与迁移 | 原生 SPX/1–31 见 [Project.wang](../runtime/src/Project.wang) 和 [SPX](SPX.md)。同后缀的编辑器 JSON 先用 `inventory-editor-project`，原生文件用 `inspect` | Project、EditorImport、VersionFixtures。备份语义的原始快照不能当作已导入的模型 |
+| 工程识别与迁移 | 原生 SPX/1–32 见 [Project.wang](../runtime/src/Project.wang) 和 [SPX](SPX.md)。同后缀的编辑器 JSON 先用 `inventory-editor-project`，原生文件用 `inspect` | Project、EditorImport、VersionFixtures。备份语义的原始快照不能当作已导入的模型 |
 | 世界坐标编辑 | [Edit](../src/Edit.wang)、[EditorState](../src/EditorState.wang)、[Batch](../src/Batch.wang)。以 GUID 和当前父级为准，路径、数组下标和显示名不能代替身份 | WorldReparent、BoneGuids、BoneRotationReplay。检查预览、提交、撤销和失去捕获 |
 | 自动化与大工程 | [批量协议](AgentBatch.md)、[IndexedProject](../src/IndexedProject.wang)、[Store](../storage/src/Store.wang) | Batch、IndexedProject、Storage。检查旧计划、坏页、跨行修改和目标冲突 |
 | 骨架预览与静态转码 | [Formats](../src/Formats.wang)、[ImageConvert](../src/ImageConvert.wang)、[Main](../src/Main.wang)、[Mcp](../src/Mcp.wang) | VisualMedia、VisualOnly、VerifyVisualCli |

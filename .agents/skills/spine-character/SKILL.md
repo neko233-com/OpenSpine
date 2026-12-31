@@ -1,6 +1,6 @@
 ---
 name: spine-character
-description: 制作、调试和审查 OpenSpine 二维动画。用于人形立绘与战斗小人、动物步态、怪物和 Boss 攻击、游戏 UI 动效、技能特效、抽卡演出、视差场景。支持单张人形、四足和翼兽原画拆件补边、深度图、2D 光照、描边、粒子编辑、VTuber 参数试镜、换装、布娃娃、OpenSpine SPX 与场景局部修改、动图审片和移动端预算评估。
+description: 制作、调试和审查 OpenSpine 二维动画。用于人形立绘与战斗小人、动物步态、怪物和 Boss 攻击、游戏 UI 动效、技能特效、抽卡演出、视差场景。支持单张人形、四足和翼兽原画拆件补边、Gamma 和 Linear 色彩空间、深度图、2D 光照、描边、粒子编辑、VTuber 参数试镜、换装、布娃娃、OpenSpine SPX 与场景局部修改、动图审片和移动端预算评估。
 ---
 
 # OpenSpine 动画制作与审片
@@ -20,6 +20,7 @@ description: 制作、调试和审查 OpenSpine 二维动画。用于人形立�
 | 法阵、斩击、爆发、拖尾、环境粒子 | [vfx](references/vfx.md) | 主峰、遮挡和透明覆盖 |
 | 抽卡、稀有度亮相、大 UI 分块 | [gacha](references/stage.md) | 抽取结果、可跳过节点和文字宽度 |
 | 海景、视差、天气、可循环背景 | [scene](references/scene.md) | 视差次序、画外余量和接缝 |
+| Gamma、Linear、透明混合、引擎导入 | [选择与校准](../../../docs/ColorSpace.md) | 先确认合成通道，旧工程默认 Gamma，独立检查深度和遮罩 |
 | 深度图、光照、描边、VTuber、Web 试镜 | [角色材质与表演](references/atelier.md) | 姿态隔离、暗边、关节露底、输入复位 |
 | 换装、换武器、物理击飞 | [battle](references/equipment.md) | 实例隔离和接触 |
 

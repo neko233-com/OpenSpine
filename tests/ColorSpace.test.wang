@@ -1,0 +1,114 @@
+import "../runtime/src/ColorSpace.wang" as Color;
+import "../runtime/src/Project.wang" as P;
+import "../runtime/src/Runtime.wang" as RuntimeLib;
+import "../src/Edit.wang" as Edit;
+import "../src/EditorState.wang" as Editor;
+import "../src/Raster.wang" as Raster;
+import "../src/Relief.wang" as Relief;
+import "../src/CanvasTexture.wang" as Texture;
+import Image;
+
+@Test
+fn TransferAndLut(){
+    Assert(Math.Abs(Color.Decode(0.5)-0.21404114048223255)<0.00000001);
+    Assert(Math.Abs(Color.Encode(0.5)-0.7353569830524495)<0.00000001);
+    Assert(Math.Abs(Color.Encode(0.0031308)-0.040449936)<0.00000001);
+    Assert(Math.Abs(Color.Decode(0.04045)-0.00313080495356)<0.00000001);
+    const linear=Color.Create(true);const gamma=Color.Create(false);
+    for i in 0..256{
+        AssertEq(linear.Write(linear.Read(i)),i);
+        AssertEq(gamma.Read(i),i);
+        AssertEq(linear.Over(i,255-i,255),i);
+        AssertEq(linear.Over(i,255-i,0),255-i);
+        if(i>0){Assert(linear.Read(i)>linear.Read(i-1));}
+    }
+    for j in 0..257{
+        const value=j*255;
+        const code=(Color.Encode((value as float64)/65535.0)*255.0+0.5) as int64;
+        AssertEq(linear.Write(value),code);
+    }
+    AssertEq(linear.Over(255,0,128),188);AssertEq(gamma.Over(255,0,128),128);
+    AssertEq(linear.Modulate(128,128),61);AssertEq(gamma.Modulate(128,128),64);
+    AssertEq(linear.MixRGB(0xff0000,0x0000ff,128),0xbc00bb);
+}
+
+@Test
+fn CoverageAndDataAreNotColor(){
+    const linear=Color.Create(true);const gamma=Color.Create(false);
+    const pixels=Crypto.HexDecodeBytes("000000ffffffffff00ff00000000ff00");
+    AssertEq(linear.Reduce2x2(pixels,2,0,0),Crypto.HexDecodeBytes("bcbcbc80"));
+    AssertEq(gamma.Reduce2x2(pixels,2,0,0),Crypto.HexDecodeBytes("7f7f7f80"));
+    AssertEq(linear.Reduce2x2(Bytes.New(16),2,0,0),Bytes.New(4));
+    const dst=Raster.Create(5,5,128,1);dst.UseLinear(true);
+    const z=Bytes.New(25);z[12]=128;
+    const m=Relief.Default();m.Mode=2;Relief.Shade(dst,z,m);
+    AssertEq(dst.Rgb(2,2),0x808080);
+    m.Mode=1;m.Gain=0;m.Rim=0;Relief.Shade(dst,z,m);
+    AssertEq(dst.Rgb(2,2),0x808080);
+}
+
+@Test
+fn TextureBlendIsCanvasLocal(){
+    const input=Crypto.HexDecodeBytes("ffffff80ffffff80ffffff80ffffff80");
+    const png=Image.EncodePngRgba8(input,2,2,4,1024);Assert(png.Ok);
+    const tex=Texture.Decode(1,png.Data);Assert(Texture.Owns(1,tex));
+    const a=Raster.Create(4,4,128,1);const b=Raster.Create(4,4,128,1);
+    a.UseLinear(true);
+    Assert(Texture.Region(a,tex,0,0,2,2,0.0,0.0,1.0,4.0,0.0,1.0,4.0,4.0,1.0,0.0,4.0,1.0,0xffffff,255));
+    Assert(Texture.Region(b,tex,0,0,2,2,0.0,0.0,1.0,4.0,0.0,1.0,4.0,4.0,1.0,0.0,4.0,1.0,0xffffff,255));
+    for i in 0..16{
+        AssertEq(a.Rgb(i%4,i/4),0xbcbcbc);
+        AssertEq(b.Rgb(i%4,i/4),0x808080);
+    }
+    a.UseLinear(false);a.Box(0,0,4,4,0);a.Pixel(1,1,0xffffff,128);AssertEq(a.Rgb(1,1),b.Rgb(1,1));
+    a.UseLinear(true);a.Pixel(1,1,0,0);AssertEq(a.Rgb(1,1),0x808080);
+    Assert(Texture.Release(1,tex));
+}
+
+@Test
+fn NativeColorSpacePersistsAndUndo(){
+    const state=Editor.Create();state.ResetHistory();
+    const original=P.Encode(state.Model);AssertEq(P.WorkingSpace(state.Model),"gamma");
+    Assert(!original.Contains("color-space"));
+    Assert(state.ToggleColorSpace()&&state.Dirty);
+    const linear=P.Encode(state.Model);
+    Assert(linear.StartsWith("SPX\t32\n")&&linear.Contains("\ncolor-space\tlinear\n"));
+    const parsed=P.Decode(linear);Assert(parsed.Ok&&parsed.Value.Linear);
+    AssertEq(P.Encode(parsed.Value),linear);
+    Assert(!P.Decode(linear.Replace("color-space\tlinear\n","")).Ok);
+    Assert(!P.Decode(linear.Replace("color-space\tlinear","color-space\tgamma")).Ok);
+    Assert(!P.Decode(linear.Replace("color-space\tlinear","color-space\tlinear\ncolor-space\tlinear")).Ok);
+    Assert(!P.Decode(linear.Replace("SPX\t32","SPX\t1")).Ok);
+    Assert(!Edit.SetColorSpace(state.Model,"Linear").Ok);
+    Assert(state.Undo()&&!state.Dirty&&P.Encode(state.Model)==original);
+    Assert(state.Redo()&&state.Dirty&&P.Encode(state.Model)==linear);
+    state.Playing=true;Assert(!state.ToggleColorSpace()&&state.Model.Linear);
+    const pack=RuntimeLib.PackProject(linear);Assert(pack.Ok);
+    const rig=RuntimeLib.Parse(pack.Data);Assert(rig.Ok&&rig.WorkingSpace()=="linear");
+    AssertEq(rig.Manifest(),pack.Manifest);
+    const manifest=Json.Parse(pack.Manifest);
+    AssertEq(Json.AsString(Json.Get(manifest,"workingSpace")),"linear");
+    AssertEq(Json.AsString(Json.Get(manifest,"textureEncoding")),"srgb");
+    AssertEq(Json.AsString(Json.Get(manifest,"alphaMode")),"straight");
+    const back=Edit.SetColorSpace(parsed.Value,"gamma");Assert(back.Ok&&P.Encode(back.Value)==original);
+}
+
+@Test
+fn RgbKeysAndAlphaHaveDifferentUnits(){
+    const a=Edit.SetRegion(P.NewSample(),"Body","Body",0,"Art/White.png",0.0,0.0,0.0,40.0,40.0);Assert(a.Ok);
+    const start=Edit.SetTintKey(a.Value,0,0,"Body",0.0,3,false,false,new P.TintColor{R:0.0,G:0.0,B:0.0,A:0.0});Assert(start.Ok);
+    const end=Edit.SetTintKey(start.Value,0,0,"Body",0.5,3,false,false,P.WhiteTint());Assert(end.Ok);
+    const l=Edit.SetColorSpace(end.Value,"linear");Assert(l.Ok);
+    const c=P.EffectiveTint(l.Value,"Body",0,0.25);
+    const d=P.EffectiveTint(end.Value,"Body",0,0.25);
+    AssertEq(P.TintRGB(c),0xbcbcbc);AssertEq(P.TintRGB(d),0x808080);
+    AssertEq(c.A,0.5);AssertEq(c.A,d.A);
+    const rig=RuntimeLib.Parse(RuntimeLib.PackProject(P.Encode(l.Value)).Data);
+    const frame=rig.Sample(l.Value.Clips[0].Name,0.25,"");
+    Assert(frame.Ok&&frame.Surfaces.Len()==1);AssertEq(frame.Surfaces[0].RGB,0xbcbcbc);
+    const uniform=rig.WorkingTint(frame.Surfaces[0]);
+    Assert(Math.Abs(uniform[0]-0.5)<0.00000001&&uniform[3]==0.5);
+    const clip=l.Value.Clips[0].Name;
+    const blend=rig.Blend(clip,0.0,clip,0.5,0.5,"");
+    Assert(blend.Ok&&blend.Surfaces[0].RGB==0xbcbcbc&&blend.Surfaces[0].Opacity==128);
+}

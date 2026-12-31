@@ -1,6 +1,9 @@
+import "../runtime/src/ColorSpace.wang" as Color;
 // CPU painter for the editor. Each edge tile stores exactly its real RGBA8
 // extent. No full-window intermediate allocation or system drawing calls.
 pub class Canvas {
+    Space:Color.Space;
+    pub fn UseLinear(linear:bool){self.Space.Select(linear);}
     width:int64; height:int64; extent:int64; columns:int64; owner:int64; ok:bool;
     dx:int64; dy:int64; left:int64; top:int64; right:int64; bottom:int64;
     tiles:List<bytes>;
@@ -20,6 +23,18 @@ pub class Canvas {
         const at=((y%e*Math.Imin(e,self.width-tx*e)+x%e)*4) as int32;
         return data[at] as int64*65536+data[at+1] as int64*256+data[at+2] as int64;
     }
+    pub fn Emit(x:int64,y:int64,rgb:int64,alpha:int64,blend:int32){
+        if(x<self.left||x>=self.right||y<self.top||y>=self.bottom||alpha<=0){return;}
+        if(blend==0){self.Pixel(x,y,rgb,alpha);return;}
+        const e=self.extent;const tx=x/e;
+        const data=self.tiles[((y/e)*self.columns+tx) as int32];
+        const at=((y%e*Math.Imin(e,self.width-tx*e)+x%e)*4) as int32;
+        const a=Math.Imin(alpha,255);
+        data[at]=self.Space.Light(rgb/65536,data[at],a,blend) as int32;
+        data[at+1]=self.Space.Light(rgb/256%256,data[at+1],a,blend) as int32;
+        data[at+2]=self.Space.Light(rgb%256,data[at+2],a,blend) as int32;
+        data[at+3]=255;
+    }
     pub fn Pixel(x:int64,y:int64,rgb:int64,alpha:int64) {
         if(x<self.left||x>=self.right||y<self.top||y>=self.bottom||alpha<=0){return;}
         const e=self.extent;const tx=x/e;
@@ -28,6 +43,10 @@ pub class Canvas {
         const r=rgb/65536%256;const g=rgb/256%256;const b=rgb%256;
         if(alpha>=255){
             data[at]=r as int32;data[at+1]=g as int32;data[at+2]=b as int32;
+        }else if(self.Space.IsLinear()){
+            data[at]=self.Space.Over(r,data[at],alpha) as int32;
+            data[at+1]=self.Space.Over(g,data[at+1],alpha) as int32;
+            data[at+2]=self.Space.Over(b,data[at+2],alpha) as int32;
         }else{
             const inv=255-alpha;
             data[at]=((r*alpha+(data[at] as int64)*inv+127)/255) as int32;
@@ -107,7 +126,7 @@ pub class Canvas {
 }
 
 pub fn Create(width:int64,height:int64,extent:int64,owner:int64)->Canvas {
-    const r=new Canvas{width:0,height:0,extent:128,columns:0,owner:owner,ok:false,
+    const r=new Canvas{Space:Color.Create(false),width:0,height:0,extent:128,columns:0,owner:owner,ok:false,
         dx:0,dy:0,left:0,top:0,right:0,bottom:0,tiles:List.New()};
     if(owner<=0||width<1||height<1||width>4096||height>4096||width*height>8388608||(extent!=128&&extent!=256)){return r;}
     const columns=(width+extent-1)/extent;const rows=(height+extent-1)/extent;

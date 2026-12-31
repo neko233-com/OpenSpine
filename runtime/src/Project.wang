@@ -1,3 +1,4 @@
+import "./ColorSpace.wang" as Color;
 import FileSystem;
 import Utf8;
 import BaseEnc;
@@ -7,6 +8,7 @@ import "./TextureLimits.wang" as TextureLimitsModule;
 import "./ClipGeometry.wang" as ProjectClipGeometry;
 
 pub class Model {
+    Linear:bool;
     Name: string;
     Bones: [Bone];
     BoneGuidSeed:string;
@@ -242,7 +244,7 @@ pub class DecodeResult {
     Error: string;
 }
 pub fn NewEmpty(name: string) -> Model {
-    return new Model { Name: name, Bones: [], BoneGuidSeed:"",BoneGuidNext:0,BoneGuids:[], Clips: [], Slots: [], Meshes: [], MeshMetadata:[], DeformKeys:[], DeformCurves:[], AssetRevision:0, Assets:[], AssetBindings:[], Skins:[], ActiveSkin:"", SkinSlots:[], SkinPlaceholders:[], SkinVariants:[], SkinKeys:[], Tints:[], TintKeys:[], TintCurves:[], BoneScales:[], ScaleKeys:[], BoneShears:[], ShearKeys:[], Clippings:[], Ik: [], IkBindings:[], IkMixes:[], IkKeys:[], DrawOrder: [], Atlas: [], Curves: [], EventDefinitions:[], EventKeys:[], DrawKeys:[], SlotGroups:[], AttachmentKeys:[], SourceRoot:"", SourceRootLexeme:"", SourceMetadata:"", ConstraintsRaw:"", TransformConstraints:[], PathConstraints:[], PhysicsConstraints:[], ScaleCurves:[], ShearCurves:[], PathAttachments:[], ExtraAnimationsRaw:"" };
+    return new Model { Linear:false, Name: name, Bones: [], BoneGuidSeed:"",BoneGuidNext:0,BoneGuids:[], Clips: [], Slots: [], Meshes: [], MeshMetadata:[], DeformKeys:[], DeformCurves:[], AssetRevision:0, Assets:[], AssetBindings:[], Skins:[], ActiveSkin:"", SkinSlots:[], SkinPlaceholders:[], SkinVariants:[], SkinKeys:[], Tints:[], TintKeys:[], TintCurves:[], BoneScales:[], ScaleKeys:[], BoneShears:[], ShearKeys:[], Clippings:[], Ik: [], IkBindings:[], IkMixes:[], IkKeys:[], DrawOrder: [], Atlas: [], Curves: [], EventDefinitions:[], EventKeys:[], DrawKeys:[], SlotGroups:[], AttachmentKeys:[], SourceRoot:"", SourceRootLexeme:"", SourceMetadata:"", ConstraintsRaw:"", TransformConstraints:[], PathConstraints:[], PhysicsConstraints:[], ScaleCurves:[], ShearCurves:[], PathAttachments:[], ExtraAnimationsRaw:"" };
 }
 pub fn NewSample() -> Model {
     var m = NewEmpty("Clockwork Bird");
@@ -847,8 +849,18 @@ pub fn TintCurveIndex(m:Model,clip:int32,kind:int32,id:string,time:float64,mask:
 }
 pub fn TintChannels(mask:int32)->int32{if(mask==1){return 3;}if(mask==2){return 1;}if(mask==3){return 4;}return 0;}
 pub fn TintComponent(c:TintColor,mask:int32,channel:int32)->float64{if(mask==2||channel==3){return c.A;}if(channel==0){return c.R;}if(channel==1){return c.G;}return c.B;}
-fn SampleTintCurveChannel(c:TintCurve,channel:int32,time:float64)->float64{
+fn SampleTintCurveChannel(c:TintCurve,channel:int32,time:float64,linear:bool)->float64{
     const i=channel*6;const a=c.Channels[i];const b=c.Channels[i+1];
+    if(linear){
+        const times=SampleAxis(c.RawStart,c.Channels[i+2],c.Channels[i+4],c.RawEnd);
+        const values=SampleAxis(Color.Decode(a),Color.Decode(c.Channels[i+3]),Color.Decode(c.Channels[i+5]),Color.Decode(b));
+        var x=c.Start;var y=Color.Decode(a);
+        for k in 0..9{
+            if(time<=times[k]){return Color.Encode(y+(time-x)/(times[k]-x)*(values[k]-y));}
+            x=times[k];y=values[k];
+        }
+        return Color.Encode(y+(time-x)/(c.End-x)*(Color.Decode(b)-y));
+    }
     const xs=SampleAxis(c.RawStart,c.Channels[i+2],c.Channels[i+4],c.RawEnd);const ys=SampleAxis(a,c.Channels[i+3],c.Channels[i+5],b);
     var px=c.Start;var py=Narrow(a);
     for j in 0..9{if(time<=xs[j]){return py+(time-px)/(xs[j]-px)*(ys[j]-py);}px=xs[j];py=ys[j];}
@@ -878,12 +890,12 @@ fn SampleTintTrack(m:Model,clip:int32,kind:int32,id:string,time:float64,mask:int
     const a=m.TintKeys[before];const c=a.Value;
     if(after<0||a.Step||at==a.Time){return new TintSample{Found:true,Value:new TintColor{R:c.R,G:c.G,B:c.B,A:c.A}};}
     const curve=TintCurveIndex(m,clip,kind,id,a.Time,mask);
-    if(curve>=0){const c=m.TintCurves[curve];if(mask==2){return new TintSample{Found:true,Value:new TintColor{R:0.0,G:0.0,B:0.0,A:SampleTintCurveChannel(c,0,at)}};}
-        var alpha:float64=0.0;if(mask==3){alpha=SampleTintCurveChannel(c,3,at);}
-        return new TintSample{Found:true,Value:new TintColor{R:SampleTintCurveChannel(c,0,at),G:SampleTintCurveChannel(c,1,at),B:SampleTintCurveChannel(c,2,at),A:alpha}};}
+    if(curve>=0){const c=m.TintCurves[curve];if(mask==2){return new TintSample{Found:true,Value:new TintColor{R:0.0,G:0.0,B:0.0,A:SampleTintCurveChannel(c,0,at,false)}};}
+        var alpha:float64=0.0;if(mask==3){alpha=SampleTintCurveChannel(c,3,at,false);}
+        return new TintSample{Found:true,Value:new TintColor{R:SampleTintCurveChannel(c,0,at,m.Linear),G:SampleTintCurveChannel(c,1,at,m.Linear),B:SampleTintCurveChannel(c,2,at,m.Linear),A:alpha}};}
     const b=m.TintKeys[after];const d=b.Value;const p=(at-a.Time)/(b.Time-a.Time);
     // Original color stores endpoints in float32, interpolation in float64.
-    return new TintSample{Found:true,Value:new TintColor{R:c.R+(d.R-c.R)*p,G:c.G+(d.G-c.G)*p,B:c.B+(d.B-c.B)*p,A:c.A+(d.A-c.A)*p}};
+    return new TintSample{Found:true,Value:new TintColor{R:Color.Interpolate(c.R,d.R,p,m.Linear),G:Color.Interpolate(c.G,d.G,p,m.Linear),B:Color.Interpolate(c.B,d.B,p,m.Linear),A:c.A+(d.A-c.A)*p}};
 }
 pub fn SampleSlotTint(m:Model,kind:int32,id:string,clip:int32,time:float64)->TintColor{
     const full=SampleTintTrack(m,clip,kind,id,time,3);if(full.Found){const c=full.Value;return new TintColor{R:c.R,G:c.G,B:c.B,A:c.A};}
@@ -895,7 +907,15 @@ pub fn EffectiveTint(m:Model,id:string,clip:int32,time:float64)->TintColor{
     if(m.Tints.Len()==0&&m.TintKeys.Len()==0){return WhiteTint();}
     const group=AttachmentGroupIndex(m,id);var kind:int32=0;var target=id.AsBytes().AsString();if(group>=0){kind=1;target=m.SlotGroups[group].Id.AsBytes().AsString();}
     const slot=SampleSlotTint(m,kind,target,clip,time);const attachment=SetupTint(m,2,id);
-    return new TintColor{R:slot.R*attachment.R,G:slot.G*attachment.G,B:slot.B*attachment.B,A:slot.A*attachment.A};
+    return new TintColor{R:Color.Multiply(slot.R,attachment.R,m.Linear),G:Color.Multiply(slot.G,attachment.G,m.Linear),B:Color.Multiply(slot.B,attachment.B,m.Linear),A:slot.A*attachment.A};
+}
+pub fn WorkingSpace(m:Model)->string{return Color.Name(m.Linear);}
+pub fn FillRGB(m:Model,rgb:int64,c:TintColor)->int64{
+    if(!m.Linear){return TintedRGB(rgb,c);}
+    const r=Color.Multiply((rgb/65536) as float64/255.0,c.R,true);
+    const g=Color.Multiply((rgb/256%256) as float64/255.0,c.G,true);
+    const b=Color.Multiply((rgb%256) as float64/255.0,c.B,true);
+    return TintByte(r)*65536+TintByte(g)*256+TintByte(b);
 }
 pub fn TintByte(value:float64)->int64{return (Math.Max(0.0,Math.Min(1.0,value))*255.0+0.5) as int64;}
 pub fn TintRGB(c:TintColor)->int64{return TintByte(c.R)*65536+TintByte(c.G)*256+TintByte(c.B);}
@@ -1532,6 +1552,7 @@ fn ParseBoneSerial(value:string)->int32{
     var n:int64=0;for i in 0..raw.Len(){const c=raw[i];if(c<48||c>57){return -1;}n=n*10+(c-48) as int64;if(n>2147483646){return -1;}}return n as int32;
 }
 fn WireVersionHigh(m:Model)->int32{
+    if(m.Linear){return 32;}
     if(HasWire31(m)){return 31;}
     if(m.TransformConstraints.Len()>0||m.PathConstraints.Len()>0||m.PhysicsConstraints.Len()>0||HasAffineCurves(m)||m.PathAttachments.Len()>0){return 30;}
     if(m.ConstraintsRaw!=""){return 29;}
@@ -1580,6 +1601,7 @@ pub fn Encode(m: Model) -> string {
     const wireVersion=ComputeWireVersion(m,sampled,stepped);
     lines.Push("SPX\t"+ToString(wireVersion));
     lines.Push("project\t"+m.Name);
+    if(m.Linear){lines.Push("color-space\tlinear");}
     if(wireVersion>=30){
         for i in 0..m.TransformConstraints.Len(){const c=m.TransformConstraints[i];var row="transform-constraint\t"+c.Id+"\t"+ToString(c.SourceBone)+"\t"+ToString(c.Bones.Len());for j in 0..c.Bones.Len(){row+="\t"+ToString(c.Bones[j]);}row+="\t"+FloatHex(c.MixRotate)+"\t"+FloatHex(c.MixX)+"\t"+FloatHex(c.MixY)+"\t"+FloatHex(c.MixScaleX)+"\t"+FloatHex(c.MixScaleY)+"\t"+FloatHex(c.MixShearY)+"\t"+FloatHex(c.OffsetRotation)+"\t"+FloatHex(c.OffsetX)+"\t"+FloatHex(c.OffsetY)+"\t"+FloatHex(c.OffsetScaleX)+"\t"+FloatHex(c.OffsetScaleY)+"\t"+FloatHex(c.OffsetShearY);if(c.Relative){row+="\t1";}else{row+="\t0";}if(c.Local){row+="\t1";}else{row+="\t0";}lines.Push(row);}
         for i in 0..m.PathConstraints.Len(){const c=m.PathConstraints[i];var row="path-constraint\t"+c.Id+"\t"+ToString(c.Slot)+"\t"+ToString(c.Bones.Len());for j in 0..c.Bones.Len(){row+="\t"+ToString(c.Bones[j]);}row+="\t"+FloatHex(c.TargetOffsetX)+"\t"+FloatHex(c.TargetOffsetY)+"\t"+FloatHex(c.Position)+"\t"+FloatHex(c.Spacing)+"\t"+FloatHex(c.MixRotate)+"\t"+FloatHex(c.MixX)+"\t"+FloatHex(c.MixY)+"\t"+ToString(c.PositionMode)+"\t"+ToString(c.SpacingMode)+"\t"+ToString(c.RotateMode);if(c.Closed){row+="\t1";}else{row+="\t0";}row+="\t"+ToString(c.Points.Len());for j in 0..c.Points.Len(){row+="\t"+FloatHex(c.Points[j]);}lines.Push(row);}
@@ -1683,12 +1705,17 @@ pub fn Decode(text: string) -> DecodeResult {
     var lines = text.Split("\n");
     if(lines.Len()<5||lines.Len()>66100){return Failure("invalid SPX version or termination");}
     const versionHeader=lines.Get(0).Split("\t");if(versionHeader.Len()!=2||versionHeader.Get(0)!="SPX"){return Failure("invalid SPX version or termination");}
-    const wireVersion=ParseIndex(versionHeader.Get(1));if(wireVersion<1||wireVersion>31||ToString(wireVersion)!=versionHeader.Get(1)){return Failure("invalid SPX version or termination");}
-    const limits:[int32]=[8000,8000,8000,8000,8000,8000,8300,8600,12700,12700,17100,18200,22600,22632,23656,24680,29065,34200,38872,43224,47576,47577,47577,47608,51736,51768,52025,53049,54500,64000,66000];
+    const wireVersion=ParseIndex(versionHeader.Get(1));if(wireVersion<1||wireVersion>32||ToString(wireVersion)!=versionHeader.Get(1)){return Failure("invalid SPX version or termination");}
+    const limits:[int32]=[8000,8000,8000,8000,8000,8000,8300,8600,12700,12700,17100,18200,22600,22632,23656,24680,29065,34200,38872,43224,47576,47577,47577,47608,51736,51768,52025,53049,54500,64000,66000,66001];
     if(lines.Len()>limits[wireVersion-1]||lines.Get(lines.Len()-1)!=""||lines.Get(lines.Len()-2)!="end"){return Failure("invalid SPX version or termination");}
     var head = lines.Get(1).Split("\t");
     if (head.Len() != 2 || head.Get(0) != "project") { return Failure("missing project"); }
     var m = NewEmpty(head.Get(1));
+    var first=2;
+    if(wireVersion==32){
+        if(lines.Get(2)!="color-space\tlinear"){return Failure("SPX/32 requires color-space linear after project");}
+        m.Linear=true;first=3;
+    }
     var maskFormat=wireVersion>=6;
     var hasSampled=false;
     var hasStep=false;
@@ -1701,7 +1728,7 @@ pub fn Decode(text: string) -> DecodeResult {
     var clipIndex: int32 = -1;
     var slotsStarted = false;
     var total: int32 = 0;
-    for i in 2..lines.Len()-2 {
+    for i in first..lines.Len()-2 {
         var fields = lines.Get(i).Split("\t");
         const rowKind=fields.Get(0);
         if(wireVersion>=30&&(rowKind=="transform-constraint"||rowKind=="path-constraint"||rowKind=="physics-constraint"||rowKind=="scale-curve"||rowKind=="shear-curve"||rowKind=="path-attachment")){

@@ -8,9 +8,12 @@ import "../src/CanvasTexture.wang" as Texture;
 import "../src/Raster.wang" as Raster;
 import "../src/Formats.wang" as Formats;
 
-pub fn Frame(m:P.Model,tex:Texture.Texture,depth:Texture.Texture,mat:Relief.Material,face:Avatar.Face,e:FX.Effect,pool:FX.Pool,ms:int32,cool:bool)->Formats.Frame{
-    const bg=Raster.Create(480,216,128,1);Paint.Backdrop(bg,cool);
+pub fn Frame(m:P.Model,tex:Texture.Texture,depth:Texture.Texture,mat:Relief.Material,face:Avatar.Face,e:FX.Effect,pool:FX.Pool,ms:int32,cool:bool,linear:bool)->Formats.Frame{
+    const bg=Raster.Create(480,216,128,1);bg.UseLinear(linear);Paint.Backdrop(bg,cool);
+    pool.Sample(e,ms,480,216,1);
+    if(mat.Mode!=2){Paint.Layer(bg,pool,0,0,1);}
     const r=Raster.Create(960,432,128,1);
+    r.UseLinear(linear);
     for y in 0..216{for x in 0..480{r.Box(2*x,2*y,2,2,bg.Rgb(x,y));}}
     const height=Raster.Create(960,432,128,2);
     const z=Bytes.New(480*216);
@@ -38,13 +41,13 @@ pub fn Frame(m:P.Model,tex:Texture.Texture,depth:Texture.Texture,mat:Relief.Mate
         var value=0;var red:int64=0;var green:int64=0;var blue:int64=0;
         for j in 0..4{
             if(mat.Mode!=0){value+=(height.Rgb(2*x+j%2,2*y+j/2)%256) as int32;}
-            const q=r.Rgb(2*x+j%2,2*y+j/2);red+=q/65536;green+=q/256%256;blue+=q%256;
+            const q=r.Rgb(2*x+j%2,2*y+j/2);red+=r.Space.Read(q/65536);green+=r.Space.Read(q/256%256);blue+=r.Space.Read(q%256);
         }
         z[y*480+x]=value/4;
-        bg.Pixel(x,y,(red/4)*65536+(green/4)*256+blue/4,255);
+        bg.Pixel(x,y,r.Space.Average(red,4)*65536+r.Space.Average(green,4)*256+r.Space.Average(blue,4),255);
     }}
     Relief.Shade(bg,z,mat);
-    pool.Sample(e,ms,480,216,1);if(mat.Mode!=2){Paint.Draw(bg,pool,0,0);}
+    if(mat.Mode!=2){Paint.Layer(bg,pool,0,0,0);}
     const rgba=Bytes.New(414720);
     for y in 0..216{for x in 0..480{
         const rgb=bg.Rgb(x,y);const n=(y*480+x)*4;
@@ -52,4 +55,15 @@ pub fn Frame(m:P.Model,tex:Texture.Texture,depth:Texture.Texture,mat:Relief.Mate
         rgba[n+2]=(rgb%256) as int32;rgba[n+3]=255;
     }}
     return new Formats.Frame{Width:480,Height:216,Pixels:rgba};
+}
+
+// Side by side, same pose, camera, lights and emitter seed. Only RGB math changes.
+pub fn Compare(a:Formats.Frame,b:Formats.Frame)->bytes{
+    Assert(a.Width==480&&a.Height==216&&b.Width==480&&b.Height==216);
+    const out=Bytes.New(960*216*4);
+    for y in 0..216{for j in 0..1920{
+        out[y*3840+j]=a.Pixels[y*1920+j];
+        out[y*3840+1920+j]=b.Pixels[y*1920+j];
+    }}
+    return out;
 }

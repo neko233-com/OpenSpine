@@ -3,7 +3,7 @@
 set -eu
 export CWANG=0
 usage() {
-    echo 'sh tools/Atelier.sh auto|animal|right|winged ART NEW_DIR FX.opfx [--mask PNG] [--spine43] | web DIR' >&2
+    echo 'sh tools/Atelier.sh auto|animal|right|winged ART NEW_DIR FX.opfx [--space gamma|linear] [--mask PNG] [--spine43] | web DIR' >&2
     exit 2
 }
 [ "$#" -ge 2 ] && [ -r wang.lock ] || usage
@@ -27,9 +27,12 @@ shift 4
 case "$dest" in ''|-*) usage ;; esac
 [ -f "$art" ] && [ -f "$effect" ] || usage
 [ ! -e "$dest" ] && [ ! -L "$dest" ] || { echo 'Choose a new output directory.' >&2; exit 2; }
-mask='' exchange=0
+mask='' exchange=0 space=''
 while [ "$#" -gt 0 ]; do
     case "$1" in
+        --space) [ "$#" -ge 2 ] && [ -z "$space" ] || usage
+                 case "$2" in gamma|linear) space=$2 ;; *) usage ;; esac
+                 shift 2 ;;
         --mask) [ "$#" -ge 2 ] && [ -z "$mask" ] && [ -f "$2" ] || usage
                 mask=$2; shift 2 ;;
         --spine43) [ "$exchange" -eq 0 ] || usage; exchange=1; shift ;;
@@ -42,6 +45,7 @@ if [ "$exchange" -eq 1 ]; then compile_tool VesperExchange; fi
 out=$tmp/out
 mkdir "$out"
 if [ -n "$mask" ]; then set -- "$mask"; fi
+if [ -n "$space" ]; then set -- "$@" --space "$space"; fi
 PATH=/nonexistent "$tmp/Atelier/openspine" "$mode" "$art" "$effect" "$out" "$@"
 PATH=/nonexistent "$tmp/MobileRigAudit/openspine" "$out/Creature.spx" >> "$out/Audit.txt"
 if [ "$exchange" -eq 1 ]; then

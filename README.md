@@ -30,6 +30,14 @@ CWANG=0 sh tools/Atelier.sh web build/fox
 
 Edit [Nova](examples/Atelier/Nova.opfx) in the standalone particle inspector. The browser preview sends pose and material controls to a local Wang renderer. These tools run from source.
 
+## Color and lighting
+
+**Gamma is the default.** Choose Linear when matching a linear-light render pass. Compare the same frame below with Gamma on the left and Linear on the right. See the [color guide and engine calibration textures](docs/ColorSpace.md) for texture roles, alpha and engine setup.
+
+![Gamma and Linear at 800 ms with the same light and particle seed](docs/Atelier/GammaLinear.png)
+
+The Web preview has adjustable key and rim lights. The [particle inspector](examples/Atelier/README.md) supports foreground and background emitters, color ramps, screen and additive blending, orbital motion and pulsing. The three clips above are sampled at 20 fps.
+
 ## Starfall · reveal and live equipment
 
 | Six-star reveal | Weapon, outfit and knockback |

@@ -14,23 +14,38 @@ section{display:grid;grid-template-columns:repeat(auto-fit,minmax(195px,1fr));ga
 <canvas id="view" width="480" height="216" aria-label="角色与特效预览"></canvas>
 <nav><button id="play">播放</button><input id="time" aria-label="时间" type="range" min="0" max="1999" value="800"><output id="ms"></output><button id="reset">复位</button></nav>
 <nav id="modes"><button>原色</button><button>光照</button><button>深度</button><button>赛璐璐</button><button id="track">指针跟随</button></nav>
+<nav aria-label="工作色彩空间"><b>RGB　/　工程 __SPACE__</b><button id="gamma">Gamma</button><button id="linear">Linear</button><small id="hint"></small></nav>
+<nav><label>主光 <input id="key" type="color"></label><label>轮廓光 <input id="rim" type="color"></label><button id="moon">月夜</button><button id="gold">夕照</button><button id="studio">中性白</button></nav>
 <section id="panel"></section>
 <footer><small>拖动画面移动光源，开启跟随后控制头部。空格播放，方向键逐帧。<br>眼睑和下颌需要 EyeL、EyeR、Jaw 子骨。试镜参数不会写回工程。</small><b>Wang　/　RGBA8</b></footer>
 <script>
 const el=id=>document.getElementById(id), canvas=el('view'), ctx=canvas.getContext('2d');
-const controls=[['光源 X',0,479,145],['光源 Y',0,215,40],['受光强度',0,200,80],['边缘光',0,100,24],['描边',0,3,1],['转头',-100,100,0],['抬头',-100,100,0],['侧倾',-100,100,0],['左眼闭合',0,100,0],['右眼闭合',0,100,0],['下颌',0,100,0]];
+const controls=[['光源 X',0,479,145],['光源 Y',0,215,40],['受光强度',0,200,80],['边缘光',0,100,24],['描边',0,3,0],['转头',-100,100,0],['抬头',-100,100,0],['侧倾',-100,100,0],['左眼闭合',0,100,0],['右眼闭合',0,100,0],['下颌',0,100,0],['光照半径',16,512,160]];
 const inputs=controls.map(([name,min,max,value],i)=>{
  const label=document.createElement('label'), input=document.createElement('input');
  label.textContent=name;label.append(document.createElement('output'),input);
  Object.assign(input,{type:'range',min,max,value,id:'p'+i});input.oninput=update;el('panel').append(label);return input
 });
+const projectLinear='__SPACE__'==='linear';
+let linear=projectLinear;
+function palette(a,b){el('key').value='#'+a.toString(16).padStart(6,'0');el('rim').value='#'+b.toString(16).padStart(6,'0')}
+function initialLight(){palette(__KEY__,__RIM__)}
+initialLight();
+el('key').oninput=el('rim').oninput=update;
+el('moon').onclick=()=>{palette(0x9ddfff,0x9867ff);update()};
+el('gold').onclick=()=>{palette(0xffc987,0xff6447);update()};
+el('studio').onclick=()=>{palette(0xffffff,0xffffff);update()};
+el('gamma').onclick=()=>{linear=false;update()};
+el('linear').onclick=()=>{linear=true;update()};
 let mode=1,track=false,busy=false,again=false,playing=false,origin=0,frames=0;
 const time=el('time'), modes=[...el('modes').children].slice(0,4);
 async function update(){
+ el('gamma').setAttribute('aria-pressed',!linear);el('linear').setAttribute('aria-pressed',linear);
+ el('hint').textContent=mode===2?'深度为数据，两种模式显示相同':linear?'线性光合成 · 动态光照与粒子':'编码值合成 · 匹配传统 2D 项目';
  inputs.forEach(i=>i.previousSibling.value=i.value);el('ms').value=time.value+' ms';
  modes.forEach((b,i)=>b.setAttribute('aria-pressed',i===mode));el('track').setAttribute('aria-pressed',track);
  if(busy){again=true;return}busy=true;
- const values=[time.value,mode,...inputs.map(i=>i.value)];
+ const values=[time.value,mode,...inputs.slice(0,11).map(i=>i.value),Number(linear),inputs[11].value,...['key','rim'].map(id=>parseInt(el(id).value.slice(1),16))];
  try{
   const r=await fetch('/frame/'+values.join('/'));if(!r.ok)throw Error();
   const data=new Uint8ClampedArray(await r.arrayBuffer());
@@ -45,7 +60,7 @@ el('play').onclick=()=>{if(playing)return stop();playing=true;origin=performance
 time.oninput=()=>{stop();update()};
 modes.forEach((b,i)=>b.onclick=()=>{mode=i;update()});
 el('track').onclick=()=>{track=!track;update()};
-el('reset').onclick=()=>{stop();mode=1;track=false;time.value=800;inputs.forEach((v,i)=>v.value=controls[i][3]);update()};
+el('reset').onclick=()=>{stop();mode=1;track=false;linear=projectLinear;initialLight();time.value=800;inputs.forEach((v,i)=>v.value=controls[i][3]);update()};
 canvas.onpointerdown=e=>{canvas.setPointerCapture(e.pointerId);point(e)};
 canvas.onpointermove=e=>{if(track||e.buttons)point(e)};
 function point(e){
@@ -66,6 +81,12 @@ if(location.hash==='#check'){
   const read=()=>ctx.getImageData(0,0,480,216).data;
   await wait();const start=read();
   const changed=()=>read().some((v,i)=>v!==start[i]);
+  el('studio').click();await wait();if(!changed())throw Error('key color');
+  el('reset').click();await wait();if(changed())throw Error('key reset');
+  el(projectLinear?'gamma':'linear').click();await wait();if(!changed())throw Error('color space');
+  modes[2].click();await wait();const depth=read();
+  el('reset').click();await wait();modes[2].click();await wait();
+  if(read().some((v,i)=>v!==depth[i]))throw Error('depth transfer');
   for(const i of [0,2,3,1]){
    modes[i].click();await wait();
    if(changed()===(i===1))throw Error('shader '+i);

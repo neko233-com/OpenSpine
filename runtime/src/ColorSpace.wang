@@ -1,0 +1,101 @@
+// SDR sRGB primaries, D65. RGB only. Opacity, coverage and data never use
+// these transfer functions. "gamma" retains historical encoded-channel math.
+pub fn Name(linear:bool)->string{if(linear){return "linear";}return "gamma";}
+pub fn Valid(name:string)->bool{return name=="gamma"||name=="linear";}
+pub fn Decode(s:float64)->float64{
+    if(s<=0.0){return 0.0;}if(s>=1.0){return 1.0;}
+    if(s<=0.04045){return s/12.92;}
+    return Math.Pow((s+0.055)/1.055,2.4);
+}
+pub fn Encode(v:float64)->float64{
+    if(v<=0.0){return 0.0;}if(v>=1.0){return 1.0;}
+    if(v<=0.0031308){return 12.92*v;}
+    return 1.055*Math.Pow(v,1.0/2.4)-0.055;
+}
+pub fn Interpolate(a:float64,b:float64,t:float64,linear:bool)->float64{
+    if(!linear){return a+(b-a)*t;}
+    if(t==0.0||a==b){return a;}if(t==1.0){return b;}
+    const x=Decode(a);return Encode(x+(Decode(b)-x)*t);
+}
+pub fn Multiply(a:float64,b:float64,linear:bool)->float64{
+    if(!linear||a==1.0||b==1.0){return a*b;}
+    return Encode(Decode(a)*Decode(b));
+}
+
+// A table belongs to its rendering context. No mutable process-wide switch.
+// The inverse is built from half-code boundaries, not nearest light values.
+pub class Space{
+    private enabled:bool;
+    private light:[int64];
+    private code:bytes;
+    pub fn IsLinear()->bool{return self.enabled;}
+    pub fn Select(linear:bool){
+        self.enabled=linear;
+        if(!linear||self.code.Len()>0){return;}
+        self.code=Bytes.New(65536);var start=0;
+        for i in 0..256{
+            const s=i as float64;
+            self.light.Push((Decode(s/255.0)*65535.0+0.5) as int64);
+            var end=65536;
+            if(i<255){end=1+(Decode((s+0.5)/255.0)*65535.0) as int32;}
+            for j in start..end{self.code[j]=i;}start=end;
+        }
+    }
+    pub fn Read(byte:int64)->int64{
+        if(byte<0){return 0;}if(byte>255){if(self.enabled){return 65535;}return 255;}
+        if(!self.enabled){return byte;}
+        return self.light[byte as int32];
+    }
+    pub fn Write(value:int64)->int64{
+        if(!self.enabled){return Math.Imin(255,Math.Imax(0,value));}
+        return self.code[Math.Imin(65535,Math.Imax(0,value)) as int32];
+    }
+    pub fn Over(src:int64,dst:int64,a:int64)->int64{
+        if(a<=0){return dst;}if(a>=255){return src;}
+        return self.Write((self.Read(src)*a+self.Read(dst)*(255-a)+127)/255);
+    }
+    pub fn MixRGB(src:int64,dst:int64,a:int64)->int64{
+        return self.Over(src/65536,dst/65536,a)*65536+
+            self.Over(src/256%256,dst/256%256,a)*256+self.Over(src%256,dst%256,a);
+    }
+    // Blend modes use straight source color and coverage. With screen, the
+    // contribution tapers to zero as the destination approaches white.
+    pub fn Light(src:int64,dst:int64,alpha:int64,mode:int32)->int64{
+        if(mode==0){return self.Over(src,dst,alpha);}
+        const d=self.Read(dst);var v=self.Read(src)*alpha;
+        if(mode==2){
+            const white=self.Read(255);v=(v*(white-d)+white/2)/white;
+        }
+        return self.Write(d+(v+127)/255);
+    }
+    pub fn Modulate(a:int64,b:int64)->int64{
+        if(!self.enabled){return (a*b+127)/255;}
+        if(b==255){return a;}
+        return self.Write((self.Read(a)*self.Read(b)+32767)/65535);
+    }
+    pub fn Average(total:int64,count:int64)->int64{
+        if(!self.enabled){return total/count;}
+        return self.Write((total+count/2)/count);
+    }
+    // A straight-alpha RGBA8 footprint. Associate in the working space,
+    // filter coverage separately, then unassociate. Never bleed hidden RGB.
+    pub fn Reduce2x2(rgba:bytes,width:int32,x:int32,y:int32)->bytes{
+        Assert(width>=2&&width<=4096&&x>=0&&x<width-1&&y>=0&&y<4095&&rgba.Len()% (width*4)==0&&y+1<rgba.Len()/(width*4));
+        const out=Bytes.New(4);var coverage:int64=0;
+        for i in 0..4{coverage+=rgba[4*((y+i/2)*width+x+i%2)+3];}
+        if(coverage==0){return out;}
+        for c in 0..3{
+            var sum:int64=0;
+            for i in 0..4{
+                const j=4*((y+i/2)*width+x+i%2);
+                sum+=self.Read(rgba[j+c])*rgba[j+3];
+            }
+            out[c]=self.Average(sum,coverage) as int32;
+        }
+        out[3]=((coverage+2)/4) as int32;return out;
+    }
+}
+pub fn Create(linear:bool)->Space{
+    const space=new Space{enabled:false,light:[],code:b""};
+    space.Select(linear);return space;
+}

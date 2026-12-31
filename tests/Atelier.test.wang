@@ -1,3 +1,4 @@
+import "../src/ParticlePaint.wang" as Particles;
 import "../runtime/src/Playback.wang" as Playback;
 import "../runtime/src/Avatar.wang" as Avatar;
 import "../src/Relief.wang" as Relief;
@@ -98,7 +99,7 @@ fn DepthLightAndOutline(){
     for i in 0..81{z[i]=d[i*4];AssertEq(d[i*4+3],b[i*4+3]);}
     Assert(z[40]>z[20]&&z[0]==0);
     const dst=Raster.Create(9,9,128,1);dst.Box(0,0,9,9,0x808080);
-    const mat=Relief.Default();mat.Mode=0;Relief.Shade(dst,z,mat);AssertEq(dst.Rgb(4,4),0x808080);
+    const mat=Relief.Default();mat.Line=1;mat.Mode=0;Relief.Shade(dst,z,mat);AssertEq(dst.Rgb(4,4),0x808080);
     mat.Mode=1;mat.Gain=0;mat.Rim=0;Relief.Shade(dst,z,mat);AssertEq(dst.Rgb(4,4),0x808080);
     mat.Gain=80;mat.Rim=24;
     mat.LightX=0;mat.LightY=0;Relief.Shade(dst,z,mat);
@@ -117,4 +118,37 @@ fn AvatarDrivesOnlyHeadSubtree(){
     Assert(p[1].X==4.0&&p[2].D<0.1&&p[3].D>0.9&&p[4].Y== -3.0&&p[5].X==0.0);
     Assert(P.Evaluate(m,-1,0.0)[1].X==0.0);
     f.Roll=1.1;AssertEq(Avatar.Drive(m,-1,0.0,f).Len(),0);
+}
+
+@Test
+fn FxV2EnvelopeReplayAndPatch(){
+    const src="opfx 2 89 2000\narc 240 108 0 0 16 1000 105 0 120 2 0 15 1 16777215 3 4 80 25 65280 2 90 65 1 0\n";
+    const fx=FX.Read(src);AssertEq(FX.Encode(fx),src);AssertEq(fx.Version,2);
+    const p=FX.Create(16);p.Sample(fx,0,480,216,1);AssertEq(p.Items[0].Alpha,0);
+    p.Sample(fx,250,480,216,1);AssertEq(p.Count,16);AssertEq(p.Items[0].Alpha,204);
+    const a=p.Items[4];const x=a.X;const y=a.Y;
+    Assert(a.Blend==2&&a.Layer==1&&a.EndColor==65280&&a.Progress==64&&a.Turn>1.5);
+    p.Sample(fx,999,480,216,1);AssertEq(p.Items[0].Alpha,0);
+    p.Sample(fx,250,480,216,4);AssertEq(p.Count,4);
+    Assert(p.Items[1].X==x&&p.Items[1].Y==y);
+    const sha=Crypto.Sha256(src);
+    AssertEq(FX.Edit(src,sha,"arc","orbit",-120),src.Replace(" 90 65 "," -120 65 "));
+    AssertEq(FX.Edit(src,sha,"arc","blend",3),"");
+    AssertEq(FX.Edit(src,sha,"arc","fadeIn",100),"");
+    const old=Source();AssertEq(FX.Edit(old,Crypto.Sha256(old),"fire","drag",15),"");
+    p.Sample(FX.Read(old),100,480,216,1);
+    Assert(p.Items[0].Layer==0&&p.Items[0].Turn==0.0&&p.Items[0].Blend==0&&p.Items[0].Progress==0);
+}
+
+@Test
+fn AddScreenAndLayerIsolation(){
+    const r=Raster.Create(16,16,128,1);r.Box(0,0,16,16,0x808080);
+    r.Emit(1,1,0x808080,255,1);AssertEq(r.Rgb(1,1),0xffffff);
+    r.Emit(1,2,0x808080,255,2);AssertEq(r.Rgb(1,2),0xc0c0c0);
+    r.UseLinear(true);r.Emit(1,3,0x808080,255,1);AssertEq(r.Rgb(1,3),0xb0b0b0);
+    const pool=FX.Create(1);const p=pool.Items[0];pool.Count=1;
+    p.X=8.0;p.Y=8.0;p.Color=0xffffff;p.Size=4;p.Alpha=255;p.Layer=1;p.Blend=2;
+    Particles.Layer(r,pool,0,0,0);AssertEq(r.Rgb(8,8),0x808080);
+    Particles.Layer(r,pool,0,0,1);AssertEq(r.Rgb(8,8),0xffffff);
+    r.Clip(0,0,2,2);r.Emit(1,3,0,255,0);AssertEq(r.Rgb(1,3),0xb0b0b0);
 }

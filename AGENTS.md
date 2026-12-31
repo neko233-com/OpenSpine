@@ -10,6 +10,7 @@ coherent feature wave. No private source or assets in public commits.
 
 - 原生创作使用 SPX 和配套资源。粒子保留独立 `.opfx`，SPXR 供运行时消费。无需 `.spine` 工程。
 - Spine 4.3 JSON、二进制是可选交换目标。新增原生特性须保留可编辑源，说明交换子集和不会导出的内容。便携 `.bytes` 不能带原生扩展尾。
+- 工作色彩空间默认 Gamma。Linear 用 SPX/32 持久化。颜色、透明度和数据贴图分开处理，按[引擎联调手册](docs/ColorSpace.md)核对新旧工程、直通 Alpha 和运行时输出。
 - [原画与粒子流程](examples/Atelier/README.md)默认逻辑 30 fps，原生播放目标 120 Hz。逻辑事件只在固定步进触发。分开报告窗口提交、屏幕刷新与离线动图采样。
 
 ## 纯 Wang 视觉链路与无音频边界（项目所有者要求）

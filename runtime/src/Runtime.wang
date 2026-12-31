@@ -1,3 +1,4 @@
+import "./ColorSpace.wang" as Color;
 // Headless OpenSpine runtime package. Public APIs consume only owned bytes and
 // return independent snapshots; no GUI, image decoder or network/file I/O.
 import Utf8;
@@ -38,6 +39,10 @@ fn ResourcesOf(m:RuntimeProject.Model)->[Resource]{
 }
 fn ManifestOf(m:RuntimeProject.Model,digest:string)->string{
     const root=Json.Object();Json.Set(root,"schema",Json.FromString(Schema()));Json.Set(root,"payloadSha256",Json.FromString(digest));
+    Json.Set(root,"workingSpace",Json.FromString(Color.Name(m.Linear)));
+    Json.Set(root,"textureEncoding",Json.FromString("srgb"));
+    Json.Set(root,"alphaMode",Json.FromString("straight"));
+    Json.Set(root,"tintEncoding",Json.FromString("srgb"));
     const resources=Json.Array();const list=ResourcesOf(m);for i in 0..list.Len(){const r=list[i];const item=Json.Object();Json.Set(item,"key",Json.FromString(r.Key));Json.Set(item,"guid",Json.FromString(r.Guid));Json.Set(item,"path",Json.FromString(r.Path));Json.Push(resources,item);}Json.Set(root,"resources",resources);
     if(m.BoneGuidSeed!=""){const bones=Json.Array();for i in 0..m.Bones.Len(){const b=m.Bones[i];const item=Json.Object();Json.Set(item,"guid",Json.FromString(RuntimeProject.BoneGuid(m,i)));Json.Set(item,"name",Json.FromString(b.Name));Json.Set(item,"parentGuid",Json.FromString(RuntimeProject.BoneGuid(m,b.Parent)));Json.Push(bones,item);}Json.Set(root,"bones",bones);}
     const attachments=Json.Array();for i in 0..m.Slots.Len()+m.Meshes.Len(){var id="";var path="";var kind="region";if(i<m.Slots.Len()){id=m.Slots[i].Id;path=m.Slots[i].AssetPath;}else{const mesh=m.Meshes[i-m.Slots.Len()];id=mesh.Id;path=mesh.AssetPath;kind="mesh";}
@@ -101,11 +106,21 @@ fn FrameFrom(m:RuntimeProject.Model,poses:[RuntimeProject.Pose],selected:string,
             var faces:[RuntimeClipGeometry.Vertex]=[];var path="";if(item.Mesh){const mesh=m.Meshes[item.Index];path=mesh.AssetPath.AsBytes().AsString();const p=MeshAt(m,poses,mesh,clip,time,otherClip,otherTime,weight);if(!p.Ok){return FrameFailure(p.Error);}faces=RuntimeGeometry.MeshFaces(mesh,p);}
             else{const region=m.Slots[item.Index];path=region.AssetPath.AsBytes().AsString();const p=RuntimeSkinning.TransformRegionPose(poses[region.BoneIndex],region.X,region.Y,region.Width,region.Height,region.Rotation);if(!p.Ok){return FrameFailure(p.Error);}faces=RuntimeGeometry.RegionFaces(p);}
             var mapped=faces;const atlas=RuntimeProject.AtlasIndex(m,item.Id);if(atlas>=0&&RuntimeProject.AtlasFrame(m.Atlas[atlas])){mapped=RuntimeGeometry.AtlasFaces(m,item.Id,faces);}const fan=TriangleList(mapped,clipped,mask);if(!fan.Ok){return FrameFailure("invalid or oversized clipped fan");}total+=fan.Vertices.Len();if(total>196608){return FrameFailure("runtime frame triangle budget exceeded");}
-            if(fan.Vertices.Len()>0){var tint=RuntimeProject.EffectiveTint(m,item.Id,clip,time);if(weight>0.0){const b=RuntimeProject.EffectiveTint(m,item.Id,otherClip,otherTime);tint=new RuntimeProject.TintColor{R:tint.R+(b.R-tint.R)*weight,G:tint.G+(b.G-tint.G)*weight,B:tint.B+(b.B-tint.B)*weight,A:tint.A+(b.A-tint.A)*weight};}out.Surfaces.Push(SurfaceOf(m,item.Id,path,tint,fan.Vertices));}
+            if(fan.Vertices.Len()>0){var tint=RuntimeProject.EffectiveTint(m,item.Id,clip,time);if(weight>0.0){const b=RuntimeProject.EffectiveTint(m,item.Id,otherClip,otherTime);tint=new RuntimeProject.TintColor{R:Color.Interpolate(tint.R,b.R,weight,m.Linear),G:Color.Interpolate(tint.G,b.G,weight,m.Linear),B:Color.Interpolate(tint.B,b.B,weight,m.Linear),A:tint.A+(b.A-tint.A)*weight};}out.Surfaces.Push(SurfaceOf(m,item.Id,path,tint,fan.Vertices));}
         }return out;
 }
 pub class Rig{
     readonly Ok:bool; readonly Error:string; readonly model:RuntimeProject.Model; readonly PayloadSha256:string;
+    // Straight RGBA for a shader expecting values in the project's working
+    // space. Call once at upload, never run alpha through the RGB transfer.
+    pub fn WorkingTint(surface:Surface)->[float64]{
+        if(!self.Ok){return [];}
+        if(self.model.Linear){
+            return [Color.Decode(surface.R),Color.Decode(surface.G),Color.Decode(surface.B),surface.A];
+        }
+        return [surface.R,surface.G,surface.B,surface.A];
+    }
+    pub fn WorkingSpace()->string{if(!self.Ok){return "";}return Color.Name(self.model.Linear);}
     pub fn Name()->string{if(!self.Ok){return "";}return self.model.Name.AsBytes().AsString();}
     pub fn Clips()->[ClipInfo]{var out:[ClipInfo]=[];if(self.Ok){for i in 0..self.model.Clips.Len(){const c=self.model.Clips[i];out.Push(new ClipInfo{Name:c.Name.AsBytes().AsString(),Duration:c.Duration});}}return out;}
     pub fn Skins()->[SkinInfo]{var out:[SkinInfo]=[];if(self.Ok){for i in 0..self.model.Skins.Len(){const s=self.model.Skins[i];out.Push(new SkinInfo{Id:s.Id.AsBytes().AsString(),Name:s.Name.AsBytes().AsString()});}}return out;}

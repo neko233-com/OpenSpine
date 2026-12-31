@@ -97,6 +97,8 @@ another. This requires the canonical Wang binary no-replace API introduced in
 core commit `090eaf2987b3d6d4fb599a79d82e02e745c201cf`. Source project and assets
 are unchanged; no automatic asset copy or atomic pair transaction is promised.
 Verify the resource manifest's `payloadSha256` against the binary's digest.
+Read `rig.WorkingSpace()` and use `rig.WorkingTint(surface)` for a straight RGBA shader uniform in that space. Surface RGB itself is sRGB-encoded. The manifest declares workingSpace, textureEncoding, tintEncoding and alphaMode. Missing keys on older manifests mean gamma, srgb, srgb and straight respectively. See the [engine handoff guide](../docs/ColorSpace.md). Only Linear projects require SPX/32 support.
+
 The host can instead obtain `PackProject(nativeSPXText)` with bytes and the
 matching manifest in memory. Explicit export rejects JSON editor input; first
 use the checked native conversion.
@@ -108,7 +110,7 @@ The bounded byte envelope is **not an optimized binary skeletal codec**:
 | 0..7 | ASCII `SPXRBIN1` |
 | 8..11 | Unsigned big-endian canonical payload byte length, 1..1,048,576 |
 | 12..75 | 64 lowercase ASCII hex SHA-256 of payload |
-| 76..end | Canonical UTF-8 native SPX/1–27 runtime-only payload |
+| 76..end | Canonical UTF-8 native SPX/1–32 runtime-only payload |
 
 No trailing bytes; invalid magic/length/UTF-8/digest/schema,
 noncanonical re-encoding, author records and unused asset GUID records refuse.

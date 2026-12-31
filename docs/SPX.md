@@ -827,3 +827,29 @@ The native model remains bounded to 1 MiB when encoded. A preserved source
 section alone proves no evaluation or editing parity. The optional
 [GUID index](AgentBatch.md#world-edits-and-indexed-stores) stores canonical
 SPX bytes with a separate head and page manifest. It adds no SPX version.
+
+## SPX version 32 · Linear working color space
+
+SPX/1–31 implicitly use Gamma. A Linear project uses version 32 and one
+mandatory third row, immediately after the project name. The separator is
+a single tab and the row ends with LF.
+
+```text
+SPX	32
+project	Example
+color-space	linear
+```
+
+Other records obey the same limits and ordering as in the earlier cumulative
+versions. The row limit is 66,001, including the trailing empty line. Missing,
+duplicate, misplaced or unknown modes fail decoding. To switch back to Gamma,
+use the encoder to emit the lowest native version that represents the model.
+Removing the row by hand would leave an invalid header and potentially the
+wrong key layout.
+
+The flag chooses RGB calculations for tint interpolation, multiplication,
+compositing and shading. Texture and tint RGB stay sRGB-encoded. Coverage,
+alpha keys, depth and identifiers remain scalar data. Source curves preserve
+their stored control values. The Linear sampler converts RGB controls before
+interpolating. A runtime pack carries the setting in its canonical SPX payload.
+See [engine setup and calibration](ColorSpace.md) for the manifest and examples.

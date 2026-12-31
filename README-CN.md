@@ -23,6 +23,14 @@ CWANG=0 sh tools/Atelier.sh web build/fox
 
 可在独立粒子编辑器里调节[星芒](examples/Atelier/Nova.opfx)。Web 试镜将姿态与材质参数发给本机 Wang 渲染器。以上工具从当前源码运行。
 
+## 色彩、光照与粒子
+
+**默认 Gamma**，匹配原有 2D 工程。引擎采用线性光合成时可选 **Linear**。同一张图的颜色、Alpha、深度和 ID 蒙版需要分别处理。打开[色彩空间教程和校准图](docs/ColorSpace.md)查看 Unity、Unreal、Godot 和自研 Wang 引擎的配置步骤。
+
+![相同姿势和灯光，左 Gamma，右 Linear](docs/Atelier/GammaLinear.png)
+
+在 Web 试镜中调整主光和轮廓光，也可以在[粒子编辑器](examples/Atelier/README.md)里控制前后景、渐变、脉冲、旋绕和滤色。上方动图使用 20 fps 实际采样。
+
 ## 星落 · 抽卡亮相与实时换装
 
 | 六星亮相 | 换武器、换装与击飞 |
