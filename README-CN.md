@@ -10,7 +10,7 @@ OpenSpine 用 Wang 实现二维动画编辑、运行和命令行工具。使用 
 | :---: | :---: |
 | ![月狐呼吸、摆尾，周围萤火浮动](docs/Atelier/Fox.gif) | ![星龙悬停、振翅，胸前星芒爆发](docs/Atelier/Wyrm.gif) |
 
-两张动图由实际绑定网格、动态光照与粒子合成。自动拆件目前适合侧身四足和正面双翼，发布前需复查分区和遮挡补边。
+两张动图使用绑定网格和原生粒子，保留原画明暗。自动拆件目前适合侧身四足和正面双翼，发布前需复查分区和遮挡补边。
 
 ```sh
 CWANG=0 sh tools/Atelier.sh auto examples/Atelier/Fox.png build/fox examples/Atelier/Ember.opfx --spine43
@@ -23,11 +23,24 @@ CWANG=0 sh tools/Atelier.sh web build/fox
 
 可在独立粒子编辑器里调节[星芒](examples/Atelier/Nova.opfx)。Web 试镜将姿态与材质参数发给本机 Wang 渲染器。以上工具从当前源码运行。
 
+## 导出 Spine 4.3
+
+**角色不需要额外打光或自定义 Shader。** 从上面的月狐工程导出一个游戏目录。普通版本只带骨架、图集和原画贴图。带粒子版多一张透明贴图，用前后两条附件切换轨播放，骨骼仍可动画。
+
+```sh
+CWANG=0 sh tools/Spine43.sh build/fox build/fox-game json
+CWANG=0 sh tools/Spine43.sh build/fox build/fox-fx skel --bake-fx
+```
+
+![星龙的 Spine 二进制在 BlackEngine 求值后由 Wang 绘制，包含前后景粒子](docs/Atelier/Spine43.gif)
+
+上图取自星龙的实际导出回放。BlackEngine 读取骨架并计算网格，OpenSpine 绘制贴图和审片背景。可选 `json`、`bytes` 或 `skel`。需要实时改发射器时保留原生 `.opfx`。见[导出、移动端成本与引擎验证](docs/SpineDelivery.md)。
+
 ## 色彩、光照与粒子
 
 **默认 Gamma**，匹配原有 2D 工程。引擎采用线性光合成时可选 **Linear**。同一张图的颜色、Alpha、深度和 ID 蒙版需要分别处理。打开[色彩空间教程和校准图](docs/ColorSpace.md)查看 Unity、Unreal、Godot 和自研 Wang 引擎的配置步骤。
 
-![相同姿势和灯光，左 Gamma，右 Linear](docs/Atelier/GammaLinear.png)
+![相同姿势和原画，左 Gamma，右 Linear](docs/Atelier/GammaLinear.png)
 
 在 Web 试镜中调整主光和轮廓光，也可以在[粒子编辑器](examples/Atelier/README.md)里控制前后景、渐变、脉冲、旋绕和滤色。上方动图使用 20 fps 实际采样。
 

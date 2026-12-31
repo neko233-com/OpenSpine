@@ -35,3 +35,20 @@ cmp "$tmp/fox/Preview.gif" docs/Atelier/Fox.gif
 sh "$skill" vfx "$tmp/nova"
 cmp "$tmp/nova/Preview.gif" docs/Atelier/Nova.gif
 echo 'Atelier checked'
+sh tools/Spine43.sh "$tmp/redo" "$tmp/plain" bytes
+test ! -e "$tmp/plain/Fx.png"
+cmp "$tmp/redo/Creature.bytes" "$tmp/plain/Creature.bytes"
+if sh tools/Spine43.sh "$tmp/redo" "$tmp/plain" json; then exit 1; fi
+if sh tools/Spine43.sh "$tmp/redo" "$tmp/not-spine" spine; then exit 1; fi
+test ! -e "$tmp/not-spine"
+sh tools/Atelier.sh auto examples/Atelier/Wyrm.png "$tmp/bake" examples/Atelier/Nova.opfx --spine43-fx
+for f in Creature.spx Creature.spxr Atlas.png Preview.gif; do cmp "$tmp/wyrm/$f" "$tmp/bake/$f"; done
+sh tools/Spine43.sh "$tmp/wyrm" "$tmp/game" skel --bake-fx
+cmp "$tmp/bake/Creature.bytes" "$tmp/game/Creature.skel"
+cmp "$tmp/bake/Fx.png" "$tmp/game/Fx.png"
+cmp "$tmp/bake/Creature.atlas" "$tmp/game/Creature.atlas"
+test ! -e "$tmp/game/Depth.png"
+grep -q '"FxBehind"' "$tmp/bake/Creature.json"
+grep -q '"FxFront"' "$tmp/bake/Creature.json"
+if grep -q 'Fx.png' "$tmp/wyrm/Creature.atlas"; then exit 1; fi
+echo 'Spine 4.3 publication checked'

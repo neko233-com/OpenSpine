@@ -43,6 +43,10 @@ sh tools/Atelier.sh web build/fox
 
 原生工程保留 SPX、源画、蒙版、粒子与材质，运行时按需交付 SPXR 和资源。只在目标需要时导出 Spine 4.3 JSON 或 `.bytes`，逐项列出丢失的原生效果。不要为制作创建或要求 `.spine`。
 
+## Spine 4.3 发布
+
+先看[游戏交付与回放](../../../docs/SpineDelivery.md)。Atelier 角色保留原画光影，默认走普通骨架，只有需要随骨架播放特效时才加 `--bake-fx`。发布前核对附件切换、页名、Alpha、空帧、粒子遮挡和宿主空间。分别标明引擎求值、软件绘制和设备实测范围。
+
 ## 单图战斗角色入口
 
 按 [双向战斗流程](references/battle.md) 核对背景、姿势和比例。普通单人全身图先用 `CWANG=0 sh tools/BuildBattle.sh 输入.png 新目录 --auto`，保留 Guides.json 供逐处修正。左向持械小人用默认分层模板。打开审片图和动图，对比握点、前后脚和肩关节，核对 Audit.txt 的补画量与最小面积比。只在复现暮星分件样例时用 `--vesper`。不得用样例替换用户的输入。

@@ -25,23 +25,36 @@ fn main(){
     }
     if(args.Len()==1){return;}
     const window=Window.Open("OpenSpine   /   Particle probe",480,216,false);Assert(!window.closed);
-    var count=0;var steps=0;
+    // Prime the backing store and check outside the timed animation.
+    var count=0;var steps=0;var commits=0;var late=0;var maxWork:int64=0;var maxGap:int64=0;
+    var drawUs:int64=0;var submitUs:int64=0;
     const r=Raster.Create(window.width,window.height,window.extent,1);
-    const start=Time.NowUs();const clock=Playback.Start(start);
+    r.Box(0,0,480,216,0x080c17);
+    Assert(window.Present(r.tiles)&&window.Readback(0)==r.tiles[0]);window.Poll();
+    const warm=Time.NowUs();
+    while(Time.NowUs()-warm<350000){window.Poll();Time.SleepMs(2);}
+    Io.Println("windowWarmupUs="+ToString(Time.NowUs()-warm));
+    const start=Time.NowUs();const clock=Playback.Start(start);var previous=start;
     while(!window.closed){
-        window.Poll();if(window.closed){break;}
+        const pollStart=Time.NowUs();window.Poll();if(window.closed){break;}
         const now=Time.NowUs();clock.Advance(now,true);steps+=clock.Ticks;
         if(clock.Due){
             Assert(window.width==r.width&&window.height==r.height);
             r.Box(0,0,480,216,0x080c17);
             const ms=((steps*1000/30)+(clock.FractionSeconds()*1000.0) as int32)%effect.Duration;
             pool.Sample(effect,ms,480,216,1);Paint.Draw(r,pool,0,0);
+            const painted=Time.NowUs();
             Assert(window.Present(r.tiles));count+=1;
-            if(count==1||now-start>=2000000){Assert(window.Readback(0)==r.tiles[0]);}
+            const done=Time.NowUs();if(window.dirtyTiles>0){commits+=1;}
+            drawUs+=painted-now;submitUs+=done-painted;
+            maxWork=Math.Imax(maxWork,done-now);maxGap=Math.Imax(maxGap,now-previous);
+            if(now-previous>12500){late+=1;Io.Println("lateAtUs="+ToString(now-start)+" pollUs="+ToString(now-pollStart));}previous=now;
         }
-        if(now-start>=2000000){break;}
-        const delay=clock.WaitMs();if(delay>0){Time.SleepMs(delay);}
+        if(now-start>=6000000){break;}
+        clock.Wait();
     }
-    const us=Time.NowUs()-start;window.Close();
+    const us=Time.NowUs()-start;
+    Assert(!window.closed&&window.Readback(0)==r.tiles[0]);window.Close();
+    Io.Println("drawUs="+ToString(drawUs)+" submitUs="+ToString(submitUs)+" maxWorkUs="+ToString(maxWork)+" maxGapUs="+ToString(maxGap)+" gapsOver12500="+ToString(late)+" changed="+ToString(commits));
     Io.Println("elapsedUs="+ToString(us)+" logic="+ToString(steps)+" presented="+ToString(count)+" missed="+ToString(clock.Skipped));
 }

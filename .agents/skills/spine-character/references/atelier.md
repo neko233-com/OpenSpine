@@ -16,4 +16,4 @@
 
 ## 色彩交接
 
-默认保留工程的 workingSpace。新工程默认 Gamma，用 `--space linear` 显式开启线性光。交付前在同一时刻查看 GammaLinear.png 和 Web 深度模式，后者切换工作空间时应逐像素一致。用[校准图](../../../../docs/ColorSpace.md)区分纹理采样问题和透明混合问题。Web 上的主光、轮廓光、半径和描边属于试镜参数，另记参数值。宿主需另外实现 OpenSpine 原生粒子和材质。
+默认保留工程的 workingSpace。新工程默认 Gamma，用 `--space linear` 显式开启线性光。交付前在同一时刻查看 GammaLinear.png 和 Web 深度模式，后者切换工作空间时应逐像素一致。用[校准图](../../../../docs/ColorSpace.md)区分纹理采样问题和透明混合问题。Web 上的主光、轮廓光、半径和描边属于试镜参数，另记参数值。要实时控制粒子和材质需宿主支持。固定镜头可[烘焙粒子附件](../../../../docs/SpineDelivery.md)，不同时加载原生发射器。

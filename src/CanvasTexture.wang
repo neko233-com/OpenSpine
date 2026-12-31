@@ -5,7 +5,7 @@ import "../runtime/src/TextureLimits.wang" as Limits;
 import "./Raster.wang" as Raster;
 
 pub class Texture {
-    width:int64; height:int64;
+    width:int64; height:int64; Bilinear:bool;
     private Owner:int64;
     private Stride:int64;
     private Pixels:bytes;
@@ -17,7 +17,7 @@ pub class Texture {
 }
 
 pub fn Blank()->Texture {
-    return new Texture{width:0,height:0,Owner:0,Stride:0,Pixels:Bytes.New(0)};
+    return new Texture{Bilinear:false,width:0,height:0,Owner:0,Stride:0,Pixels:Bytes.New(0)};
 }
 
 pub fn Decode(owner:int64,data:bytes)->Texture {
@@ -30,7 +30,7 @@ pub fn Decode(owner:int64,data:bytes)->Texture {
     const work=65536+(data.Len() as int64)*32+output*16;
     const decoded=PngCompressed.decode_rgba8(data,0,data.Len(),Limits.MaxEncodedBytes(),output as int32,work);
     if(!decoded.ok||decoded.width!=width||decoded.height!=height||decoded.data.Len()!=output){return Blank();}
-    return new Texture{width:width,height:height,Owner:owner,Stride:width*4,Pixels:decoded.data};
+    return new Texture{Bilinear:false,width:width,height:height,Owner:owner,Stride:width*4,Pixels:decoded.data};
 }
 
 pub fn Owns(owner:int64,t:Texture)->bool {
@@ -61,6 +61,35 @@ fn Valid(p:Vertex)->bool {
 }
 fn Turn(a:Vertex,b:Vertex,c:Vertex)->float64 {
     return (b.x-a.x)*(c.y-a.y)-(b.y-a.y)*(c.x-a.x);
+}
+
+// Filter alpha and associated light independently. Clamp per crop, even
+// when a neighbouring region has no gutter. Point sampling stays the default.
+fn Filter(r:Raster.Canvas,t:Texture,x:int64,y:int64,left:int64,top:int64,width:int64,height:int64,
+    u:float64,v:float64,rgb:int64,alpha:int64){
+    const sx=Math.Max(0.0,Math.Min((width-1) as float64,u-0.5));
+    const sy=Math.Max(0.0,Math.Min((height-1) as float64,v-0.5));
+    const ix=sx as int64;const iy=sy as int64;
+    const fx=((sx-(ix as float64))*256.0+0.5) as int64;
+    const fy=((sy-(iy as float64))*256.0+0.5) as int64;
+    var weight:int64=0;var red:int64=0;var green:int64=0;var blue:int64=0;
+    for j in 0..2{
+        var wy=256-fy;if(j==1){wy=fy;}
+        const row=(top+Math.Imin(height-1,iy+j))*t.Stride;
+        for i in 0..2{
+            var wx=256-fx;if(i==1){wx=fx;}
+            const at=(row+4*(left+Math.Imin(width-1,ix+i))) as int32;
+            const w=wx*wy*t.Pixels[at+3];if(w==0){continue;}
+            weight+=w;red+=w*r.Space.Read(t.Pixels[at]);
+            green+=w*r.Space.Read(t.Pixels[at+1]);blue+=w*r.Space.Read(t.Pixels[at+2]);
+        }
+    }
+    if(weight==0){return;}
+    const a=(weight*alpha+8355840)/16711680;
+    const cr=r.Space.Modulate(r.Space.Write((red+weight/2)/weight),rgb/65536);
+    const cg=r.Space.Modulate(r.Space.Write((green+weight/2)/weight),rgb/256%256);
+    const cb=r.Space.Modulate(r.Space.Write((blue+weight/2)/weight),rgb%256);
+    r.Pixel(x,y,cr*65536+cg*256+cb,a);
 }
 
 // All triangles passed here have positive signed area in y-down coordinates.
@@ -96,6 +125,12 @@ fn Paint(r:Raster.Canvas,t:Texture,left:int64,top:int64,width:int64,height:int64
                 const qa=ea*ia;const qb=eb*ib;const qc=ec*ic;
                 const sum=qa+qb+qc;
                 if(sum>0.0){
+                    if(t.Bilinear){
+                        Filter(r,t,x,y,left,top,width,height,
+                            (qa*a.u+qb*b.u+qc*c.u)*(width as float64)/sum,
+                            (qa*a.v+qb*b.v+qc*c.v)*(height as float64)/sum,rgb,alpha);
+                        x+=1;continue;
+                    }
                     // Perspective-correct point sampling. UV 1 selects the last
                     // texel within this crop, never a neighbor in the atlas.
                     var u=((qa*a.u+qb*b.u+qc*c.u)*(width as float64)/sum) as int64;

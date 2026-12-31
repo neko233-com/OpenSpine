@@ -5,6 +5,22 @@ and headless CLI. `D:\Code\neko233-Projects\SpineEditorX` is used only as a
 behavior checklist; no reference source or private asset is copied. All public
 fixtures are original synthetic bounded data.
 
+## Current source verification
+
+[Atelier delivery](docs/SpineDelivery.md) keeps painted shading by default.
+The single-page rig can publish one 4.3 skeleton with optional foreground and
+background particle attachment timelines. The separate BlackEngine CPU consumer
+checked both skeleton encodings, meshes, UVs and Gamma/Linear test vectors.
+The final four-file sample also passed Runtime.Load, Play and 120 Update ticks.
+Keep its v2 compiler/lock isolated from the v3 OpenSpine application.
+
+Wang 1.1.0 with CWANG=0 passed 294/294 VM and native tests across 80 files.
+Mac desktop-check painted both sizes. Windows Release and Dev cross-built.
+[Particle window measurements](examples/Atelier/README.md#复验和预算)
+cover application submissions. Physical scanout, target phones, the full
+editor at 120 Hz, commercial runtime parity and GPU validation remain open.
+The installer receipts below refer to their original binaries.
+
 ## Current installer delivery
 
 [MSI and DMG](docs/WindowsDistribution.md) are the only distribution formats.

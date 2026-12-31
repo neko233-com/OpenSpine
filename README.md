@@ -17,7 +17,7 @@ No `.spine` project is required.
 | :---: | :---: |
 | ![Fox breathing and sweeping its tail among fireflies](docs/Atelier/Fox.gif) | ![Dragon hovering and flexing its wings around a nova](docs/Atelier/Wyrm.gif) |
 
-These loops use the actual weighted meshes, animated lighting and native particles. The single-image workflow targets side-view quadrupeds and front-facing winged creatures. Review the masks and hidden edges before shipping.
+These loops use weighted meshes and native particles with the original painted shading. The single-image workflow targets side-view quadrupeds and front-facing winged creatures. Review the masks and hidden edges before shipping.
 
 ```sh
 CWANG=0 sh tools/Atelier.sh auto examples/Atelier/Fox.png build/fox examples/Atelier/Ember.opfx --spine43
@@ -30,13 +30,26 @@ CWANG=0 sh tools/Atelier.sh web build/fox
 
 Edit [Nova](examples/Atelier/Nova.opfx) in the standalone particle inspector. The browser preview sends pose and material controls to a local Wang renderer. These tools run from source.
 
+## Export to Spine 4.3
+
+Keep the painted character unlit. No custom shader is required. Publish one skeleton, a text atlas and the referenced PNGs from the Atelier project above. Choose `json`, `bytes` or `skel`. Optional baked particles add one page and up to two attachment timelines. Keep the original `.opfx` for live emitters.
+
+```sh
+CWANG=0 sh tools/Spine43.sh build/fox build/fox-game json
+CWANG=0 sh tools/Spine43.sh build/fox build/fox-fx skel --bake-fx
+```
+
+![Spine 4.3 binary replay with animated wings and baked foreground and background particles](docs/Atelier/Spine43.gif)
+
+This replay uses the exported dragon. BlackEngine evaluated the binary skeleton and OpenSpine drew the resulting triangles over a review backdrop. [Export recipe, mobile costs and engine checks](docs/SpineDelivery.md).
+
 ## Color and lighting
 
 **Gamma is the default.** Choose Linear when matching a linear-light render pass. Compare the same frame below with Gamma on the left and Linear on the right. See the [color guide and engine calibration textures](docs/ColorSpace.md) for texture roles, alpha and engine setup.
 
-![Gamma and Linear at 800 ms with the same light and particle seed](docs/Atelier/GammaLinear.png)
+![Gamma and Linear at 800 ms with the same pose and particle seed](docs/Atelier/GammaLinear.png)
 
-The Web preview has adjustable key and rim lights. The [particle inspector](examples/Atelier/README.md) supports foreground and background emitters, color ramps, screen and additive blending, orbital motion and pulsing. The three clips above are sampled at 20 fps.
+The Web preview has adjustable key and rim lights. The [particle inspector](examples/Atelier/README.md) supports foreground and background emitters, color ramps, screen and additive blending, orbital motion and pulsing. The clips above are sampled at 20 fps.
 
 ## Starfall · reveal and live equipment
 

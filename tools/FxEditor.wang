@@ -49,17 +49,44 @@ class Panel{
         self.History=old;self.Status="Edited";
     }
 }
-fn Text(r:Raster.Canvas,font:Gui.OwnFontControl,x:int64,y:int64,s:string,color:int64){
+// All inspector captions and emitter IDs are printable ASCII at 15 px.
+class Glyph{Width:int32;Height:int32;OffsetX:int64;OffsetY:int64;Advance:int64;Alpha:bytes;}
+fn Glyphs(font:Gui.OwnFontControl)->[Glyph]{
+    var cache:[Glyph]=[];
+    for i in 32..127{
+        const g=font.Model.RasterScalar(i,15);Assert(g.Ok);
+        const a=font.Model.Metrics(i);
+        cache.Push(new Glyph{Width:g.Width,Height:g.Height,OffsetX:g.OffsetX,OffsetY:g.OffsetY,
+            Advance:(a.Advance*15+a.Units/2)/a.Units+1,Alpha:g.Alpha.Slice(0,g.Alpha.Len())});
+    }
+    return cache;
+}
+fn Text(r:Raster.Canvas,font:[Glyph],x:int64,y:int64,s:string,color:int64){
     var pen=x;const b=s.AsBytes();
     for i in 0..b.Len(){
-        const g=font.Model.RasterScalar(b[i],15);Assert(g.Ok);
+        const g=font[b[i]-32];
         for j in 0..g.Height{for k in 0..g.Width{
             r.Pixel(pen+g.OffsetX+k,y+g.OffsetY+j,color,g.Alpha[j*g.Width+k]);
         }}
-        const a=font.Model.Metrics(b[i]);pen+=(a.Advance*15+a.Units/2)/a.Units+1;
+        pen+=g.Advance;
     }
 }
-fn View(r:Raster.Canvas,font:Gui.OwnFontControl,p:Panel,pool:FX.Pool){
+// Keep inspector glyphs and controls between playback frames.
+fn Animate(r:Raster.Canvas,font:[Glyph],p:Panel,pool:FX.Pool){
+    const e=p.Data;const em=e.Emitters[p.Selected];
+    const ink=0xe6edf8;const teal=0x74efd2;
+    r.Box(24,328,500,43,0x10131f);
+    r.Box(24,112,480,216,0x080c17);
+    pool.Sample(e,p.At,480,216,p.Step);
+    r.UseLinear(p.Linear);
+    r.Clip(24,112,480,216);Paint.Draw(r,pool,24,112);
+    r.UseLinear(false);
+    const cx=em.Values[0]+24;const cy=em.Values[1]+112;
+    r.Box(cx-4,cy,9,1,teal);r.Box(cx,cy-4,1,9,teal);r.Clip(0,0,0,0);
+    Text(r,font,24,353,ToString(p.At)+" ms   /   "+ToString(e.Duration)+"       live "+ToString(pool.Count)+"    dropped "+ToString(pool.Dropped),ink);
+    r.Box(24,375,480,10,0x39475c);r.Box(24,375,p.At*480/e.Duration,10,teal);
+}
+fn View(r:Raster.Canvas,font:[Glyph],p:Panel){
     const e=p.Data;const label=FX.Labels();const em=e.Emitters[p.Selected];
     const ink=0xe6edf8;const teal=0x74efd2;
     r.Box(0,0,r.width,r.height,0x10131f);
@@ -71,15 +98,6 @@ fn View(r:Raster.Canvas,font:Gui.OwnFontControl,p:Panel,pool:FX.Pool){
     for i in 0..4{
         r.Box(24+i*107,62,103,36,0x243548);Text(r,font,32+i*107,86,buttons[i],ink);
     }
-    r.Box(24,112,480,216,0x080c17);
-    pool.Sample(e,p.At,480,216,p.Step);
-    r.UseLinear(p.Linear);
-    r.Clip(24,112,480,216);Paint.Draw(r,pool,24,112);
-    r.UseLinear(false);
-    const cx=em.Values[0]+24;const cy=em.Values[1]+112;
-    r.Box(cx-4,cy,9,1,teal);r.Box(cx,cy-4,1,9,teal);r.Clip(0,0,0,0);
-    Text(r,font,24,353,ToString(p.At)+" ms   /   "+ToString(e.Duration)+"       live "+ToString(pool.Count)+"    dropped "+ToString(pool.Dropped),ink);
-    r.Box(24,375,480,10,0x39475c);r.Box(24,375,p.At*480/e.Duration,10,teal);
     Text(r,font,24,438,"EMITTERS    /    Click preview to place",teal);
     for i in 0..e.Emitters.Len(){
         const x=24+240*(i/6);const y=456+28*(i%6);
@@ -110,12 +128,47 @@ fn View(r:Raster.Canvas,font:Gui.OwnFontControl,p:Panel,pool:FX.Pool){
             Text(r,font,553,464,"Orbit   deg/s      Pulse   cycles",ink);
             Text(r,font,553,499,"0 glow     1 glint     2 trail",ink);
             Text(r,font,553,534,"3 wisp     4 bokeh     5 flare",ink);
+            Text(r,font,553,569,"6 crystal",ink);
             Text(r,font,554,633,"2/2   Light and dynamics   >    Motion",teal);
         }
     }
 }
+// Time the actual inspector layout, text, animation and WGCP submission.
+// The window is non-interactive. This mode never saves a project.
+fn Bench(src:string,fontPath:string,linear:bool){
+    const face=Gui.open_pinned_noto_sans_sc(fontPath);Assert(face.Model.Ok);
+    const font=Glyphs(face);face.Model.Close();
+    const p=new Panel{Page:0,Linear:linear,Data:FX.Read(src),Selected:0,Playing:true,At:0,Step:1,History:"",Status:"Benchmark"};
+    const pool=FX.Create(512);const h=Window.Open("OpenSpine   /   Particle Studio",920,650,false);Assert(!h.closed);
+    const r=Raster.Create(h.width,h.height,h.extent,1);
+    View(r,font,p);Animate(r,font,p,pool);Assert(h.Present(r.tiles));
+    const warm=Time.NowUs();
+    while(Time.NowUs()-warm<350000){h.Poll();Time.SleepMs(2);}
+    Assert(h.Readback(0)==r.tiles[0]);
+    const start=Time.NowUs();const clock=Playback.Start(start);
+    var ticks=0;var frames=0;var changed=0;var previous=start;var work:int64=0;var gap:int64=0;var late=0;
+    while(!h.closed){
+        h.Poll();const now=Time.NowUs();clock.Advance(now,true);ticks+=clock.Ticks;
+        if(clock.Due){
+            p.At=(ticks*1000/30+(clock.FractionSeconds()*1000.0) as int32)%p.Data.Duration;
+            Animate(r,font,p,pool);Assert(h.Present(r.tiles));frames+=1;
+            if(h.dirtyTiles>0){changed+=1;}
+            work=Math.Imax(work,Time.NowUs()-now);gap=Math.Imax(gap,now-previous);
+            if(now-previous>12500){late+=1;}previous=now;
+        }
+        if(now-start>=6000000){break;}
+        clock.Wait();
+    }
+    const duration=Time.NowUs()-start;
+    Assert(!h.closed&&h.Readback(0)==r.tiles[0]);h.Close();
+    Io.Println("inspector=920x650 elapsedUs="+ToString(duration)+" logic="+ToString(ticks)+
+        " presented="+ToString(frames)+" changed="+ToString(changed)+" missed="+ToString(clock.Skipped)+
+        " maxWorkUs="+ToString(work)+" maxGapUs="+ToString(gap)+" gapsOver12500="+ToString(late));
+}
+
 fn Editor(src:string,path:string,fontPath:string,check:bool,linear:bool){
-    const font=Gui.open_pinned_noto_sans_sc(fontPath);Assert(font.Model.Ok);
+    const face=Gui.open_pinned_noto_sans_sc(fontPath);Assert(face.Model.Ok);
+    const font=Glyphs(face);face.Model.Close();
     const p=new Panel{Page:0,Linear:linear,Data:FX.Read(src),Selected:0,Playing:true,At:0,Step:1,History:"",Status:"Ready"};
     const pool=FX.Create(512);
     const h=Window.Open("OpenSpine   /   Particle Studio",920,650,!check);
@@ -134,15 +187,17 @@ fn Editor(src:string,path:string,fontPath:string,check:bool,linear:bool){
             if(frames==1){if(p.Data.Version==2){p.Click(560,630,false,path);AssertEq(p.Page,1);}p.Click(820,22,false,path);Assert(p.Linear!=linear);p.Click(280,78,false,path);AssertEq(FX.Encode(p.Data),FX.Encode(FX.Read(src)));p.Click(140,380,false,path);Assert(!p.Playing);}
         }
         if(check||frames==0||h.changed||h.code==513||clock.Due){
-            if(h.width!=r.width||h.height!=r.height||h.extent!=r.extent){r=Raster.Create(h.width,h.height,h.extent,1);}
+            const resize=h.width!=r.width||h.height!=r.height||h.extent!=r.extent;
+            if(resize){r=Raster.Create(h.width,h.height,h.extent,1);}
             const at=p.At;
             if(p.Playing){p.At=(at+(clock.FractionSeconds()*1000.0) as int32)%p.Data.Duration;}
-            View(r,font,p,pool);p.At=at;Assert(h.Present(r.tiles));frames+=1;
+            if(check||frames==0||resize||h.code==513){View(r,font,p);}
+            Animate(r,font,p,pool);p.At=at;Assert(h.Present(r.tiles));frames+=1;
             if(check){Assert(h.Readback(0)==r.tiles[0]);if(frames>=2){break;}}
         }
-        if(!h.pending){if(p.Playing){Time.SleepMs(clock.WaitMs());}else{Time.SleepMs(16);}}
+        if(!h.pending){if(p.Playing){clock.Wait();}else{Time.SleepMs(16);}}
     }
-    h.Close();font.Model.Close();if(check){AssertEq(frames,2);Io.Println("Particle window verified");}
+    h.Close();if(check){AssertEq(frames,2);Io.Println("Particle window verified");}
 }
 fn main(){
     const args=OperatingSystem.args();Assert(args.Len()>=1);
@@ -154,6 +209,7 @@ fn main(){
         Assert(args[count-1]=="linear"||args[count-1]=="gamma");
         linear=args[count-1]=="linear";count-=2;
     }
+    if(args[1]=="bench"){AssertEq(count,3);Bench(src,args[2],linear);return;}
     if(args[1]=="edit"||args[1]=="check"){
         Assert(count==4&&args[3].EndsWith(".opfx")&&!FileSystem.exists(args[3]));
         Editor(src,args[3],args[2],args[1]=="check",linear);return;

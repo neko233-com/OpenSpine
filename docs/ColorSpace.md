@@ -2,7 +2,7 @@
 
 **默认 Gamma。** 先问最终游戏在哪里合成这一层。要复现已上线的老项目、定稿的 UI 和原有混色，选与它相同的模式。新做动态光、半透明烟雾和粒子，且引擎在场景里使用线性光混合时，优先 Linear。一个游戏可以在场景和最后的 UI 合成阶段使用不同目标，按素材实际落点匹配。
 
-**左侧 Gamma，右侧 Linear**。同一张原画、同一时刻、同一组灯光和粒子。观察翅尖、尾部流星和画面边缘的微光。打开[原尺寸对照](Atelier/GammaLinear.png)查看。
+**左侧 Gamma，右侧 Linear**。同一张原画、同一时刻、同一组粒子。默认关闭附加光照。观察翅尖、尾部流星和画面边缘的微光。打开[原尺寸对照](Atelier/GammaLinear.png)查看。
 
 ![星龙在 800 ms 的两种工作空间](Atelier/GammaLinear.png)
 
@@ -69,6 +69,10 @@ CPU 路径在 RGBA8 目标上绘制。线性混色使用 16 位查表中间值�
 | Unreal Engine | 颜色纹理启用 sRGB，数值贴图关闭。校准时用无光照材质，隔离曝光与后处理。见 [Epic 纹理属性](https://dev.epicgames.com/documentation/en-us/unreal-engine/texture-properties?application_version=4.27)。 |
 | Godot 4 | 自定义 Shader 的颜色采样器声明 `uniform sampler2D atlas : source_color;`，深度采样器保持 `uniform sampler2D depth_map;`。分别测试 HDR 2D 开关。见 [Godot 着色语言](https://docs.godotengine.org/en/stable/tutorials/shaders/shader_reference/shading_language.html#using-source-color)。 |
 | BlackEngine 或自研 Wang 渲染器 | 以 `WorkingSpace()` 选择渲染路径。在只返回 UNORM 样本的目标上，Linear 颜色用 `Color.Decode`，输出用 `Color.Encode`。检查纹理打包器是否已做线性光过滤。后处理 gamma 滑杆不能恢复早先在错误空间做的混合。 |
+
+### BlackEngine 回放
+
+[实际对照步骤](SpineDelivery.md)使用 BlackEngine 的 Spine 加载器和 PBR 颜色转换。标准骨架没有 OpenSpine 的工程色彩开关。宿主自行选合成空间。普通骨架的两种模式复用原画，烘焙粒子的 `Fx.png` 会随着工作空间改变，须与该次导出的附件、裁切和图集一起替换。贴图始终保存 sRGB 颜色与直通 Alpha。
 
 ## 三张图校准
 

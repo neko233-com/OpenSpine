@@ -3,7 +3,7 @@
 set -eu
 export CWANG=0
 usage() {
-    echo 'sh tools/Atelier.sh auto|animal|right|winged ART NEW_DIR FX.opfx [--space gamma|linear] [--mask PNG] [--spine43] | web DIR' >&2
+    echo 'sh tools/Atelier.sh auto|animal|right|winged ART NEW_DIR FX.opfx [--space gamma|linear] [--mask PNG] [--spine43|--spine43-fx] | web DIR' >&2
     exit 2
 }
 [ "$#" -ge 2 ] && [ -r wang.lock ] || usage
@@ -35,21 +35,24 @@ while [ "$#" -gt 0 ]; do
                  shift 2 ;;
         --mask) [ "$#" -ge 2 ] && [ -z "$mask" ] && [ -f "$2" ] || usage
                 mask=$2; shift 2 ;;
+        --spine43-fx) [ "$exchange" -eq 0 ] || usage; exchange=2; shift ;;
         --spine43) [ "$exchange" -eq 0 ] || usage; exchange=1; shift ;;
         *) usage ;;
     esac
 done
 compile_tool Atelier
 compile_tool MobileRigAudit
-if [ "$exchange" -eq 1 ]; then compile_tool VesperExchange; fi
+if [ "$exchange" -gt 0 ]; then compile_tool VesperExchange; fi
 out=$tmp/out
 mkdir "$out"
 if [ -n "$mask" ]; then set -- "$mask"; fi
 if [ -n "$space" ]; then set -- "$@" --space "$space"; fi
 PATH=/nonexistent "$tmp/Atelier/openspine" "$mode" "$art" "$effect" "$out" "$@"
 PATH=/nonexistent "$tmp/MobileRigAudit/openspine" "$out/Creature.spx" >> "$out/Audit.txt"
-if [ "$exchange" -eq 1 ]; then
-    PATH=/nonexistent "$tmp/VesperExchange/openspine" Creature "$out" "$out"
+if [ "$exchange" -gt 0 ]; then
+    set -- Creature "$out" "$out"
+    if [ "$exchange" -eq 2 ]; then set -- "$@" --bake; fi
+    PATH=/nonexistent "$tmp/VesperExchange/openspine" "$@"
 fi
 mkdir -p -- "$(dirname "$dest")"
 mkdir -- "$dest"

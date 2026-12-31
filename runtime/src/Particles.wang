@@ -8,7 +8,7 @@ pub fn Labels()->[string]{
     return ["x","y","start","span","count","life","speed","angle","spread","gravity","radius","size","endSize","color","kind","wind","opacity","fadeIn","endColor","blend","orbit","drag","layer","pulse"];
 }
 pub fn Lower()->[int32]{return [-2048,-2048,0,0,1,40,0,-360,0,-2000,0,1,0,0,0,-2000,0,0,0,0,-720,0,0,0];}
-pub fn Upper()->[int32]{return [4096,4096,30000,30000,512,10000,2000,360,360,2000,1024,32,32,16777215,5,2000,100,99,16777215,2,720,100,1,12];}
+pub fn Upper()->[int32]{return [4096,4096,30000,30000,512,10000,2000,360,360,2000,1024,32,32,16777215,6,2000,100,99,16777215,2,720,100,1,12];}
 pub fn Number(s:string)->int32{
     const b=s.AsBytes();if(b.Len()==0||b.Len()>8){return -99999999;}
     var at=0;var sign=1;if(b[0]==45){at=1;sign= -1;}
@@ -90,7 +90,30 @@ fn Noise(version:int32,seed:int32,em:int32,id:int32,channel:int32)->float64{
     }
     return (n as float64)/2147483647.0;
 }
+// Cache immutable birth parameters per instance, keyed by every field that
+// affects them. Editing motion, replacing an effect or changing LOD is safe.
+class Birth{X:float64;Y:float64;DX:float64;DY:float64;Phase:float64;}
+class Stream{
+    Seed:int32;Version:int32;Speed:int32;Angle:int32;Spread:int32;Radius:int32;
+    Origins:[Birth];
+    fn Prepare(e:Effect,i:int32){
+        const v=e.Emitters[i].Values;
+        if(self.Seed==e.Seed&&self.Version==e.Version&&self.Speed==v[6]&&self.Angle==v[7]&&
+            self.Spread==v[8]&&self.Radius==v[10]&&self.Origins.Len()==v[4]){return;}
+        self.Seed=e.Seed;self.Version=e.Version;self.Speed=v[6];self.Angle=v[7];
+        self.Spread=v[8];self.Radius=v[10];self.Origins=[];
+        for j in 0..v[4]{
+            const rad=((v[7] as float64)+(Noise(e.Version,e.Seed,i,j,1)-0.5)*(v[8] as float64))*0.017453292519943295;
+            const speed=(v[6] as float64)*(0.55+0.65*Noise(e.Version,e.Seed,i,j,2));
+            const theta=Noise(e.Version,e.Seed,i,j,3)*6.283185307;
+            const dist=(v[10] as float64)*Math.Sqrt(Noise(e.Version,e.Seed,i,j,4));
+            self.Origins.Push(new Birth{X:dist*Math.Cos(theta),Y:dist*Math.Sin(theta),
+                DX:Math.Cos(rad)*speed,DY:Math.Sin(rad)*speed,Phase:Noise(e.Version,e.Seed,i,j,5)});
+        }
+    }
+}
 pub class Pool{
+    private Streams:[Stream];
     Items:[Particle];Count:int32;Dropped:int32;Culled:int32;Visited:int32;
     // stride 1/2/4 keeps the same trajectories for surviving particles.
     pub fn Sample(e:Effect,ms:int32,width:int32,height:int32,stride:int32){
@@ -100,6 +123,10 @@ pub class Pool{
         for i in 0..e.Emitters.Len(){
             const v=e.Emitters[i].Values;const now=ms-v[2];
             if(now<0||now>=v[3]+v[5]){continue;}
+            while(self.Streams.Len()<=i){
+                self.Streams.Push(new Stream{Seed:0,Version:0,Speed:0,Angle:0,Spread:0,Radius:0,Origins:[]});
+            }
+            const stream=self.Streams[i];stream.Prepare(e,i);
             var first=0;var end=v[4];
             if(v[3]>0){
                 if(now>=v[5]){first=((now-v[5]+1)*v[4]+v[3]-1)/v[3];}
@@ -111,21 +138,18 @@ pub class Pool{
                 if(self.Count>=self.Items.Len()){self.Dropped+=1+(end-1-j)/stride;break;}
                 const age=now-v[3]*j/v[4];
                 const t=(age as float64)*0.001;const k=(age as float64)/(v[5] as float64);
-                const rad=((v[7] as float64)+(Noise(e.Version,e.Seed,i,j,1)-0.5)*(v[8] as float64))*0.017453292519943295;
-                const speed=(v[6] as float64)*(0.55+0.65*Noise(e.Version,e.Seed,i,j,2));
-                var dx=Math.Cos(rad)*speed;var dy=Math.Sin(rad)*speed;
-                const theta=Noise(e.Version,e.Seed,i,j,3)*6.283185307;
-                const dist=(v[10] as float64)*Math.Sqrt(Noise(e.Version,e.Seed,i,j,4));
+                const birth=stream.Origins[j];
+                var dx=birth.DX;var dy=birth.DY;
                 const wind=v[15] as float64;const g=v[9] as float64;
-                var x=(v[0] as float64)+dist*Math.Cos(theta)+dx*t+wind*t*t*0.5;
-                var y=(v[1] as float64)+dist*Math.Sin(theta)+dy*t+g*t*t*0.5;
+                var x=(v[0] as float64)+birth.X+dx*t+wind*t*t*0.5;
+                var y=(v[1] as float64)+birth.Y+dy*t+g*t*t*0.5;
                 var turn=0.0;
                 if(e.Version==2){
                     turn=(v[20] as float64)*0.017453292519943295;
                     const drag=(v[21] as float64)*0.01;
                     const travel=t*(1.0-0.5*drag*k);
-                    const rx=dist*Math.Cos(theta)+dx*travel;
-                    const ry=dist*Math.Sin(theta)+dy*travel;
+                    const rx=birth.X+dx*travel;
+                    const ry=birth.Y+dy*travel;
                     const ca=Math.Cos(turn*t);const sa=Math.Sin(turn*t);
                     const u=rx*ca-ry*sa;const z=rx*sa+ry*ca;
                     x=(v[0] as float64)+u+wind*t*t*0.5;
@@ -146,7 +170,7 @@ pub class Pool{
                     else{envelope=(1.0-k)/(1.0-attack);}
                     envelope=envelope*envelope*(3.0-2.0*envelope);
                     if(v[23]>0){
-                        const phase=Noise(e.Version,e.Seed,i,j,5);
+                        const phase=birth.Phase;
                         envelope*=0.68+0.32*Math.Cos((phase+k*(v[23] as float64))*6.283185307);
                     }
                     p.Alpha=(255.0*envelope*(v[16] as float64)*0.01+0.5) as int32;
@@ -161,5 +185,5 @@ pub fn Create(capacity:int32)->Pool{
     Assert(capacity>=1&&capacity<=2048);
     var items:[Particle]=[];
     for i in 0..capacity{items.Push(new Particle{X:0.0,Y:0.0,DX:0.0,DY:0.0,Size:0,Alpha:0,Color:0,Kind:0,Blend:0,Layer:0,Progress:0,EndColor:0,Turn:0.0});}
-    return new Pool{Items:items,Count:0,Dropped:0,Culled:0,Visited:0};
+    return new Pool{Streams:[],Items:items,Count:0,Dropped:0,Culled:0,Visited:0};
 }

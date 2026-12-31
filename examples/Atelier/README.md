@@ -6,6 +6,10 @@
 | --- | --- |
 | ![Ember](../../docs/Atelier/Fox.gif) | ![Astral](../../docs/Atelier/Wyrm.gif) |
 
+## 发布到游戏
+
+默认使用原画明暗，主光、轮廓光和描边留给 Web 试镜。直接用 `--spine43` 导出角色，或改用 `--spine43-fx` 把粒子烘成前后景附件。已有 Atelier 目录用 [Spine43.sh](../../tools/Spine43.sh) 单独发布。看[实际回放与目录说明](../../docs/SpineDelivery.md)选择 JSON、bytes 或 skel。
+
 ## 选择颜色与光照
 
 工程默认 Gamma。需要线性混光时在生成命令末尾加 `--space linear`。每个输出目录的 `GammaLinear.png` 都在同一时刻并排展示两种合成结果。[选择指南与游戏引擎校准图](../../docs/ColorSpace.md)说明如何检查透明度、染色和贴图导入。
@@ -33,7 +37,7 @@ sh tools/Atelier.sh web build/fox
 
 保留源图、修正蒙版和发射器。用 OpenSpine 编辑 `Creature.spx`，配套 `Atlas.png`。`Creature.spxr` 和 `Resources.json` 是骨架运行时包与清单，颜色图、`Depth.png` 和 `Particles.opfx` 单独交给宿主加载。深度与粒子由 [CreatureScene](../../tools/CreatureScene.wang) 组合，普通 SPX 画布只展示骨架与图集。不要把预览图作为可编辑源。
 
-`--spine43` 同时生成 `Creature.json`、`Creature.bytes` 和 `Creature.atlas`，共用 `Atlas.png`。此生成器将本地绝对姿势换算为相对绑定姿势，裁切交给 atlas。交换范围为本例的骨骼、加权网格和动画。粒子、深度、着色、交互和工程编辑元数据留在原生文件中。工程不需要 `.spine`。JSON 和二进制均经过本项目读取器复查，外部运行时需另验。
+`--spine43` 同时生成 `Creature.json`、`Creature.bytes` 和 `Creature.atlas`，共用 `Atlas.png`。此生成器将本地绝对姿势换算为相对绑定姿势，裁切交给 atlas。交换范围为本例的骨骼、加权网格和动画。粒子、深度、着色、交互和工程编辑元数据留在原生文件中。工程不需要 `.spine`。JSON 和二进制均经过本项目读取器复查，BlackEngine CPU 回放见[验收说明](../../docs/SpineDelivery.md)。
 
 通用 CLI `export-spine-binary INPUT.spx NEW.bytes` 与 MCP `openspine_export_spine_binary` 都按输出后缀选择编码。`.bytes` 只写 4.3 二进制主体，旧 `.skel` 保留 OSPX 往返扩展。一般工程先核对兼容子集，保留原生源以备继续编辑。
 
@@ -76,7 +80,7 @@ opacity fadeIn endColor blend orbit drag layer pulse
 | layer | 0 角色前，1 角色后。发射器在同层按文件顺序绘制 |
 | pulse | 0 关闭，1–12 为一生中的闪烁次数，各粒子有独立初相位 |
 
-第二版 kind 另有 3 弧形流光、4 柔焦光斑、5 横向耀斑。新建发射器时复制一行并改成唯一 ID。调星龙时先只保留后景 veil、wings 和 comets，再逐层放回胸前 core 和 ray，最后加入少量前景 flecks。月狐采用偏暖的逆光和有方向的尾部流光。先检查眼睛与手爪的轮廓，再调光效亮度。
+第二版 kind 另有 3 弧形流光、4 柔焦光斑、5 横向耀斑、6 翻转晶片。晶片沿速度方向旋转，两面亮度不同，随寿命改变投影宽度。新建发射器时复制一行并改成唯一 ID。调星龙时先只保留后景 veil、wings 和 comets，再逐层放回胸前 core 和 ray，最后加入少量前景 flecks。月狐采用偏暖的背景和有方向的尾部流光。先检查眼睛与手爪的轮廓，再调光效亮度。
 
 按绝对时间采样，同一时间可逆跳转。每个实例复用自己的有界池，跳过未出生和已消失的粒子。采样步长 1、2、4 保留相同编号的轨迹。池满、视口剔除和访问次数分别统计。修改种子或发射器顺序会改变轨迹。
 
@@ -92,9 +96,15 @@ opacity fadeIn endColor blend orbit drag layer pulse
 ```sh
 export CWANG=0
 sh .agents/skills/spine-character/scripts/verify-atelier.sh
+sh tools/FxEditor.sh bench examples/Atelier/Nova.opfx
+sh tools/FxEditor.sh bench examples/Atelier/Nova.opfx --space linear
 wang build tools/ParticleProbe.wang -o build/particle-probe
 PATH=/nonexistent build/particle-probe/openspine examples/Atelier/Nova.opfx --window
 ```
+
+`bench` 使用真实 920 × 650 粒子检查器，预热 350 ms，计时 6 秒。时间与粒子数量每帧更新，复用 15 px 字形、检查器背景和静态标签。`presented` 统计成功调用，`changed` 统计有变化的提交，`missed` 是错过的调度次数。还应看最长间隔和超过 12.5 ms 的次数。独立的 ParticleProbe 只画 480 × 216 特效，空白时允许跳过相同画面。
+
+macOS ARM64 上 Gamma 与 Linear 各连续复测两轮，每轮 180 次逻辑步、720 次有变化的提交，未跳过调度。四轮最大绘制与提交耗时 7.144 ms，最长间隔 11.775 ms。此前另两轮整窗测量各有一次间隔超过 12.5 ms。窗口调度受系统事件和负载影响，不能据此保证主编辑器、屏幕刷新或移动设备持续达到 120 Hz。
 
 无窗口时省略 `--window`。逻辑默认 30 fps，原生播放按 120 Hz 调度，错过的画面不排队。逻辑单次最多补算 250 ms。事件只在逻辑步触发。浏览器预览按请求返回最新输入，本页 GIF 按 50 ms 采样。
 

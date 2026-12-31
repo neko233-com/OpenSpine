@@ -1,0 +1,112 @@
+// Portable, optional Spine attachment sequences. Never touch the source rig.
+// Render over black and white. Fit one straight-alpha sample to both mattes
+// in working space, preserving dark normal particles and translucent emission.
+import Image;
+import "../src/Raster.wang" as Raster;
+import "../runtime/src/Particles.wang" as FX;
+import "../runtime/src/ColorSpace.wang" as Color;
+import "../src/ParticlePaint.wang" as Paint;
+import "../runtime/src/Project.wang" as P;
+
+fn Straight(s:Color.Space,c:int64,a:int64)->int32{
+    return s.Write((c*255+2*a)/(4*a)) as int32;
+}
+// Box filter before unassociation. The two composites are stored in sRGB.
+pub class Sheet{
+    Width:int32;Height:int32;Data:bytes;Layout:string;
+    Scratch:bytes;NextX:int32;NextY:int32;
+    Keys:[P.AttachmentKey];Slots:[P.RegionSlot];Groups:[P.SlotGroup];
+    pub fn Reduce(dark:Raster.Canvas,light:Raster.Canvas,at:int32,x:int32,y:int32){
+        const s=dark.Space;
+        var r:int64=0;var g:int64=0;var b:int64=0;var sum:int64=0;
+        for j in 0..2{for i in 0..2{
+            const d=dark.Rgb(x+i,y+j);const l=light.Rgb(x+i,y+j);
+            r+=s.Read(d/65536);g+=s.Read(d/256%256);b+=s.Read(d%256);
+            sum+=s.Read(l/65536)+s.Read(l/256%256)+s.Read(l%256);
+        }}
+        const white=s.Read(255);
+        const opacity=Math.Imax(Math.Imax(r,g),Math.Imax(b,(12*white-sum+r+g+b+1)/3));
+        const a=Math.Imin(255,(opacity*255+2*white)/(4*white));
+        self.Scratch[at+3]=a as int32;
+        if(a==0){return;}
+        self.Scratch[at]=Straight(s,r,a);self.Scratch[at+1]=Straight(s,g,a);self.Scratch[at+2]=Straight(s,b,a);
+
+    }
+
+    // Each cell has a private one-texel border. Crop its geometry to minimize
+    // transparent overdraw. Empty frames hide the slot instead of drawing a quad.
+    fn Cell(layer:int32,frame:int32,dark:Raster.Canvas,light:Raster.Canvas){
+        const group=self.Groups[layer];
+
+        var left=240;var top=108;var right=0;var bottom=0;
+        for y in 0..108{for x in 0..240{
+            const at=4*(y*240+x);
+            self.Reduce(dark,light,at,x*2,y*2);
+            if(self.Scratch[at+3]==0){continue;}
+            if(left>x){left=x;}if(top>y){top=y;}
+            if(right<=x){right=x+1;}if(bottom<=y){bottom=y+1;}
+        }}
+        var id="";
+        if(right>left){
+            id=group.Id+"_"+ToString(frame);
+            const w=right-left;const h=bottom-top;
+            if(self.NextX+w+2>self.Width){self.NextX=0;self.NextY=self.Height;}
+            const ox=self.NextX+1-left;const oy=self.NextY+1-top;
+            self.NextX+=w+2;
+            self.Height=Math.Imax(self.Height,self.NextY+h+2) as int32;
+            if(self.Height>1024){Panic("FX page exceeds mobile budget. Reduce the radius or lifetime.");}
+            for y in top..bottom{for x in left..right{
+                const at=4*((oy+y)*self.Width+ox+x);const from=4*(y*240+x);
+                if(self.Scratch[from+3]>0){for c in 0..4{self.Data[at+c]=self.Scratch[from+c];}}
+            }}
+            self.Layout+=id+"\n  bounds: "+ToString(ox+left)+","+ToString(oy+top)+","+ToString(w)+","+ToString(h)+"\n";
+            group.Members.Push(id);
+            self.Slots.Push(new P.RegionSlot{Id:id,Name:id,BoneIndex:0,AssetPath:id,
+                X:((left+right) as float64)-240.0,Y:108.0-((top+bottom) as float64),
+                Width:(w*2) as float64,Height:(h*2) as float64,Rotation:0.0});
+            // Bleed color into transparent neighbours without growing alpha.
+            for y in top-1..bottom+1{for x in left-1..right+1{
+                const at=4*((oy+y)*self.Width+ox+x);
+                if(self.Data[at+3]!=0){continue;}
+                var best=0;var take=at;
+                for dy in -1..2{for dx in -1..2{
+                    if(x+dx<left||x+dx>=right||y+dy<top||y+dy>=bottom){continue;}
+                    const q=at+4*(dy*self.Width+dx);
+                    if(self.Data[q+3]>best){best=self.Data[q+3];take=q;}
+                }}
+                for j in 0..3{self.Data[at+j]=self.Data[take+j];}
+            }}
+        }
+        self.Keys.Push(new P.AttachmentKey{ClipIndex:0,Time:(frame as float64)/20.0,GroupId:group.Id,Active:id});
+    }
+
+}
+pub fn Build(m:P.Model,e:FX.Effect)->Sheet{
+    Assert(e.Duration==2000&&m.Clips.Len()==1&&m.Clips[0].Duration==2.0&&m.Slots.Len()==0);
+    Assert(m.SlotGroups.Len()==0&&m.DrawOrder.Len()==m.Meshes.Len());
+    const pool=FX.Create(512);
+    const dark=Raster.Create(480,216,128,1);dark.UseLinear(m.Linear);
+    const light=Raster.Create(480,216,128,2);light.UseLinear(m.Linear);
+    const groups=[new P.SlotGroup{Id:"FxBehind",Setup:"",Members:[]},new P.SlotGroup{Id:"FxFront",Setup:"",Members:[]}];
+    const sheet=new Sheet{Keys:[],Slots:[],Groups:groups,Width:2016,Height:0,NextX:0,NextY:0,
+        Scratch:Bytes.New(240*108*4),Data:Bytes.New(2016*1024*4),Layout:""};
+    for frame in 0..40{
+        pool.Sample(e,frame*50,480,216,1);AssertEq(pool.Dropped,0);
+        for layer in 0..2{
+            dark.Box(0,0,480,216,0);light.Box(0,0,480,216,0xffffff);
+            Paint.Layer(dark,pool,0,0,1-layer);Paint.Layer(light,pool,0,0,1-layer);
+            sheet.Cell(layer,frame,dark,light);
+        }
+    }
+    Assert(sheet.Slots.Len()>0);
+    sheet.Data=sheet.Data.Slice(0,4*sheet.Width*sheet.Height);
+    sheet.Layout="\nFx.png\nsize: "+ToString(sheet.Width)+","+ToString(sheet.Height)+"\nfilter: Linear,Linear\nrepeat: none\npma: false\n"+sheet.Layout;
+    return sheet;
+}
+
+pub fn Encode(sheet:Sheet)->bytes{
+    const png=Image.EncodePngRgba8(sheet.Data,sheet.Width,sheet.Height,2097152,8388608);Assert(png.Ok);
+    const image=Image.DecodePngRgba8(png.Data,2097152,8388608,500000000);
+    Assert(image.Ok&&image.Width==sheet.Width&&image.Height==sheet.Height&&image.Data==sheet.Data);
+    return png.Data;
+}

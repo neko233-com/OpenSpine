@@ -1,0 +1,73 @@
+// Separate consumer built against BlackEngine's own v2 pins and Wang dialect.
+// No device or host image APIs. Emit sampled mesh packets for WangImage replay.
+import "Runtime.wang" as BE;
+import "Pbr.wang" as Pbr;
+import fs;
+import os;
+fn main(){
+    const raw=fs.read_byte_buf_limited_large(os.args()[1],81920);
+    Assert(raw.ok&&raw.data.Len()>0&&raw.data.Len()%10==0);
+    for k in 0..raw.data.Len()/10{
+        const a=(raw.data[10*k+3] as float64)/255.0;
+        for c in 0..3{
+            const src=(raw.data[10*k+c] as float64)/255.0;
+            const dst=(((k*31+c*79)%256) as float64)/255.0;
+            const gamma=((src*a+dst*(1.0-a))*255.0+0.5) as int32;
+            const lum=Pbr.SrgbToLinearChannel(src)*a+Pbr.SrgbToLinearChannel(dst)*(1.0-a);
+            const linear=(Pbr.LinearToSrgbChannel(lum)*255.0+0.5) as int32;
+            Assert(gamma==raw.data[10*k+4+c]);
+            Assert(Math.Abs((linear-raw.data[10*k+7+c]) as float64)<=1.0);
+        }
+    }
+    const dir=os.args()[0]+"/Creature.";
+    const sheet=fs.read_text(dir+"atlas");
+    const a=BE.Parse(fs.read_byte_buf_limited_large(dir+"json",262144).data,"json",sheet);
+    const b=BE.Parse(fs.read_byte_buf_limited_large(dir+"bytes",262144).data,"skel",sheet);
+    if(!a.ok){Panic(a.error);}if(!b.ok){Panic(b.error);}
+    Assert(a.Play("Idle",true)&&b.Play("Idle",true));
+    Assert(a.sheet.pages.Len()==b.sheet.pages.Len()&&a.sheet.pages.Len()<=2);
+    for i in 0..a.sheet.pages.Len(){
+        const p=a.sheet.pages.Get(i);Assert(!p.pma);
+        Io.Println(p.name+" "+ToString(p.w)+" "+ToString(p.h));
+    }
+    // Sweep source codes and opacity through the engine transfer functions.
+    for i in 0..256{
+        const x=(i as float64)/255.0;
+        const s=Pbr.SrgbToLinearChannel(x);
+        const white=Pbr.SrgbToLinearChannel(1.0);
+        const linear=Pbr.ToSrgb8(Pbr.RgbOf(white*x,s,s*x));
+        const gamma=(x*x*255.0+0.5) as int32;
+        Io.Println(ToString(gamma)+" "+ToString(linear));
+    }
+    var peak=0.0;
+    for frame in 0..40{
+        // Stay inside each held interval to avoid f32 vs f64 boundary ties.
+        const time=((frame*50+1) as float64)/1000.0;
+        Assert(a.Seek(time)&&b.Seek(time)&&a.Update(0)&&b.Update(0));
+        Assert(a.count==b.count&&a.count>0&&a.count<=18);
+        Io.Println(ToString(a.count));
+        for j in 0..a.count{
+            const u=a.surfaces.Get(j);const v=b.surfaces.Get(j);
+            Assert(u.page==v.page&&u.slot==v.slot&&u.blend==0&&v.blend==0);
+            Assert(u.rgb==v.rgb&&u.opacity==1.0&&v.opacity==1.0);
+            Assert(u.xyuv.Len()==v.xyuv.Len()&&u.indices.Len()==v.indices.Len());
+            Assert(u.xyuv.Len()<=2048&&u.indices.Len()<=600);
+            var row=ToString(u.page)+" "+ToString(u.xyuv.Len());
+            for k in 0..u.xyuv.Len(){
+                const value=v.xyuv.Get(k);
+                const delta=Math.Abs(u.xyuv.Get(k)-value);
+                peak=Math.Max(peak,delta);
+                var scale=10000.0;
+                if(k%4>1){scale=1000000.0;Assert(delta<0.000002);}
+                Assert(delta<0.002);
+                row+=" "+ToString((value*scale) as int32);
+            }
+            for k in 0..u.indices.Len(){
+                Assert(u.indices.Get(k)==v.indices.Get(k));row+=" "+ToString(v.indices.Get(k));
+            }
+            Io.Println(row);
+        }
+    }
+    Io.Println("compared "+ToString(peak));
+    a.Close();b.Close();
+}

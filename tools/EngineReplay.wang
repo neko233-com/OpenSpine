@@ -1,0 +1,139 @@
+// Draw BlackEngine's CPU triangles, then compare to the editable source pose.
+// Only the generated Idle sample and its two known PNG pages are admitted.
+import FileSystem;
+import OperatingSystem;
+import Image;
+import "../runtime/src/ColorSpace.wang" as Color;
+import "../runtime/src/Particles.wang" as FX;
+import "../runtime/src/Project.wang" as P;
+import "../runtime/src/Skinning.wang" as Skin;
+import "../src/ParticlePaint.wang" as Paint;
+import "../src/CanvasTexture.wang" as Texture;
+import "../src/Raster.wang" as Raster;
+import "../src/Formats.wang" as Formats;
+import "./PreviewGif.wang" as Preview;
+
+fn Read(path:string,limit:int32)->bytes{
+    const read=FileSystem.read_byte_buf_limited_large(path,limit);Assert(read.ok);return read.data;
+}
+// Share raw test vectors only. Decoding stays in the v3 WangImage process.
+fn Samples(dir:string,target:string){
+    const gamma=Color.Create(false);const linear=Color.Create(true);
+    const names=["Atlas.png","Fx.png"];const bytesOut=Bytes.New(8192*10);
+    var count=0;
+    for i in 0..2{
+        if(i==1&&!FileSystem.exists(dir+names[i])){break;}
+        const image=Image.DecodePngRgba8(Read(dir+names[i],8388608),2097152,8388608,500000000);
+        Assert(image.Ok);
+        const data=image.Data;const start=count;
+        for k in 0..data.Len()/4{
+            const at=4*(((k as int64)*65537%(data.Len()/4)) as int32);
+            const a=data[at+3];if(a==0||a==255){continue;}
+            for c in 0..3{
+                const x=data[at+c];bytesOut[count*10+c]=x;
+                const dst=(count*31+c*79)%256;
+                bytesOut[count*10+4+c]=gamma.Over(x,dst,a) as int32;
+                bytesOut[count*10+7+c]=linear.Over(x,dst,a) as int32;
+            }
+            bytesOut[count*10+3]=a;count+=1;if(count-start==4096){break;}
+        }
+        Assert(count>start);
+    }
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufNewAtomic(target,bytesOut.Slice(0,count*10)),"ok")));
+    Io.Println("RGBA samples="+ToString(count));
+}
+fn CheckColor(rows:[string],at:int32){
+    const gamma=Color.Create(false);const linear=Color.Create(true);
+    for i in 0..256{
+        const fields=rows[at+i].Split(" ");AssertEq(fields.Len(),2);
+        const rgb=FX.Number(fields[1]);
+        AssertEq(gamma.Over(i,0,i),FX.Number(fields[0]));
+        AssertEq(linear.Over(255,0,i),rgb/65536);
+        AssertEq(i,rgb/256%256);
+        Assert(Math.Abs((linear.Over(i,0,i)-rgb%256) as float64)<=1.0);
+    }
+}
+fn Surface(line:string,r:Raster.Canvas,pages:[Texture.Texture],m:P.Model,part:int32,pose:[P.Pose])->int32{
+    const fields=line.Split(" ");Assert(fields.Len()>=21&&fields.Len()<=2650);
+    const page=FX.Number(fields[0]);const n=FX.Number(fields[1]);
+    Assert(page>=0&&page<pages.Len()&&n>=12&&n%4==0&&n+5<=fields.Len());
+    const tex=pages[page];const faces=fields.Len()-n-2;Assert(faces%3==0&&faces<=600);
+    var v:[float64]=[];
+    for k in 0..n{
+        var scale=10000.0;if(k%4>=2){scale=1000000.0;}
+        const value=FX.Number(fields[2+k]);Assert(value!= -99999999);
+        v.Push((value as float64)/scale);
+    }
+    if(page==0){
+        Assert(part<m.Meshes.Len());
+        const mesh=m.Meshes[part];const a=m.Atlas[P.AtlasIndex(m,mesh.Id)];
+        const world=Skin.TransformMesh(pose,mesh);Assert(world.Ok&&n==4*world.Points.Len());
+        AssertEq(faces,mesh.Indices.Len());
+        for i in 0..world.Points.Len(){
+            Assert(Math.Abs(world.Points[i].X-v[4*i])<0.003&&Math.Abs(world.Points[i].Y-v[4*i+1])<0.003);
+            const x=(a.X as float64)+mesh.Vertices[i].U*(a.Width as float64);
+            const y=(a.Y as float64)+mesh.Vertices[i].V*(a.Height as float64);
+            Assert(Math.Abs(x-v[4*i+2]*(tex.width as float64))<0.003);
+            Assert(Math.Abs(y-v[4*i+3]*(tex.height as float64))<0.003);
+        }
+    }else{Assert(n==16&&faces==6&&(part==0||part==m.Meshes.Len()));}
+    for i in 0..faces/3{
+        const u=4*FX.Number(fields[n+2+i*3]);const w=4*FX.Number(fields[n+3+i*3]);const z=4*FX.Number(fields[n+4+i*3]);
+        Assert(u>=0&&w>=0&&z>=0&&u<n&&w<n&&z<n);
+        Assert(Texture.Triangle(r,tex,0,0,tex.width,tex.height,
+            480.0+2.0*v[u],216.0-2.0*v[u+1],1.0,v[u+2],v[u+3],
+            480.0+2.0*v[w],216.0-2.0*v[w+1],1.0,v[w+2],v[w+3],
+            480.0+2.0*v[z],216.0-2.0*v[z+1],1.0,v[z+2],v[z+3],0xffffff,255));
+    }
+    return page;
+}
+fn Resolve(r:Raster.Canvas)->Formats.Frame{
+    const rgba=Bytes.New(414720);
+    for y in 0..216{for x in 0..480{
+        var red:int64=0;var green:int64=0;var blue:int64=0;
+        for j in 0..4{
+            const q=r.Rgb(2*x+j%2,2*y+j/2);
+            red+=r.Space.Read(q/65536);green+=r.Space.Read(q/256%256);blue+=r.Space.Read(q%256);
+        }
+        const k=(y*480+x)*4;
+        rgba[k]=r.Space.Average(red,4) as int32;rgba[k+1]=r.Space.Average(green,4) as int32;
+        rgba[k+2]=r.Space.Average(blue,4) as int32;rgba[k+3]=255;
+    }}
+    return new Formats.Frame{Width:480,Height:216,Pixels:rgba};
+}
+fn main(){
+    const args=OperatingSystem.args();AssertEq(args.Len(),3);
+    const dir=args[0]+"/";if(args[1]=="--samples"){Samples(dir,args[2]);return;}
+    const rows=Read(args[1],1048576).AsString().Split("\n");
+    const project=P.Load(dir+"Creature.spx");Assert(project.Ok);
+    const m=project.Value;Assert(m.Clips.Len()==1&&m.Clips[0].Name=="Idle"&&m.Meshes.Len()<=16);
+    var pages:[Texture.Texture]=[];const names=["Atlas.png","Fx.png"];
+    for i in 0..2{
+        if(i==1&&!rows[i].StartsWith("Fx.png ")){break;}
+        const tex=Texture.Decode(1,Read(dir+names[i],8388608));Assert(Texture.Owns(1,tex));
+        AssertEq(rows[i],names[i]+" "+ToString(tex.width)+" "+ToString(tex.height));tex.Bilinear=true;pages.Push(tex);
+    }
+    CheckColor(rows,pages.Len());var at=pages.Len()+256;
+    const bg=Raster.Create(480,216,128,1);Paint.Backdrop(bg,m.Name=="Astral");
+    const r=Raster.Create(960,432,128,1);r.UseLinear(m.Linear);
+    var frames:[Formats.Frame]=[];var layers=0;
+    for frame in 0..40{
+        for y in 0..216{for x in 0..480{r.Box(2*x,2*y,2,2,bg.Rgb(x,y));}}
+        const count=FX.Number(rows[at]);at+=1;Assert(count>=1&&count<=18);
+        const pose=P.Evaluate(m,0,((frame*50+1) as float64)/1000.0);
+        var part=0;
+        for j in 0..count{
+            if(Surface(rows[at],r,pages,m,part,pose)==0){part+=1;}else{layers+=1;}
+            at+=1;
+        }
+        AssertEq(part,m.Meshes.Len());frames.Push(Resolve(r));
+    }
+    Assert(rows[at].StartsWith("compared ")&&at+2==rows.Len());
+    Assert((pages.Len()==2)==(layers>0)&&frames[0].Pixels!=frames[16].Pixels);
+    for i in 0..pages.Len(){Assert(Texture.Release(1,pages[i]));}
+    const still=Image.EncodePngRgba8(frames[16].Pixels,480,216,103680,524288);
+    Assert(still.Ok&&Image.DecodePngRgba8(still.Data,103680,524288,50000000).Data==frames[16].Pixels);
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufNewAtomic(args[2]+"/Frame801.png",still.Data),"ok")));
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufNewAtomic(args[2]+"/Replay.gif",Preview.Gif(frames)),"ok")));
+    Io.Println(P.WorkingSpace(m)+" frames=40 codes=256 particleQuads="+ToString(layers)+" maxDelta="+rows[at].Split(" ")[1]);
+}

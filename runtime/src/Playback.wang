@@ -15,7 +15,20 @@ pub class Clock {
         }
     }
     pub fn FractionSeconds()->float64{return (self.Logic as float64)/30000000.0;}
-    pub fn WaitMs()->int32{return Math.Imax(0,(1000000-self.Render)/120000-(Time.NowUs()-self.Last)/1000) as int32;}
+    // Subtract work before rounding. Leave room for scheduler coalescing
+    // and the next native input poll. Never sleep across a known deadline.
+    pub fn DelayMs(now:int64)->int32{
+        if(now<self.Last||now-self.Last>=8334){return 0;}
+        const remaining=(1000000-self.Render)/120-(now-self.Last);
+        return Math.Imax(0,(remaining-850)/1000) as int32;
+    }
+    pub fn WaitMs()->int32{return self.DelayMs(Time.NowUs());}
+    pub fn Wait(){
+        // Return once after a draw so the host can dispatch paint and
+        // input before sleeping. A normal poll still consumes each event.
+        if(self.Due){return;}
+        const delay=self.WaitMs();if(delay>0){Time.SleepMs(delay);}
+    }
 }
 pub fn Start(now:int64)->Clock{
     return new Clock{Last:now,Logic:0,Render:0,Ticks:0,Due:false,Skipped:0};

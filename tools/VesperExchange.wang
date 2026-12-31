@@ -1,5 +1,7 @@
 // Spine 4.3 runtime exchange for Vesper and generated battle rigs. Operates on
 // disposable in-memory models. The native SPX and PNGs are never rewritten.
+import "./ParticleBake.wang" as Bake;
+import "../runtime/src/Particles.wang" as FX;
 import OperatingSystem;
 import FileSystem;
 import JsonWire;
@@ -11,11 +13,12 @@ import "../src/AtlasImport.wang" as Atlas;
 import "../src/VerifiedImage.wang" as Image;
 
 fn main(){
-    const args=OperatingSystem.args();Assert(args.Len()==2||args.Len()==3);
+    const args=OperatingSystem.args();const bake=args.Len()==4&&args[3]=="--bake"&&args[0]=="Creature";
+    Assert(args.Len()==2||args.Len()==3||bake);
     const name=args[0];Assert(name=="Field"||name=="Portrait"||name=="Creature"||name=="Motion");
     const bundle=name=="Creature"||name=="Motion";
     var texture=name+".png";if(bundle){texture="Atlas.png";}
-    var root="examples/Vesper";if(args.Len()==3){root=args[2];}
+    var root="examples/Vesper";if(args.Len()>=3){root=args[2];}
     const path=root+"/"+name+".spx";
     const json=args[1]+"/"+name+".json";
     const atlas=args[1]+"/"+name+".atlas";
@@ -23,6 +26,34 @@ fn main(){
     const read=P.Load(path);Assert(read.Ok);
     const m=read.Value;
     Assert(m.Slots.Len()==0&&m.Assets.Len()==1&&m.Curves.Len()==0);
+    if(name=="Creature"){
+        // Deliberately narrow. Do not silently lose edits the generated
+        // local-transform + single-page export profile cannot represent.
+        if(m.Meshes.Len()==0||m.DrawOrder.Len()!=m.Meshes.Len()||m.Atlas.Len()!=m.Meshes.Len()||
+           m.MeshMetadata.Len()+m.DeformKeys.Len()+m.Skins.Len()+m.Tints.Len()+m.TintKeys.Len()+
+           m.BoneScales.Len()+m.ScaleKeys.Len()+m.BoneShears.Len()+m.ShearKeys.Len()+m.Clippings.Len()+
+           m.Ik.Len()+m.EventDefinitions.Len()+m.DrawKeys.Len()+m.SlotGroups.Len()+m.TransformConstraints.Len()+
+           m.PathConstraints.Len()+m.PhysicsConstraints.Len()+m.PathAttachments.Len()>0||
+           m.ConstraintsRaw!=""||m.ExtraAnimationsRaw!=""){
+            Panic("Expected a single-page Atelier mesh rig with local transform keys");
+        }
+        for i in 0..m.Clips.Len(){
+            const c=m.Clips[i];var end=0.0;
+            for k in 0..c.Keys.Len(){end=Math.Max(end,c.Keys[k].Time);}
+            if(end!=c.Duration){Panic("Key the last pose at clip duration before exporting");}
+        }
+        if(bake&&(m.Bones[0].X!=0.0||m.Bones[0].Y!=0.0||m.Bones[0].Rotation!=0.0)){
+            Panic("Baked screen particles require an identity root");
+        }
+        if(bake&&m.Clips.Len()==1){
+            const keys=m.Clips[0].Keys;
+            for j in 0..keys.Len(){
+                if(keys[j].BoneIndex==0&&(keys[j].X!=0.0||keys[j].Y!=0.0||keys[j].Rotation!=0.0)){
+                    Panic("Baked screen particles cannot follow root motion");
+                }
+            }
+        }
+    }
     const page=Image.Read(path,texture);Assert(page.Ok);
     const dim=ToString(page.Width)+","+ToString(page.Height);
     var layout=texture+"\nsize: "+dim+"\nfilter: Linear,Linear\nrepeat: none\npma: false\n";
@@ -41,8 +72,22 @@ fn main(){
         layout+=mesh.Id+"\n  bounds: "+rect+"\n";
         mesh.AssetPath=mesh.Id;
     }
+    if(bake){
+        const f=FileSystem.read_byte_buf_limited_large(root+"/Particles.opfx",8192);Assert(f.ok);
+        const sheet=Bake.Build(m,FX.Read(f.data.AsString()));
+        var order:[string]=[];
+        for i in 0..2{
+            if(i==1){for j in 0..m.DrawOrder.Len(){order.Push(m.DrawOrder[j]);}}
+            const g=sheet.Groups[i];if(g.Members.Len()==0){continue;}
+            m.SlotGroups.Push(g);
+            for j in 0..g.Members.Len(){order.Push(g.Members[j]);}
+        }
+        for j in 0..sheet.Keys.Len(){if(sheet.Groups[j%2].Members.Len()>0){m.AttachmentKeys.Push(sheet.Keys[j]);}}
+        m.DrawOrder=order;m.Slots=sheet.Slots;layout+=sheet.Layout;
+        Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufNewAtomic(args[1]+"/Fx.png",Bake.Encode(sheet)),"ok")));
+    }
     const checked=Atlas.Parse(layout);Assert(checked.Ok);
-    AssertEq(checked.Regions.Len(),m.Meshes.Len());
+    AssertEq(checked.Regions.Len(),m.Meshes.Len()+m.Slots.Len());
     // SPX stores local absolute transforms. Spine timelines are offsets.
     for i in 0..m.Clips.Len(){
         const clip=m.Clips[i];
@@ -67,6 +112,8 @@ fn main(){
         const check=SpineBin.DecodeCore(encoded.Data,"Review");
         if(!check.Ok){Panic(check.Error);}
         AssertEq(check.Value.Meshes.Len(),m.Meshes.Len());
+        AssertEq(check.Value.AttachmentKeys.Len()+check.Value.SkinKeys.Len(),m.AttachmentKeys.Len());
+        AssertEq(parsed.Value.AttachmentKeys.Len()+parsed.Value.SkinKeys.Len(),m.AttachmentKeys.Len());
         AssertEq(check.Value.Clips.Len(),m.Clips.Len());
         AssertEq(check.Value.Bones.Len(),m.Bones.Len());
         Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufNewAtomic(target,encoded.Data),"ok")));
