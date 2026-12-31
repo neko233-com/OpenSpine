@@ -207,3 +207,17 @@ Never substitute the synthetic mode as proof of a system input method.
 Build tests/AppIconProbe.wang and pass the installed Resources/OpenSpine.icns
 path relative to the selected working root. Check seven decoded PNG levels,
 the transparent corners, white joints and blue bars and two malformed inputs.
+
+### Candidate placement and installed updates
+
+Use the WGCP/3 visible caret rectangle. Reproduce the ordinary Pinyin run
+and a second fixture with nihao digit 2, zhongwen Backspace n Space and
+ni Escape. Pass --second for second.wgie. Preserve the actual dictionary
+choice. Check a height-only change while composing and the screen offset
+after a window move. Do not infer physical panel placement from a rectangle.
+
+Before a local update run tools/VerifyMacUpdate.sh PRIOR.app NEW.dmg against
+the exact reviewed predecessor. It uses a temporary HOME. Check that the
+prior and current canonical manifest digests in install.sh match the two
+deliveries and that release matches the new DMG. Check the executable pin
+in the update probe. Do not retain a copy of the prior application.

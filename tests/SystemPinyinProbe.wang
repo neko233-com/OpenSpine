@@ -15,12 +15,15 @@ fn Observation(sequence:int64,kind:int32,text:string,usage:int32,modifiers:int32
 
 fn main(){
     const args=OperatingSystem.args();
-    Assert(args.Len()==0||(args.Len()==1&&args[0]=="--synthetic"));
+    const second=args.Len()==1&&args[0]=="--second";
+    Assert(second||args.Len()==0||(args.Len()==1&&args[0]=="--synthetic"));
+    var first="你好";
     const view=Desktop.Memory(960,640);
     const state=State.Create();const preview=Editor.NewPreview();
     Assert(!view.close);
-    if(args.Len()==0){
-        const packet=FileSystem.read_byte_buf_limited("pinyin.wgie",20528);
+    if(args.Len()==0||second){
+        var path="pinyin.wgie";if(second){path="second.wgie";}
+        const packet=FileSystem.read_byte_buf_limited(path,20528);
         Assert(packet.ok&&view.host.Replay(packet.data));
     }else{
         const events:List<Input.InputEvent> = [
@@ -32,6 +35,7 @@ fn main(){
     Assert(state.EnableBoneGuids()&&state.BeginBoneRename());
     const old=state.AssetDraft.AsBytes().AsString();
     view.edit.Bind("assetDraft",state.AssetDraft);view.edit.SelectAll();
+    var lastMark="";var shortened=false;
     var commits:int32=0;var composing=false;var cancelled=false;
     while(view.PollReplay()){
         const before=state.AssetDraft.AsBytes().AsString();
@@ -39,16 +43,28 @@ fn main(){
         Assert(state.AssetMode==5&&state.Model.Bones[state.Bone].Name==old);
         if(view.key==258){
             Assert(composing&&view.host.preedit=="");commits+=1;composing=false;
-            if(commits==1){Assert(state.AssetDraft=="你好");}
-            if(commits==2){Assert(state.AssetDraft=="你好中文");}
+            if(commits==1){
+                if(second){
+                    // The second choice is dictionary-dependent. Require
+                    // a distinct non-ASCII commit, never a literal digit.
+                    first=view.text.AsBytes().AsString();
+                    Assert(first!=""&&first!="你好"&&first.AsBytes()[0]>=128);
+                }
+                Assert(state.AssetDraft==first);
+            }
+            if(commits==2){Assert(state.AssetDraft==first+"中文");}
         }else{
             Assert(state.AssetDraft==before);
-            if(view.host.preedit!=""){composing=true;}
+            if(view.host.preedit!=""){
+                if(composing&&commits==1&&lastMark.AsBytes().Len()>view.host.preedit.AsBytes().Len()){shortened=true;}
+                lastMark=view.host.preedit.AsBytes().AsString();composing=true;
+            }
             else if(composing){cancelled=true;composing=false;}
         }
         Editor.Draw(view,state,"",preview);view.Present();Assert(!view.close);
     }
-    Assert(cancelled&&!composing&&commits==2&&state.AssetDraft=="你好中文");
+    Assert(!second||shortened);
+    Assert(cancelled&&!composing&&commits==2&&state.AssetDraft==first+"中文");
     // Start a separate input surface for the editor shortcuts. Never
     // attribute these deterministic keys to a system input source.
     view.CloseMemory();
@@ -60,12 +76,13 @@ fn main(){
     Assert(keyboard.host.Replay(Input.Encode(1,0,0,keys).Data));
     for i in 1..6{
         Assert(keyboard.PollReplay()&&Editor.DispatchInput(keyboard,state,"",preview)==1);
-        if(i==1){Assert(state.AssetDraft=="你好"&&state.Model.Bones[state.Bone].Name==old);}
-        if(i==2){Assert(state.AssetDraft=="你好中文"&&state.AssetMode==5);}
-        if(i==3||i==5){Assert(state.AssetMode==0&&state.Model.Bones[state.Bone].Name=="你好中文");}
+        if(i==1){Assert(state.AssetDraft==first&&state.Model.Bones[state.Bone].Name==old);}
+        if(i==2){Assert(state.AssetDraft==first+"中文"&&state.AssetMode==5);}
+        if(i==3||i==5){Assert(state.AssetMode==0&&state.Model.Bones[state.Bone].Name==first+"中文");}
         if(i==4){Assert(state.Model.Bones[state.Bone].Name==old);}
     }
     preview.Clear(keyboard);keyboard.CloseMemory();
-    if(args.Len()==0){Io.Println("Pinyin WGIE file, draft and project history passed");}
+    if(second){Io.Println("Second candidate, backspace, cancellation and both histories passed");}
+    else if(args.Len()==0){Io.Println("Pinyin WGIE file, draft and project history passed");}
     else{Io.Println("Synthetic composition and shortcut replay passed");}
 }

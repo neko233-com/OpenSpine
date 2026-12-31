@@ -45,7 +45,8 @@ if [ -z "$package" ]; then
 fi
 case "$package" in /*) ;; *) package="$PWD/$package";; esac
 case "$package" in *.dmg) ;; *) exit 2;; esac
-if [ -z "$sha" ]; then sha=bb81ee72656bae6cbbb36177952c0f2b60e82d9994735373e7779053842cae71; fi
+release=9b649101f93a079277448854cb49c5bfb86e20c35814d401b559afe0ea817ebb
+if [ -z "$sha" ]; then sha=$release; fi
 [ -f "$package" ] && [ ! -L "$package" ] && [ "$(shasum -a 256 < "$package" | cut -d' ' -f1)" = "$sha" ] ||
     { echo 'Missing DMG or unexpected SHA256.' >&2; exit 1; }
 if [ -n "$link" ]; then
@@ -64,8 +65,67 @@ mkdir -p "$parent"
 lock="$dir.installing"
 mkdir "$lock" || { echo 'Another installation or existing lock. Nothing replaced.' >&2; exit 1; }
 stage=$(mktemp -d "$parent/.openspine.XXXXXXXX") || { rmdir "$lock"; exit 1; }
+# Only the preceding reviewed 17-member application at our default location
+# can be retired. A matching bundle id or ad hoc signature alone is insufficient.
+prior=a9c07926e9e4613206fbe146d4374e2dd57efd47dd54f8058d3340a05f105d81
+current=d57f2b17edb98036b7cd6ac83db423fa7e2bd9f65e6fb32b122327f2fe58b6e4
+members='Contents/_CodeSignature/CodeResources
+Contents/Info.plist
+Contents/MacOS/openspine
+Contents/Resources/docs/AgentGuide.md
+Contents/Resources/docs/SPX.md
+Contents/Resources/docs/StockDesktop.md
+Contents/Resources/docs/WindowsDistribution.md
+Contents/Resources/examples/ClockworkBird.spx
+Contents/Resources/examples/ClockworkBirdMesh.spx
+Contents/Resources/examples/ClockworkBirdMeshPreview.spx
+Contents/Resources/examples/ClockworkBirdRegions.spx
+Contents/Resources/fonts/NotoSansSC-Regular.ttf
+Contents/Resources/fonts/OFL-NotoSansSC.txt
+Contents/Resources/LICENSE
+Contents/Resources/OpenSpine.icns
+Contents/Resources/README-CN.md
+Contents/Resources/README.md'
+verify_bundle() (
+    cd -P "$1" || exit 1
+    [ -x Contents/MacOS/openspine ] && [ -O . ] || exit 1
+    # 17 regular files and eight required directories including the root.
+    tree=$(find . -print) || exit 1
+    [ "$(printf '%s\n' "$tree" | wc -l)" -eq 25 ] || exit 1
+    invalid=$(find . \( ! -type d ! -type f \) -o \( -type f ! -links 1 \)) || exit 1
+    [ -z "$invalid" ] || exit 1
+    codesign --verify --strict "$1" || exit 1
+    printf '%s\n' wang-pc-installer-manifest/1 neko233-com.openspine 0.2.0 macos-arm64 user AOT \
+        OpenSpine.app/Contents/MacOS/openspine '' '' 17 > "$stage/check"
+    for member in $members; do
+        [ -f "$member" ] && [ -O "$member" ] || exit 1
+        size=$(stat -f %z "$member") || exit 1
+        [ "$size" -gt 0 ] && [ "$size" -le 16777216 ] || exit 1
+        sum=$(shasum -a 256 < "$member") || exit 1
+        printf 'OpenSpine.app/%s\t%s\t%s\n' "$member" "$size" "${sum%% *}" >> "$stage/check"
+    done
+    sum=$(shasum -a 256 < "$stage/check") || exit 1
+    [ "${sum%% *}" = "$2" ]
+)
+require_idle() {
+    if /usr/sbin/lsof -t -- "$1/Contents/MacOS/openspine" > "$stage/users" 2>&1; then
+        echo 'Close OpenSpine before updating. The existing application was kept.' >&2
+        return 1
+    else
+        [ "$?" = 1 ] && [ ! -s "$stage/users" ] || return 1
+    fi
+}
+published=0
 mounted=0
 cleanup() {
+    if [ "$published" = 0 ] && [ -d "$stage/previous.app" ]; then
+        if [ -d "$dir" ] && [ ! -L "$dir" ] && [ ! -e "$stage/OpenSpine.app" ] &&
+            [ "$(stat -f %i "$dir")" = "$replacement" ]; then
+            mv -nh "$dir" "$stage/OpenSpine.app" || return 1
+        fi
+        if [ ! -e "$dir" ] && [ ! -L "$dir" ]; then mv -nh "$stage/previous.app" "$dir" || return 1; fi
+    fi
+    rm -f "$stage/check" "$stage/users"
     if [ "$mounted" = 1 ]; then hdiutil detach "$stage/volume" || return 1; fi
     if [ -d "$stage/volume" ]; then rmdir "$stage/volume"; fi
     if [ -d "$stage/OpenSpine.app" ]; then rm -r "$stage/OpenSpine.app"; fi
@@ -87,18 +147,36 @@ existing=0
 if [ -e "$dir" ] || [ -L "$dir" ]; then
     [ -d "$dir" ] && [ ! -L "$dir" ] && [ -x "$dir/Contents/MacOS/openspine" ] &&
         [ -z "$(find "$dir" ! -type d ! -type f -print -quit)" ] &&
-        codesign --verify --strict "$dir" && diff -qr "$app" "$dir" ||
-        { echo "Different application or contents left untouched: $dir" >&2; exit 1; }
-    existing=1
-else
+        codesign --verify --strict "$dir" || exit 1
+    if diff -qr "$app" "$dir" >/dev/null; then
+        existing=1
+    else
+        [ -n "$link" ] && [ -L "$link" ] && [ "$sha" = "$release" ] &&
+            verify_bundle "$dir" "$prior" ||
+            { echo "Unknown or modified application left untouched: $dir" >&2; exit 1; }
+        require_idle "$dir"
+        existing=2
+    fi
+fi
+if [ "$existing" != 1 ]; then
     cp -R "$app" "$stage/OpenSpine.app"
     diff -qr "$app" "$stage/OpenSpine.app"
     codesign --verify --strict "$stage/OpenSpine.app"
     [ -x "$stage/OpenSpine.app/Contents/MacOS/openspine" ]
+    if [ "$sha" = "$release" ]; then verify_bundle "$stage/OpenSpine.app" "$current"; fi
 fi
 hdiutil detach "$stage/volume" >/dev/null
 mounted=0
-if [ "$existing" = 0 ]; then
+if [ "$existing" = 2 ]; then
+    replacement=$(stat -f %i "$stage/OpenSpine.app")
+    # Short same-volume switch. The exit trap restores the previous path if
+    # publishing or verifying the replacement fails. Never stop a process.
+    require_idle "$dir"
+    mv -nh "$dir" "$stage/previous.app"
+    verify_bundle "$stage/previous.app" "$prior"
+    require_idle "$stage/previous.app"
+fi
+if [ "$existing" != 1 ]; then
     [ ! -e "$dir" ] && [ ! -L "$dir" ] || exit 1
     mv -nh "$stage/OpenSpine.app" "$dir"
 fi
@@ -107,7 +185,19 @@ if [ -n "$link" ] && [ ! -L "$link" ]; then
     mkdir -p "$(dirname "$link")"
     ln -s "$dir/Contents/MacOS/openspine" "$link"
 fi
-if [ "$existing" = 1 ]; then
+if [ "$existing" = 2 ]; then
+    verify_bundle "$dir" "$current"
+    [ "$(readlink "$link")" = "$dir/Contents/MacOS/openspine" ]
+    require_idle "$stage/previous.app"
+    published=1
+    # Delete only the exact checked members, never an unknown tree.
+    for member in $members; do rm "$stage/previous.app/$member"; done
+    for folder in Resources/docs Resources/examples Resources/fonts Resources MacOS _CodeSignature; do
+        rmdir "$stage/previous.app/Contents/$folder"
+    done
+    rmdir "$stage/previous.app/Contents" "$stage/previous.app"
+    echo "Updated OpenSpine at $dir"
+elif [ "$existing" = 1 ]; then
     echo "OpenSpine already current at $dir"
 else
     echo "Installed OpenSpine editor at $dir/Contents/MacOS/openspine"
