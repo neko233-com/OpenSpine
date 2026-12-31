@@ -1,0 +1,50 @@
+import "../src/AgentMeshes.wang" as Mesh;
+import "../src/Batch.wang" as Batch;
+import "../src/Mcp.wang" as Mcp;
+import FileSystem;
+
+@Test
+fn FrozenGeometryPagesAndBindings(){
+    const path="examples/ClockworkBirdMesh.spx";
+    const first=Mesh.Page(path,"mesh-01","Flap",0.5,0,1,"");AssertEq(first.Error,"");
+    const doc=Json.Parse(first.Text);const hash=Json.AsString(Json.Get(doc,"sourceSha256"));
+    AssertEq(Json.AsI64(Json.Get(doc,"nextOffset")),1);
+    AssertEq(Json.AsI64(Json.Get(Json.Get(doc,"mesh"),"maxPerVertex")),2);
+    const rest=Mesh.Page(path,"mesh-01","Flap",0.5,1,2,hash);AssertEq(rest.Error,"");
+    const page=Json.Parse(rest.Text);const rows=Json.Get(page,"records");
+    AssertEq(Json.Type(Json.Get(page,"nextOffset")),"null");AssertEq(Json.Len(rows),2);
+    const v=Json.Get(rows,"[0]");const inf=Json.Get(Json.Get(v,"bindings"),"[1]");
+    AssertEq(Json.AsString(Json.Get(inf,"bone")),"Wing");AssertEq(Json.AsI64(Json.Get(inf,"weightUnits")),750000);
+    AssertEq(Json.AsF64(Json.Get(Json.Get(v,"world"),"[0]")),27.0);
+    Assert(Mesh.Page(path,"mesh-01","Flap",0.5,1,2,"").Error!="");
+    Assert(Mesh.Page(path,"","-",0.0,0,1,"stale").Error!="");
+    Assert(Mesh.Page(path,"","-",0.5,0,1,hash).Error!="");
+    Assert(Mesh.Page(path,"","Flap",2.0,0,1,hash).Error!="");
+    Assert(Mesh.Page(path,"","-",0.0,0,33,hash).Error!="");
+    Assert(Mesh.Page(path,"unknown","-",0.0,0,1,hash).Error!="");
+}
+@Test
+fn WorksheetToReviewedBatch(){
+    const path="examples/ClockworkBirdMesh.spx";const page=Mesh.Page(path,"","-",0.0,0,32,"");
+    AssertEq(page.Error,"");const hash=Json.AsString(Json.Get(Json.Parse(page.Text),"sourceSha256"));
+    const dir=FileSystem.temp_dir("mesh-work");const out=FileSystem.join(dir,"review.json");
+    Assert(Mesh.Worksheet(path,out,"stale")!="");Assert(!FileSystem.exists(out));
+    AssertEq(Mesh.Worksheet(path,out,hash),"");Assert(Mesh.Worksheet(path,out,hash)!="");
+    const draft=Batch.ReadRequest(out);Assert(draft.Ok);
+    const src=FileSystem.read_byte_buf_limited(path,1048576).data.AsString();
+    Assert(!Batch.Plan(src,draft.Text).Ok);
+    const edit=draft.Text.Replace(r#""name":"""#,r#""name":"羽翼""#);
+    const plan=Batch.Plan(src,edit);AssertEq(plan.Error,"");Assert(plan.ModelText.Contains("羽翼"));
+    FileSystem.grant("delete");FileSystem.remove_all(dir);FileSystem.revoke("delete");
+}
+@Test
+fn MeshToolContracts(){
+    const listed=Mcp.Dispatch(r#"{"jsonrpc":"2.0","method":"tools/list","id":1}"#);
+    for tool in ["query_meshes","observe_mesh","mesh_worksheet","generate_mesh","auto_weight","bake_shapes","apply_parameters","import_motion3","plan_batch","apply_batch"]{
+        Assert(listed.Contains("openspine_"+tool));
+    }
+    const request=r#"{"jsonrpc":"2.0","method":"tools/call","id":2,"params":{"name":"openspine_query_meshes","arguments":{"path":"examples/ClockworkBirdMesh.spx","limit":1}}}"#;
+    Assert(Mcp.Dispatch(request).Contains("Triangle"));
+    const invalid=Mcp.Dispatch(request.Replace(r#""limit":1"#,r#""limit":1.5"#));
+    Assert(invalid.Contains("expected integer limit"));
+}

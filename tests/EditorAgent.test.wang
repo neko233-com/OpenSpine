@@ -1,0 +1,61 @@
+import FileSystem;
+import "../src/EditorState.wang" as State;
+import "../src/EditorAgent.wang" as Agent;
+import "../src/Batch.wang" as Batch;
+import "../runtime/src/Project.wang" as Project;
+
+fn Write(path:string,text:string){Assert(Json.AsBool(Json.Get(Sys.FsWriteTextAtomic(path,text),"ok")));}
+fn Remove(folder:string){FileSystem.grant("delete");FileSystem.remove_all(folder);FileSystem.revoke("delete");}
+fn Request(source:string,ops:string)->string{
+    return r#"{"schema":"openspine-agent-batch/v1","expectedSourceSha256":""#+Crypto.Sha256(source)+r#"","operations":["#+ops+"]}";
+}
+@Test
+fn ReviewAllPagesAndCommitIntoCurrentHistory(){
+    const dir=FileSystem.temp_dir("openspine-desktop-review");const path=FileSystem.join(dir,"Model.spx");
+    const state=State.Create();const source=Project.Encode(state.Model);Write(path,source);
+    const panel=Agent.Create();Assert(!panel.Open(state,path));Assert(!panel.Active);
+    panel.Enabled=true;Assert(!panel.Open(state,""));Assert(!panel.Active);
+    Assert(!panel.Open(state,path));Assert(panel.Active&&!panel.Last());AssertEq(panel.SourceHash,Crypto.Sha256(source));
+    const request=Request(source,r#"{"op":"rename-bone","bone":"Wing","name":"RigWing"},{"op":"set-key","clip":"Flap","bone":"RigWing","time":0.5,"x":35,"y":9,"rotation":90},{"op":"set-step","clip":"Flap","bone":"RigWing","time":0.5,"mask":2}"#);
+    Write(path+".agent.json",request);Assert(panel.Open(state,path));AssertEq(panel.Count,3);AssertEq(panel.Pages(),2);
+    Assert(!panel.Accept(state,path));Assert(!state.CanUndo()&&!state.Dirty);
+    panel.Move(1);Assert(panel.Last());panel.Close();Assert(!panel.Accept(state,path));Assert(!state.CanUndo());
+    Assert(panel.Open(state,path));panel.Move(1);panel.Move(-1);AssertEq(panel.Page,0);panel.Move(1);
+    const plan=Batch.PlanFile(path,path+".agent.json");Assert(plan.Ok);AssertEq(panel.PlanHash,plan.PlanSha256);
+    Assert(panel.Accept(state,path));Assert(!panel.Active&&state.Dirty);AssertEq(state.History.Snapshots.Len(),2);
+    AssertEq(Project.Encode(state.Model),plan.ModelText);AssertEq(FileSystem.read_byte_buf_limited(path,1048576).data.AsString(),source);
+    Assert(state.Undo());AssertEq(Project.Encode(state.Model),source);Assert(!state.Dirty);Assert(state.Redo());AssertEq(Project.Encode(state.Model),plan.ModelText);
+    Remove(dir);
+}
+@Test
+fn RejectChangedRequestDiskAndLiveModel(){
+    const dir=FileSystem.temp_dir("openspine-desktop-stale");const path=FileSystem.join(dir,"Model.spx");
+    const state=State.Create();const source=Project.Encode(state.Model);Write(path,source);
+    const panel=Agent.Create();panel.Enabled=true;
+    const op=r#"{"op":"rename-bone","bone":"Wing","name":"UpperWing"}"#;
+    const request=Request(source,op);Write(path+".agent.json",request);
+    Assert(state.TogglePlay());Assert(!panel.Open(state,path));Assert(state.TogglePlay());state.SetWorkspace(0);
+    Assert(panel.Open(state,path));Write(path+".agent.json",request+" ");Assert(!panel.Accept(state,path));Assert(!panel.Last());
+    Assert(panel.Open(state,path));Write(path,source+" ");Assert(!panel.Accept(state,path));Assert(!panel.Open(state,path));
+    Assert(!state.Dirty&&!state.CanUndo());Write(path,source);
+    Assert(panel.Open(state,path));Assert(state.AdjustSetup(0,2.0));const live=Project.Encode(state.Model);
+    Assert(!panel.Accept(state,path));AssertEq(Project.Encode(state.Model),live);Assert(!panel.Open(state,path));
+    Write(path+".agent.json",Request(live,op));Assert(panel.Open(state,path));Assert(panel.Accept(state,path));
+    Assert(state.Undo());AssertEq(Project.Encode(state.Model),live);Assert(state.Undo());AssertEq(Project.Encode(state.Model),source);
+    Remove(dir);
+}
+@Test
+fn RawAndCanonicalDigestsForEquivalentDiskSource(){
+    const dir=FileSystem.temp_dir("openspine-desktop-source");const path=FileSystem.join(dir,"Model.spx");
+    const raw="SPX\t30\nproject\tRig\nbone\tRoot\t-1\t0000000000000000\t0000000000000000\t0000000000000000\t4054000000000000\nend\n";
+    Write(path,raw);const loaded=Project.Load(path);Assert(loaded.Ok);
+    const state=State.Create();state.Model=loaded.Value;state.Bone=0;state.Clip= -1;state.ResetHistory();
+    const canonical=Project.Encode(state.Model);Assert(canonical!=raw);
+    const panel=Agent.Create();panel.Enabled=true;
+    for source in [raw,canonical]{
+        Write(path+".agent.json",Request(source,r#"{"op":"rename-bone","bone":"Root","name":"Root2"}"#));
+        Assert(panel.Open(state,path));AssertEq(panel.SourceHash,Crypto.Sha256(source));Assert(panel.Accept(state,path));
+        AssertEq(state.Model.Bones[0].Name,"Root2");Assert(state.Undo());AssertEq(Project.Encode(state.Model),canonical);
+    }
+    Remove(dir);
+}

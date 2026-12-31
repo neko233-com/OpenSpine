@@ -1,0 +1,97 @@
+// Explicit desktop review of an adjacent request. No watcher or autosave.
+import FileSystem;
+import Utf8;
+import JsonWire;
+import "./JsonFields.wang" as Fields;
+import "./Batch.wang" as Batch;
+import "./EditorState.wang" as State;
+import "../runtime/src/Project.wang" as Project;
+
+pub class Review {
+    Enabled:bool; Active:bool; PlanHash:string; DiskHash:string; SourceHash:string;
+    Path:string; Count:int32; Page:int32; Lines:[string]; Error:string;
+
+    pub fn Close(){
+        self.Active=false;self.PlanHash="";self.DiskHash="";self.SourceHash="";
+        self.Count=0;self.Page=0;self.Lines=[];self.Path="";self.Error="";
+    }
+    fn Fail(error:string)->bool{
+        self.Error=error;self.PlanHash="";self.Page=0;self.Count=0;self.Lines=[];return false;
+    }
+    pub fn Pages()->int32{return (self.Lines.Len()+9)/10;}
+    pub fn Last()->bool{return self.Active&&self.PlanHash!=""&&self.Page+1==self.Pages();}
+    pub fn Move(delta:int32){
+        if((delta==1||delta== -1)&&self.Page+delta>=0&&self.Page+delta<self.Pages()){self.Page+=delta;}
+    }
+    fn Append(value:string){
+        // Bound a line even for full-width CJK. Never elide a reviewed value.
+        const b=value.AsBytes();var start=0;var width=0;
+        for i in 0..b.Len(){
+            if(b[i]>=128&&b[i]<192){continue;}
+            if(width==38){self.Lines.Push(b.Slice(start,i).AsString());start=i;width=0;}
+            width+=1;
+        }
+        if(start<b.Len()){self.Lines.Push(b.Slice(start,b.Len()).AsString());}
+    }
+    fn Describe(request:string)->bool{
+        const wire=request.AsBytes();const s=JsonWire.scan_window(wire,0,wire.Len(),65536,8,8192);
+        if(!s.ok){return false;}
+        const root=Fields.Object(s,0,"*");var pos=Fields.FieldAt(root,"operations")+1;
+        for i in 0..self.Count{
+            const row=Fields.Object(s,pos,"*");if(!row.Ok){return false;}
+            self.Append("#"+ToString(i+1)+"   "+Fields.Text(s,Fields.FieldAt(row,"op")));
+            for j in 0..row.Value.Len(){
+                const f=row.Value[j];if(f.Name=="op"){continue;}
+                var value=Fields.RawSubtree(s,f.Value).Replace("\n"," ").Replace("\r"," ").Replace("\t"," ");
+                if(Fields.Kind(s,f.Value)=="string"){value=Json.Stringify(Json.FromString(Fields.Text(s,f.Value)));}
+                self.Append("    "+f.Name+"  "+value);
+            }
+            pos=Fields.Next(s,pos);if(Fields.Kind(s,pos)=="comma"){pos+=1;}
+        }
+        return self.Lines.Len()>0&&Fields.Kind(s,pos)=="array_end";
+    }
+    pub fn Open(state:State.State,path:string)->bool{
+        self.Close();
+        if(!self.Enabled||!state.CanAgentBatch()||!path.EndsWith(".spx")||path.AsBytes().Len()>4085){return false;}
+        self.Active=true;self.Path=path.AsBytes().AsString();
+        const live=Project.Encode(state.Model);self.SourceHash=Crypto.Sha256(live);
+        const source=FileSystem.read_byte_buf_limited(path,1048576);
+        if(!source.ok||Utf8.first_error(source.data)>=0){return self.Fail("Save the project before requesting a review.");}
+        const raw=source.data.AsString();self.DiskHash=Crypto.Sha256(raw);
+        if(raw!=state.SavedSnapshot){
+            const model=Project.Decode(raw);
+            if(!model.Ok||Project.Encode(model.Value)!=state.SavedSnapshot){return self.Fail("Project changed on disk. Check the saved file first.");}
+        }
+        const request=Batch.ReadRequest(path+".agent.json");
+        if(!request.Ok){return self.Fail("Cannot read the adjacent .spx.agent.json request.");}
+        // A CLI plan may name the exact bytes of an older SPX. Accept that
+        // digest only if it decodes to the complete, unchanged live model.
+        var sourceText=live;
+        if(live==state.SavedSnapshot&&raw!=live){
+            const data=request.Text.AsBytes();const scan=JsonWire.scan_window(data,0,data.Len(),65536,8,8192);
+            if(!scan.ok){return self.Fail("Invalid batch JSON");}
+            const root=Fields.Object(scan,0,"*");
+            if(Fields.Text(scan,Fields.FieldAt(root,"expectedSourceSha256"))==self.DiskHash){sourceText=raw;}
+        }
+        const plan=Batch.Plan(sourceText,request.Text);
+        if(!plan.Ok){return self.Fail(plan.Error);}
+        self.SourceHash=plan.SourceSha256;self.Count=plan.Operations.Len();
+        if(!self.Describe(request.Text)){return self.Fail("Cannot describe the complete batch");}
+        self.PlanHash=plan.PlanSha256;return true;
+    }
+    pub fn Accept(state:State.State,path:string)->bool{
+        if(!self.Enabled||!self.Last()){return false;}
+        if(path!=self.Path||!state.CanAgentBatch()){return self.Fail("Project or editing state changed. Review again.");}
+        const disk=FileSystem.read_byte_buf_limited(path,1048576);
+        if(!disk.ok||Crypto.Sha256(disk.data.AsString())!=self.DiskHash){return self.Fail("Project changed on disk. Review again.");}
+        const request=Batch.ReadRequest(path+".agent.json");
+        if(!request.Ok){return self.Fail("Cannot re-read the request. Review again.");}
+        var source=Project.Encode(state.Model);
+        if(self.SourceHash==self.DiskHash){source=disk.data.AsString();}
+        if(!state.CommitAgentSource(source,request.Text,self.PlanHash)){return self.Fail(state.Status);}
+        self.Close();return true;
+    }
+}
+pub fn Create()->Review{
+    return new Review{Enabled:false,Active:false,PlanHash:"",DiskHash:"",SourceHash:"",Path:"",Count:0,Page:0,Lines:[],Error:""};
+}

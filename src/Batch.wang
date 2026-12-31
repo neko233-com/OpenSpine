@@ -5,6 +5,9 @@ import "./Edit.wang" as Edit;
 import "./Clipboard.wang" as Clipboard;
 import "./JsonFields.wang" as Strictjson;
 import JsonWire;
+import "./AutoWeight.wang" as Weight;
+import "./BlendShapes.wang" as Blend;
+import "./ParameterRig.wang" as Rig;
 import FileSystem;
 import Utf8;
 pub class PlanResult{
@@ -38,9 +41,89 @@ fn TimeValue(scan:JsonWire.Scan,fields:Strictjson.Fields,name:string)->Strictjso
     const t=Math.Float64FromBits(bits);if(t!=t||t<0.0||t>1000000.0){return new Strictjson.NumberResult{Ok:false,Value:0.0};}return new Strictjson.NumberResult{Ok:true,Value:t};
 }
 fn Parent(m:Project.Model,name:string)->int32{if(name=="-"){return -1;}const index=Edit.FindBone(m,name);if(index<0){return -2;}return index;}
-fn Operation(m:Project.Model,scan:JsonWire.Scan,index:int32)->Attempt{
-    const f=Strictjson.Object(scan,index,"*");if(!f.Ok){return Bad("invalid or duplicate operation fields");}
+fn MeshRenameError(m:Project.Model,index:int32,old:string,name:string)->string{
+    if(index<0){return "unknown mesh ID";}
+    if(m.Meshes[index].Name!=old){return "stale mesh name";}
+    if(old==name){return "unchanged mesh name";}
+    const raw=name.AsBytes();
+    if(raw.Len()>128||name.Trim()==""){return "invalid mesh name";}
+    for i in 0..raw.Len(){if(raw[i]<32||raw[i]==127){return "invalid mesh name";}}
+    for i in 0..m.Meshes.Len(){
+        if(i!=index&&m.Meshes[i].Name==name){return "mesh name already in use";}
+    }
+    return "";
+}
+fn BindingBone(m:Project.Model,s:JsonWire.Scan,f:Strictjson.Fields)->int32{
+    if(Strictjson.FieldAt(f,"boneGuid")>=0){return Project.FindBoneGuid(m,Str(s,f,"boneGuid"));}
+    return Edit.FindBone(m,Str(s,f,"bone"));
+}
+fn MeshEdit(m:Project.Model,s:JsonWire.Scan,f:Strictjson.Fields,op:string)->Attempt{
+    const id=Str(s,f,"id");const mesh=Edit.FindMesh(m,id);
+    if(mesh<0){return Bad("unknown mesh ID");}
+    const vertex=Integer(s,f,"vertex");const triangle=Integer(s,f,"triangle");
+    const label=op+" "+id+" ";var key="bone";
+    if(Strictjson.FieldAt(f,"boneGuid")>=0){key="boneGuid";}
+    if(op=="set-vertex-weights"||op=="paint-weights"){
+        const paint=op=="paint-weights";var expected="op|id|vertex|bindings";var field="bindings";
+        if(paint){expected="op|id|"+key+"|mode|samples";field="samples";}
+        if(!Exact(f,expected)){return Bad("mesh weight fields");}
+        const start=Strictjson.FieldAt(f,field);
+        if(Strictjson.Kind(s,start)!="array_start"){return Bad("expected weight rows");}
+        var bones:[int32]=[];var units:[int32]=[];var count=0;
+        if(paint){for n in 0..m.Meshes[mesh].Vertices.Len(){units.Push(0);}}
+        var pos=start+1;
+        while(Strictjson.Kind(s,pos)!="array_end"){
+            const row=Strictjson.Object(s,pos,"*");if(!row.Ok){return Bad("invalid weight row");}
+            const amount=Integer(s,row,"weightUnits");
+            if(amount<=0||amount>1000000){return Bad("invalid weight units");}
+            if(paint){
+                const v=Integer(s,row,"vertex");
+                if(!Exact(row,"vertex|weightUnits")||v<0||v>=units.Len()||units[v]!=0){return Bad("invalid or repeated brush vertex");}
+                units[v]=amount;
+            }else{
+                if(count>=4||(!Exact(row,"bone|weightUnits")&&!Exact(row,"boneGuid|weightUnits"))){return Bad("expected 1..4 bone bindings");}
+                bones.Push(BindingBone(m,s,row));units.Push(amount);
+            }
+            count+=1;pos=Strictjson.Next(s,pos);
+            if(Strictjson.Kind(s,pos)=="comma"){pos+=1;}
+        }
+        if(count==0){return Bad("empty weights");}
+        if(paint){
+            const mode=Str(s,f,"mode");
+            if(mode!="add"&&mode!="erase"){return Bad("expected add or erase");}
+            return new Attempt{Edit:Edit.PaintMeshWeights(m,id,BindingBone(m,s,f),units,mode=="erase"),Operation:label+mode+" "+Str(s,f,key)+" "+ToString(count)+" vertices"};
+        }
+        return new Attempt{Edit:Edit.SetVertexWeights(m,id,vertex,bones,units),Operation:label+ToString(vertex)+" "+Strictjson.RawSubtree(s,start)};
+    }
+    if(op=="set-vertex"||op=="append-vertex"){
+        var refField="vertex";if(op=="append-vertex"){refField=key;}
+        if(!Exact(f,"op|id|x|y|u|v|"+refField)){return Bad("vertex fields");}
+        const x=Num(s,f,"x");const y=Num(s,f,"y");const u=Num(s,f,"u");const v=Num(s,f,"v");
+        if(!x.Ok||!y.Ok||!u.Ok||!v.Ok){return Bad("invalid geometry or UV");}
+        if(op=="append-vertex"){
+            return new Attempt{Edit:Edit.AppendMeshVertex(m,id,x.Value,y.Value,u.Value,v.Value,BindingBone(m,s,f)),Operation:label+Str(s,f,key)};
+        }
+        return new Attempt{Edit:Edit.SetVertexPosition(m,id,vertex,x.Value,y.Value,u.Value,v.Value),Operation:label+ToString(vertex)};
+    }
+    if(op=="remove-vertex"&&Exact(f,"op|id|vertex")){
+        return new Attempt{Edit:Edit.RemoveMeshVertex(m,id,vertex),Operation:label+ToString(vertex)};
+    }
+    if(op=="set-triangle"&&Exact(f,"op|id|triangle|a|b|c")){
+        const a=Integer(s,f,"a");const b=Integer(s,f,"b");const c=Integer(s,f,"c");
+        if(a<0||b<0||c<0){return Bad("expected triangle indices");}
+        return new Attempt{Edit:Edit.SetMeshTriangle(m,id,triangle,a,b,c),Operation:label+ToString(triangle)+" "+ToString(a)+","+ToString(b)+","+ToString(c)};
+    }
+    if(op=="remove-triangle"&&Exact(f,"op|id|triangle")){
+        return new Attempt{Edit:Edit.RemoveMeshTriangle(m,id,triangle),Operation:label+ToString(triangle)};
+    }
+    return Bad("invalid mesh operation fields");
+}
+fn Operation(m:Project.Model,scan:JsonWire.Scan,f:Strictjson.Fields)->Attempt{
     const op=Str(scan,f,"op");
+    if(op=="set-vertex"||op=="append-vertex"||op=="remove-vertex"||op=="set-triangle"||
+        op=="remove-triangle"||op=="set-vertex-weights"||op=="paint-weights"){
+        return MeshEdit(m,scan,f,op);
+    }
     if(op=="enable-bone-guids"){if(!Exact(f,"op")){return Bad("enable bone GUID fields");}return new Attempt{Edit:Edit.EnableBoneGuids(m),Operation:"enable bone GUID catalog"};}
     if(op=="rotate-bone-world"){
         if(!Exact(f,"op|guid|parentGuid|rotationHex")){return Bad("rotate-bone-world exact fields");}
@@ -141,10 +224,54 @@ pub fn Plan(source:string,request:string)->PlanResult{
         count+=1;probe=Strictjson.Next(scan,probe);if(Strictjson.Kind(scan,probe)=="comma"){probe+=1;}else if(Strictjson.Kind(scan,probe)!="array_end"){return Failure("invalid operation array",count);}
     }
     if(count==0){return Failure("empty batch",-1);}
-    var i=at+1;var operations:[string]=[];while(Strictjson.Kind(scan,i)!="array_end"){
+    var modelOps=0;var i=at+1;var operations:[string]=[];while(Strictjson.Kind(scan,i)!="array_end"){
         if(operations.Len()>=64){return Failure("operation limit",operations.Len());}
-        const changed=Operation(m,scan,i);if(!changed.Edit.Ok){return Failure(changed.Edit.Error,operations.Len());}
-        m=changed.Edit.Value;operations.Push(changed.Operation.AsBytes().AsString());i=Strictjson.Next(scan,i);
+        const f=Strictjson.Object(scan,i,"*");
+        if(!f.Ok){return Failure("invalid or duplicate operation fields",operations.Len());}
+        const op=Str(scan,f,"op");
+        if(op=="auto-weight"||op=="bake-shapes"||op=="apply-parameters"){
+            // Embed the requests so a reviewed edit cannot follow a changed file.
+            // The first op sees the exact source bytes. Subsequent edits see
+            // the canonical candidate, including every preceding operation.
+            const index=operations.Len();modelOps+=1;
+            if(modelOps>4){return Failure("model operation budget exceeded",index);}
+            var input=source;if(index>0){input=Project.Encode(m);}
+            if(op=="apply-parameters"){
+                if(!Exact(f,"op|rig|values")){return Failure("apply-parameters fields",index);}
+                const spec=Strictjson.RawSubtree(scan,Strictjson.FieldAt(f,"rig")).AsBytes();
+                const values=Strictjson.RawSubtree(scan,Strictjson.FieldAt(f,"values")).AsBytes();
+                const driven=Rig.Build(input,spec,values);
+                if(!driven.Ok){return Failure(driven.Error,index);}
+                m=driven.Value;
+            }else{
+                if(!Exact(f,"op|request")){return Failure("model request fields",index);}
+                const req=Strictjson.RawSubtree(scan,Strictjson.FieldAt(f,"request"));var encoded="";
+                if(op=="auto-weight"){
+                    const bound=Weight.Plan(input,req);if(bound.Error!=""){return Failure(bound.Error,index);}
+                    encoded=bound.Text;
+                }else{
+                    const baked=Blend.Bake(input,req);if(baked.Error!=""){return Failure(baked.Error,index);}
+                    encoded=baked.Text;
+                }
+                const check=Project.Decode(encoded);if(!check.Ok){return Failure(check.Error,index);}
+                m=check.Value;
+            }
+            operations.Push(op.AsBytes().AsString());
+        }else if(op=="rename-mesh"){
+            if(!Exact(f,"op|id|oldName|name")){return Failure("rename-mesh fields",operations.Len());}
+            const id=Str(scan,f,"id");const old=Str(scan,f,"oldName");const name=Str(scan,f,"name");
+            const mesh=Edit.FindMesh(m,id);
+            const error=MeshRenameError(m,mesh,old,name);
+            if(error!=""){return Failure(error,operations.Len());}
+            // This model belongs only to the plan. Avoid cloning all geometry
+            // for each label. Validate and round-trip the complete batch below.
+            m.Meshes[mesh].Name=name.AsBytes().AsString();
+            operations.Push("mesh:"+id+" "+old+" -> "+name);
+        }else{
+            const changed=Operation(m,scan,f);if(!changed.Edit.Ok){return Failure(changed.Edit.Error,operations.Len());}
+            m=changed.Edit.Value;operations.Push(changed.Operation.AsBytes().AsString());
+        }
+        i=Strictjson.Next(scan,i);
         if(Strictjson.Kind(scan,i)=="comma"){i+=1;}else if(Strictjson.Kind(scan,i)!="array_end"){return Failure("invalid operation array",operations.Len());}
     }
     if(operations.Len()==0){return Failure("empty batch",-1);}const text=Project.Encode(m);if(text==""||text==initial||!Project.Decode(text).Ok){return Failure("unchanged or invalid complete candidate",-1);}

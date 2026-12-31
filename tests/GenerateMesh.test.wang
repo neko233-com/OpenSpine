@@ -1,0 +1,74 @@
+import "../src/GenerateMesh.wang" as G;
+import "../src/ArtPng.wang" as Art;
+import "../src/CanvasTexture.wang" as Texture;
+import "../src/PngPreview.wang" as Preview;
+import "../runtime/src/Project.wang" as P;
+import FileSystem;
+import Image;
+import Binary;
+import Checksum;
+
+fn Pixels()->bytes{
+    const data=Bytes.New(12*12*4);
+    for y in 1..11{for x in 1..11{
+        const i=(y*12+x)*4;data[i]=180;
+        if(x<=4||y>=7){data[i+3]=255;}
+    }}
+    data[(6*12+5)*4+3]=1;
+    return data;
+}
+@Test
+fn ConcaveTrimAndInteriorControls(){
+    const read=G.Generate("Art.png",Pixels(),12,12,36);AssertEq(read.Error,"");
+    const model=read.Value;const mesh=model.Meshes[0];const hull=model.MeshMetadata[0].Hull;
+    AssertEq(mesh.Id,"mesh-01");AssertEq(model.Bones[0].Name,"Root");
+    Assert(hull<mesh.Vertices.Len()&&mesh.Vertices.Len()<=36);
+    AssertEq(mesh.Indices.Len(),3*(2*mesh.Vertices.Len()-hull-2));
+    for i in 0..mesh.Vertices.Len(){
+        const v=mesh.Vertices[i];const b=v.Influences[0];
+        AssertEq(b.WeightUnits,1000000);AssertEq(b.BoneIndex,0);
+        Assert(Math.Abs(v.U*12.0-6.0-b.X)<0.000001&&Math.Abs(6.0-v.V*12.0-b.Y)<0.000001);
+    }
+    var area=0.0;
+    for i in 0..mesh.Indices.Len()/3{
+        const a=mesh.Vertices[mesh.Indices[i*3]];const b=mesh.Vertices[mesh.Indices[i*3+1]];const c=mesh.Vertices[mesh.Indices[i*3+2]];
+        const twice=(b.U-a.U)*(c.V-a.V)-(b.V-a.V)*(c.U-a.U);Assert(twice>0.0);area+=twice*72.0;
+    }
+    // The L covers 64 texels. The faint pixel needs a half-cell triangle.
+    Assert(Math.Abs(area-66.0)<0.000001);
+    const text=P.Encode(model);AssertEq(P.Encode(P.Decode(text).Value),text);
+}
+@Test
+fn BadAlphaAndBudget(){
+    Assert(!G.Generate("Empty.png",Bytes.New(144),6,6,64).Ok);
+    const full=Bytes.New(144);for i in 0..36{full[i*4+3]=255;}
+    Assert(!G.Generate("Full.png",full,6,6,64).Ok);
+    const split=Bytes.New(144);split[3]=255;split[143]=255;
+    Assert(!G.Generate("Split.png",split,6,6,64).Ok);
+    Assert(!G.Generate("Art.png",Pixels(),12,12,15).Ok);
+    Assert(!G.Generate("Art.png",Pixels(),12,12,1025).Ok);
+    Assert(!G.Generate("Art.png",Pixels(),12,11,32).Ok);
+    const diagonal=Bytes.New(64);for i in 0..4{diagonal[20*i+3]=255;}
+    Assert(G.Generate("Trim.png",diagonal,4,4,25).Ok);
+}
+@Test
+fn SharedPngViewAndPublication(){
+    const png=Image.EncodePngRgba8(Pixels(),12,12,144,4096);Assert(png.Ok);
+    const source=Bytes.New(png.Data.Len()+13);
+    Assert(Binary.copy(source,0,png.Data,0,33));
+    Binary.write_be(source,33,4,1);Assert(Binary.copy(source,37,b"caBX",0,4));source[41]=7;
+    Binary.write_be(source,42,4,Checksum.crc32(source.Slice(37,42)));
+    Assert(Binary.copy(source,46,png.Data,33,png.Data.Len()-33));
+    AssertEq(Art.View(source),png.Data);Assert(Preview.Inspect(source).Ok);
+    const tex=Texture.Decode(1,source);Assert(Texture.Owns(1,tex));Assert(Texture.Release(1,tex));
+    const dir=FileSystem.temp_dir("generate-mesh");const a=FileSystem.join(dir,"Art.png");const out=FileSystem.join(dir,"Art.spx");
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufNewAtomic(a,source),"ok")));
+    Assert(G.Run(a,"Different.spx",36)!="");AssertEq(G.Run(a,out,36),"");
+    const before=Sys.FsReadByteBuf(out);AssertEq(P.Load(out).Value.Meshes[0].AssetPath,"Art.png");
+    Assert(G.Run(a,out,16)!="");AssertEq(Sys.FsReadByteBuf(out),before);AssertEq(Sys.FsReadByteBuf(a),source);
+    source[41]=8;Assert(!Preview.Inspect(source).Ok);Assert(!Texture.Owns(1,Texture.Decode(1,source)));
+    const broken=FileSystem.join(dir,"Broken.png");const unused=FileSystem.join(dir,"Broken.spx");
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufNewAtomic(broken,source),"ok")));
+    Assert(G.Run(broken,unused,36)!=""&&!FileSystem.exists(unused));
+    FileSystem.grant("delete");FileSystem.remove_all(dir);FileSystem.revoke("delete");
+}

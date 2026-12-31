@@ -1,0 +1,83 @@
+import "../src/AutoWeight.wang" as Auto;
+import "../src/Edit.wang" as Edit;
+import "../runtime/src/Project.wang" as P;
+import "../runtime/src/Skinning.wang" as Skin;
+import FileSystem;
+
+fn Fixture()->P.Model{
+    const rig=Edit.NewMeshTriangle(P.NewSample(),"M","Mesh","Art.png",0,[40.0,0.0,95.0,0.0,15.0,-10.0]);
+    Assert(rig.Ok);return rig.Value;
+}
+fn Request(source:string,fields:string)->string{
+    return r#"{"schema":"openspine-auto-weight/v1","expectedSourceSha256":""#+Crypto.Sha256(source)+r#"","mesh":"M","# +fields+"}";
+}
+@Test
+fn SegmentDistanceTieAndInfluenceLimit(){
+    const source=P.Encode(Fixture());
+    const req=Request(source,r#""bones":["Wing","Body","Feather"],"maxInfluences":1"#);
+    const plan=Auto.Plan(source,req);AssertEq(plan.Error,"");
+    const reverse=Auto.Plan(source,req.Replace(r#""Wing","Body""#,r#""Body","Wing""#));
+    AssertEq(plan.Text,reverse.Text);
+    const out=P.Decode(plan.Text);Assert(out.Ok);
+    const vertices=out.Value.Meshes[0].Vertices;
+    // Joint 0 wins an overlap tie. Point 95 lies on Wing, closer to
+    // Feather's origin than Wing's origin, but on Wing's actual segment.
+    AssertEq(vertices[0].Influences[0].BoneIndex,0);
+    AssertEq(vertices[1].Influences.Len(),1);
+    AssertEq(vertices[1].Influences[0].BoneIndex,1);
+    AssertEq(vertices[1].Influences[0].WeightUnits,1000000);
+    const pose=Skin.EvaluateMesh(out.Value,0,0,0.5);Assert(pose.Ok);Assert(pose.Points[1].Y>50.0);
+}
+@Test
+fn AffineGuidBindingAndSubset(){
+    const scaled=Edit.SetBoneScale(Fixture(),1,-1.5,0.7);Assert(scaled.Ok);
+    const base=Edit.EnableBoneGuids(scaled.Value);Assert(base.Ok);
+    const source=P.Encode(base.Value);
+    const refs=Json.Array();for i in [2,0,1]{Json.Push(refs,Json.FromString(P.BoneGuid(base.Value,i)));}
+    const plan=Auto.Plan(source,Request(source,r#""vertices":[1],"boneGuids":"#+Json.Stringify(refs)));
+    AssertEq(plan.Error,"");
+    const out=P.Decode(plan.Text);Assert(out.Ok);
+    const a=Skin.EvaluateMesh(base.Value,0,-1,0.0);const b=Skin.EvaluateMesh(out.Value,0,-1,0.0);
+    Assert(a.Ok&&b.Ok);
+    for i in 0..3{
+        Assert(Math.Abs(a.Points[i].X-b.Points[i].X)<0.000001);
+        Assert(Math.Abs(a.Points[i].Y-b.Points[i].Y)<0.000001);
+    }
+    const vertices=out.Value.Meshes[0].Vertices;
+    AssertEq(vertices[0].Influences.Len(),1);AssertEq(vertices[2].Influences.Len(),1);
+    const bound=vertices[1].Influences;AssertEq(bound.Len(),3);var total=0;
+    for i in 0..3{AssertEq(bound[i].BoneIndex,i);Assert(bound[i].WeightUnits>0);total+=bound[i].WeightUnits;}
+    AssertEq(total,1000000);
+}
+@Test
+fn RejectStaleAmbiguousAndUnsafeEdits(){
+    const m=Fixture();const source=P.Encode(m);
+    const keys=r#""bones":["Wing"]"#;
+    for bad in [r#""bones":[] "#,r#""bones":["Wing","Wing"]"#,r#""bones":["Ghost"]"#,
+        keys+r#","boneGuids":[]"#,keys+r#","vertices":[0,0]"#,keys+r#","vertices":[3]"#,
+        keys+r#","vertices":[0.1]"#,keys+r#","vertices":[]"#,keys+r#","maxInfluences":5"#,
+        keys+r#","radius":0"#,keys+r#","unknown":false"#]{
+        const r=Auto.Plan(source,Request(source,bad));Assert(r.Error!="");AssertEq(r.Text,"");
+    }
+    Assert(Auto.Plan(source,Request(source+" ",keys)).Error.Contains("SHA-256"));
+    Assert(Auto.Plan(source,Request(source,r#""bones":["Body"]"#)).Error.Contains("unchanged"));
+    const animated=Edit.SetDeformKey(m,0,"M",0.5,0,false,[1.0,0.0,0.0,0.0,0.0,0.0]);Assert(animated.Ok);
+    const morph=P.Encode(animated.Value);Assert(Auto.Plan(morph,Request(morph,keys)).Error.Contains("deformation"));
+    const scaled=Edit.SetBoneScale(m,1,0.0,1.0);Assert(scaled.Ok);
+    const zero=P.Encode(scaled.Value);Assert(Auto.Plan(zero,Request(zero,keys)).Error.Contains("singular"));
+}
+@Test
+fn PublishOnlyNewSibling(){
+    const file=FileSystem.read_byte_buf_limited("examples/ClockworkBirdMesh.spx",4096);Assert(file.ok);
+    const folder=FileSystem.temp_dir("auto-weight");
+    const src=folder+"/Source.spx";const dst=folder+"/Bound.spx";const patch="examples/AutoWeight/Bird.json";
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufNewAtomic(src,file.data),"ok")));
+    AssertEq(Auto.Run(src,patch,dst),"");
+    const output=P.Load(dst);Assert(output.Ok);
+    AssertEq(output.Value.Meshes[0].Vertices[0].Influences.Len(),2);
+    AssertEq(output.Value.Meshes[0].Vertices[2].Influences.Len(),1);
+    Assert(Auto.Run(src,patch,dst)!="");Assert(Auto.Run(src,patch,src)!="");
+    Assert(Auto.Run(src,patch,"elsewhere.spx")!="");
+    const kept=FileSystem.read_byte_buf_limited(src,4096);Assert(kept.ok&&kept.data==file.data);
+    FileSystem.grant("delete");FileSystem.remove_all(folder);FileSystem.revoke("delete");
+}

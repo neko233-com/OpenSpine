@@ -1,0 +1,45 @@
+import FileSystem;
+import Image;
+import "../src/MeshObservation.wang" as Observe;
+import "../runtime/src/Project.wang" as P;
+import "../src/Edit.wang" as Edit;
+
+fn WritePixel(folder:string,name:string,hex:string){
+    const pixel=Image.EncodePngRgba8(Crypto.HexDecodeBytes(hex),1,1,1,1024);Assert(pixel.Ok);
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufNewAtomic(FileSystem.join(folder,name),pixel.Data),"ok")));
+}
+fn Pixel(data:bytes,x:int32,y:int32)->string{
+    const at=(y*224+x)*4;return Crypto.HexEncode(data.Slice(at,at+4));
+}
+@Test
+fn HiddenMeshUsesOwnTextureAndSourceRevision(){
+    const folder=FileSystem.temp_dir("openspine-observe");
+    const path=FileSystem.join(folder,"Rig.spx");const output=FileSystem.join(folder,"view.png");
+    const front=Edit.SetRegion(P.NewSample(),"A","First",0,"A.png",0.0,0.0,0.0,1.0,14.5);Assert(front.Ok);
+    const back=Edit.SetRegion(front.Value,"B","Second",0,"B.png",0.0,0.0,0.0,1.0,14.5);Assert(back.Ok);
+    const mesh=Edit.ConvertRegionToMesh(back.Value,"B");Assert(mesh.Ok);
+    const rig=Edit.SetSlotGroup(mesh.Value,"Outfit","A",["A","B"]);Assert(rig.Ok);
+    const text=P.Encode(rig.Value);const digest=Crypto.Sha256Hex(Crypto.HexEncode(text.AsBytes()));
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteTextNewAtomic(path,text),"ok")));
+    WritePixel(folder,"A.png","eb050bff");
+    Assert(Observe.Export(path,output,Crypto.Sha256("stale"),"B","-",0.0).Contains("Stale"));
+    Assert(Observe.Export(path,output,digest,"A","-",0.0).Contains("mesh"));
+    Assert(Observe.Export(path,output,digest,"B","-",0.1).Contains("Setup"));
+    Assert(Observe.Export(path,output,digest,"B","Flap",1.1).Contains("clip"));
+    Assert(Observe.ExportSized(path,output,digest,"B","-",0.0,128).Contains("PNG"));
+    Assert(Observe.ExportSized(path,output,digest,"B","-",0.0,65).Contains("height"));
+    Assert(!FileSystem.exists(output));
+    WritePixel(folder,"B.png","12ee0aff");
+    AssertEq(Observe.ExportSized(path,output,digest,"B","Flap",0.25,128),"");
+    const encoded=FileSystem.read_byte_buf_limited_large(output,4194304);Assert(encoded.ok);
+    const read=Image.DecodePngRgba8(encoded.data,458752,4194304,250000000);
+    Assert(read.Ok&&read.Width==224&&read.Height==128);
+    AssertEq(Pixel(read.Data,48,64),"eb050bff");
+    AssertEq(Pixel(read.Data,162,64),"12ee0aff");
+    AssertEq(Pixel(read.Data,156,64),"ffb954ff");
+    AssertEq(Pixel(read.Data,42,4),"ffb954ff");
+    Assert(Observe.Export(path,output,digest,"B","-",0.0).Contains("exists"));
+    AssertEq(FileSystem.read_byte_buf_limited_large(output,4194304).data,encoded.data);
+    AssertEq(FileSystem.read_byte_buf_limited(path,1048576).data.AsString(),text);
+    FileSystem.grant("delete");FileSystem.remove_all(folder);FileSystem.revoke("delete");
+}

@@ -1,0 +1,170 @@
+// Generate a conservative editable lattice from one static alpha texture.
+// No painted pixel is sampled away: a corner is removed only when its
+// entire nontransparent pixel footprints lie in the surviving triangle.
+import FileSystem;
+import "./ArtPng.wang" as Art;
+import "./ImageConvert.wang" as Still;
+import "../runtime/src/Project.wang" as P;
+
+class Grid{
+    Stride:int32;Cells:bytes;Cuts:bytes;
+    Next:[int32];Faces:[int32];Used:bytes;First:int32;Count:int32;Error:string;
+
+    // Scan each pixel once per grid. Cell corners use integer texel edges.
+    fn Sample(data:bytes,width:int32,x:int32,y:int32,w:int32,h:int32,cell:int32){
+        var tl=true;var tr=true;var br=true;var bl=true;
+        for j in 0..h{
+            for i in 0..w{
+                if(data[4*((y+j)*width+x+i)+3]==0){continue;}
+                self.Cells[cell]=1;
+                if(i*h+j*w<w*h){tl=false;}
+                if(i*h<(j+1)*w){bl=false;}
+                if((i+1)*h>j*w){tr=false;}
+                if((i+1)*h+(j+1)*w>w*h){br=false;}
+                if(!tl&&!tr&&!bl&&!br){return;}
+            }
+        }
+        if(self.Cells[cell]==0){return;}
+        if(tl){self.Cuts[cell]=1;}else if(tr){self.Cuts[cell]=2;}
+        else if(br){self.Cuts[cell]=3;}else if(bl){self.Cuts[cell]=4;}
+    }
+    // At a diagonal contact the boundary would branch. Bridge the gap
+    // on one side with transparent texels. Each pass only adds cells,
+    // and the image itself is never modified.
+    fn Bridge(cols:int32,rows:int32){
+        const s=self.Stride;var changed=true;
+        while(changed){
+            changed=false;
+            for y in 1..rows{for x in 1..cols{
+                const a=y*s+x;const b=a+1;const c=b+s;const d=a+s;
+                if(self.Cells[a]!=self.Cells[c]||self.Cells[b]!=self.Cells[d]||self.Cells[a]==self.Cells[b]){continue;}
+                if(self.Cells[a]==1){self.Cells[b]=1;self.Cuts[b]=2;}
+                else{self.Cells[a]=1;self.Cuts[a]=1;}
+                changed=true;
+            }}
+        }
+    }
+    // Preserve interior transparency through texture alpha. Traversing only
+    // exterior air prevents holes from introducing a second boundary loop.
+    fn Exterior(){
+        const s=self.Stride;var q:[int32]=[0];self.Cells[0]=2;
+        const dirs=[1,-1,s,-s];var at=0;
+        while(at<q.Len()){
+            const i=q[at];at+=1;
+            for j in 0..4{
+                const k=i+dirs[j];
+                if(k<0||k>=self.Cells.Len()||self.Cells[k]!=0||(j<2&&i/s!=k/s)){continue;}
+                self.Cells[k]=2;q.Push(k);
+            }
+        }
+    }
+    fn Edge(a:int32,b:int32){
+        if(self.Next[a]>=0){self.Error="mesh touches itself at one point; adjust budget or split artwork";return;}
+        self.Next[a]=b;self.Count+=1;if(self.First<0){self.First=a;}
+    }
+    fn Face(a:int32,b:int32,c:int32){
+        self.Faces.Push(a);self.Faces.Push(b);self.Faces.Push(c);
+        self.Used[a]=1;self.Used[b]=1;self.Used[c]=1;
+    }
+    fn Cell(i:int32){
+        const s=self.Stride;const a=i;const b=i+1;const c=i+s+1;const d=i+s;
+        const top=self.Cells[i-s]==2;const left=self.Cells[i-1]==2;
+        const right=self.Cells[i+1]==2;const bottom=self.Cells[i+s]==2;
+        var cut=0;
+        if(top&&left&&self.Cuts[i]==1){cut=1;}
+        if(top&&right&&self.Cuts[i]==2){cut=2;}
+        if(bottom&&right&&self.Cuts[i]==3){cut=3;}
+        if(bottom&&left&&self.Cuts[i]==4){cut=4;}
+        if(top&&cut!=1&&cut!=2){self.Edge(a,b);}
+        if(right&&cut!=2&&cut!=3){self.Edge(b,c);}
+        if(bottom&&cut!=3&&cut!=4){self.Edge(c,d);}
+        if(left&&cut!=4&&cut!=1){self.Edge(d,a);}
+        if(cut==1){self.Edge(d,b);self.Face(b,c,d);}
+        else if(cut==2){self.Edge(a,c);self.Face(a,c,d);}
+        else if(cut==3){self.Edge(b,d);self.Face(a,b,d);}
+        else if(cut==4){self.Edge(c,a);self.Face(a,b,c);}
+        else if((i/s+i%s)%2==0){self.Face(a,b,c);self.Face(a,c,d);}
+        else{self.Face(a,b,d);self.Face(b,c,d);}
+    }
+}
+fn Bad(message:string)->P.DecodeResult{
+    return new P.DecodeResult{Ok:false,Error:message,Value:P.NewEmpty("Invalid")};
+}
+pub fn Generate(asset:string,data:bytes,width:int32,height:int32,budget:int32)->P.DecodeResult{
+    if(width<1||height<1||width>4096||height>4096||width*height>4194304||data.Len()!=width*height*4){return Bad("image size limit");}
+    if(budget<16||budget>1024){return Bad("expected 16..1024 mesh vertices");}
+    var x0=width;var y0=height;var x1=0;var y1=0;var opaque=0;
+    for y in 0..height{
+        for x in 0..width{
+            if(data[(y*width+x)*4+3]==0){continue;}
+            if(x<x0){x0=x;}if(x>=x1){x1=x+1;}if(y<y0){y0=y;}if(y>=y1){y1=y+1;}opaque+=1;
+        }
+    }
+    if(opaque==0||opaque==width*height){return Bad("expected visible artwork with transparent background");}
+    const w=x1-x0;const h=y1-y0;
+    var cols=1;var rows=1;
+    while(true){
+        const moreX=cols<w&&(cols+2)*(rows+1)<=budget;
+        const moreY=rows<h&&(cols+1)*(rows+2)<=budget;
+        if(!moreX&&!moreY){break;}
+        if(moreX&&(!moreY||w*rows>=h*cols)){cols+=1;}else{rows+=1;}
+    }
+    const s=cols+2;const size=s*(rows+2);
+    const g=new Grid{Stride:s,Cells:Bytes.New(size),Cuts:Bytes.New(size),
+        Next:[],Faces:[],Used:Bytes.New(size),First:-1,Count:0,Error:""};
+    var ids:[int32]=[];
+    for i in 0..size{g.Next.Push(-1);ids.Push(-1);}
+    for y in 0..rows{for x in 0..cols{
+        const dx=x*w/cols;const dy=y*h/rows;
+        g.Sample(data,width,x0+dx,y0+dy,(x+1)*w/cols-dx,(y+1)*h/rows-dy,(y+1)*s+1+x);
+    }}
+    g.Bridge(cols,rows);g.Exterior();
+    for y in 0..rows{for x in 0..cols{
+        const i=(y+1)*s+1+x;if(g.Cells[i]!=2){g.Cell(i);}
+    }}
+    if(g.Error!=""){return Bad(g.Error);}
+    // Emit the boundary first, then interior controls, to retain a usable
+    // Spine hull without any subsequent UV or vertex index remapping.
+    var order:[int32]=[];var node=g.First;
+    for j in 0..g.Count{
+        if(node<0||ids[node]>=0){return Bad("separate artwork islands; split the input");}
+        ids[node]=j;order.Push(node);node=g.Next[node];
+    }
+    if(node!=g.First||g.Count<3){return Bad("incomplete mesh boundary");}
+    for i in 0..size{if(g.Used[i]!=0&&ids[i]<0){ids[i]=order.Len();order.Push(i);}}
+    if(order.Len()>budget||g.Faces.Len()!=3*(2*order.Len()-g.Count-2)){return Bad("inconsistent mesh topology");}
+    const m=P.NewEmpty("Cutout");
+    m.Bones.Push(new P.Bone{Name:"Root",Parent:-1,X:0.0,Y:0.0,Length:16.0,Rotation:0.0});
+    const mesh=new P.MeshSlot{Id:"mesh-01",Name:"Cutout",AssetPath:asset,Vertices:[],Indices:[]};
+    const fw=width as float64;const fh=height as float64;
+    for j in 0..order.Len(){
+        const i=order[j];const px=(x0+(i%s-1)*w/cols) as float64;const py=(y0+(i/s-1)*h/rows) as float64;
+        mesh.Vertices.Push(new P.MeshVertex{U:px/fw,V:py/fh,Influences:[
+            new P.MeshInfluence{BoneIndex:0,X:px-fw*0.5,Y:fh*0.5-py,WeightUnits:1000000}]});
+    }
+    for i in 0..g.Faces.Len(){mesh.Indices.Push(ids[g.Faces[i]]);}
+    m.Meshes.Push(mesh);
+    m.MeshMetadata.Push(new P.MeshMetadata{Id:"mesh-01",Mask:13,Hull:g.Count,Width:fw,Height:fh,EdgeScale:0,Edges:[]});
+    const err=P.Validate(m);if(err!=""){return Bad(err);}
+    return new P.DecodeResult{Ok:true,Error:"",Value:m};
+}
+fn Prefix(path:string)->string{
+    const b=path.AsBytes();var n=0;for i in 0..b.Len(){if(b[i]==47||b[i]==92){n=i+1;}}
+    return b.Slice(0,n).AsString();
+}
+fn Decode(path:string,data:bytes)->Still.Still{
+    const view=Art.View(data);if(view.Len()>0){return Still.DecodeStill(path,view,4194304);}
+    return Still.DecodeStill(path,data,4194304);
+}
+pub fn Run(path:string,output:string,budget:int32)->string{
+    if(budget<16||budget>1024){return "expected 16..1024 mesh vertices";}
+    if(path.AsBytes().Len()>4096||!path.EndsWith(".png")||output.AsBytes().Len()>4096||!output.EndsWith(".spx")
+        ||Prefix(path)!=Prefix(output)||FileSystem.exists(output)){return "expected .png and new sibling .spx";}
+    const asset=path.AsBytes().Slice(Prefix(path).AsBytes().Len(),path.AsBytes().Len()).AsString();
+    const file=FileSystem.read_byte_buf_limited_large(path,8388608);if(!file.ok){return "PNG read failed";}
+    const img=Decode(path,file.data);if(!img.Ok){return img.Error;}
+    const model=Generate(asset,img.Data,img.Width,img.Height,budget);if(!model.Ok){return model.Error;}
+    const text=P.Encode(model.Value);if(text==""||!P.Decode(text).Ok){return "generated SPX did not round trip";}
+    if(!Json.AsBool(Json.Get(Sys.FsWriteTextNewAtomic(output,text),"ok"))){return "mesh publication refused";}
+    return "";
+}

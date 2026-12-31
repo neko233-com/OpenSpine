@@ -1,0 +1,202 @@
+// One SPX snapshot, two orthographic views. The scene respects visibility,
+// tint and clipping. The detail view deliberately isolates the unmasked mesh.
+import FileSystem;
+import Utf8;
+import Image;
+import "../runtime/src/Project.wang" as P;
+import "../runtime/src/Skinning.wang" as Skin;
+import "../runtime/src/Geometry.wang" as Geometry;
+import "../runtime/src/ClipGeometry.wang" as Cut;
+import "./CanvasTexture.wang" as Tex;
+import "./Raster.wang" as Raster;
+import "./SceneTextures.wang" as Scene;
+import "./PngPreview.wang" as Preview;
+import "./VerifiedImage.wang" as Verified;
+import "./WorkspaceExport.wang" as Workspace;
+import "./Edit.wang" as Edit;
+
+class View {
+    Left:float64; Right:float64; Bottom:float64; Top:float64;
+    Scale:float64; Offset:float64; Height:float64;
+    fn Include(x:float64,y:float64){
+        self.Left=Math.Min(self.Left,x);self.Right=Math.Max(self.Right,x);
+        self.Bottom=Math.Min(self.Bottom,y);self.Top=Math.Max(self.Top,y);
+    }
+    fn Fit(width:float64){
+        const pad=self.Height*3.0/32.0;
+        self.Scale=Math.Min((width-pad)/Math.Max(self.Right-self.Left,0.000001),
+                           (self.Height-pad)/Math.Max(self.Top-self.Bottom,0.000001));
+    }
+    fn X(x:float64)->float64{return self.Offset+(x-(self.Left+self.Right)*0.5)*self.Scale;}
+    fn Y(y:float64)->float64{return self.Height*0.5-(y-(self.Bottom+self.Top)*0.5)*self.Scale;}
+}
+fn NewView(cx:float64,height:int64)->View{
+    return new View{Left:1e15,Right:-1e15,Bottom:1e15,Top:-1e15,Scale:1.0,Offset:cx,Height:height as float64};
+}
+
+class Frame {
+    Canvas:Raster.Canvas; Paths:[string]; Pages:[Tex.Texture]; Bytes:int64; Work:int64;
+    fn Page(project:string,path:string)->int32{
+        for i in 0..self.Paths.Len(){if(self.Paths[i]==path){return i;}}
+        if(self.Paths.Len()>=16||!Verified.ValidPath(path)){return -1;}
+        const file=Preview.Read(project,path);if(!file.Ok){return -1;}
+        self.Bytes+=file.Width*file.Height*4;if(self.Bytes>67108864){return -1;}
+        const page=Tex.Decode(self.Canvas.owner,file.Data);
+        if(!Tex.Owns(self.Canvas.owner,page)){return -1;}
+        page.Bilinear=true;
+        self.Paths.Push(path.AsBytes().AsString());self.Pages.Push(page);
+        return self.Pages.Len()-1;
+    }
+    fn Face(view:View,page:int32,crop:Scene.Crop,first:Cut.Vertex,second:Cut.Vertex,third:Cut.Vertex,color:int64,opacity:int64)->bool{
+        if(!Cut.Nondegenerate(first,second,third)){return true;}
+        const ax=view.X(first.X);const ay=view.Y(first.Y);
+        const bx=view.X(second.X);const by=view.Y(second.Y);
+        const cx=view.X(third.X);const cy=view.Y(third.Y);
+        const w=Math.Max(ax,Math.Max(bx,cx))-Math.Min(ax,Math.Min(bx,cx));
+        const h=Math.Max(ay,Math.Max(by,cy))-Math.Min(ay,Math.Min(by,cy));
+        self.Work+=(Math.Ceil(w+1.0)*Math.Ceil(h+1.0)) as int64;
+        if(self.Work>8388608){return false;}
+        return Tex.Triangle(self.Canvas,self.Pages[page],crop.X,crop.Y,crop.Width,crop.Height,
+            ax,ay,1.0,first.U,first.V,bx,by,1.0,second.U,second.V,cx,cy,1.0,third.U,third.V,color,opacity);
+    }
+    fn Paint(model:P.Model,path:string,view:View,id:string,asset:string,faces:[Cut.Vertex],
+             mask:Cut.Polygon,clipped:bool,color:int64,opacity:int64)->string{
+        if(opacity==0){return "";}
+        const page=self.Page(path,asset);
+        if(page<0){return "Missing, unsupported or over-budget scene PNG for "+id;}
+        const crop=Scene.TextureCrop(model,id,self.Pages[page].width,self.Pages[page].height);
+        if(!crop.Ok){return "Invalid atlas crop for "+id;}
+        const mapped=Geometry.AtlasFaces(model,id,faces);
+        for j in 0..mapped.Len()/3{
+            const a=mapped[j*3];const b=mapped[j*3+1];const c=mapped[j*3+2];
+            if(clipped){
+                const poly=Cut.Triangle(mask,a,b,c);if(!poly.Ok){return "Invalid clipping polygon";}
+                for k in 2..poly.Vertices.Len(){
+                    if(!self.Face(view,page,crop,poly.Vertices[0],poly.Vertices[k-1],poly.Vertices[k],color,opacity)){
+                        return "Invalid or over-budget clipped geometry";
+                    }
+                }
+            }else if(!self.Face(view,page,crop,a,b,c,color,opacity)){return "Invalid or over-budget geometry";}
+        }
+        return "";
+    }
+}
+
+// Keep unmodified UVs and topology for the wire overlay, including trimmed edges.
+fn Mark(canvas:Raster.Canvas,scene:View,detail:View,mesh:P.MeshSlot,points:Skin.PositionsResult,visible:bool){
+    var accent:int64=0x4be3df;if(!visible){accent=0xffb954;}
+    const reach=Math.Imax(2,canvas.height*3/256);
+    for side in 0..2{
+        var x=(scene.X(detail.Left) as int64)-reach;var y=(scene.Y(detail.Top) as int64)-reach;
+        var dx:int64=1;var dy:int64=1;
+        if(side==1){x=(scene.X(detail.Right) as int64)+reach;dx= -1;}
+        for end in 0..2{
+            if(end==1){y=(scene.Y(detail.Bottom) as int64)+reach;dy= -1;}
+            canvas.Line(x,y,x+reach*dx,y,accent);canvas.Line(x,y,x,y+reach*dy,accent);
+        }
+    }
+    canvas.Clip(canvas.width-canvas.height,0,canvas.height,canvas.height);
+    for i in 0..mesh.Indices.Len(){
+        const a=points.Points[mesh.Indices[i]];const b=points.Points[mesh.Indices[i-i%3+(i+1)%3]];
+        canvas.Line(detail.X(a.X) as int64,detail.Y(a.Y) as int64,detail.X(b.X) as int64,detail.Y(b.Y) as int64,accent);
+    }
+    for i in 0..points.Points.Len(){
+        const p=points.Points[i];const x=detail.X(p.X) as int64;const y=detail.Y(p.Y) as int64;
+        canvas.Box(x-2,y-2,5,5,0x102331);canvas.Box(x-1,y-1,3,3,0xffffff);
+    }
+}
+
+fn Faces(m:P.Model,item:P.AttachmentRef,poses:[P.Pose],clip:int32,time:float64)->[Cut.Vertex]{
+    if(item.Mesh){
+        const mesh=m.Meshes[item.Index];
+        const points=Skin.TransformMeshDeformed(poses,mesh,P.SampleDeform(m,item.Id,clip,time));
+        if(!points.Ok){return [];}
+        return Geometry.MeshFaces(mesh,points);
+    }
+    const slot=m.Slots[item.Index];
+    const p=Skin.TransformRegionPose(poses[slot.BoneIndex],slot.X,slot.Y,slot.Width,slot.Height,slot.Rotation);
+    if(!p.Ok){return [];}
+    return Geometry.RegionFaces(p);
+}
+class Layer{Id:string;Asset:string;Faces:[Cut.Vertex];Clipped:bool;}
+fn Draw(frame:Frame,path:string,m:P.Model,target:int32,clip:int32,time:float64)->string{
+    const poses=P.Evaluate(m,clip,time);if(poses.Len()!=m.Bones.Len()){return "Invalid pose";}
+    const mesh=m.Meshes[target];
+    const points=Skin.TransformMeshDeformed(poses,mesh,P.SampleDeform(m,mesh.Id,clip,time));
+    if(!points.Ok){return "Invalid target geometry";}
+    const selected=Geometry.MeshFaces(mesh,points);if(selected.Len()==0){return "Empty target geometry";}
+    const size=frame.Canvas.height;const left=frame.Canvas.width-size;
+    const scene=NewView((left as float64)*0.5,size);const detail=NewView((left as float64)+(size as float64)*0.5,size);
+    // Include loose control vertices too, even if not yet connected to a triangle.
+    for i in 0..points.Points.Len(){
+        const p=points.Points[i];scene.Include(p.X,p.Y);detail.Include(p.X,p.Y);
+    }
+    detail.Fit(size as float64);
+    const visible=P.VisibleAttachmentOrderAt(m,clip,time);var active:Map<string,bool> = Map.New();
+    for i in 0..visible.Len(){active.Set(visible[i].Id,true);}
+    const order=P.AttachmentOrderAt(m,clip,time);
+    var layers:[Layer]=[];var mask=Cut.Empty();var masked=false;
+    for i in 0..order.Len(){
+        const item=order[i];
+        if(item.Mask){
+            if(m.Clippings.Len()!=1){return "Expected at most one scene mask";}
+            mask=Geometry.MaskWorld(poses,m.Clippings[item.Index]);masked=true;continue;
+        }
+        const clipped=masked;
+        if(masked&&P.ClippingEndsAt(m,m.Clippings[0],order,i)){masked=false;}
+        if(!active.Has(item.Id)){continue;}
+        const faces=Faces(m,item,poses,clip,time);if(faces.Len()==0){return "Invalid context geometry";}
+        for j in 0..faces.Len(){scene.Include(faces[j].X,faces[j].Y);}
+        var asset="";
+        if(item.Mesh){asset=m.Meshes[item.Index].AssetPath;}else{asset=m.Slots[item.Index].AssetPath;}
+        layers.Push(new Layer{Id:item.Id.AsBytes().AsString(),Asset:asset.AsBytes().AsString(),Faces:faces,Clipped:clipped});
+    }
+    scene.Fit(left as float64);
+    const canvas=frame.Canvas;canvas.UseLinear(m.Linear);
+    canvas.Box(0,0,left,size,0x131923);canvas.Box(left,0,size,size,0x1b2430);
+    for k in 1..size/32{canvas.Line(left+k*32,0,left+k*32,size-1,0x222e3d);canvas.Line(left,k*32,canvas.width-1,k*32,0x222e3d);}
+    canvas.Clip(0,0,left,size);
+    for i in 0..layers.Len(){
+        const layer=layers[i];const tint=P.EffectiveTint(m,layer.Id,clip,time);
+        const err=frame.Paint(m,path,scene,layer.Id,layer.Asset,layer.Faces,mask,layer.Clipped,P.TintRGB(tint),P.TintByte(tint.A));
+        if(err!=""){return err;}
+    }
+    canvas.Clip(canvas.width-canvas.height,0,canvas.height,canvas.height);
+    const err=frame.Paint(m,path,detail,mesh.Id,mesh.AssetPath,selected,mask,false,0xffffff,255);
+    if(err!=""){return err;}
+    canvas.Clip(0,0,left,size);
+    Mark(canvas,scene,detail,mesh,points,active.Has(mesh.Id)&&P.TintByte(P.EffectiveTint(m,mesh.Id,clip,time).A)>0);
+    return "";
+}
+
+pub fn Export(path:string,output:string,digest:string,mesh:string,clip:string,time:float64)->string{
+    return ExportSized(path,output,digest,mesh,clip,time,512);
+}
+// Bound thumbnail generation for agent contact sheets using the same pose,
+// cropping, visibility and texture rules as the default inspection view.
+pub fn ExportSized(path:string,output:string,digest:string,mesh:string,clip:string,time:float64,height:int32)->string{
+    if(height<64||height>512||height%16!=0){return "Expected height from 64 to 512 in multiples of 16";}
+    const width=height*7/4;
+    if(!path.EndsWith(".spx")||path.AsBytes().Len()>4096||!output.EndsWith(".png")||output.AsBytes().Len()>4096||
+       digest.AsBytes().Len()!=64||mesh==""){return "Expected SPX, new PNG, source SHA-256 and mesh ID";}
+    if(FileSystem.exists(output)){return "Observation destination already exists";}
+    const file=FileSystem.read_byte_buf_limited(path,1048576);
+    if(!file.ok||Utf8.first_error(file.data)>=0){return "Invalid SPX source";}
+    const text=file.data.AsString();
+    if(Crypto.Sha256(text)!=digest){return "Stale SPX SHA-256";}
+    const parsed=P.Decode(text);if(!parsed.Ok){return parsed.Error;}
+    const m=parsed.Value;const index=Edit.FindMesh(m,mesh);if(index<0){return "Unknown mesh ID";}
+    if((Math.Float64ToBits(time)/4503599627370496)%2048==2047||time<0.0){return "Invalid time";}
+    var c= -1;
+    if(clip=="-"){if(time!=0.0){return "Setup pose requires time 0";}}
+    else{c=Edit.FindClip(m,clip);if(c<0||time>m.Clips[c].Duration){return "Invalid clip or time";}}
+    const frame=new Frame{Canvas:Raster.Create(width,height,128,1),Paths:[],Pages:[],Bytes:0,Work:0};
+    const err=Draw(frame,path,m,index,c,time);if(err!=""){return err;}
+    const rgba=Workspace.Flatten(frame.Canvas);if(rgba.Len()!=width*height*4){return "Invalid observation canvas";}
+    const result=Image.EncodePngRgba8(rgba,width,height,458752,4194304);
+    if(!result.Ok){return "Observation PNG encoding failed";}
+    const check=Image.DecodePngRgba8(result.Data,458752,4194304,250000000);
+    if(!check.Ok||check.Width!=width||check.Height!=height||check.Data!=rgba){return "Observation PNG verification failed";}
+    if(!Json.AsBool(Json.Get(Sys.FsWriteByteBufNewAtomic(output,result.Data),"ok"))){return "Observation publication refused";}
+    return "";
+}

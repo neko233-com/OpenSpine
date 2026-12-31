@@ -1,0 +1,242 @@
+// Editable parameter sidecars for SPX. Each mapping adds a local delta.
+import "../runtime/src/Project.wang" as P;
+import "./JsonFields.wang" as F;
+import JsonWire;
+import FileSystem;
+import Utf8;
+
+class Parameter{Id:string;Min:float64;Max:float64;Default:float64;}
+class Binding{Param:int32;Bone:int32;Axis:string;Inputs:[float64];Deltas:[float64];}
+class Frame{Time:float64;Values:[float64];}
+class Rig{Error:string;Params:[Parameter];Bindings:[Binding];}
+class Request{Error:string;Clip:string;Frames:[Frame];}
+
+fn Invalid(reason:string)->Rig{return new Rig{Error:reason,Params:[],Bindings:[]};}
+fn BadInput(reason:string)->Request{return new Request{Error:reason,Clip:"",Frames:[]};}
+fn Failure(reason:string)->P.DecodeResult{return new P.DecodeResult{Ok:false,Error:reason,Value:P.NewEmpty("Invalid")};}
+fn Name(s:JsonWire.Scan,row:F.Fields,field:string)->string{return F.Text(s,F.FieldAt(row,field));}
+fn Number(s:JsonWire.Scan,row:F.Fields,field:string)->F.NumberResult{
+    const at=F.FieldAt(row,field);
+    if(at<0){return new F.NumberResult{Ok:false,Value:0.0};}
+    return F.Numeric(s,at,0.0);
+}
+fn Advance(s:JsonWire.Scan,i:int32)->int32{
+    const next=F.Next(s,i);
+    if(F.Kind(s,next)=="comma"){return next+1;}
+    return next;
+}
+fn ParamIndex(r:Rig,id:string)->int32{
+    for i in 0..r.Params.Len(){if(r.Params[i].Id==id){return i;}}
+    return -1;
+}
+fn BoneIndex(m:P.Model,s:JsonWire.Scan,row:F.Fields)->int32{
+    if((F.FieldAt(row,"bone")>=0)==(F.FieldAt(row,"guid")>=0)){return -1;}
+    if(F.FieldAt(row,"guid")>=0){return P.FindBoneGuid(m,Name(s,row,"guid"));}
+    const name=Name(s,row,"bone");
+    for i in 0..m.Bones.Len(){if(m.Bones[i].Name==name){return i;}}
+    return -1;
+}
+fn ReadRig(m:P.Model,source:string,data:bytes)->Rig{
+    const s=JsonWire.scan_window(data,0,data.Len(),65536,8,8192);
+    if(!s.ok){return Invalid("invalid parameter rig JSON or limit");}
+    const doc=F.Object(s,0,"version|sourceSha256|parameters|bindings");
+    if(!doc.Ok||F.Raw(s,F.FieldAt(doc,"version"))!="1"){return Invalid("expected parameter rig version 1");}
+    if(F.FieldAt(doc,"sourceSha256")>=0&&Name(s,doc,"sourceSha256")!=Crypto.Sha256(source)){
+        return Invalid("parameter rig source SHA-256 mismatch");
+    }
+    const r=Invalid("");
+    var i=F.FieldAt(doc,"parameters");
+    if(F.Kind(s,i)!="array_start"){return Invalid("expected parameters array");}
+    i+=1;
+    while(F.Kind(s,i)!="array_end"){
+        const row=F.Object(s,i,"id|min|max|default");
+        if(!row.Ok||r.Params.Len()>=32){return Invalid("invalid parameter or 32 parameter limit");}
+        const id=Name(s,row,"id");const raw=id.AsBytes();
+        if(raw.Len()==0||raw.Len()>128||ParamIndex(r,id)>=0){return Invalid("invalid or duplicate parameter id");}
+        for j in 0..raw.Len(){if(raw[j]<32||raw[j]==127){return Invalid("control character in parameter id");}}
+        const lo=Number(s,row,"min");const hi=Number(s,row,"max");const initial=Number(s,row,"default");
+        if(!lo.Ok||!hi.Ok||!initial.Ok||lo.Value>=hi.Value||initial.Value<lo.Value||initial.Value>hi.Value){
+            return Invalid("invalid range or default for "+id);
+        }
+        r.Params.Push(new Parameter{Id:id,Min:lo.Value,Max:hi.Value,Default:initial.Value});
+        i=Advance(s,i);
+    }
+    if(r.Params.Len()==0){return Invalid("empty parameter list");}
+    i=F.FieldAt(doc,"bindings");
+    if(F.Kind(s,i)!="array_start"){return Invalid("expected bindings array");}
+    i+=1;
+    while(F.Kind(s,i)!="array_end"){
+        const row=F.Object(s,i,"parameter|bone|guid|axis|points");
+        if(!row.Ok||r.Bindings.Len()>=64){return Invalid("invalid binding or 64 binding limit");}
+        const param=ParamIndex(r,Name(s,row,"parameter"));const bone=BoneIndex(m,s,row);
+        const axis=Name(s,row,"axis");
+        if(param<0||bone<0||(axis!="x"&&axis!="y"&&axis!="rotation")){
+            return Invalid("unknown parameter, target bone or axis at binding "+ToString(r.Bindings.Len()));
+        }
+        for j in 0..r.Bindings.Len(){
+            const b=r.Bindings[j];
+            if(b.Param==param&&b.Bone==bone&&b.Axis==axis){return Invalid("duplicate parameter binding");}
+        }
+        const binding=new Binding{Param:param,Bone:bone,Axis:axis,Inputs:[],Deltas:[]};
+        var at=F.FieldAt(row,"points");
+        if(F.Kind(s,at)!="array_start"){return Invalid("expected binding points");}
+        at+=1;
+        while(F.Kind(s,at)!="array_end"){
+            const n=binding.Inputs.Len();
+            if(n>=16||F.Kind(s,at)!="array_start"||F.Kind(s,at+2)!="comma"||F.Kind(s,at+4)!="array_end"){
+                return Invalid("expected up to 16 [input, delta] pairs");
+            }
+            const x=F.Numeric(s,at+1,0.0);const y=F.Numeric(s,at+3,0.0);
+            if(!x.Ok||!y.Ok||(n>0&&x.Value<=binding.Inputs[n-1])){return Invalid("expected increasing numeric inputs");}
+            binding.Inputs.Push(x.Value);binding.Deltas.Push(y.Value);at=Advance(s,at);
+        }
+        const size=binding.Inputs.Len();
+        if(size<2||binding.Inputs[0]!=r.Params[param].Min||binding.Inputs[size-1]!=r.Params[param].Max){
+            return Invalid("binding endpoints must match parameter range");
+        }
+        r.Bindings.Push(binding);i=Advance(s,i);
+    }
+    if(r.Bindings.Len()==0){return Invalid("empty binding list");}
+    return r;
+}
+fn Values(r:Rig,s:JsonWire.Scan,at:int32,time:float64)->Frame{
+    const row=F.Object(s,at,"*");const invalid=new Frame{Time:time,Values:[]};
+    if(!row.Ok||row.Value.Len()>r.Params.Len()){return invalid;}
+    const frame=new Frame{Time:time,Values:[]};
+    for i in 0..r.Params.Len(){frame.Values.Push(r.Params[i].Default);}
+    for i in 0..row.Value.Len(){
+        const field=row.Value[i];const id=ParamIndex(r,field.Name);if(id<0){return invalid;}
+        const v=F.Numeric(s,field.Value,0.0);
+        if(!v.Ok||v.Value<r.Params[id].Min||v.Value>r.Params[id].Max){return invalid;}
+        frame.Values[id]=v.Value;
+    }
+    return frame;
+}
+fn ReadRequest(r:Rig,data:bytes)->Request{
+    const s=JsonWire.scan_window(data,0,data.Len(),65536,6,8192);
+    if(!s.ok){return BadInput("invalid parameter input JSON or limit");}
+    const doc=F.Object(s,0,"values|clip|frames");
+    if(!doc.Ok){return BadInput("expected pose or animation request");}
+    const values=F.FieldAt(doc,"values");
+    if(values>=0){
+        const f=Values(r,s,values,0.0);
+        if(doc.Value.Len()!=1||f.Values.Len()==0){return BadInput("unknown, duplicate or out-of-range pose values");}
+        return new Request{Error:"",Clip:"",Frames:[f]};
+    }
+    const clip=Name(s,doc,"clip");var i=F.FieldAt(doc,"frames");
+    if(clip==""||F.Kind(s,i)!="array_start"){return BadInput("expected clip name and frames");}
+    const result=new Request{Error:"",Clip:clip,Frames:[]};
+    var last= -1.0;i+=1;
+    while(F.Kind(s,i)!="array_end"){
+        const row=F.Object(s,i,"time|values");const t=Number(s,row,"time");
+        if(!row.Ok||!t.Ok||t.Value<=last||(last<0.0&&t.Value!=0.0)||result.Frames.Len()>=128){
+            return BadInput("expected at most 128 frames increasing from time zero");
+        }
+        const f=Values(r,s,F.FieldAt(row,"values"),t.Value);
+        if(f.Values.Len()==0){return BadInput("invalid parameter values at frame "+ToString(result.Frames.Len()));}
+        result.Frames.Push(f);last=t.Value;i=Advance(s,i);
+    }
+    if(result.Frames.Len()<2){return BadInput("expected at least two frames");}
+    return result;
+}
+fn Delta(b:Binding,x:float64)->float64{
+    for i in 1..b.Inputs.Len(){
+        if(x<=b.Inputs[i]){
+            const alpha=(x-b.Inputs[i-1])/(b.Inputs[i]-b.Inputs[i-1]);
+            return b.Deltas[i-1]+alpha*(b.Deltas[i]-b.Deltas[i-1]);
+        }
+    }
+    return b.Deltas[b.Deltas.Len()-1];
+}
+fn Sample(m:P.Model,r:Rig,bone:int32,a:Frame,b:Frame,t:float64)->P.Key{
+    const base=m.Bones[bone];var time=a.Time;
+    if(t==1.0){time=b.Time;}else if(t>0.0){time+=t*(b.Time-a.Time);}
+    const key=new P.Key{BoneIndex:bone,StepMask:0,Time:time,X:base.X,Y:base.Y,Rotation:base.Rotation};
+    for i in 0..r.Bindings.Len(){
+        const link=r.Bindings[i];if(link.Bone!=bone){continue;}
+        const id=link.Param;var v=a.Values[id];
+        if(t==1.0){v=b.Values[id];}else if(t>0.0){v+=t*(b.Values[id]-v);}
+        const d=Delta(link,v);
+        if(link.Axis=="x"){key.X+=d;}else if(link.Axis=="y"){key.Y+=d;}else{key.Rotation+=d;}
+    }
+    return key;
+}
+// Parameter interpolation is linear between user frames. Include each mapping
+// crossing so a change of slope survives forward and reverse playback.
+fn Crossings(r:Rig,bone:int32,a:Frame,b:Frame)->[float64]{
+    var cuts:[float64]=[];
+    for i in 0..r.Bindings.Len(){
+        const link=r.Bindings[i];if(link.Bone!=bone){continue;}
+        const x=a.Values[link.Param];const y=b.Values[link.Param];if(x==y){continue;}
+        for j in 1..link.Inputs.Len()-1{
+            const t=(link.Inputs[j]-x)/(y-x);if(t<=0.0||t>=1.0){continue;}
+            var at=cuts.Len();while(at>0&&cuts[at-1]>t){at-=1;}
+            if(at>0&&cuts[at-1]==t){continue;}
+            cuts.Push(t);var k=cuts.Len()-1;
+            while(k>at){cuts[k]=cuts[k-1];k-=1;}cuts[at]=t;
+        }
+    }
+    cuts.Push(1.0);return cuts;
+}
+pub fn Build(source:string,rig:bytes,values:bytes)->P.DecodeResult{
+    const loaded=P.Decode(source);if(!loaded.Ok){return loaded;}
+    const m=loaded.Value;
+    if(rig.Len()>65536||values.Len()>65536||Utf8.first_error(rig)>=0||Utf8.first_error(values)>=0){
+        return Failure("expected UTF-8 sidecars up to 64 KiB");
+    }
+    const r=ReadRig(m,source,rig);if(r.Error!=""){return Failure(r.Error);}
+    const input=ReadRequest(r,values);if(input.Error!=""){return Failure(input.Error);}
+    const first=input.Frames[0];const last=input.Frames[input.Frames.Len()-1];
+    const clip=new P.Clip{Name:input.Clip,Duration:last.Time,Keys:[]};
+    var budget=4096;
+    for i in 0..m.Clips.Len(){
+        if(m.Clips[i].Name==input.Clip){return Failure("clip already exists");}
+        budget-=m.Clips[i].Keys.Len();
+    }
+    for bone in 0..m.Bones.Len(){
+        var bound=false;
+        for i in 0..r.Bindings.Len(){if(r.Bindings[i].Bone==bone){bound=true;break;}}
+        if(!bound){continue;}
+        const key=Sample(m,r,bone,first,first,0.0);
+        if(input.Clip==""){
+            m.Bones[bone].X=key.X;m.Bones[bone].Y=key.Y;m.Bones[bone].Rotation=key.Rotation;
+            continue;
+        }
+        if(clip.Keys.Len()>=budget){return Failure("parameter animation exceeds SPX key budget");}
+        clip.Keys.Push(key);
+        for f in 1..input.Frames.Len(){
+            const a=input.Frames[f-1];const b=input.Frames[f];
+            const cuts=Crossings(r,bone,a,b);
+            if(clip.Keys.Len()+cuts.Len()>budget){return Failure("parameter animation exceeds SPX key budget");}
+            for j in 0..cuts.Len(){clip.Keys.Push(Sample(m,r,bone,a,b,cuts[j]));}
+        }
+    }
+    if(input.Clip!=""){m.Clips.Push(clip);}
+    const err=P.Validate(m);if(err!=""){return Failure(err);}
+    return loaded;
+}
+fn Parent(path:string)->string{
+    const raw=path.AsBytes();var at= -1;
+    for i in 0..raw.Len(){if(raw[i]==47||raw[i]==92){at=i;}}
+    if(at<0){return "";}return raw.Slice(0,at+1).AsString();
+}
+pub fn Run(path:string,rig:string,values:string,output:string)->string{
+    if(!path.EndsWith(".spx")||!output.EndsWith(".spx")||!rig.EndsWith(".json")||!values.EndsWith(".json")){
+        return "expected source .spx, rig .json, input .json and new .spx";
+    }
+    for name in [path,rig,values,output]{if(name.AsBytes().Len()>4096){return "path too long";}}
+    const source=FileSystem.read_byte_buf_limited(path,1048576);
+    const spec=FileSystem.read_byte_buf_limited(rig,65536);
+    const data=FileSystem.read_byte_buf_limited(values,65536);
+    if(!source.ok||!spec.ok||!data.ok||Utf8.first_error(source.data)>=0){return "parameter source read failed";}
+    const result=Build(source.data.AsString(),spec.data,data.data);
+    if(!result.Ok){return result.Error;}
+    const m=result.Value;
+    if((m.Slots.Len()+m.Meshes.Len()+m.Assets.Len()>0||m.SourceRoot!="")&&Parent(path)!=Parent(output)){
+        return "keep the output beside the source for relative textures";
+    }
+    const encoded=P.Encode(m);
+    if(encoded==""||!P.Decode(encoded).Ok){return "invalid or oversized parameterized SPX";}
+    if(!Json.AsBool(Json.Get(Sys.FsWriteTextNewAtomic(output,encoded),"ok"))){return "expected new writable SPX output";}
+    return "";
+}

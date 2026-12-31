@@ -1,0 +1,66 @@
+import "../src/Motion3.wang" as Motion;
+import "../src/ParameterRig.wang" as Rig;
+import FileSystem;
+
+fn Track(values:string,segments:int32,points:int32)->string{
+    return r#"{"Version":3,"Meta":{"Duration":1,"Fps":30,"CurveCount":1,"TotalSegmentCount":"#+ToString(segments)+
+        r#","TotalPointCount":"#+ToString(points)+r#"},"Curves":[{"Target":"Parameter","Id":"Angle","Segments":["#+values+"]}]}";
+}
+@Test
+fn InterpolationAndDiscontinuities(){
+    const source=Track("0,0,0,0.5,15,2,0.75,5,3,1,20",3,4);
+    const out=Motion.Convert(source.AsBytes(),"Wave",4);
+    AssertEq(out.Error,"");
+    Assert(out.Data.Contains(r#"{"time":0.250000,"values":{"Angle":7.500000}}"#));
+    Assert(out.Data.Contains(r#"{"time":0.749999,"values":{"Angle":15}}"#));
+    Assert(out.Data.Contains(r#"{"time":0.750000,"values":{"Angle":20}}"#));
+    const step=Motion.Convert(Track("0,2,2,1,6",1,2).AsBytes(),"Step",1);
+    Assert(step.Data.Contains(r#"{"time":0.999999,"values":{"Angle":2}},{"time":1,"values":{"Angle":6}}"#));
+    const cubic=Track("0,0,1,0,0,0,0,1,10",1,4);
+    // x(u)=u^3 and y(u)=10*u^3. Inverting time gives the linear value 5.
+    const free=Motion.Convert(cubic.AsBytes(),"Curve",2);AssertEq(free.Error,"");
+    Assert(free.Data.Contains(r#"{"time":0.500000,"values":{"Angle":5}}"#));
+    const uniform=cubic.Replace(r#""Fps":30"#,r#""Fps":30,"AreBeziersRestricted":true"#);
+    Assert(Motion.Convert(uniform.AsBytes(),"Uniform",2).Data.Contains(r#""Angle":1.250000"#));
+}
+@Test
+fn RefuseUnsupportedMotionSemantics(){
+    const valid=Track("0,0,0,1,30",1,2);
+    for bad in [valid.Replace("Parameter","Model"),valid.Replace("Parameter","PartOpacity"),
+        valid.Replace(r#""Meta":"#,r#""Sound":"bad","Meta":"#),
+        valid.Replace(r#""Version":3"#,r#""Version":3,"UserData":[{}]"#),
+        valid.Replace(r#""Id":"#,r#""FadeInTime":0.5,"Id":"#),
+        valid.Replace(r#""Fps":30"#,r#""Fps":30,"Loop":true"#),
+        valid.Replace("0,0,0,1,30","0,0,0,0,30"),Track("0,2,1,0.8,4,0.3,1,1,3",1,4),
+        Track("0,0,4,1,5",1,2),Track("0,2,1,1,0",1,4),Track("0,2,0,1,3",2,2),
+        Track("0,2,0,1,3",1,3),Track("0,0,0,0.9,10",1,2),Track("0,0,0,1,3",0,2)]{
+        const result=Motion.Convert(bad.AsBytes(),"Bad",30);
+        Assert(result.Error!="");AssertEq(result.Data,"");
+    }
+    Assert(Motion.Convert(valid.AsBytes(),"Bad",0).Error!="");
+    Assert(Motion.Convert(valid.AsBytes(),"Bad",121).Error!="");
+    Assert(Motion.Convert(valid.Replace(r#""Duration":1"#,r#""Duration":5"#).AsBytes(),"Long",30).Error.Contains("128"));
+    Assert(Motion.Convert(Bytes.New(65537),"Huge",30).Error!="");
+}
+@Test
+fn BirdClipAndSafePublication(){
+    const folder=FileSystem.temp_dir("openspine-motion3");
+    const output=FileSystem.join(folder,"Flight.json");
+    const source="examples/Parameters/Bird.motion3.json";
+    AssertEq(Motion.Run(source,output,"Gesture",30),"");
+    const frames=FileSystem.read_byte_buf_limited(output,65536);Assert(frames.ok);
+    AssertEq(Json.Len(Json.Get(Json.Parse(frames.data.AsString()),"frames")),31);
+    const project=FileSystem.read_byte_buf_limited("examples/ClockworkBird.spx",65536);Assert(project.ok);
+    const rig=FileSystem.read_byte_buf_limited("examples/Parameters/Bird.rig.json",65536);Assert(rig.ok);
+    const baked=Rig.Build(project.data.AsString(),rig.data,frames.data);
+    AssertEq(baked.Error,"");AssertEq(baked.Value.Clips.Len(),2);
+    const clip=baked.Value.Clips[1];AssertEq(clip.Name,"Gesture");AssertEq(clip.Duration,1.0);
+    var found=false;
+    for i in 0..clip.Keys.Len(){
+        const k=clip.Keys[i];if(k.BoneIndex==1&&k.Time==0.5){AssertEq(k.Rotation,55.0);found=true;}
+    }
+    Assert(found);
+    Assert(Motion.Run(source,output,"Changed",10)!="");
+    Assert(FileSystem.read_byte_buf_limited(output,65536).data==frames.data);
+    FileSystem.grant("delete");FileSystem.remove_all(folder);FileSystem.revoke("delete");
+}

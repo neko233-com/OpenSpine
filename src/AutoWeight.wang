@@ -1,0 +1,165 @@
+// Bounded setup-space binding. Decode the SPX once and modify only a private
+// candidate. A mesh deformation track addresses the old influence layout.
+import FileSystem;
+import JsonWire;
+import Utf8;
+import "./JsonFields.wang" as F;
+import "./Edit.wang" as Edit;
+import "../runtime/src/Project.wang" as P;
+import "../runtime/src/Skinning.wang" as Skin;
+
+pub class Result { Error:string; Text:string; }
+class Segment { Bone:int32; X:float64; Y:float64; DX:float64; DY:float64; Length2:float64; }
+
+fn Failure(error:string)->Result{return new Result{Error:error,Text:""};}
+fn Candidates(m:P.Model,s:JsonWire.Scan,fields:F.Fields)->bytes{
+    const names=F.FieldAt(fields,"bones");const guids=F.FieldAt(fields,"boneGuids");
+    if((names<0)==(guids<0)){return b"";}
+    var pos=names;if(guids>=0){pos=guids;}
+    if(F.Kind(s,pos)!="array_start"||F.Kind(s,pos+1)=="array_end"){return b"";}
+    const use=Bytes.New(m.Bones.Len());pos+=1;
+    while(F.Kind(s,pos)!="array_end"){
+        const name=F.Text(s,pos);if(name==""){return b"";}
+        var bone= -1;
+        if(guids>=0){bone=P.FindBoneGuid(m,name);}else{bone=Edit.FindBone(m,name);}
+        if(bone<0||use[bone]!=0){return b"";}
+        use[bone]=1;pos+=1;
+        if(F.Kind(s,pos)=="comma"){pos+=1;}
+    }
+    return use;
+}
+
+fn Selection(s:JsonWire.Scan,at:int32,count:int32)->bytes{
+    const use=Bytes.New(count);
+    if(at<0){for i in 0..count{use[i]=1;}return use;}
+    if(F.Kind(s,at)!="array_start"||F.Kind(s,at+1)=="array_end"){return b"";}
+    var pos=at+1;
+    while(F.Kind(s,pos)!="array_end"){
+        const v=F.Numeric(s,pos,-1.0);const index=v.Value as int32;
+        if(!v.Ok||v.Value!=(index as float64)||index<0||index>=count||use[index]!=0){return b"";}
+        use[index]=1;pos+=1;
+        if(F.Kind(s,pos)=="comma"){pos+=1;}
+    }
+    return use;
+}
+
+// Distance to the finite world segment, including scaled and reflected bones.
+// A zero-length joint is a point. The radius softens the inverse-square falloff.
+fn Distance2(p:Skin.Point2,s:Segment)->float64{
+    const dx=p.X-s.X;const dy=p.Y-s.Y;
+    var t=0.0;
+    if(s.Length2>0.0){t=Math.Max(0.0,Math.Min(1.0,(dx*s.DX+dy*s.DY)/s.Length2));}
+    const x=dx-t*s.DX;const y=dy-t*s.DY;
+    return x*x+y*y;
+}
+
+fn Bind(p:Skin.Point2,segments:[Segment],poses:[P.Pose],limit:int32,radius2:float64)->[P.MeshInfluence]{
+    // Candidates arrive in bone-index order, which also resolves exact ties.
+    var bones=[-1,-1,-1,-1];var dist=[0.0,0.0,0.0,0.0];var count=0;
+    for i in 0..segments.Len(){
+        const d=Distance2(p,segments[i]);var at=count;
+        while(at>0&&d<dist[at-1]){
+            if(at<limit){dist[at]=dist[at-1];bones[at]=bones[at-1];}at-=1;
+        }
+        if(at<limit){
+            dist[at]=d;bones[at]=segments[i].Bone;
+            if(count<limit){count+=1;}
+        }
+    }
+    // Largest remainder quantization. Drop contributions below one stored
+    // millionth if they round to zero. Never invent a zero-weight influence.
+    var sum=0.0;
+    for i in 0..count{dist[i]=1.0/(dist[i]+radius2);sum+=dist[i];}
+    var units=[0,0,0,0];var left=1000000;
+    for i in 0..count{
+        const exact=dist[i]/sum*1000000.0;
+        units[i]=Math.Floor(exact) as int32;left-=units[i];
+        dist[i]=exact-(units[i] as float64);
+    }
+    if(left<0||left>count){return [];}
+    for i in 0..left{
+        var best=0;
+        for j in 1..count{if(dist[j]>dist[best]){best=j;}}
+        units[best]+=1;dist[best]= -1.0;
+    }
+    var result:[P.MeshInfluence]=[];
+    for i in 0..count{
+        var next= -1;
+        for j in 0..count{if(units[j]>0&&(next<0||bones[j]<bones[next])){next=j;}}
+        if(next<0){break;}
+        const b=bones[next];const local=Skin.InversePoint(poses[b],p.X,p.Y);
+        if(!local.Ok){return [];}
+        result.Push(new P.MeshInfluence{BoneIndex:b,X:local.Points[0].X,Y:local.Points[0].Y,WeightUnits:units[next]});
+        units[next]=0;
+    }
+    return result;
+}
+
+pub fn Plan(source:string,request:string)->Result{
+    const raw=request.AsBytes();
+    if(raw.Len()==0||raw.Len()>65536||Utf8.first_error(raw)>=0){return Failure("invalid request size or UTF-8");}
+    const scan=JsonWire.scan_window(raw,0,raw.Len(),65536,4,8192);
+    if(!scan.ok){return Failure("invalid auto-weight JSON");}
+    const fields=F.Object(scan,0,"schema|expectedSourceSha256|mesh|bones|boneGuids|maxInfluences|radius|vertices");
+    if(!fields.Ok||F.Text(scan,F.FieldAt(fields,"schema"))!="openspine-auto-weight/v1"){return Failure("invalid auto-weight fields or schema");}
+    if(source.AsBytes().Len()>1048576||F.Text(scan,F.FieldAt(fields,"expectedSourceSha256"))!=Crypto.Sha256(source)){return Failure("source SHA-256 mismatch or size limit");}
+    const parsed=P.Decode(source);if(!parsed.Ok){return Failure(parsed.Error);}
+    const m=parsed.Value;const id=F.Text(scan,F.FieldAt(fields,"mesh"));const mi=Edit.FindMesh(m,id);
+    if(mi<0){return Failure("unknown mesh ID");}
+    if(P.HasDeform(m,id)){return Failure("cannot rebind a mesh with deformation keys");}
+    const cap=F.Numeric(scan,F.FieldAt(fields,"maxInfluences"),4.0);const limit=cap.Value as int32;
+    const radius=F.Numeric(scan,F.FieldAt(fields,"radius"),32.0);
+    if(!cap.Ok||cap.Value!=(limit as float64)||limit<1||limit>4||!radius.Ok||radius.Value<=0.0){return Failure("expected 1..4 influences and positive radius");}
+    const selected=Selection(scan,F.FieldAt(fields,"vertices"),m.Meshes[mi].Vertices.Len());
+    if(selected.Len()==0){return Failure("expected unique zero-based vertex indices");}
+    const use=Candidates(m,scan,fields);
+    if(use.Len()==0){return Failure("expected one unique list of known bones or boneGuids");}
+    const setup=P.Evaluate(m,-1,0.0);const before=Skin.TransformMesh(setup,m.Meshes[mi]);
+    if(!before.Ok||setup.Len()!=use.Len()){return Failure("invalid setup pose");}
+    var segments:[Segment]=[];
+    for i in 0..use.Len(){
+        if(use[i]==0){continue;}
+        const pose=setup[i];
+        if(!Skin.InversePoint(pose,pose.X,pose.Y).Ok){return Failure("singular candidate bone");}
+        const dx=P.PoseA(pose)*pose.Length;const dy=P.PoseC(pose)*pose.Length;
+        segments.Push(new Segment{Bone:i,X:pose.X,Y:pose.Y,DX:dx,DY:dy,Length2:dx*dx+dy*dy});
+    }
+    const initial=P.Encode(m);
+    for i in 0..selected.Len(){
+        if(selected[i]==0){continue;}
+        const weights=Bind(before.Points[i],segments,setup,limit,radius.Value*radius.Value);
+        if(weights.Len()==0){return Failure("invalid inverse bind at vertex "+ToString(i));}
+        m.Meshes[mi].Vertices[i].Influences=weights;
+    }
+    const text=P.Encode(m);if(text==""){return Failure("invalid model or project size limit");}
+    if(text==initial){return Failure("unchanged binding");}
+    const check=P.Decode(text);if(!check.Ok){return Failure(check.Error);}
+    const after=Skin.TransformMesh(setup,check.Value.Meshes[mi]);
+    if(!after.Ok){return Failure(after.Error);}
+    for i in 0..before.Points.Len(){
+        const a=before.Points[i];const b=after.Points[i];
+        if(Math.Abs(a.X-b.X)>0.000001||Math.Abs(a.Y-b.Y)>0.000001){return Failure("setup pose drift");}
+    }
+    return new Result{Error:"",Text:text};
+}
+
+fn Parent(path:string)->string{
+    const raw=path.AsBytes();var end=0;
+    for i in 0..raw.Len(){if(raw[i]==47||raw[i]==92){end=i+1;}}
+    return raw.Slice(0,end).AsString();
+}
+pub fn Run(path:string,request:string,output:string)->string{
+    if(!path.EndsWith(".spx")||!request.EndsWith(".json")||!output.EndsWith(".spx")||
+        path.AsBytes().Len()>4096||request.AsBytes().Len()>4096||output.AsBytes().Len()>4096||Parent(path)!=Parent(output)){
+        return "expected source.spx, request.json and same-directory new output.spx";
+    }
+    const source=FileSystem.read_byte_buf_limited(path,1048576);
+    if(!source.ok||Utf8.first_error(source.data)>=0){return "invalid auto-weight source";}
+    const spec=FileSystem.read_byte_buf_limited(request,65536);
+    if(!spec.ok||Utf8.first_error(spec.data)>=0){return "invalid auto-weight request";}
+    const plan=Plan(source.data.AsString(),spec.data.AsString());
+    if(plan.Error!=""){return plan.Error;}
+    const write=Sys.FsWriteTextNewAtomic(output,plan.Text);
+    if(!Json.AsBool(Json.Get(write,"ok"))){return "new output failed: "+Json.AsString(Json.Get(write,"kind"));}
+    return "";
+}

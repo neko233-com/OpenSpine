@@ -1,0 +1,86 @@
+import FileSystem;
+import "../src/BlendShapes.wang" as Blend;
+import "../runtime/src/Project.wang" as P;
+import "../runtime/src/Skinning.wang" as Skin;
+
+fn Bird()->string{return FileSystem.read_text("examples/ClockworkBirdMesh.spx");}
+fn Recipe()->string{return FileSystem.read_text("examples/BlendShapes/Bird.json");}
+
+@Test
+fn SparseBlendMatchesWeightedSkinning(){
+    const source=Bird();
+    const result=Blend.Bake(source,Recipe());
+    AssertEq(result.Error,"");
+    const loaded=P.Decode(result.Text);Assert(loaded.Ok);
+    const m=loaded.Value;
+    AssertEq(m.Clips.Len(),2);AssertEq(m.Clips[1].Name,"Flutter");AssertEq(m.Clips[1].Duration,1.0);
+    AssertEq(m.DeformKeys.Len(),4);AssertEq(m.DeformKeys[1].Mode,0);
+    AssertEq(m.Clips[0].Name,"Flap");AssertEq(m.Clips[0].Keys.Len(),3);
+    const offsets=P.SampleDeform(m,"mesh-01",1,0.5).Values;
+    AssertEq(offsets.Len(),8);AssertEq(offsets[0],0.0);AssertEq(offsets[3],2.0);
+    AssertEq(offsets[4],-1.0);AssertEq(offsets[5],3.0);AssertEq(offsets[7],3.0);
+    AssertEq(P.SampleDeform(m,"mesh-01",1,0.25).Values[5],1.5);
+    AssertEq(P.SampleDeform(m,"mesh-01",1,0.6).Values[4],-1.0);
+    AssertEq(P.SampleDeform(m,"mesh-01",1,0.625).Values[4],-2.0);
+    const start=Skin.EvaluateMesh(m,0,1,0.0);const peak=Skin.EvaluateMesh(m,0,1,0.5);
+    Assert(start.Ok&&peak.Ok);
+    Assert(Math.Abs(peak.Points[1].X-start.Points[1].X+0.75)<0.000001);
+    Assert(Math.Abs(peak.Points[1].Y-start.Points[1].Y-2.75)<0.000001);
+    AssertEq(P.Encode(m),result.Text);
+}
+
+@Test
+fn RejectInvalidOrAmbiguousBlendInputs(){
+    const src=Bird();const req=Recipe();
+    for bad in [req.Replace("Flutter","Flap"),req.Replace("mesh-01","Missing"),
+        req.Replace("Curl","Lift"),req.Replace(r#""vertex": 1"#,r#""vertex": 3"#),
+        req.Replace(r#""influence": 1"#,r#""influence": 2"#),
+        req.Replace(r#""weight": 0.5"#,r#""weight": 1.1"#),
+        req.Replace(r#""Lift": 1"#,r#""Other": 1"#),
+        req.Replace(r#""Lift": 1"#,r#""Lift": -1"#),
+        req.Replace(r#""vertex": 2"#,r#""vertex": 1"#),
+        req.Replace("0.625","0.5"),req.Replace(r#""step": true"#,r#""step": 1"#),
+        req.Replace(r#""version": 1"#,r#""version": 1,"expectedSourceSha256":"stale""#),
+        req.Replace(r#""version": 1"#,r#""version": 1,"extra":0"#)]{
+        const rejected=Blend.Bake(src,bad);Assert(rejected.Error!="");AssertEq(rejected.Text,"");
+    }
+}
+
+@Test
+fn BlendPublishesOnceAndVerifiesSource(){
+    const dir=FileSystem.temp_dir("openspine-blend");
+    const input=FileSystem.join(dir,"Input.spx");const output=FileSystem.join(dir,"Output.spx");
+    const patch=FileSystem.join(dir,"Patch.json");const src=Bird();
+    FileSystem.write_text(input,src);
+    FileSystem.write_text(patch,Recipe().Replace(r#""version": 1"#,r#""version":1,"expectedSourceSha256":""#+Crypto.Sha256(src)+r#"""#));
+    Assert(Blend.Run(input,patch,"Wrong.spx")!="");
+    AssertEq(Blend.Run(input,patch,output),"");
+    const old=FileSystem.read_text(output);Assert(P.Decode(old).Ok);
+    Assert(Blend.Run(input,patch,output)!="");AssertEq(FileSystem.read_text(output),old);
+    AssertEq(FileSystem.read_text(input),src);
+    FileSystem.grant("delete");FileSystem.remove_all(dir);FileSystem.revoke("delete");
+}
+
+@Test
+fn BlendSeparatesMeshTracksAndBoundsFrames(){
+    const base=P.Decode(Bird());const second=P.Decode(Bird());
+    Assert(base.Ok&&second.Ok);
+    const other=second.Value.Meshes[0];other.Id="mesh-02";other.Name="Second";
+    base.Value.Meshes.Push(other);
+    const src=P.Encode(base.Value);Assert(src!="");
+    const req=Recipe().Replace(r#""id": "Curl", "mesh": "mesh-01""#,r#""id": "Curl", "mesh": "mesh-02""#);
+    const result=Blend.Bake(src,req);AssertEq(result.Error,"");
+    const m=P.Decode(result.Text).Value;AssertEq(m.DeformKeys.Len(),8);
+    const lift=P.SampleDeform(m,"mesh-01",1,0.5).Values;
+    const curl=P.SampleDeform(m,"mesh-02",1,0.5).Values;
+    AssertEq(lift[4],0.0);AssertEq(lift[5],2.0);
+    AssertEq(curl[4],-1.0);AssertEq(curl[5],1.0);AssertEq(curl[3],0.0);
+    var many="";
+    for i in 0..257{
+        if(i>0){many+=",";}
+        many+=r#"{"time":"#+ToString(i)+r#","weights":{}}"#;
+    }
+    const over=r#"{"version":1,"clip":"TooLong","shapes":[{"id":"A","mesh":"mesh-01","deltas":[{"vertex":0,"x":1,"y":0}]}],"frames":["#+many+"]}";
+    const rejected=Blend.Bake(src,over);
+    Assert(rejected.Error.Contains("budget"));AssertEq(rejected.Text,"");
+}

@@ -1,0 +1,135 @@
+// Page indices belong to one immutable SPX revision. Textures are resolved
+// separately by MeshObservation only when a PNG is requested.
+import FileSystem;
+import Utf8;
+import "../runtime/src/Project.wang" as P;
+import "../runtime/src/Skinning.wang" as Skin;
+import "./Edit.wang" as Edit;
+
+pub class Result { Error:string; Text:string; }
+fn Fail(message:string)->Result{return new Result{Error:message,Text:""};}
+fn Read(path:string)->Result{
+    if(!path.EndsWith(".spx")||path.AsBytes().Len()>4096){return Fail("expected native .spx");}
+    const raw=FileSystem.read_byte_buf_limited(path,1048576);
+    if(!raw.ok||Utf8.first_error(raw.data)>=0){return Fail("unreadable SPX or invalid UTF-8");}
+    return new Result{Error:"",Text:raw.data.AsString()};
+}
+fn Pair(x:float64,y:float64)->json{
+    const a=Json.Array();Json.Push(a,Json.FromF64(x));Json.Push(a,Json.FromF64(y));return a;
+}
+fn Describe(m:P.MeshSlot,points:[Skin.Point2],visible:bool)->json{
+    const row=Json.Object();
+    Json.Set(row,"id",Json.FromString(m.Id));Json.Set(row,"name",Json.FromString(m.Name));
+    Json.Set(row,"asset",Json.FromString(m.AssetPath));Json.Set(row,"inDrawOrder",Json.FromBool(visible));
+    Json.Set(row,"vertices",Json.FromI64(m.Vertices.Len()));Json.Set(row,"triangles",Json.FromI64(m.Indices.Len()/3));
+    var x0=points[0].X;var y0=points[0].Y;var x1=x0;var y1=y0;
+    var influences=0;var peak=0;
+    for i in 0..points.Len(){
+        const p=points[i];x0=Math.Min(x0,p.X);x1=Math.Max(x1,p.X);
+        y0=Math.Min(y0,p.Y);y1=Math.Max(y1,p.Y);
+        const n=m.Vertices[i].Influences.Len();influences+=n;if(n>peak){peak=n;}
+    }
+    Json.Set(row,"min",Pair(x0,y0));Json.Set(row,"max",Pair(x1,y1));
+    Json.Set(row,"influences",Json.FromI64(influences));Json.Set(row,"maxPerVertex",Json.FromI64(peak));
+    return row;
+}
+fn Vertex(model:P.Model,m:P.MeshSlot,index:int32,p:Skin.Point2)->json{
+    const row=Json.Object();const v=m.Vertices[index];
+    Json.Set(row,"index",Json.FromI64(index));Json.Set(row,"world",Pair(p.X,p.Y));Json.Set(row,"uv",Pair(v.U,v.V));
+    const list=Json.Array();
+    for i in 0..v.Influences.Len(){
+        const b=v.Influences[i];const ref=Json.Object();
+        Json.Set(ref,"bone",Json.FromString(model.Bones[b.BoneIndex].Name));
+        const guid=P.BoneGuid(model,b.BoneIndex);if(guid!=""){Json.Set(ref,"guid",Json.FromString(guid));}
+        Json.Set(ref,"weightUnits",Json.FromI64(b.WeightUnits));Json.Set(ref,"bind",Pair(b.X,b.Y));
+        Json.Push(list,ref);
+    }
+    Json.Set(row,"bindings",list);return row;
+}
+pub fn Page(path:string,id:string,clip:string,time:float64,offset:int32,limit:int32,expected:string)->Result{
+    if(offset<0||offset>1024||limit<1||limit>32){return Fail("offset 0..1024 and limit 1..32 required");}
+    if((Math.Float64ToBits(time)/4503599627370496)%2048==2047||time<0.0||time>1000000.0){return Fail("invalid time");}
+    if(offset>0&&expected==""){return Fail("source SHA-256 required for continuation");}
+    const r=Read(path);if(r.Error!=""){return r;}
+    const hash=Crypto.Sha256(r.Text);if(expected!=""&&hash!=expected){return Fail("source SHA-256 mismatch");}
+    const decoded=P.Decode(r.Text);if(!decoded.Ok){return Fail(decoded.Error);}
+    const m=decoded.Value;var c= -1;
+    if(clip=="-"){if(time!=0.0){return Fail("setup requires time 0");}}
+    else{c=Edit.FindClip(m,clip);if(c<0||time>m.Clips[c].Duration){return Fail("unknown clip or time outside clip");}}
+    var total=m.Meshes.Len();var first=offset;var last=offset+limit;
+    if(id!=""){
+        first=Edit.FindMesh(m,id);if(first<0){return Fail("unknown mesh ID");}
+        last=first+1;total=m.Meshes[first].Vertices.Len();
+    }else if(last>total){last=total;}
+    if(offset>total){return Fail("offset beyond end");}
+    const root=Json.Object();const rows=Json.Array();
+    Json.Set(root,"schema",Json.FromString("openspine-mesh-query/v1"));
+    Json.Set(root,"sourceSha256",Json.FromString(hash));Json.Set(root,"modelSha256",Json.FromString(Crypto.Sha256(P.Encode(m))));
+    Json.Set(root,"clip",Json.FromString(clip));Json.Set(root,"time",Json.FromF64(time));
+    Json.Set(root,"skin",Json.FromString(m.ActiveSkin));Json.Set(root,"total",Json.FromI64(total));
+    Json.Set(root,"offset",Json.FromI64(offset));
+    if(offset+limit<total){Json.Set(root,"nextOffset",Json.FromI64(offset+limit));}
+    else{Json.Set(root,"nextOffset",Json.Null());}
+    const poses=P.Evaluate(m,c,time);const order=P.VisibleAttachmentOrderAt(m,c,time);
+    for i in first..last{
+        const mesh=m.Meshes[i];var visible=false;
+        for j in 0..order.Len(){if(order[j].Id==mesh.Id){visible=true;break;}}
+        const positions=Skin.TransformMeshDeformed(poses,mesh,P.SampleDeform(m,mesh.Id,c,time));
+        if(!positions.Ok||positions.Points.Len()!=mesh.Vertices.Len()){return Fail("cannot evaluate mesh");}
+        const info=Describe(mesh,positions.Points,visible);Json.Set(info,"hasDeform",Json.FromBool(P.HasDeform(m,mesh.Id)));
+        if(id==""){Json.Push(rows,info);}
+        else{
+            Json.Set(root,"mesh",info);var stop=offset+limit;if(stop>total){stop=total;}
+            for j in offset..stop{Json.Push(rows,Vertex(m,mesh,j,positions.Points[j]));}
+        }
+    }
+    Json.Set(root,"records",rows);return new Result{Error:"",Text:Json.Stringify(root)};
+}
+
+// Topology is pose-independent. A continuation is valid only for this SPX.
+pub fn Triangles(path:string,id:string,offset:int32,limit:int32,expected:string)->Result{
+    if(offset<0||offset>2048||limit<1||limit>32){return Fail("offset 0..2048 and limit 1..32 required");}
+    if(offset>0&&expected==""){return Fail("source SHA-256 required for continuation");}
+    const r=Read(path);if(r.Error!=""){return r;}
+    const hash=Crypto.Sha256(r.Text);if(expected!=""&&hash!=expected){return Fail("source SHA-256 mismatch");}
+    const decoded=P.Decode(r.Text);if(!decoded.Ok){return Fail(decoded.Error);}
+    const i=Edit.FindMesh(decoded.Value,id);if(i<0){return Fail("unknown mesh ID");}
+    const mesh=decoded.Value.Meshes[i];const total=mesh.Indices.Len()/3;
+    if(offset>total){return Fail("offset beyond end");}
+    const root=Json.Object();const rows=Json.Array();var end=offset+limit;
+    Json.Set(root,"schema",Json.FromString("openspine-triangles/v1"));
+    Json.Set(root,"sourceSha256",Json.FromString(hash));Json.Set(root,"mesh",Json.FromString(id));
+    Json.Set(root,"total",Json.FromI64(total));Json.Set(root,"offset",Json.FromI64(offset));
+    Json.Set(root,"hasMetadata",Json.FromBool(P.MeshMetadataIndex(decoded.Value,id)>=0));
+    Json.Set(root,"hasDeform",Json.FromBool(P.HasDeform(decoded.Value,id)));
+    if(end<total){Json.Set(root,"nextOffset",Json.FromI64(end));}
+    else{end=total;Json.Set(root,"nextOffset",Json.Null());}
+    for j in offset..end{
+        const row=Json.Object();Json.Set(row,"triangle",Json.FromI64(j));
+        Json.Set(row,"a",Json.FromI64(mesh.Indices[j*3]));
+        Json.Set(row,"b",Json.FromI64(mesh.Indices[j*3+1]));
+        Json.Set(row,"c",Json.FromI64(mesh.Indices[j*3+2]));Json.Push(rows,row);
+    }
+    Json.Set(root,"records",rows);return new Result{Error:"",Text:Json.Stringify(root)};
+}
+
+// Blank names force an explicit choice. Remove rows that require no change.
+pub fn Worksheet(path:string,output:string,expected:string)->string{
+    if(!output.EndsWith(".json")||output.AsBytes().Len()>4096){return "expected new .json worksheet";}
+    const r=Read(path);if(r.Error!=""){return r.Error;}
+    if(expected!=Crypto.Sha256(r.Text)){return "source SHA-256 mismatch";}
+    const decoded=P.Decode(r.Text);if(!decoded.Ok){return decoded.Error;}
+    const m=decoded.Value;if(m.Meshes.Len()==0||m.Meshes.Len()>64){return "worksheet requires 1..64 meshes";}
+    const doc=Json.Object();Json.Set(doc,"schema",Json.FromString("openspine-agent-batch/v1"));
+    Json.Set(doc,"expectedSourceSha256",Json.FromString(expected));const ops=Json.Array();
+    for i in 0..m.Meshes.Len(){
+        const mesh=m.Meshes[i];const row=Json.Object();
+        Json.Set(row,"op",Json.FromString("rename-mesh"));Json.Set(row,"id",Json.FromString(mesh.Id));
+        Json.Set(row,"oldName",Json.FromString(mesh.Name));Json.Set(row,"name",Json.FromString(""));
+        Json.Push(ops,row);
+    }
+    Json.Set(doc,"operations",ops);const text=Json.Stringify(doc);
+    if(text.AsBytes().Len()>65536){return "worksheet exceeds batch budget";}
+    if(!Json.AsBool(Json.Get(Sys.FsWriteTextNewAtomic(output,text),"ok"))){return "new worksheet write failed";}
+    return "";
+}

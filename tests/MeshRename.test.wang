@@ -1,0 +1,64 @@
+import "../src/Batch.wang" as Batch;
+import "../src/Edit.wang" as Edit;
+import "../runtime/src/Project.wang" as Project;
+import FileSystem;
+
+fn Rig()->string{
+    const base=Edit.EnableAssetCatalog(Project.NewSample());Assert(base.Ok);
+    const asset=Edit.RegisterAsset(base.Value,"11111111111111111111111111111111","Art/Cloth.png",base.Value.AssetRevision);
+    Assert(asset.Ok);
+    const a=Edit.SetMesh(asset.Value,Edit.SampleMesh("A","Cloth","Art/Cloth.png",0,1));Assert(a.Ok);
+    const b=Edit.SetMesh(a.Value,Edit.SampleMesh("B","Edge","Art/Cloth.png",0,1));Assert(b.Ok);
+    const keyed=Edit.SetDeformKey(b.Value,0,"A",0.5,0,false,[1.0,2.0,3.0,4.0,5.0,6.0,7.0,8.0]);
+    Assert(keyed.Ok);return Project.Encode(keyed.Value);
+}
+fn Request(source:string,rows:string)->string{
+    return r#"{"schema":"openspine-agent-batch/v1","expectedSourceSha256":""#+Crypto.Sha256(source)+r#"","operations":["#+rows+"]}";
+}
+fn Rename()->string{return r#"{"op":"rename-mesh","id":"A","oldName":"Cloth","name":"左翼 ✨"}"#;}
+@Test
+fn MeshLabelsPreserveBindingsAndGeometry(){
+    const source=Rig();
+    const rows=Rename()+r#",{"op":"rename-mesh","id":"B","oldName":"Edge","name":"Cloth"}"#;
+    const req=Request(source,rows);
+    const plan=Batch.Plan(source,req);AssertEq(plan.Error,"");Assert(plan.Ok);
+    AssertEq(plan.Operations.Len(),2);AssertEq(plan.Operations[0],"mesh:A Cloth -> 左翼 ✨");
+    const expected=source.Replace("mesh\tA\tCloth\t","mesh\tA\t左翼 ✨\t").Replace("mesh\tB\tEdge\t","mesh\tB\tCloth\t");
+    AssertEq(plan.ModelText,expected);
+    AssertEq(Project.AttachmentAssetGuid(Project.Decode(plan.ModelText).Value,"A"),"11111111111111111111111111111111");
+    Assert(!Batch.Plan(plan.ModelText,req).Ok);
+    const mixed=Batch.Plan(source,Request(source,Rename()+r#",{"op":"rename-bone","bone":"Wing","name":"WingBone"}"#));
+    Assert(mixed.Ok);AssertEq(Project.Decode(mixed.ModelText).Value.Meshes[0].Name,"左翼 ✨");
+}
+@Test
+fn MeshLabelConflictDiscardsWholePlan(){
+    const source=Rig();
+    const bad=Batch.Plan(source,Request(source,Rename()+","+Rename()));
+    Assert(!bad.Ok);AssertEq(bad.FailedIndex,1);AssertEq(bad.ModelText,"");AssertEq(bad.Operations.Len(),0);
+    for row in [Rename().Replace("Cloth","Other"),Rename().Replace("左翼 ✨","Edge"),
+        Rename().Replace("左翼 ✨","Cloth"),Rename().Replace("左翼 ✨","   "),
+        Rename().Replace("左翼 ✨",r#"a\u000ab"#),Rename().Replace("oldName","path"),
+        Rename().Replace(r#""id":"A""#,r#""id":"Z""#),Rename().Replace(r#""id":"A""#,r#""id":"A","id":"B""#),
+        Rename().Replace(r#""左翼 ✨""#,"1")]{
+        const plan=Batch.Plan(source,Request(source,row));
+        Assert(!plan.Ok);AssertEq(plan.FailedIndex,0);AssertEq(plan.ModelText,"");
+    }
+    var name="";for i in 0..42{name+="翼";}
+    Assert(Batch.Plan(source,Request(source,Rename().Replace("左翼 ✨",name+"12"))).Ok);
+    Assert(!Batch.Plan(source,Request(source,Rename().Replace("左翼 ✨",name+"翼"))).Ok);
+}
+@Test
+fn ReviewedMeshPlanRefusesChangedRequestAndExistingOutput(){
+    const dir=FileSystem.temp_dir("openspine-mesh-rename");
+    const input=FileSystem.join(dir,"Source.spx");const request=FileSystem.join(dir,"Edit.json");
+    const out=FileSystem.join(dir,"Result.spx");const src=Rig();const text=Request(src,Rename());
+    FileSystem.write_text(input,src);FileSystem.write_text(request,text);
+    const plan=Batch.PlanFile(input,request);Assert(plan.Ok);Assert(!FileSystem.exists(out));
+    FileSystem.write_text(request,text.Replace("左翼","右翼"));
+    Assert(!Batch.Publish(input,request,out,plan.PlanSha256).Ok);Assert(!FileSystem.exists(out));
+    FileSystem.write_text(request,text);
+    Assert(Batch.Publish(input,request,out,plan.PlanSha256).Ok);
+    Assert(!Batch.Publish(input,request,out,plan.PlanSha256).Ok);
+    AssertEq(FileSystem.read_text(out),plan.ModelText);AssertEq(FileSystem.read_text(input),src);
+    FileSystem.grant("delete");FileSystem.remove_all(dir);FileSystem.revoke("delete");
+}

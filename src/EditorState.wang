@@ -957,7 +957,21 @@ pub fn CanAgentBatch()->bool{return !self.Playing&&!self.CameraDragging&&!self.K
 pub fn ReviewAgentBatch(request:string)->Batch.PlanResult{return Batch.Plan(Project.Encode(self.Model),request);}
 pub fn CommitAgentBatch(request:string,expectedPlan:string)->bool{
     if(!self.CanAgentBatch()){self.Status="Batch unavailable while editing or playing";return false;}
-    const planned=self.ReviewAgentBatch(request);if(!planned.Ok){self.Status=planned.Error;return false;}
+    return self.CommitPlannedBatch(self.ReviewAgentBatch(request),expectedPlan);
+}
+// An older file may be canonically equivalent but byte-distinct. Bind the
+// reviewed raw digest and require the live model to still match that source.
+pub fn CommitAgentSource(source:string,request:string,expectedPlan:string)->bool{
+    if(!self.CanAgentBatch()){self.Status="Batch unavailable while editing or playing";return false;}
+    const live=Project.Encode(self.Model);
+    if(live!=source){
+        const original=Project.Decode(source);
+        if(!original.Ok||Project.Encode(original.Value)!=live){self.Status="Live project changed. Review again.";return false;}
+    }
+    return self.CommitPlannedBatch(Batch.Plan(source,request),expectedPlan);
+}
+fn CommitPlannedBatch(planned:Batch.PlanResult,expectedPlan:string)->bool{
+    if(!planned.Ok){self.Status=planned.Error;return false;}
     if(planned.PlanSha256!=expectedPlan){self.Status="Reviewed batch changed; review again";return false;}
     const decoded=Project.Decode(planned.ModelText);if(!decoded.Ok){self.Status=decoded.Error;return false;}
     // Exactly one normal history entry: no intermediate model or selection

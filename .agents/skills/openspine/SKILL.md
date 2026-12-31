@@ -39,6 +39,18 @@ description: Develop or automate the OpenSpine Wang-native 2D skeleton editor an
    copy. A local ad hoc seal supplies no publisher identity or notarization.
    Ship only the NTFS-tested Windows MSI. Cross-host PE digests may differ.
 
+## Agent mesh and parameter edits
+
+Read [Agent modeling](../../../docs/AgentModeling.md) and
+[batch fields](../../../docs/AgentBatch.md). Start with query-meshes, then
+page only the needed vertices or query-triangles against the same sourceSha256.
+Inspect observe-mesh at the target pose before editing. Recheck the texture
+separately. Keep mesh IDs stable. Bind and paint before baking shapes.
+Use the adjacent .spx.agent.json for manual desktop review or plan-batch
+and apply-batch for a new sibling file. Never auto-approve a changed digest.
+Test only the affected modules and the relevant transaction or export path.
+For a shape key change compare sampled positions, not just a count of keys.
+
 ## Editable Spine handoff
 
 Follow the [project guide](../../../docs/SpineProject.md). Use CWANG=0 without

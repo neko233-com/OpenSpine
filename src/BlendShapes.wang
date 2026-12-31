@@ -1,0 +1,174 @@
+// SPX mode 0 stores one local additive XY pair per canonical influence.
+// Resolve sparse vertex addresses once, then mix in declaration order.
+// Skinning applies bone weights later. Never multiply by them here.
+import "../runtime/src/Project.wang" as P;
+import "./JsonFields.wang" as F;
+import FileSystem;
+import JsonWire;
+import Utf8;
+
+pub class Result{Error:string;Text:string;}
+class Delta{Offset:int32;X:float64;Y:float64;}
+class Shape{Id:string;Mesh:int32;Deltas:[Delta];}
+class Frame{Time:float64;Step:bool;Weights:[float64];}
+
+fn Reject(reason:string)->Result{return new Result{Error:reason,Text:""};}
+fn After(s:JsonWire.Scan,i:int32)->int32{
+    const end=F.Next(s,i);
+    if(F.Kind(s,end)=="comma"){return end+1;}
+    return end;
+}
+fn Index(s:JsonWire.Scan,at:int32,limit:int32)->int32{
+    const z=F.Numeric(s,at,-1.0);
+    if(!z.Ok||z.Value<0.0||z.Value>=(limit as float64)){return -1;}
+    const i=z.Value as int32;
+    if((i as float64)!=z.Value){return -1;}
+    return i;
+}
+fn Expand(s:JsonWire.Scan,at:int32,mesh:P.MeshSlot)->[Delta]{
+    if(F.Kind(s,at)!="array_start"){return [];}
+    var offsets:[int32]=[0];
+    for i in 0..mesh.Vertices.Len(){offsets.Push(offsets[i]+2*mesh.Vertices[i].Influences.Len());}
+    var used:Map<int32,bool> = Map.New();
+    var out:[Delta]=[];var i=at+1;
+    while(F.Kind(s,i)!="array_end"){
+        const d=F.Object(s,i,"vertex|influence|x|y|weight");
+        if(!d.Ok||F.FieldAt(d,"x")<0||F.FieldAt(d,"y")<0){return [];}
+        const vertex=Index(s,F.FieldAt(d,"vertex"),mesh.Vertices.Len());
+        if(vertex<0){return [];}
+        const x=F.Numeric(s,F.FieldAt(d,"x"),0.0);
+        const y=F.Numeric(s,F.FieldAt(d,"y"),0.0);
+        const mask=F.Numeric(s,F.FieldAt(d,"weight"),1.0);
+        if(!x.Ok||!y.Ok||!mask.Ok||mask.Value<0.0||mask.Value>1.0){return [];}
+        const size=mesh.Vertices[vertex].Influences.Len();
+        var start=0;var end=size;
+        const influence=F.FieldAt(d,"influence");
+        if(influence>=0){
+            start=Index(s,influence,size);
+            if(start<0){return [];}
+            end=start+1;
+        }
+        for j in start..end{
+            const offset=offsets[vertex]+2*j;
+            if(used.Has(offset)){return [];}
+            used.Set(offset,true);
+            out.Push(new Delta{Offset:offset,X:x.Value*mask.Value,Y:y.Value*mask.Value});
+        }
+        i=After(s,i);
+    }
+    return out;
+}
+fn Weights(s:JsonWire.Scan,at:int32,shapes:[Shape])->[float64]{
+    const fields=F.Object(s,at,"*");
+    if(!fields.Ok||fields.Value.Len()>shapes.Len()){return [];}
+    var values:[float64]=[];
+    for i in 0..shapes.Len(){values.Push(0.0);}
+    for i in 0..fields.Value.Len(){
+        const field=fields.Value[i];var index= -1;
+        for j in 0..shapes.Len(){if(shapes[j].Id==field.Name){index=j;break;}}
+        const w=F.Numeric(s,field.Value,0.0);
+        if(index<0||!w.Ok||w.Value<0.0||w.Value>1.0){return [];}
+        values[index]=w.Value;
+    }
+    return values;
+}
+
+pub fn Bake(source:string,request:string)->Result{
+    const raw=request.AsBytes();
+    if(raw.Len()==0||raw.Len()>65536||Utf8.first_error(raw)>=0){return Reject("invalid blend request size or UTF-8");}
+    const s=JsonWire.scan_window(raw,0,raw.Len(),65536,8,8192);
+    if(!s.ok){return Reject("invalid blend request JSON");}
+    const root=F.Object(s,0,"version|clip|shapes|frames|expectedSourceSha256");
+    const clip=F.Text(s,F.FieldAt(root,"clip"));
+    const shapesAt=F.FieldAt(root,"shapes");const framesAt=F.FieldAt(root,"frames");
+    if(!root.Ok||F.Raw(s,F.FieldAt(root,"version"))!="1"||clip==""||
+       F.Kind(s,shapesAt)!="array_start"||F.Kind(s,framesAt)!="array_start"){return Reject("expected blend request v1");}
+    const base=P.Decode(source);if(!base.Ok){return Reject(base.Error);}
+    const guard=F.FieldAt(root,"expectedSourceSha256");
+    if(guard>=0&&F.Text(s,guard)!=Crypto.Sha256(source)){return Reject("stale blend source");}
+    const m=base.Value;const ci=m.Clips.Len();
+    if(ci>=32){return Reject("clip limit");}
+    for i in 0..ci{if(m.Clips[i].Name==clip){return Reject("blend clip already exists");}}
+
+    var targets:[int32]=[];var shapes:[Shape]=[];
+    var expanded=0;var perFrame=0;var pos=shapesAt+1;
+    while(F.Kind(s,pos)!="array_end"){
+        const shape=F.Object(s,pos,"id|mesh|deltas");
+        const id=F.Text(s,F.FieldAt(shape,"id"));const mesh=F.Text(s,F.FieldAt(shape,"mesh"));
+        if(!shape.Ok||id==""||id.AsBytes().Len()>128||shapes.Len()>=64){return Reject("invalid shape or shape limit");}
+        for j in 0..shapes.Len(){if(shapes[j].Id==id){return Reject("duplicate shape id");}}
+        var mi= -1;
+        for j in 0..m.Meshes.Len(){if(m.Meshes[j].Id==mesh){mi=j;break;}}
+        if(mi<0){return Reject("unknown mesh for "+id);}
+        const deltas=Expand(s,F.FieldAt(shape,"deltas"),m.Meshes[mi]);
+        if(deltas.Len()==0){return Reject("empty, invalid or overlapping deltas for "+id);}
+        expanded+=deltas.Len();
+        var seen=false;
+        for j in 0..targets.Len(){if(targets[j]==mi){seen=true;break;}}
+        if(!seen){targets.Push(mi);perFrame+=P.DeformSize(m.Meshes[mi]);}
+        shapes.Push(new Shape{Id:id,Mesh:mi,Deltas:deltas});
+        pos=After(s,pos);
+    }
+    if(shapes.Len()==0){return Reject("expected shapes");}
+
+    var frames:[Frame]=[];var scalars=0;
+    for j in 0..m.DeformKeys.Len(){scalars+=m.DeformKeys[j].Values.Len();}
+    pos=framesAt+1;
+    while(F.Kind(s,pos)!="array_end"){
+        const count=frames.Len()+1;
+        if(count>256||count*targets.Len()+m.DeformKeys.Len()>1024||scalars+count*perFrame>32768||
+           count*expanded>262144){return Reject("blend frame, key, scalar or work budget exceeded");}
+        const frame=F.Object(s,pos,"time|step|weights");
+        const time=F.Numeric(s,F.FieldAt(frame,"time"),-1.0);
+        if(!frame.Ok||!time.Ok||(count==1&&time.Value!=0.0)||(count>1&&time.Value<=frames[count-2].Time)){
+            return Reject("expected increasing frame times from zero");
+        }
+        const step=F.FieldAt(frame,"step");
+        if(step>=0&&F.Raw(s,step)!="true"&&F.Raw(s,step)!="false"){return Reject("invalid step flag");}
+        const weights=Weights(s,F.FieldAt(frame,"weights"),shapes);
+        if(weights.Len()!=shapes.Len()){return Reject("unknown shape or invalid frame weights");}
+        frames.Push(new Frame{Time:time.Value,Step:F.Raw(s,step)=="true",Weights:weights});
+        pos=After(s,pos);
+    }
+    if(frames.Len()<2){return Reject("expected at least two frames");}
+    m.Clips.Push(new P.Clip{Name:clip,Duration:frames[frames.Len()-1].Time,Keys:[]});
+    for i in 0..targets.Len(){
+        const mi=targets[i];const mesh=m.Meshes[mi];
+        for j in 0..frames.Len(){
+            const frame=frames[j];const values=P.DeformNeutral(mesh,0);
+            for k in 0..shapes.Len(){
+                const shape=shapes[k];const weight=frame.Weights[k];
+                if(shape.Mesh!=mi||weight==0.0){continue;}
+                for q in 0..shape.Deltas.Len(){
+                    const delta=shape.Deltas[q];
+                    values[delta.Offset]+=delta.X*weight;
+                    values[delta.Offset+1]+=delta.Y*weight;
+                }
+            }
+            m.DeformKeys.Push(new P.DeformKey{ClipIndex:ci,MeshId:mesh.Id,Time:frame.Time,Mode:0,Step:frame.Step,Values:values});
+        }
+    }
+    const error=P.Validate(m);if(error!=""){return Reject(error);}
+    const encoded=P.Encode(m);
+    if(encoded==""||!P.Decode(encoded).Ok){return Reject("blend result failed SPX round trip");}
+    return new Result{Error:"",Text:encoded};
+}
+
+fn Directory(path:string)->string{
+    const b=path.AsBytes();var at=0;
+    for i in 0..b.Len(){if(b[i]==47||b[i]==92){at=i+1;}}
+    return b.Slice(0,at).AsString();
+}
+pub fn Run(path:string,request:string,output:string)->string{
+    if(path.AsBytes().Len()>4096||request.AsBytes().Len()>4096||output.AsBytes().Len()>4096||
+       !path.EndsWith(".spx")||!request.EndsWith(".json")||!output.EndsWith(".spx")||
+       Directory(path)!=Directory(output)){return "expected SPX, blend JSON and new same-directory SPX";}
+    const source=FileSystem.read_byte_buf_limited(path,1048576);
+    const data=FileSystem.read_byte_buf_limited(request,65536);
+    if(!source.ok||!data.ok){return "blend source or request read failed";}
+    const baked=Bake(source.data.AsString(),data.data.AsString());
+    if(baked.Error!=""){return baked.Error;}
+    const write=Sys.FsWriteTextNewAtomic(output,baked.Text);
+    if(!Json.AsBool(Json.Get(write,"ok"))){return "new blend output failed: "+Json.AsString(Json.Get(write,"kind"));}
+    return "";
+}

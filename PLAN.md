@@ -7,6 +7,16 @@ fixtures are original synthetic bounded data.
 
 ## Current source verification
 
+[Agent modeling](docs/AgentModeling.md) adds alpha-based meshes, sampled
+vertex and triangle pages, rendered inspection, binding and brush edits,
+sparse shape baking, parameter rigs and motion3 parameter sampling. The
+desktop Agent panel reviews adjacent requests as a single undoable change.
+Targeted Wang 1.1.0 CWANG=0 VM and macOS native checks included rejection of
+stale plans and invalid topology. The memory-surface probe covered controls.
+The synthetic four-operation batch survived a 4.3 runtime binary round trip
+with three bones, three clips and deformation keys. Live shared sessions,
+full Cubism models and GPU inspection remain open. No installer refresh.
+
 [Spine 4.3 exchange](docs/SpineProject.md) runs in Wang without an editor.
 Equal-length animation renames preserve unrelated payload bytes in three
 public 4.3.00 projects. The hero sample also supports digest-bound changes

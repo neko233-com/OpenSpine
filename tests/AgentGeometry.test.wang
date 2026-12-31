@@ -1,0 +1,57 @@
+import "../src/Batch.wang" as Batch;
+import "../src/AgentMeshes.wang" as Mesh;
+import "../src/Mcp.wang" as Mcp;
+import "../runtime/src/Project.wang" as P;
+import "../runtime/src/Skinning.wang" as Skin;
+import FileSystem;
+
+fn Plan(ops:string)->Batch.PlanResult{
+    const src=FileSystem.read_byte_buf_limited("examples/ClockworkBirdMesh.spx",1048576).data.AsString();
+    return Batch.Plan(src,r#"{"schema":"openspine-agent-batch/v1","expectedSourceSha256":""#+Crypto.Sha256(src)+r#"","operations":["#+ops+"]}");
+}
+@Test
+fn LocalWeightsAndBrush(){
+    const exact=r#"{"op":"set-vertex-weights","id":"mesh-01","vertex":0,"bindings":[{"bone":"Wing","weightUnits":300000},{"bone":"Body","weightUnits":700000}]}"#;
+    const brush=r#"{"op":"paint-weights","id":"mesh-01","bone":"Wing","mode":"add","samples":[{"vertex":0,"weightUnits":50000}]}"#;
+    const plan=Plan(exact+","+brush);AssertEq(plan.Error,"");
+    const d=P.Decode(plan.ModelText);Assert(d.Ok);
+    const vertices=d.Value.Meshes[0].Vertices;AssertEq(vertices[0].Influences[1].WeightUnits,350000);
+    AssertEq(vertices[1].Influences[0].WeightUnits,250000);
+    const point=Skin.EvaluateMesh(d.Value,0,-1,0.0);Assert(point.Ok);
+    Assert(Math.Abs(point.Points[0].X-2.0)<0.000001);
+    Assert(Plan(exact+","+brush.Replace("add","erase")).Ok);
+    Assert(!Plan(exact.Replace("300000","299999")).Ok);
+    Assert(!Plan(exact.Replace("Body","Wing")).Ok);
+    Assert(!Plan(brush.Replace("50000}",r#"50000},{"vertex":0,"weightUnits":1}"#)).Ok);
+    Assert(!Plan(brush.Replace("add","replace")).Ok);
+}
+@Test
+fn LocalTopologyAndPagination(){
+    const vertex=r#"{"op":"append-vertex","id":"mesh-01","bone":"Body","x":20,"y":10,"u":1,"v":1}"#;
+    const face=r#"{"op":"set-triangle","id":"mesh-01","triangle":1,"a":1,"b":3,"c":2}"#;
+    const remove=r#"{"op":"remove-vertex","id":"mesh-01","vertex":3}"#;
+    const move=r#"{"op":"set-vertex","id":"mesh-01","vertex":0,"x":3,"y":1,"u":0.1,"v":0}"#;
+    const ops=vertex+","+face;
+    const plan=Plan(ops);AssertEq(plan.Error,"");
+    const failed=Plan(ops+","+remove);Assert(!failed.Ok);AssertEq(failed.FailedIndex,2);AssertEq(failed.ModelText,"");
+    Assert(!Plan(vertex+","+face.Replace(r#""b":3"#,r#""b":4"#)).Ok);
+    const revised=Plan(ops+r#",{"op":"remove-triangle","id":"mesh-01","triangle":1},"#+remove+","+move);
+    AssertEq(revised.Error,"");
+    const m=P.Decode(revised.ModelText);Assert(m.Ok);AssertEq(m.Value.Meshes[0].Vertices.Len(),3);
+    AssertEq(m.Value.Meshes[0].Vertices[0].Influences[0].X,3.0);
+    const dir=FileSystem.temp_dir("agent-topology");const path=FileSystem.join(dir,"Rig.spx");
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteTextNewAtomic(path,plan.ModelText),"ok")));
+    const page=Mesh.Triangles(path,"mesh-01",0,1,"");AssertEq(page.Error,"");
+    Assert(page.Text.Contains(r#""nextOffset":1"#));
+    Assert(Mesh.Triangles(path,"mesh-01",1,1,"").Error!="");
+    Assert(Mesh.Triangles(path,"mesh-01",1,1,"stale").Error!="");
+    const last=Mesh.Triangles(path,"mesh-01",1,1,plan.ResultSha256);
+    AssertEq(last.Error,"");Assert(last.Text.Contains(r#""b":3"#));Assert(last.Text.Contains(r#""nextOffset":null"#));
+    FileSystem.grant("delete");FileSystem.remove_all(dir);FileSystem.revoke("delete");
+}
+@Test
+fn McpTriangleContract(){
+    const request=r#"{"jsonrpc":"2.0","method":"tools/call","id":2,"params":{"name":"openspine_query_triangles","arguments":{"path":"examples/ClockworkBirdMesh.spx","mesh":"mesh-01","limit":1}}}"#;
+    Assert(Mcp.Dispatch(request).Contains("openspine-triangles/v1"));
+    Assert(Mcp.Dispatch(request.Replace("mesh-01","absent")).Contains("unknown mesh ID"));
+}

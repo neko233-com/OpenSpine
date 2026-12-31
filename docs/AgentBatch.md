@@ -33,6 +33,16 @@ Supported exact op fields (besides `op`):
 
 | Operation | Required fields |
 | --- | --- |
+| rename-mesh | id, oldName, name |
+| auto-weight / bake-shapes | request (inline object) |
+| apply-parameters | rig, values (inline objects) |
+| set-vertex-weights | id, vertex, bindings (array of {bone or boneGuid, weightUnits}) |
+| paint-weights | id, bone or boneGuid, mode (add or erase), samples (array of {vertex, weightUnits}) |
+| set-vertex | id, vertex, x, y, u, v |
+| append-vertex | id, bone or boneGuid, x, y, u, v |
+| remove-vertex | id, vertex |
+| set-triangle | id, triangle, a, b, c |
+| remove-triangle | id, triangle |
 | enable-bone-guids | none |
 | rename-bone-guid | guid, oldName, name |
 | move-bone-world | guid, parentGuid, xHex, yHex |
@@ -51,6 +61,25 @@ Supported exact op fields (besides `op`):
 | set-curve | clip, bone, time, channel (x/y/rotation), x1, y1, x2, y2 |
 | remove-curve | clip, bone, time, channel |
 | rename-asset-reference | guid, revision, oldPath, newPath |
+
+[Mesh review and modeling](AgentModeling.md) uses the same request on disk and
+in the desktop Agent panel. [Bird](../examples/Agent/Bird.batch.json) combines
+binding, renaming, deformation and parameter animation. At most four operations
+per batch may be auto-weight, bake-shapes or apply-parameters in total. Embed
+objects directly. A nested digest refers to the exact input for that step,
+the original bytes at index zero and the canonical candidate thereafter.
+For auto-weight, put the operation first to reuse the outer digest.
+
+Mesh IDs stay stable across label changes. Provide the exact old label and a
+distinct new name of 1–128 UTF-8 bytes without ASCII controls. Vertex and
+triangle indices are zero-based and refer to the candidate at each step.
+Use setup world coordinates for x/y. A new triangle uses the current triangle
+count as its index. Remove incident triangles before deleting a vertex.
+Existing deformation keys protect geometry and weights. Topology metadata
+also prevents adding or deleting vertices or changing triangles.
+[Wing](../examples/Agent/Wing.batch.json) binds 1–4 distinct bones with
+positive integer weights totaling 1000000, then paints a sparse selection.
+Brush amounts are 1–1000000 per distinct vertex.
 
 Names refer to the state **after preceding operations**. A bone's numeric
 parent/index references stay consistent through rename or valid parent-first
@@ -101,8 +130,9 @@ success). Run `python3 tools/VerifyBatch.py <built-native-openspine>`.
 
 ## Live Dev review and one history entry (native macOS gate)
 
-The regular Release executable has no batch review UI or Dev request
-ingress. In an authenticated, isolated Dev session, inspect the current
+The stock desktop Agent button reads only an adjacent request after an
+explicit click. See [manual review](AgentModeling.md). The Dev inspector
+remains separate. In an authenticated, isolated Dev session, inspect the current
 canonical `modelSha256`, create the request using that hash, and stage only
 the fixed private `data/BatchRequest.json` under the exact supervisor
 `status.run` directory. The network inspector never accepts a filesystem

@@ -29,6 +29,17 @@ The import data is in `build/fox/Spine/Project.json` with a sibling `images/` fo
 
 Edit [Nova](examples/Atelier/Nova.opfx) in the standalone particle inspector. The browser preview sends pose and material controls to a local Wang renderer. These tools run from source.
 
+## Review a mesh before editing it
+
+![Moon fox in context and as an isolated textured wireframe](docs/MeshReview.png)
+
+The current source builds this mesh from [one PNG](examples/Atelier/Fox.png) with
+237 vertices and 406 triangles under a 256-vertex budget. Inspect a sampled pose,
+adjust individual weights and bake expressions or parameter motion. The desktop
+**Agent** panel lets you review a batch and undo it in one step.
+
+[Reproduce the review with the CLI or MCP](docs/AgentModeling.md) · [Example batch](examples/Agent/Bird.batch.json) · [Transaction format](docs/AgentBatch.md)
+
 ## From vector artwork to Spine 4.3 import data
 
 ![Luna, a gold and turquoise moth animated from bound Bézier paths](docs/Atelier/Luna.gif)

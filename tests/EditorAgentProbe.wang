@@ -1,0 +1,50 @@
+// Run in a fresh working directory with the pinned fonts/ directory.
+// Uses only the stock desktop's memory surface and registered controls.
+import FileSystem;
+import Input;
+import "../src/Desktop.wang" as Desktop;
+import "../src/Editor.wang" as App;
+import "../src/EditorState.wang" as State;
+import "../runtime/src/Project.wang" as Project;
+
+fn Key(seq:int64,usage:int32,modifiers:int32)->Input.InputEvent{
+    return new Input.InputEvent{Kind:5,Flags:0,Modifiers:modifiers,Sequence:seq,
+        TimeMicros:seq,XQ8:0,YQ8:0,A:usage,B:0,C:0,D:0,Text:""};
+}
+fn Target(view:Desktop.Ui,id:string)->string{
+    for i in 0..view.hits.Len(){
+        const h=view.hits[i];
+        if(h.id==id){return view.At(h.x+h.w/2,h.y+h.h/2).AsBytes().AsString();}
+    }
+    return "";
+}
+fn main(){
+    const path="Rig.spx";const state=State.Create();const initial=Project.Encode(state.Model);
+    const ops=r#"{"op":"rename-bone","bone":"Wing","name":"Wing2"},{"op":"set-key","clip":"Flap","bone":"Wing2","time":0.5,"x":30,"y":4,"rotation":20},{"op":"set-step","clip":"Flap","bone":"Wing2","time":0.5,"mask":2}"#;
+    const batch=r#"{"schema":"openspine-agent-batch/v1","expectedSourceSha256":""#+Crypto.Sha256(initial)+r#"","operations":["#+ops+"]}";
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteTextNewAtomic(path,initial),"ok")));
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteTextNewAtomic(path+".agent.json",batch),"ok")));
+    const view=Desktop.Memory(840,580);Assert(!view.close);
+    const preview=App.NewPreview();
+    const packet=Input.Encode(1,0,0,[Key(1,41,0),Key(2,79,0),Key(3,29,2),Key(4,28,2)]);
+    Assert(packet.Ok&&view.host.Replay(packet.Data));
+    App.Draw(view,state,path,preview);AssertEq(Target(view,"agentReview"),"");
+    preview.Review.Enabled=true;App.Draw(view,state,path,preview);
+    view.key=513;view.target=Target(view,"agentReview");AssertEq(view.target,"agentReview");
+    AssertEq(App.DispatchInput(view,state,path,preview),1);Assert(preview.Review.Active);
+    App.Draw(view,state,path,preview);AssertEq(Target(view,"save"),"");AssertEq(Target(view,"agentApply"),"");
+    AssertEq(Target(view,"agentNext"),"agentNext");
+    Assert(view.PollReplay()&&view.key==27);AssertEq(App.DispatchInput(view,state,path,preview),1);Assert(!preview.Review.Active&&!state.Dirty);
+    App.Draw(view,state,path,preview);view.key=513;view.target=Target(view,"agentReview");
+    AssertEq(App.DispatchInput(view,state,path,preview),1);
+    Assert(view.PollReplay()&&view.key==39);AssertEq(App.DispatchInput(view,state,path,preview),1);Assert(preview.Review.Last());
+    App.Draw(view,state,path,preview);AssertEq(Target(view,"agentCancel"),"agentCancel");
+    view.key=513;view.target=Target(view,"agentApply");AssertEq(view.target,"agentApply");
+    AssertEq(App.DispatchInput(view,state,path,preview),1);Assert(!preview.Review.Active&&state.Dirty);
+    AssertEq(state.Model.Bones[1].Name,"Wing2");
+    Assert(view.PollReplay()&&view.key==90);AssertEq(App.DispatchInput(view,state,path,preview),1);
+    AssertEq(Project.Encode(state.Model),initial);Assert(!state.Dirty);
+    Assert(view.PollReplay()&&view.key==89);AssertEq(App.DispatchInput(view,state,path,preview),1);AssertEq(state.Model.Bones[1].Name,"Wing2");
+    AssertEq(FileSystem.read_byte_buf_limited(path,1048576).data.AsString(),initial);
+    preview.Clear(view);view.CloseMemory();Io.Println("Desktop memory review, cancellation, apply, undo and redo passed");
+}

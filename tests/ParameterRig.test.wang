@@ -1,0 +1,81 @@
+import "../src/ParameterRig.wang" as Rig;
+import "../runtime/src/Project.wang" as P;
+import "../src/Edit.wang" as Edit;
+import FileSystem;
+
+fn Read(path:string)->string{
+    const file=FileSystem.read_byte_buf_limited(path,65536);Assert(file.ok);return file.data.AsString();
+}
+fn Bird()->string{return Read("examples/ClockworkBird.spx");}
+fn Spec()->string{return Read("examples/Parameters/Bird.rig.json");}
+
+@Test
+fn PoseAndGuid(){
+    const values=Read("examples/Parameters/Bird.pose.json").AsBytes();
+    const source=Bird();const spec=Spec();
+    const shot=Rig.Build(source,spec.AsBytes(),values);AssertEq(shot.Error,"");
+    const wing=shot.Value.Bones[1];
+    AssertEq(wing.X,32.0);AssertEq(wing.Y,4.0);AssertEq(wing.Rotation,32.5);
+    AssertEq(shot.Value.Bones[2].Rotation,-30.0);
+    AssertEq(shot.Value.Clips[0].Keys[0].Rotation,-30.0);
+    const tagged=Edit.EnableBoneGuids(P.Decode(source).Value);Assert(tagged.Ok);
+    const guid=P.BoneGuid(tagged.Value,1);
+    const renamed=Edit.RenameBoneGuid(tagged.Value,guid,"Wing","WingTip");Assert(renamed.Ok);
+    const link=spec.Replace(r#""bone":"Wing""#,r#""guid":""#+guid+r#"""#);
+    const pinned=link.Replace(r#""version": 1"#,r#""version": 1,"sourceSha256":""#+Crypto.Sha256(P.Encode(renamed.Value))+r#"""#);
+    const fixed=Rig.Build(P.Encode(renamed.Value),pinned.AsBytes(),values);
+    Assert(fixed.Ok);AssertEq(P.BoneGuid(fixed.Value,1),guid);AssertEq(fixed.Value.Bones[1].Rotation,32.5);
+    Assert(!Rig.Build(P.Encode(tagged.Value),pinned.AsBytes(),values).Ok);
+}
+
+@Test
+fn ExactPiecewiseClip(){
+    const source=Bird();const spec=Spec();
+    const motion=Read("examples/Parameters/Bird.motion.json").AsBytes();
+    const result=Rig.Build(source,spec.AsBytes(),motion);AssertEq(result.Error,"");
+    const checked=P.Decode(P.Encode(result.Value));Assert(checked.Ok);
+    const m=checked.Value;AssertEq(m.Clips.Len(),2);AssertEq(m.Clips[1].Name,"Gesture");
+    AssertEq(m.Clips[1].Duration,1.0);AssertEq(m.Clips[1].Keys.Len(),10);
+    AssertEq(m.Bones[1].Rotation,0.0);
+    for t in [0.25,0.75]{
+        const pose=P.LocalPose(m,1,t,1);AssertEq(pose.Rotation,5.0);AssertEq(pose.X,35.0);AssertEq(pose.Y,4.0);
+        AssertEq(P.LocalPose(m,1,t,2).Rotation,-25.0);
+    }
+    AssertEq(P.LocalPose(m,1,0.5,1).Rotation,65.0);
+    AssertEq(P.LocalPose(m,1,0.125,1).Rotation,-20.0);
+    AssertEq(P.LocalPose(m,1,0.875,1).Rotation,-20.0);
+    AssertEq(P.LocalPose(m,0,0.5,1).Rotation,60.0);
+    Assert(!Rig.Build(P.Encode(m),spec.AsBytes(),motion).Ok);
+}
+
+@Test
+fn RejectInvalidMappingsAndRequests(){
+    const spec=Spec();const source=Bird();const empty=r#"{"values":{}}"#.AsBytes();
+    const defaults=Rig.Build(source,spec.AsBytes(),empty);Assert(defaults.Ok);
+    AssertEq(P.Encode(defaults.Value),P.Encode(P.Decode(source).Value));
+    for bad in [spec.Replace("Wing","Unknown"),spec.Replace("rotation","skew"),
+        spec.Replace("30,55","31,55"),spec.Replace("0,0],[30,55","30,0],[30,55"),
+        spec.Replace(r#""default":0"#,r#""default":31"#),spec.Replace(r#""id":"Lift""#,r#""id":"Angle""#),
+        spec.Replace(r#""bone":"Wing""#,r#""bone":"Wing","guid":"x""#),
+        spec.Replace(r#""axis":"x""#,r#""axis":"rotation""#)]{
+        Assert(!Rig.Build(source,bad.AsBytes(),empty).Ok);
+    }
+    for bad in [r#"{"values":{"Angle":31}}"#,r#"{"values":{"Angle":0,"Angle":1}}"#,
+        r#"{"values":{"Angel":0}}"#,r#"{"values":{"Lift":"0"}}"#,r#"{"values":{},"frames":[]}"#,
+        r#"{"clip":"New","frames":[{"time":0,"values":{}},{"time":0,"values":{}}]}"#,
+        r#"{"clip":"New","frames":[{"time":1,"values":{}},{"time":2,"values":{}}]}"#,
+        r#"{"clip":"New","frames":[{"time":0,"values":{}}]}"#]{
+        Assert(!Rig.Build(source,spec.AsBytes(),bad.AsBytes()).Ok);
+    }
+}
+
+@Test
+fn PublishCheckedNewProject(){
+    const tmp=FileSystem.temp_dir("openspine-parameter-rig");const path=FileSystem.join(tmp,"Sample.spx");
+    const spec="examples/Parameters/Bird.rig.json";const input="examples/ClockworkBird.spx";
+    AssertEq(Rig.Run(input,spec,"examples/Parameters/Bird.motion.json",path),"");
+    const raw=Read(path);Assert(P.Decode(raw).Ok);
+    Assert(Rig.Run(input,spec,"examples/Parameters/Bird.pose.json",path)!="");
+    AssertEq(Read(path),raw);
+    FileSystem.grant("delete");FileSystem.remove_all(tmp);FileSystem.revoke("delete");
+}

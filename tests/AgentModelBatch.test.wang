@@ -1,0 +1,29 @@
+import "../src/Batch.wang" as Batch;
+import "../src/EditorState.wang" as State;
+import "../src/EditorAgent.wang" as Agent;
+import "../runtime/src/Project.wang" as P;
+import FileSystem;
+
+@Test
+fn SharedHistoryForCompleteRigBatch(){
+    const source=FileSystem.read_byte_buf_limited("examples/ClockworkBirdMesh.spx",1048576);
+    const batch=Batch.ReadRequest("examples/Agent/Bird.batch.json");Assert(source.ok&&batch.Ok);
+    const raw=source.data.AsString();const original=P.Decode(raw);Assert(original.Ok);
+    const plan=Batch.Plan(raw,batch.Text);AssertEq(plan.Error,"");AssertEq(plan.Operations.Len(),4);
+    const dir=FileSystem.temp_dir("agent-rig");const path=FileSystem.join(dir,"Rig.spx");
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteTextNewAtomic(path,raw),"ok")));
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteTextNewAtomic(path+".agent.json",batch.Text),"ok")));
+    const state=State.Create();state.Model=original.Value;state.ResetHistory();
+    const review=Agent.Create();review.Enabled=true;Assert(review.Open(state,path));
+    AssertEq(review.PlanHash,plan.PlanSha256);
+    for i in 1..review.Pages(){review.Move(1);}
+    Assert(review.Accept(state,path));AssertEq(P.Encode(state.Model),plan.ModelText);
+    AssertEq(state.Model.Meshes[0].Name,"翼尖");AssertEq(state.Model.Meshes[0].Vertices[0].Influences.Len(),2);
+    AssertEq(state.Model.DeformKeys.Len(),3);AssertEq(state.Model.Clips[2].Name,"Gesture");
+    Assert(state.Undo());Assert(!state.CanUndo());AssertEq(P.Encode(state.Model),raw);
+    Assert(state.Redo());AssertEq(P.Encode(state.Model),plan.ModelText);
+    AssertEq(FileSystem.read_byte_buf_limited(path,1048576).data.AsString(),raw);
+    const bad=Batch.Plan(raw,batch.Text.Replace("Gesture","Flap"));
+    Assert(!bad.Ok);AssertEq(bad.FailedIndex,3);AssertEq(bad.ModelText,"");
+    FileSystem.grant("delete");FileSystem.remove_all(dir);FileSystem.revoke("delete");
+}

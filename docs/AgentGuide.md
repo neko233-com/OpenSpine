@@ -8,6 +8,7 @@
 
 | 任务 | 入口和约束 | 首选验证 |
 | --- | --- | --- |
+| 生成网格、顶点修权、参数动画和桌面审阅 | [Agent 建模手册](AgentModeling.md)，先固定 SPX 摘要，改权后再烘焙形变 | 按改动选择 AgentMeshes、AgentGeometry、AgentModelBatch 或 EditorAgent |
 | 已有 .spine 改名与网格修改、4.3 导入数据、矢量绑定和粒子换帧 | [工程手册](SpineProject.md)，禁止调用官方编辑器，按产物类型单独验收 | SpineProject.test.wang、SpineProjectMesh.test.wang、Vector.test.wang、VerifySpine43.sh |
 | Atelier 发布到普通 Spine 播放器 | [Spine43.sh 与 BlackEngine 验证](SpineDelivery.md)，仅导出受支持的单页网格，按需烘焙粒子 | verify-atelier.sh、VerifyBlackEngine.sh、CanvasTexture、Atelier |
 | 工作色彩空间与宿主对接 | [Gamma、Linear 与校准](ColorSpace.md)、[运行时](../runtime/src/ColorSpace.wang)。CLI 用 set-color-space，新建输出。MCP 用 openspine_set_color_space 的 path、output 和 space | ColorSpace、Tint、Atelier。核对 sRGB 图集和数值图不变、混合差异、复位与外部引擎证据 |

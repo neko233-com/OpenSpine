@@ -1,0 +1,181 @@
+// Bounded Cubism motion3 parameter curves -> ParameterRig frame input.
+// Format reference: Live2D/CubismSpecs, FileFormats/motion3.json.md.
+import FileSystem;
+import JsonWire;
+import Utf8;
+import "./JsonFields.wang" as F;
+
+pub class Result{Error:string;Data:string;}
+fn Failure(reason:string)->Result{return new Result{Error:reason,Data:""};}
+class Segment{
+    Kind:int32;Start:float64;End:float64;From:float64;To:float64;
+    X1:float64;Y1:float64;X2:float64;Y2:float64;
+}
+class Curve{Id:string;Parts:[Segment];Points:int32;}
+class Timeline{
+    Times:[float64];
+    // Merge sampled times and exact keys at the output's microsecond precision.
+    fn Add(time:float64)->bool{
+        const t=Math.Round(time*1000000.0)/1000000.0;
+        var at=self.Times.Len();
+        for i in 0..self.Times.Len(){
+            if(t==self.Times[i]){return true;}
+            if(t<self.Times[i]){at=i;break;}
+        }
+        if(self.Times.Len()>=128){return false;}
+        self.Times.Push(t);
+        var j=self.Times.Len()-1;
+        while(j>at){self.Times[j]=self.Times[j-1];j-=1;}
+        self.Times[at]=t;return true;
+    }
+}
+fn Decimal(x:float64)->string{
+    const n=(Math.Abs(x)*1000000.0+0.5) as int64;
+    var prefix="";if(x<0.0&&n!=0){prefix="-";}
+    const whole=prefix+ToString(n/1000000);
+    if(n%1000000==0){return whole;}
+    return whole+"."+ToString(1000000+n%1000000).Substr(1,6);
+}
+fn Label(id:string)->bool{
+    const raw=id.AsBytes();
+    if(raw.Len()==0||raw.Len()>128||Utf8.first_error(raw)>=0){return false;}
+    for i in 0..raw.Len(){if(raw[i]<32||raw[i]==127){return false;}}
+    return true;
+}
+fn Number(s:JsonWire.Scan,f:F.Fields,key:string,def:float64)->float64{
+    const value=F.Numeric(s,F.FieldAt(f,key),def);
+    if(!value.Ok){return -1.0;}
+    return Math.Round(value.Value*1000000.0)/1000000.0;
+}
+fn HasFade(s:JsonWire.Scan,f:F.Fields)->bool{
+    return Number(s,f,"FadeInTime",0.0)!=0.0||Number(s,f,"FadeOutTime",0.0)!=0.0;
+}
+fn BadCurve()->Curve{return new Curve{Id:"",Parts:[],Points:0};}
+fn ReadCurve(s:JsonWire.Scan,at:int32,duration:float64)->Curve{
+    const row=F.Object(s,at,"Target|Id|Segments|FadeInTime|FadeOutTime");
+    const id=F.Text(s,F.FieldAt(row,"Id"));
+    if(!row.Ok||!Label(id)||F.Text(s,F.FieldAt(row,"Target"))!="Parameter"||HasFade(s,row)){return BadCurve();}
+    var i=F.FieldAt(row,"Segments");
+    if(F.Kind(s,i)!="array_start"){return BadCurve();}
+    i+=1;var v:[float64]=[];
+    while(F.Kind(s,i)!="array_end"){
+        const value=F.Numeric(s,i,0.0);
+        if(!value.Ok||v.Len()>=891){return BadCurve();}
+        v.Push(Math.Round(value.Value*1000000.0)/1000000.0);i+=1;
+        if(F.Kind(s,i)=="comma"){i+=1;}
+    }
+    if(v.Len()<5||v[0]!=0.0){return BadCurve();}
+    const curve=new Curve{Id:id,Parts:[],Points:1};
+    var j=2;
+    while(j<v.Len()){
+        const kind=v[j] as int32;
+        if(v[j]!=(kind as float64)||kind<0||kind>3){return BadCurve();}
+        var stop=j+1;if(kind==1){stop+=4;}
+        if(stop+1>=v.Len()||v[stop]<=v[j-2]||v[stop]>duration){return BadCurve();}
+        const part=new Segment{Kind:kind,Start:v[j-2],From:v[j-1],End:v[stop],To:v[stop+1],X1:0.0,Y1:0.0,X2:0.0,Y2:0.0};
+        if(kind==1){
+            part.X1=v[j+1];part.Y1=v[j+2];part.X2=v[j+3];part.Y2=v[j+4];
+            if(part.Start>part.X1||part.X1>part.X2||part.X2>part.End){return BadCurve();}
+            curve.Points+=2;
+        }
+        curve.Parts.Push(part);curve.Points+=1;j=stop+2;
+    }
+    if(v[v.Len()-2]!=duration){return BadCurve();}
+    return curve;
+}
+fn Cubic(a:float64,b:float64,c:float64,d:float64,u:float64)->float64{
+    const v=1.0-u;
+    return a*v*v*v+3.0*b*v*v*u+3.0*c*v*u*u+d*u*u*u;
+}
+fn Sample(curve:Curve,time:float64,restricted:bool)->float64{
+    for i in 0..curve.Parts.Len(){
+        const p=curve.Parts[i];
+        if(time>=p.End){continue;}
+        if(p.Kind==2){return p.From;}
+        if(p.Kind==3){return p.To;}
+        if(time==p.Start){return p.From;}
+        var u=(time-p.Start)/(p.End-p.Start);
+        if(p.Kind==0){return p.From+(p.To-p.From)*u;}
+        if(!restricted){
+            // Monotone handle times guarantee a unique inverse on the segment.
+            var lower=0.0;var upper=1.0;
+            for k in 0..48{
+                u=(lower+upper)*0.5;
+                if(Cubic(p.Start,p.X1,p.X2,p.End,u)<time){lower=u;}else{upper=u;}
+            }
+        }
+        return Cubic(p.From,p.Y1,p.Y2,p.To,u);
+    }
+    return curve.Parts[curve.Parts.Len()-1].To;
+}
+pub fn Convert(data:bytes,clip:string,fps:int32)->Result{
+    if(!Label(clip)||fps<1||fps>120){return Failure("expected a clip name and 1..120 fps");}
+    if(data.Len()==0||data.Len()>65536||Utf8.first_error(data)>=0){return Failure("invalid motion3 size or UTF-8");}
+    const s=JsonWire.scan_window(data,0,data.Len(),65536,8,16384);
+    if(!s.ok){return Failure("invalid motion3 JSON or token budget");}
+    const root=F.Object(s,0,"Version|Meta|Curves|UserData");
+    if(!root.Ok||Number(s,root,"Version",-1.0)!=3.0){return Failure("expected motion3 version 3 without unsupported fields");}
+    const meta=F.Object(s,F.FieldAt(root,"Meta"),"Duration|Fps|Loop|AreBeziersRestricted|FadeInTime|FadeOutTime|CurveCount|TotalSegmentCount|TotalPointCount|UserDataCount|TotalUserDataSize");
+    const loop=F.FieldAt(meta,"Loop");const mode=F.FieldAt(meta,"AreBeziersRestricted");
+    if(!meta.Ok||HasFade(s,meta)||(loop>=0&&F.Raw(s,loop)!="false")||
+       !F.EmptyOrAbsent(s,F.FieldAt(root,"UserData"),"array")||Number(s,meta,"UserDataCount",0.0)!=0.0||Number(s,meta,"TotalUserDataSize",0.0)!=0.0){
+        return Failure("unsupported motion3 metadata, loop, fade or user data");
+    }
+    if(mode>=0&&F.Raw(s,mode)!="true"&&F.Raw(s,mode)!="false"){return Failure("invalid Bezier mode");}
+    const restricted=F.Raw(s,mode)=="true";
+    const duration=Number(s,meta,"Duration",-1.0);
+    if(duration<=0.0||Number(s,meta,"Fps",-1.0)<=0.0){return Failure("invalid motion3 duration or source fps");}
+    const grid=new Timeline{Times:[]};const rate=fps as float64;
+    for i in 0..128{
+        const t=(i as float64)/rate;if(t>=duration){break;}
+        if(!grid.Add(t)){return Failure("sample limit");}
+    }
+    if(!grid.Add(duration)){return Failure("motion3 export exceeds 128 frames");}
+    var pos=F.FieldAt(root,"Curves");
+    if(F.Kind(s,pos)!="array_start"){return Failure("expected motion3 curves array");}
+    pos+=1;var curves:[Curve]=[];var points=0;var segments=0;
+    while(F.Kind(s,pos)!="array_end"){
+        if(curves.Len()>=32){return Failure("motion3 parameter limit");}
+        const curve=ReadCurve(s,pos,duration);
+        if(curve.Id==""){return Failure("expected a complete Parameter curve with valid segments and no fade");}
+        for j in 0..curves.Len(){if(curves[j].Id==curve.Id){return Failure("duplicate parameter ID");}}
+        for j in 0..curve.Parts.Len(){
+            const p=curve.Parts[j];
+            if(!grid.Add(p.End)){return Failure("motion3 key limit");}
+            // Preserve the left limit near a jump when ParameterRig interpolates frames.
+            if(p.Kind==2||(j+1<curve.Parts.Len()&&curve.Parts[j+1].Kind==3)){
+                if(!grid.Add(p.End-0.000001)){return Failure("motion3 step limit");}
+            }
+        }
+        points+=curve.Points;segments+=curve.Parts.Len();
+        curves.Push(curve);pos=F.Next(s,pos);if(F.Kind(s,pos)=="comma"){pos+=1;}
+    }
+    if(curves.Len()==0||Number(s,meta,"CurveCount",-1.0)!=(curves.Len() as float64)||
+       Number(s,meta,"TotalSegmentCount",-1.0)!=(segments as float64)||Number(s,meta,"TotalPointCount",-1.0)!=(points as float64)){
+        return Failure("motion3 metadata counts disagree with curves");
+    }
+    var out=r#"{"clip":"#+Json.Stringify(Json.FromString(clip))+r#","frames":["#;
+    for i in 0..grid.Times.Len(){
+        if(i>0){out+=",";}
+        const t=grid.Times[i];var row=r#"{"time":"#+Decimal(t)+r#","values":{"#;
+        for j in 0..curves.Len(){
+            if(j>0){row+=",";}
+            row+=Json.Stringify(Json.FromString(curves[j].Id))+":"+Decimal(Sample(curves[j],t,restricted));
+        }
+        out+=row+"}}";
+        if(out.AsBytes().Len()>65534){return Failure("parameter animation exceeds 64 KiB");}
+    }
+    out+="]}";
+    const raw=out.AsBytes();
+    if(!JsonWire.scan_window(raw,0,raw.Len(),65536,6,8192).ok){return Failure("parameter animation token limit");}
+    return new Result{Error:"",Data:out};
+}
+pub fn Run(path:string,output:string,clip:string,fps:int32)->string{
+    if(!path.EndsWith(".motion3.json")||path.AsBytes().Len()>4096||!output.EndsWith(".json")||output.EndsWith(".motion3.json")||output.AsBytes().Len()>4096){
+        return "expected .motion3.json input and new .json parameter animation";
+    }
+    const raw=FileSystem.read_byte_buf_limited(path,65536);if(!raw.ok){return "cannot read motion3 file";}
+    const result=Convert(raw.data,clip,fps);if(result.Error!=""){return result.Error;}
+    if(!Json.AsBool(Json.Get(Sys.FsWriteTextNewAtomic(output,result.Data),"ok"))){return "cannot create parameter animation output";}
+    return "";
+}

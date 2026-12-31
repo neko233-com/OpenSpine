@@ -25,6 +25,14 @@ CWANG=0 sh tools/Atelier.sh web build/fox
 
 可在独立粒子编辑器里调节[星芒](examples/Atelier/Nova.opfx)。Web 试镜将姿态与材质参数发给本机 Wang 渲染器。以上工具从当前源码运行。
 
+## 查看网格并局部修权
+
+![月狐的整体预览与单独显示的纹理线框](docs/MeshReview.png)
+
+当前源码从[月狐原画](examples/Atelier/Fox.png)生成了 237 个顶点和 406 个三角形，顶点预算为 256。可以按动画时间查看顶点、修正局部权重、烘焙表情和参数动画。桌面 **Agent** 面板支持逐页审阅并一次撤销整批修改。
+
+[用 CLI 或 MCP 复现](docs/AgentModeling.md) · [四步组合示例](examples/Agent/Bird.batch.json) · [事务字段](docs/AgentBatch.md)
+
 ## 从矢量原画生成 Spine 4.3 导入数据
 
 ![月蛾的翅膀、尾翼随骨骼摆动](docs/Atelier/Luna.gif)
