@@ -12,14 +12,14 @@
 | Git Bash、MSYS、Cygwin、启用 Windows 互操作的 WSL | `sh ./install.sh` | 转交同一 PowerShell 入口 |
 | macOS ARM64 | `sh ./install.sh` | `~/Applications/OpenSpine.app`，命令链接位于 `~/.local/bin/openspine` |
 
-Windows 入口检查逻辑驱动器列表，无论 D 盘只读、已满或不可访问都不会重试到 C 盘。拒绝已有安装目录、驱动器根和重解析点，随后调用系统 Windows Installer，显式传递 INSTALLDIR。支持双击 MSI。直接打开时 MSI 通过 AppSearch 和 DrLocator 查找 D 盘根目录，未找到时使用 C 盘。盘符已分配但设备离线时请用脚本，避免 Windows Installer 把离线设备判为未找到。安装后从目标目录运行 `openspine.exe`。开始新版本安装前先备份自己的工程并在系统“已安装的应用”中移除旧版本。安装器管理清单内文件，不要把自己的内容写进随附样例和资源。
+Windows 入口检查逻辑驱动器列表，无论 D 盘只读、已满或不可访问都不会重试到 C 盘。拒绝驱动器根和重解析点。已注册的同路径安装须通过 16 项文件清单核验，完全匹配时原样返回。显式传入 -Sha256 时重复验证还须传入同一构建的 -ManifestSha256。其他冲突均停止。新安装调用系统 Windows Installer，显式传递 INSTALLDIR。支持双击 MSI。直接打开时 MSI 通过 AppSearch 和 DrLocator 查找 D 盘根目录，未找到时使用 C 盘。盘符已分配但设备离线时请用脚本，避免 Windows Installer 把离线设备判为未找到。安装后从目标目录运行 `openspine.exe`。开始新版本安装前先备份自己的工程并在系统“已安装的应用”中移除旧版本。安装器管理清单内文件，不要把自己的内容写进随附样例和资源。
 
 ```powershell
 .\install.ps1 -Plan
 .\install.ps1 -Dir 'E:\Tools\OpenSpine' -Msi $Package -Sha256 $ReviewedHash
 ```
 
-macOS 提供图形编辑器、CLI 和 MCP。双击 OpenSpine.app 进入编辑器。脚本只读挂载镜像，检查应用标识和可执行权限，复制到同一父目录中的临时目录，逐文件比对，卸载镜像后发布。自定义目录时不创建链接。已有应用或命令冲突直接退出。也可以直接打开 DMG，手动将应用拷贝到自有目录，从终端调用内部命令。不要关闭 Gatekeeper。
+macOS 提供图形编辑器、CLI 和 MCP。双击 OpenSpine.app 进入编辑器。脚本只读挂载镜像，检查应用标识和可执行权限，复制到同一父目录中的临时目录，逐文件比对，卸载镜像后发布。自定义目录时不创建链接。同一应用重复安装时校验签名和全部文件，完全一致则保留原目录，仅在缺少命令链接时补齐。系统 Applications 中已有同名程序、目标被修改或命令冲突时停止。也可以直接打开 DMG，手动将应用拷贝到自有目录，从终端调用内部命令。不要关闭 Gatekeeper。
 
 ```sh
 sh ./install.sh --plan
@@ -67,7 +67,7 @@ export OPENSPINE_WANG="$PWD/build/stock-mac/wang"
 tools/BuildMacDmg.sh build/stock-mac/release/openspine "$EDITOR_SHA256" build/stock-mac/macos-arm64
 ```
 
-EDITOR_SHA256 是经核验的编辑器摘要。脚本从根锁取得字体，打包器独立核对字体和许可摘要。打包完成并验收后清理该临时输入。Wang 写入 HFSX、APM 和 UDIF。16 MiB 卷最多容纳 15 MiB 载荷。当前 15 项包括桌面程序、Info.plist、字体、文档、许可和样例。样例在 Contents/Resources/examples。VerifyMacDmg 独立检查 CRC、只读挂载、标识、版本、文件集合、逐文件摘要、644/755 权限和卸载后摘要。
+EDITOR_SHA256 是经核验的编辑器摘要。脚本从根锁取得字体，打包器独立核对字体和许可摘要。打包完成并验收后清理该临时输入。Wang 写入 HFSX、APM 和 UDIF。16 MiB 卷最多容纳 15 MiB 载荷。Mac 应用标识为 neko233-com.openspine。tools/AppIcon.wang 用 WangImage 为原有关节图案生成 16 至 1024 像素七档 ICNS。当前 16 项载荷及 CodeResources 共 17 个文件，包括图标、桌面程序、Info.plist、字体、文档、许可和样例。样例在 Contents/Resources/examples。VerifyMacDmg 独立检查 CRC、只读挂载、标识、版本、文件集合、逐文件摘要、644/755 权限和卸载后摘要。
 
 ## Windows 独立测试机
 
@@ -81,7 +81,7 @@ $test = @{ IsolatedTestMachine = $true; PackageDirectory = '.\windows-msi' }
 ./tools/VerifyWindowsMsi.ps1 @test -ReceiptPath .\OpenSpine.msi-acceptance.json
 ```
 
-预检只读，检查架构、摘要、16 项规范清单、产品注册、HKCU、目标盘 NTFS、目录占用及父目录重解析点。已有产品、已有路径或 D 盘不可用时停止。预检不生成安装收据。实际验收在默认目录和带空格的临时目录各安装一次，逐文件比对，运行自检和样例，检查覆盖拒绝，再卸载并核对产品注销和额外工程保留。收据必须是新文件，只有两轮通过才写入。失败时检查现场，禁止自动递归删除安装目录。
+预检只读，检查架构、摘要、16 项规范清单、产品注册、HKCU、目标盘 NTFS、目录占用及父目录重解析点。已有产品、已有路径或 D 盘不可用时停止。预检不生成安装收据。实际验收在默认目录和带空格的临时目录各安装一次，逐文件比对，运行自检和样例，检查同一安装重复执行和错误清单拒绝，再卸载并核对产品注销和额外工程保留。收据必须是新文件，只有两轮通过才写入。失败时检查现场，禁止自动递归删除安装目录。
 
 托管虚拟机执行相同的安装与卸载检查并记录 github-hosted-vm。隔离主机记录 isolated-manual，不自动判定硬件类型。物理机验收需要操作员单独记录设备类型和实际桌面交互结果。收据没有签名，不作为发布者身份凭据。
 

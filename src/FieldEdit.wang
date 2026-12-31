@@ -3,10 +3,29 @@
 import Input;
 import Utf8;
 
+class Snapshot { value:string; anchor:int32; caret:int32; }
+
 pub class Cursor {
+    private previous:List<Snapshot>;
+    private following:List<Snapshot>;
+    fn Save(stack:List<Snapshot>){
+        if(stack.Len()==32){
+            for i in 1..32{stack.Set(i-1,stack.Get(i));}
+            stack.Pop();
+        }
+        stack.Push(new Snapshot{value:self.value,anchor:self.anchor,caret:self.caret});
+    }
+    fn Restore(source:List<Snapshot>,destination:List<Snapshot>)->bool{
+        if(source.Len()==0){return false;}
+        self.Save(destination);
+        const entry=source.Get(source.Len()-1);
+        self.value=entry.value;self.anchor=entry.anchor;self.caret=entry.caret;
+        source.Pop();return true;
+    }
     owner:string; value:string; anchor:int32; caret:int32;
     pub fn Bind(id:string,text:string) {
         if(self.owner==id&&self.value==text){return;}
+        self.previous.Clear();self.following.Clear();
         self.owner=id;self.value=text;self.caret=text.AsBytes().Len();self.anchor=self.caret;
     }
     pub fn Start()->int32{if(self.anchor<self.caret){return self.anchor;}return self.caret;}
@@ -15,6 +34,8 @@ pub class Cursor {
     pub fn Apply(key:int64,ctrl:bool,shift:bool,insert:string,limit:int32)->bool{
         const raw=self.value.AsBytes();
         if(limit<1||limit>512||raw.Len()>512||self.Start()<0||self.End()>raw.Len()){return false;}
+        if(ctrl&&insert==""&&key==90&&!shift){return self.Restore(self.previous,self.following);}
+        if(ctrl&&insert==""&&(key==89||(key==90&&shift))){return self.Restore(self.following,self.previous);}
         if(ctrl&&key==65){self.SelectAll();return true;}
         const left=key==37||key==36;const right=key==39||key==35;
         if(insert==""&&!left&&!right&&key!=8&&key!=46){return false;}
@@ -47,10 +68,11 @@ pub class Cursor {
         for i in 0..boundaries.BoundaryCount(){
             const edge=boundaries.ByteAt(i);
             if(edge>=lo+added.Len()){
+                if(next!=self.value){self.Save(self.previous);self.following.Clear();}
                 self.value=next;self.caret=edge;self.anchor=edge;return true;
             }
         }
         return false;
     }
 }
-pub fn Create()->Cursor{return new Cursor{owner:"",value:"",anchor:0,caret:0};}
+pub fn Create()->Cursor{return new Cursor{previous:List.New(),following:List.New(),owner:"",value:"",anchor:0,caret:0};}

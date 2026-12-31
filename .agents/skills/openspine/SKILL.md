@@ -33,7 +33,7 @@ description: Develop or automate the OpenSpine Wang-native 2D skeleton editor an
    from the isolated v3 lock. Run PlanWindows for an existing verified x64
    build, BuildWindowsMsi for the MSI, or BuildMacDmg for the Apple ARM64 editor. Never use a dry-run plan
    to authorize a write to a real installation. Verify every published byte.
-   The Mac image contains 15 payload members plus the CodeResources seal.
+   The Mac image contains 16 payload members plus the CodeResources seal.
    Keep the original linker output immutable. Verify with codesign --strict
    before and after copying, then reject a modified resource in a disposable
    copy. A local ad hoc seal supplies no publisher identity or notarization.
@@ -194,3 +194,9 @@ Check system candidate placement separately. See WindowsDistribution for the
 non-writing preflight and the two-install NTFS test. Preserve the installer
 and manifest digest pair, update both reviewed pins and distinguish hosted VM
 evidence from physical operator evidence.
+
+Run SystemPinyinProbe on the temporary WGIE sample from the isolated Apple
+provider check. Verify field-local undo independently of project history.
+Check the sealed ICNS, neko233-com.openspine identity, repeat install and
+modified target refusal. Pair the Windows MSI and manifest pins in both
+PowerShell entry points. Keep only the current installers and their records.

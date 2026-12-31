@@ -76,7 +76,7 @@ coherent feature wave. No private source or assets in public commits.
 - 两个平台都从 src/EditorMain.wang 构建。Mac 内置 AppKit 窗口由 Wang 提供，
   应用不链接外部桥接库。DMG 须带字体和 OFL，HFSX16 声明载荷上限 15 MiB。
   安装后运行 desktop-check，核对两次真实绘制、分块回读、尺寸变化和退出状态。
-  Mac 的 15 项载荷加 CodeResources 共 16 个文件。MacSeal 仅在新暂存文件中
+  Mac 的 16 项载荷加 CodeResources 共 17 个文件。MacSeal 仅在新暂存文件中
   将本项目 Wang 链接器生成的 ad hoc 签名绑定到 Info.plist 和资源清单。
   禁止改写其他签名。用系统 codesign 严格验证挂载和安装副本，篡改负例只改
   隔离副本。此步骤不提供开发者身份、DMG 发布签名或公证。
@@ -96,3 +96,11 @@ coherent feature wave. No private source or assets in public commits.
   独立测试机，并使用 -IsolatedTestMachine 和 -PackageDirectory。升级交付时同步
   更新 install.ps1 的 MSI 摘要与验收脚本的 MSI、清单摘要对。收据写入新文件。
   托管 VM、手工隔离环境、物理硬件和输入法人工操作必须分别记录。
+
+- Mac 标识为 neko233-com.openspine，Info.plist、CodeDirectory 和 DMG 清单一致。
+  用 tools/AppIcon.wang 原生生成七档 ICNS，独立核对摘要和资源封印。保留
+  Windows MSI 既有产品身份，发布者为 neko233-com。重复安装同一交付应校验
+  现有内容后直接成功，禁止替换冲突副本或新建第二个默认应用。
+- 系统拼音的候选确认只写入当前草稿。独立维护者窗口采集固定测试词的 WGIE，
+  测试后恢复原输入源。禁止采集用户输入或在用户窗口注入按键。区分系统选词、
+  确定性事件回放与人工操作记录。

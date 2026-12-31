@@ -48,17 +48,29 @@ case "$package" in *.dmg) ;; *) exit 2;; esac
 if [ -z "$sha" ]; then sha=78a962a211677ba20f0e946bd1d28ceb4ce33c3f7b6726f4faf9e50f9c18fe05; fi
 [ -f "$package" ] && [ ! -L "$package" ] && [ "$(shasum -a 256 < "$package" | cut -d' ' -f1)" = "$sha" ] ||
     { echo 'Missing DMG or unexpected SHA256.' >&2; exit 1; }
-[ ! -e "$dir" ] && [ ! -L "$dir" ] || { echo "Destination already exists: $dir" >&2; exit 1; }
-if [ -n "$link" ] && { [ -e "$link" ] || [ -L "$link" ]; }; then echo "Existing command left untouched: $link" >&2; exit 1; fi
+if [ -n "$link" ]; then
+    if [ -e /Applications/OpenSpine.app ] || [ -L /Applications/OpenSpine.app ]; then
+        echo 'Existing /Applications/OpenSpine.app left untouched. Avoiding a second installation.' >&2
+        exit 1
+    fi
+    if [ -e "$link" ] || [ -L "$link" ]; then
+        [ -L "$link" ] && [ "$(readlink "$link")" = "$dir/Contents/MacOS/openspine" ] ||
+            { echo "Existing command left untouched: $link" >&2; exit 1; }
+    fi
+fi
+[ ! -L "$dir" ] || exit 1
 parent=$(dirname "$dir")
 mkdir -p "$parent"
-stage=$(mktemp -d "$parent/.openspine.XXXXXXXX")
+lock="$dir.installing"
+mkdir "$lock" || { echo 'Another installation or existing lock. Nothing replaced.' >&2; exit 1; }
+stage=$(mktemp -d "$parent/.openspine.XXXXXXXX") || { rmdir "$lock"; exit 1; }
 mounted=0
 cleanup() {
     if [ "$mounted" = 1 ]; then hdiutil detach "$stage/volume" || return 1; fi
     if [ -d "$stage/volume" ]; then rmdir "$stage/volume"; fi
     if [ -d "$stage/OpenSpine.app" ]; then rm -r "$stage/OpenSpine.app"; fi
     rmdir "$stage"
+    rmdir "$lock"
 }
 trap cleanup EXIT
 trap 'exit 1' INT TERM HUP
@@ -66,20 +78,37 @@ mkdir "$stage/volume"
 hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$stage/volume" "$package" >/dev/null
 mounted=1
 app="$stage/volume/OpenSpine.app"
-[ "$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist")" = neko233.openspine ]
+[ "$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist")" = neko233-com.openspine ]
+[ "$(plutil -extract CFBundleIconFile raw "$app/Contents/Info.plist")" = OpenSpine.icns ]
+[ -s "$app/Contents/Resources/OpenSpine.icns" ]
 [ -x "$app/Contents/MacOS/openspine" ] && [ -z "$(find "$app" -type l -print -quit)" ] || exit 1
 codesign --verify --strict "$app"
-cp -R "$app" "$stage/OpenSpine.app"
-diff -qr "$app" "$stage/OpenSpine.app"
-codesign --verify --strict "$stage/OpenSpine.app"
-[ -x "$stage/OpenSpine.app/Contents/MacOS/openspine" ]
+existing=0
+if [ -e "$dir" ] || [ -L "$dir" ]; then
+    [ -d "$dir" ] && [ ! -L "$dir" ] && [ -x "$dir/Contents/MacOS/openspine" ] &&
+        [ -z "$(find "$dir" ! -type d ! -type f -print -quit)" ] &&
+        codesign --verify --strict "$dir" && diff -qr "$app" "$dir" ||
+        { echo "Different application or contents left untouched: $dir" >&2; exit 1; }
+    existing=1
+else
+    cp -R "$app" "$stage/OpenSpine.app"
+    diff -qr "$app" "$stage/OpenSpine.app"
+    codesign --verify --strict "$stage/OpenSpine.app"
+    [ -x "$stage/OpenSpine.app/Contents/MacOS/openspine" ]
+fi
 hdiutil detach "$stage/volume" >/dev/null
 mounted=0
-[ ! -e "$dir" ] && [ ! -L "$dir" ] || exit 1
-mv -nh "$stage/OpenSpine.app" "$dir"
+if [ "$existing" = 0 ]; then
+    [ ! -e "$dir" ] && [ ! -L "$dir" ] || exit 1
+    mv -nh "$stage/OpenSpine.app" "$dir"
+fi
 [ ! -e "$stage/OpenSpine.app" ] && [ -x "$dir/Contents/MacOS/openspine" ] || exit 1
-if [ -n "$link" ]; then
+if [ -n "$link" ] && [ ! -L "$link" ]; then
     mkdir -p "$(dirname "$link")"
     ln -s "$dir/Contents/MacOS/openspine" "$link"
 fi
-echo "Installed OpenSpine editor at $dir/Contents/MacOS/openspine"
+if [ "$existing" = 1 ]; then
+    echo "OpenSpine already current at $dir"
+else
+    echo "Installed OpenSpine editor at $dir/Contents/MacOS/openspine"
+fi

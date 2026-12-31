@@ -102,7 +102,7 @@ Write-Host "PASS preflight x64 NTFS default=$default custom=temporary members=16
 if ($PreflightOnly) { return }
 foreach ($target in $default,$custom) {
     if ((Test-ProductRegistered) -or (Test-Path -LiteralPath $location)) { throw 'Product already in use.' }
-    $options = @{ Msi = $msi; Sha256 = $sha }
+    $options = @{ Msi = $msi; Sha256 = $sha; ManifestSha256 = $manifestHash }
     if ($target -ne $default) { $options.Dir = $target }
     & $installer @options
     try {
@@ -122,7 +122,12 @@ foreach ($target in $default,$custom) {
         } finally { Pop-Location }
         $extra = Join-Path $target 'Added.spx'
         'preserve' | Out-File -LiteralPath $extra -NoClobber
-        try { & $installer @options; throw 'Conflict accepted.' }
+        $again = & $installer @options
+        if ($again -cne "OpenSpine already current at $target") { throw 'Repeat installation was not a no-op.' }
+        Write-Host "PASS idempotent installation at $target"
+        $mismatch = $options.Clone()
+        $mismatch.ManifestSha256 = '0' * 64
+        try { & $installer @mismatch; throw 'Conflict accepted.' }
         catch { if ($_.Exception.Message -notlike 'Destination already exists*') { throw } }
     } finally {
         $remove = Start-Process "$env:SystemRoot\System32\msiexec.exe" -ArgumentList "/x `"$msi`" /qn /norestart" -PassThru -Wait
@@ -152,7 +157,7 @@ if ($ReceiptPath) {
         destinations = @('default','custom-with-spaces')
         fileSystem = 'NTFS'
         verifiedMembersPerInstall = $members.Count
-        checks = @('registered','production-check','sample','conflict','unregistered','members-removed','extra-preserved')
+        checks = @('registered','production-check','sample','idempotent','conflict','unregistered','members-removed','extra-preserved')
     }
     $bytes = [Text.Encoding]::UTF8.GetBytes(($receipt | ConvertTo-Json))
     $stream = [IO.File]::Open($ReceiptPath,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write)

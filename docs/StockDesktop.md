@@ -8,7 +8,7 @@ executable for two native paints, a resize and complete tile readback.
 The second paint exercises a Chinese search field. On Apple ARM64, WGCP/2
 commits the text owner and logical caret with the frame. AppKit sends marked
 text, selection, commit and cancellation through WGIE. Windows uses WGCP/1.
-Physical IME candidate selection, reconversion, full shaping and Retina
+Manual IME interaction, reconversion, full shaping and Retina
 backing scale remain unverified.
 
 Use Command or Control + F to select the tree filter. Shift + arrows selects
@@ -19,6 +19,14 @@ a candidate changes the draft. Press Return separately to accept a rename.
 Outside a field or drag, Command or Control + Z undoes a project transaction,
 Shift + Z with the same modifier redoes it and the modifier + S saves to
 the open project path.
+
+Within a field, undo and redo restore text and selection for up to 32
+changes. Candidate confirmation counts as one change. Escape during
+composition drops the marked text. Once the field loses focus, project
+undo resumes. On the animation timeline use Left and Right for 30 fps
+preview steps, Shift with an arrow for adjacent rigid keys on the selected
+bone, and Home or End for the clip boundaries. Seeking keeps a zoomed
+playhead visible. The preview grid does not retime stored keys.
 
 Use PowerShell 7 for the Windows steps. The historical Windows desktop snapshot uses the exact
 Wang 1.1.0 local candidate identified by [StockWindows.json](../profiles/StockWindows.json).

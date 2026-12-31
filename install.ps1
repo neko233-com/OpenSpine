@@ -4,6 +4,7 @@ param(
     [string]$Msi,
     [string]$Sha256 = '7c5bfb22fa271dd6208e76af19c3a1705ca0b291489e579b9ca23828d7f4497d',
     [string]$Dir,
+    [string]$ManifestSha256 = '196ff14f9f4120049357c1f7db053ca437ec791181e0bf7af8cbb07af04e192b',
     [switch]$Preflight,
     [switch]$Plan
 )
@@ -31,7 +32,6 @@ if ($file.PSIsContainer -or $file.Extension -ne '.msi' -or ($file.Attributes -ba
 if ($Sha256 -notmatch '^[0-9a-f]{64}$' -or (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash -ne $Sha256) {
     throw 'Unrecognized MSI. Check the independent package SHA256.'
 }
-if (Test-Path -LiteralPath $target) { throw "Destination already exists. Nothing replaced at $target" }
 $cursor = [IO.Path]::GetDirectoryName($target)
 while ($cursor) {
     if (Test-Path -LiteralPath $cursor) {
@@ -42,6 +42,62 @@ while ($cursor) {
     }
     $cursor = [IO.Path]::GetDirectoryName($cursor)
 }
+# Only a matching registered product at its original path may be a no-op.
+# Reconstruct the canonical manifest from the 16 fixed, bounded files.
+function Test-OpenSpinePayload([string]$Directory,[string]$Digest) {
+    $members = @(
+    'docs/AgentGuide.md'
+    'docs/SPX.md'
+    'docs/StockDesktop.md'
+    'docs/WindowsDistribution.md'
+    'examples/ClockworkBird.spx'
+    'examples/ClockworkBirdMesh.spx'
+    'examples/ClockworkBirdMeshPreview.spx'
+    'examples/ClockworkBirdRegions.spx'
+    'fonts/NotoSansSC-Regular.ttf'
+    'fonts/OFL-NotoSansSC.txt'
+    'icons/openspine.ico'
+    'LICENSE'
+    'openspine.exe'
+    'profiles/StockWindows.json'
+    'README-CN.md'
+    'README.md'
+    )
+    $rows = @('wang-pc-installer-manifest/1','neko233.openspine','0.2.0','windows-x64','user','AOT','openspine.exe','','','16')
+    foreach ($name in $members) {
+        $path = Join-Path $Directory $name
+        $parent = Get-Item -Force -LiteralPath (Split-Path -Parent $path)
+        if ($parent.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $false }
+        $item = Get-Item -Force -LiteralPath $path
+        if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+            $item.Length -lt 1 -or $item.Length -gt 16777216) { return $false }
+        $hash = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
+        $rows += "$name`t$($item.Length)`t$hash"
+    }
+    $algorithm = [Security.Cryptography.SHA256]::Create()
+    try {
+        $bytes = [Text.Encoding]::UTF8.GetBytes(($rows -join "`n") + "`n")
+        $actual = [BitConverter]::ToString($algorithm.ComputeHash($bytes)).Replace('-','')
+        return $actual -eq $Digest
+    } finally { $algorithm.Dispose() }
+}
+$location = 'HKCU:\Software\neko233-com\OpenSpine\Msi'
+$engine = New-Object -ComObject WindowsInstaller.Installer
+$state = $engine.GetType().InvokeMember('ProductState','GetProperty',$null,$engine,@('{C383E696-25EE-846A-A257-1269C9C5E627}'))
+if (Test-Path -LiteralPath $target) {
+    $folder = Get-Item -Force -LiteralPath $target
+    if ($PSBoundParameters.ContainsKey('Sha256') -and !$PSBoundParameters.ContainsKey('ManifestSha256')) {
+        throw 'Destination already exists. An explicit MSI digest requires its matching manifest digest to verify an existing installation.'
+    }
+    if (!$Preflight -and $state -eq 5 -and $folder.PSIsContainer -and !($folder.Attributes -band [IO.FileAttributes]::ReparsePoint) -and
+        (Test-Path -LiteralPath $location) -and (Get-ItemPropertyValue -LiteralPath $location -Name InstallDir).TrimEnd('\') -eq $target -and
+        (Test-OpenSpinePayload $target $ManifestSha256)) {
+        Write-Output "OpenSpine already current at $target"
+        return
+    }
+    throw "Destination already exists. Nothing replaced at $target"
+}
+if ($state -ne -1 -or (Test-Path -LiteralPath $location)) { throw 'Existing OpenSpine registration left untouched.' }
 if ($Preflight) { Write-Output $target; return }
 $previous = $env:CWANG
 $env:CWANG = '0'

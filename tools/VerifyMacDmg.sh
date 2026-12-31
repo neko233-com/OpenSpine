@@ -22,14 +22,16 @@ hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$mountpoint" "$image
 attached=1
 [ "$(diskutil info -plist "$mountpoint" | plutil -extract Writable raw -)" = false ]
 [ "$(sed -n '1p' "$manifest")" = wang-pc-installer-manifest/1 ]
-[ "$(sed -n '2p' "$manifest")" = neko233.openspine ]
+[ "$(sed -n '2p' "$manifest")" = neko233-com.openspine ]
 [ "$(sed -n '4p' "$manifest")" = macos-arm64 ]
 entry=OpenSpine.app/Contents/MacOS/openspine
 [ "$(sed -n '7p' "$manifest")" = "$entry" ]
 plist="$mountpoint/OpenSpine.app/Contents/Info.plist"
-[ "$(plutil -extract CFBundleIdentifier raw "$plist")" = neko233.openspine ]
+[ "$(plutil -extract CFBundleIdentifier raw "$plist")" = neko233-com.openspine ]
 [ "$(plutil -extract CFBundleExecutable raw "$plist")" = openspine ]
 [ "$(plutil -extract CFBundleVersion raw "$plist")" = "$(sed -n '3p' "$manifest")" ]
+[ "$(plutil -extract CFBundleIconFile raw "$plist")" = OpenSpine.icns ]
+[ "$(digest "$mountpoint/OpenSpine.app/Contents/Resources/OpenSpine.icns")" = b7daef1e9ee926226a0d43f352a89519edbb3fb49ddfa15c9a1c3a73ff2aa927 ]
 count=0
 while IFS="$(printf '\t')" read -r file size sha; do
     case "$file" in *..*|*\\*) exit 1;; OpenSpine.app/Contents/*) ;; *) exit 1;; esac
@@ -47,7 +49,7 @@ ROWS
 [ -f "$mountpoint/OpenSpine.app/Contents/Resources/fonts/NotoSansSC-Regular.ttf" ]
 [ -f "$mountpoint/OpenSpine.app/Contents/Resources/fonts/OFL-NotoSansSC.txt" ]
 codesign --verify --strict "$mountpoint/OpenSpine.app"
-[ "$count" -eq 16 ] && [ "$count" = "$(sed -n '10p' "$manifest")" ] || exit 1
+[ "$count" -eq 17 ] && [ "$count" = "$(sed -n '10p' "$manifest")" ] || exit 1
 [ "$(find "$mountpoint/OpenSpine.app" ! -type d | wc -l | tr -d ' ')" = "$count" ]
 hdiutil detach "$mountpoint"
 attached=0

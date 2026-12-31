@@ -14,7 +14,7 @@ version=$(sed -n 's/^version = "\([0-9.]*\)"$/\1/p' wang.toml)
 mkdir -p build
 stage=$(mktemp -d "$PWD/build/dmg-tool.XXXXXX")
 cleanup() {
-    for f in openspine-package openspine-package.o openspine-package.whm wang.pack.json; do
+    for f in OpenSpine.icns openspine openspine.o openspine.whm openspine-package openspine-package.o openspine-package.whm wang.pack.json; do
         if [ -f "$stage/$f" ]; then rm "$stage/$f"; fi
     done
     if [ -d "$stage/fonts" ]; then
@@ -42,6 +42,9 @@ done <<PACKAGES
 $packages
 PACKAGES
 [ -f "$stage/fonts/NotoSansSC-Regular.ttf" ]
+"$OPENSPINE_WANG" build-bin tools/AppIcon.wang --no-plugins -o "$stage"
+"$stage/openspine" "${stage#"$PWD/"}"/OpenSpine.icns
+[ "$root_lock" = "$(shasum -a 256 wang.lock)" ]
 lock=$(shasum -a 256 tools/installer/wang.lock)
 if [ "${INSTALL_EXACT:-0}" = 1 ]; then
     rev=cb9a424e23835731bbcb5dc4d5a13f923e4a146a

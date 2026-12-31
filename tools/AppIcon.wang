@@ -1,0 +1,68 @@
+// Redraw the three original rig joints at each backing size. No system
+// image conversion, interpolation or dependence on the editor executable.
+import Image;
+import Binary;
+import OperatingSystem;
+
+fn Pixel(x:int32,y:int32)->int32{
+    const a=x-320;const b=y-704;
+    const c=x-704;const d=y-320;
+    if(a*a+b*b<=76*76||c*c+b*b<=76*76||c*c+d*d<=76*76){return 3;}
+    if((x>=320&&x<=704&&b>= -48&&b<=48)||
+       (x-y>= -384&&x-y<=384&&(x+y-1024)*(x+y-1024)<=4608)){return 2;}
+    const dx=Math.Imax(0,Math.Iabs(x-512)-216);
+    const dy=Math.Imax(0,Math.Iabs(y-512)-216);
+    if(dx*dx+dy*dy<=232*232){return 1;}
+    return 0;
+}
+
+fn Render(size:int32)->bytes{
+    const data=Bytes.New(size*size*4);
+    var samples:int32=4;if(size>=512){samples=2;}
+    for y in 0..size{
+        for x in 0..size{
+            var red:int32=0;var green:int32=0;var blue:int32=0;var alpha:int32=0;
+            for j in 0..samples{
+                for i in 0..samples{
+                    const u=((x*samples+i)*1024+512)/(size*samples);
+                    const v=((y*samples+j)*1024+512)/(size*samples);
+                    const k=Pixel(u,v);
+                    if(k==0){continue;}
+                    alpha+=1;
+                    if(k==3){red+=255;green+=255;blue+=255;}
+                    if(k==2){red+=28;green+=204-v/16;blue+=248;}
+                    if(k==1){red+=12+(1024-v)/128;green+=20+(1024-v)/64;blue+=36+(1024-v)/32;}
+                }
+            }
+            if(alpha>0){
+                const at=(y*size+x)*4;
+                data[at]=red/alpha;data[at+1]=green/alpha;data[at+2]=blue/alpha;
+                data[at+3]=(255*alpha+samples*samples/2)/(samples*samples);
+            }
+        }
+    }
+    const png=Image.EncodePngCompressedRgba8(data,size,size,1048576,8388608,2000000000);
+    Assert(png.Ok);return png.Data;
+}
+
+fn main(){
+    const args=OperatingSystem.args();Assert(args.Len()==1);
+    const sizes:[int32]=[16,32,64,128,256,512,1024];
+    const types=["icp4","icp5","icp6","ic07","ic08","ic09","ic10"];
+    const chunks:List<bytes> = List.New();var length:int32=8;
+    for size in sizes{
+        const png=Render(size);chunks.Push(png);length+=8+png.Len();
+    }
+    Assert(length<524288);
+    const icon=Bytes.New(length);Assert(Binary.copy(icon,0,b"icns",0,4));
+    Binary.write_be(icon,4,4,length);
+    var at:int32=8;
+    for i in 0..chunks.Len(){
+        const png=chunks.Get(i);
+        Assert(Binary.copy(icon,at,types[i].AsBytes(),0,4));
+        Binary.write_be(icon,at+4,4,png.Len()+8);
+        Assert(Binary.copy(icon,at+8,png,0,png.Len()));
+        at+=png.Len()+8;
+    }
+    Assert(at==length&&Json.AsBool(Json.Get(Sys.FsWriteByteBufNewAtomic(args[0],icon),"ok")));
+}
