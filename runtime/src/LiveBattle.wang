@@ -1,0 +1,135 @@
+// Instance-local appearance and fixed-step physics for the 24-bone battle rig.
+// Page zero is the original atlas. Extra handles address standalone textures.
+import "./Project.wang" as P;
+import "./BattleDynamics.wang" as Dynamics;
+
+pub class Part{Id:string;Handle:int32;Tint:int64;}
+pub class Instance{
+    Parts:[Part];Revision:int32;Body:Dynamics.Body;
+    X:float64;Y:float64;VX:float64;VY:float64;Angle:float64;Spin:float64;
+    Pending:int32;Ticks:int32;Contacts:int32;Moving:bool;Direction:float64;
+    // Optimistic, all-or-nothing component edits. -1 hides a surface.
+    pub fn Dress(expected:int32,changes:[Part])->bool{
+        if(expected!=self.Revision||expected>=2147483646||changes.Len()<1||changes.Len()>32){return false;}
+        var indices:[int32]=[];
+        for i in 0..changes.Len(){
+            const c=changes[i];
+            if(c.Handle< -1||c.Handle>255||c.Tint<0||c.Tint>0xffffff){return false;}
+            var at= -1;
+            for j in 0..self.Parts.Len(){if(self.Parts[j].Id==c.Id){at=j;}}
+            if(at<0){return false;}
+            for j in 0..indices.Len(){if(indices[j]==at){return false;}}
+            indices.Push(at);
+        }
+        for i in 0..changes.Len(){
+            const p=self.Parts[indices[i]];p.Handle=changes[i].Handle;p.Tint=changes[i].Tint;
+        }
+        self.Revision+=1;return true;
+    }
+
+    pub fn Launch(m:P.Model,right:bool,x:float64,y:float64,force:float64){
+        Assert(m.Bones.Len()==24&&m.Bones[1].Name=="Hips"&&m.Bones[22].Name=="Blade");
+        Assert(Math.Abs(x)<=10000.0&&Math.Abs(y)<=10000.0);
+        self.Body=Dynamics.Launch(force);self.Moving=true;self.Pending=0;self.Ticks=0;self.Contacts=0;
+        self.Direction=1.0;if(right){self.Direction= -1.0;}
+        self.X=x;self.Y=y;self.VX=force*300.0*self.Direction;self.VY=force*235.0;
+        self.Angle=0.0;self.Spin= -128.0*force*self.Direction;
+    }
+
+    fn Contact(rx:float64,ry:float64,nx:float64,ny:float64,depth:float64){
+        if(depth<=0.0){return;}
+        self.Contacts+=1;self.X+=depth*nx;self.Y+=depth*ny;
+        const lever=rx*ny-ry*nx;
+        const closing=self.VX*nx+self.VY*ny+self.Spin*0.017453292519943295*lever;
+        if(closing>=0.0){return;}
+        var bounce=0.34;if(closing> -50.0){bounce=0.0;}
+        const j= -(1.0+bounce)*closing/(1.0+lever*lever/17500.0);
+        self.VX+=j*nx;self.VY+=j*ny;
+        self.Spin+=j*lever*57.295779513/17500.0;
+        if(ny>0.6){self.VX*=0.88;self.Spin*=0.87;}
+        if(j>18.0){
+            for i in 0..self.Body.Joints.Len(){
+                const q=self.Body.Joints[i];
+                q.Speed+=Math.Min(95.0,j*0.31)*self.Direction*(nx-ny*0.6);
+            }
+        }
+    }
+
+    fn Tick(m:P.Model,a:Arena){
+        self.Ticks+=1;
+        self.VY-=9.8;self.X+=self.VX*0.01;self.Y+=self.VY*0.01;
+        self.Angle+=self.Spin*0.01;self.Spin*=0.997;
+        // Drive the springs from the actual body, including wall impacts.
+        const spin= -self.Spin*self.Direction;
+        self.Body.StepJoints(Math.Sin(-self.Angle*self.Direction*0.017453292519943295),spin,0.0);
+        const pose=Pose(self,m);
+        const bones=[1,2,3,10,12,16,17,15,5];
+        const radii=[45.0,48.0,100.0,26.0,27.0,22.0,22.0,35.0,54.0];
+        const baseX=self.X;const baseY=self.Y;
+        for pass in 0..3{for i in 0..bones.Len(){
+            const p=pose[bones[i]];const r=radii[i];
+            var rx=p.X-baseX;var ry=p.Y-baseY;
+            if(i==2){rx+=p.B*81.0;ry+=p.D*81.0;}
+            if(i==7){rx+=p.A*22.0;ry+=p.C*22.0;}
+            if(a.Radius>0.0){
+                const dx=self.X+rx-a.CX;const dy=self.Y+ry-a.CY;
+                const length=Math.Sqrt(dx*dx+dy*dy);
+                if(length>0.000001){self.Contact(rx,ry,dx/length,dy/length,r+a.Radius-length);}
+                else{self.Contact(rx,ry,0.0,1.0,r+a.Radius);}
+            }
+            self.Contact(rx,ry,0.0,1.0,a.Bottom+r-self.Y-ry);
+            self.Contact(rx,ry,0.0,-1.0,self.Y+ry+r-a.Top);
+            self.Contact(rx,ry,1.0,0.0,a.Left+r-self.X-rx);
+            self.Contact(rx,ry,-1.0,0.0,self.X+rx+r-a.Right);
+        }}
+    }
+
+    // Call with elapsed milliseconds. Cap catch-up at ten substeps to bound a hitch.
+    pub fn Advance(m:P.Model,a:Arena,elapsed:int32)->int32{
+        Assert(elapsed>=0&&a.Right-a.Left>=400.0&&a.Top-a.Bottom>=400.0&&a.Radius>=0.0);
+        if(!self.Moving){return 0;}
+        var ms=elapsed;if(ms>100){ms=100;}
+        self.Pending+=ms;
+        const count=self.Pending/10;self.Pending%=10;
+        for i in 0..count{self.Tick(m,a);}
+        return count;
+    }
+}
+pub class Arena{
+    Left:float64;Right:float64;Bottom:float64;Top:float64;
+    CX:float64;CY:float64;Radius:float64;
+}
+
+pub fn Create(m:P.Model)->Instance{
+    var parts:[Part]=[];
+    for i in 0..m.Meshes.Len(){
+        parts.Push(new Part{Id:m.Meshes[i].Id,Handle:0,Tint:0xffffff});
+    }
+    return new Instance{Parts:parts,Revision:0,Body:Dynamics.Launch(1.0),
+        X:0.0,Y:100.0,VX:0.0,VY:0.0,Angle:0.0,Spin:0.0,
+        Pending:0,Ticks:0,Contacts:0,Moving:false,Direction:1.0};
+}
+
+// Forward kinematics around the centre of the pelvis, in Y-up world units.
+pub fn Pose(s:Instance,m:P.Model)->[P.Pose]{
+    var poses:[P.Pose]=[];
+    for i in 0..m.Bones.Len(){
+        const bone=m.Bones[i];const b=P.LocalPose(m,-1,0.0,i);
+        var angle=s.Angle;
+        if(i>0){
+            const p=poses[bone.Parent];
+            b.X=p.X+p.A*bone.X+p.B*bone.Y;b.Y=p.Y+p.C*bone.X+p.D*bone.Y;
+            angle=p.Rotation;
+            for j in 0..s.Body.Joints.Len(){
+                const link=s.Body.Joints[j];
+                if(link.Bone==i){angle+=link.Angle*s.Direction;}
+            }
+        }
+        const r=angle*0.017453292519943295;
+        b.Rotation=angle;b.Affine=true;b.A=Math.Cos(r)*s.Direction;b.B= -Math.Sin(r);
+        b.C=Math.Sin(r)*s.Direction;b.D=Math.Cos(r);
+        if(i==0){b.X=s.X-b.B*100.0;b.Y=s.Y-b.D*100.0;}
+        poses.Push(b);
+    }
+    return poses;
+}

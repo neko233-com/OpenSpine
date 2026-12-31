@@ -4,6 +4,16 @@
 
 OpenSpine 是用 Wang 编写的二维骨骼动画编辑器。它编辑原生 SPX 工程，也支持部分 Spine 4.3 JSON 和二进制交换格式。
 
+## 星落 · 抽卡亮相与实时换装
+
+| 六星亮相 | 换武器、换装与击飞 |
+| :---: | :---: |
+| ![星芒展开，暮星入场，六颗星依次点亮](docs/StarfallReveal.gif) | ![暮星换上蓝衣与冰枪，受击后碰撞倒地](docs/StarfallLive.gif) |
+
+动图取自 [Reveal.json](examples/Starfall/Reveal.json) 和 [Live.json](examples/Starfall/Live.json)。按[场景制作手册](examples/Starfall/README.md)可以调整闪光曲线、校验摘要后只改一个字段，或单独查看大画布的一块。战斗演示按角色实例换装，物理模拟每 10 毫秒推进一次。
+
+普通透明底或纯色底单人全身图可试跑 `CWANG=0 sh tools/BuildBattle.sh examples/Vesper/Portrait.png build/portrait --auto`。先审查十块拆件的关节，再调 `Guides.json` 中的六条分界，用 `--guides` 重建。实时换装演示使用下方的 19 网格持械模板。
+
 ## 暮星的六组战斗动作
 
 每张 GIF 同时播放向右和向左的两个片段。动图取自 [Field.spx](examples/Vesper/Field.spx) 的 19 个网格，12 段动画共用一张 656 × 656 图集。

@@ -1,0 +1,75 @@
+// Plain JSON scene recipe. Only replace the selected value's token range.
+import JsonWire;
+import "./JsonFields.wang" as F;
+
+pub class Track{At:[int32];Values:[float64];}
+pub class Stage{
+    Scene:string;Title:string;Subtitle:string;Stars:int32;Accent:int64;Seed:int32;
+    Focus:int32;Ground:int32;Zoom:int32;Swap:int32;Impact:int32;Impulse:int32;
+    Flare:Track;Entry:Track;Time:int32;Scale:int32;TileX:int32;TileY:int32;
+}
+fn Fields(scan:JsonWire.Scan)->F.Fields{
+    return F.Object(scan,0,"schema|scene|title|subtitle|stars|accent|seed|focusX|ground|zoom|swapMs|impactMs|impulse|flare|entry|timeMs|magnify|tileX|tileY");
+}
+fn Num(s:JsonWire.Scan,k:int32,lo:int32,hi:int32)->int32{
+    if(k<0||F.Kind(s,k)!="number"){return -1;}
+    const raw=F.Raw(s,k).AsBytes();if(raw.Len()>8){return -1;}
+    var n=0;
+    for i in 0..raw.Len(){if(raw[i]<48||raw[i]>57){return -1;}n=n*10+raw[i]-48;}
+    if(n<lo||n>hi){return -1;}return n;
+}
+fn Curve(s:JsonWire.Scan,k:int32)->Track{
+    const t=new Track{At:[],Values:[]};
+    Assert(F.Kind(s,k)=="array_start");
+    var pos=k+1;var last= -1;
+    while(F.Kind(s,pos)!="array_end"){
+        Assert(t.At.Len()<64&&F.Kind(s,pos)=="array_start"&&F.Kind(s,pos+4)=="array_end");
+        const ms=Num(s,pos+1,0,30000);const q=Num(s,pos+3,0,200);
+        Assert(ms>last&&q>=0);
+        t.At.Push(ms);t.Values.Push((q as float64)/100.0);
+        pos+=5;last=ms;if(F.Kind(s,pos)=="comma"){pos+=1;}
+    }
+    Assert(t.At.Len()>=2);return t;
+}
+pub fn Sample(t:Track,ms:int32)->float64{
+    if(ms<=t.At[0]){return t.Values[0];}
+    for i in 1..t.At.Len(){
+        if(ms<=t.At[i]){
+            const u=((ms-t.At[i-1]) as float64)/((t.At[i]-t.At[i-1]) as float64);
+            return t.Values[i-1]+(t.Values[i]-t.Values[i-1])*u*u*(3.0-2.0*u);
+        }
+    }
+    return t.Values[t.Values.Len()-1];
+}
+pub fn Read(data:bytes)->Stage{
+    const s=JsonWire.scan_window(data,0,data.Len(),32768,8,2048);
+    Assert(s.ok);const f=Fields(s);Assert(f.Ok&&f.Value.Len()==19);
+    AssertEq(F.Text(s,F.FieldAt(f,"schema")),"openspine-stage/1");
+    const scene=F.Text(s,F.FieldAt(f,"scene"));Assert(scene=="reveal"||scene=="battle");
+    const title=F.Text(s,F.FieldAt(f,"title"));const sub=F.Text(s,F.FieldAt(f,"subtitle"));
+    Assert(title.AsBytes().Len()>0&&title.AsBytes().Len()<=32&&sub.AsBytes().Len()<=60);
+    const a=new Stage{Scene:scene,Title:title,Subtitle:sub,
+        Stars:Num(s,F.FieldAt(f,"stars"),1,7),Accent:Num(s,F.FieldAt(f,"accent"),0,16777215) as int64,
+        Seed:Num(s,F.FieldAt(f,"seed"),0,9999),Focus:Num(s,F.FieldAt(f,"focusX"),0,640),
+        Ground:Num(s,F.FieldAt(f,"ground"),0,720),Zoom:Num(s,F.FieldAt(f,"zoom"),10,240),
+        Swap:Num(s,F.FieldAt(f,"swapMs"),0,30000),Impact:Num(s,F.FieldAt(f,"impactMs"),0,30000),
+        Impulse:Num(s,F.FieldAt(f,"impulse"),50,150),
+        Flare:Curve(s,F.FieldAt(f,"flare")),Entry:Curve(s,F.FieldAt(f,"entry")),
+        Time:Num(s,F.FieldAt(f,"timeMs"),0,30000),Scale:Num(s,F.FieldAt(f,"magnify"),1,64),
+        TileX:Num(s,F.FieldAt(f,"tileX"),0,63),TileY:Num(s,F.FieldAt(f,"tileY"),0,63)};
+    Assert(a.Stars>0&&a.Accent>=0&&a.Seed>=0&&a.Focus>=0&&a.Ground>=0&&a.Zoom>0);
+    Assert(a.Swap>=0&&a.Impact>=0&&a.Impulse>0&&a.Time>=0);
+    Assert(a.TileX>=0&&a.TileY>=0&&a.TileX<a.Scale&&a.TileY<a.Scale);
+    return a;
+}
+
+pub fn Patch(data:bytes,expected:string,name:string,value:string)->string{
+    if(Crypto.Sha256(data.AsString())!=expected||name=="schema"){return "";}
+    const s=JsonWire.scan_window(data,0,data.Len(),32768,8,2048);
+    if(!s.ok){return "";}
+    const f=Fields(s);const i=F.FieldAt(f,name);
+    const raw=value.AsBytes();const v=JsonWire.scan_window(raw,0,raw.Len(),8192,6,1024);
+    if(!f.Ok||i<0||!v.ok){return "";}
+    const start=s.tokens.Get(i).start;const end=s.tokens.Get(F.Next(s,i)-1).end;
+    return data.Slice(0,start).AsString()+value+data.Slice(end,data.Len()).AsString();
+}

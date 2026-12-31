@@ -9,6 +9,16 @@ SPX projects and supports a documented subset of Spine 4.3 interchange.
 
 [Agent guide](docs/AgentGuide.md) · [Batch and indexed edits](docs/AgentBatch.md)
 
+## Starfall · reveal and live equipment
+
+| Six-star reveal | Weapon, outfit and knockback |
+| :---: | :---: |
+| ![Vesper enters through a starburst as the six stars light up](docs/StarfallReveal.gif) | ![Vesper swaps her sword and coat before a simulated impact](docs/StarfallLive.gif) |
+
+These clips come from [Reveal.json](examples/Starfall/Reveal.json) and [Live.json](examples/Starfall/Live.json). [Rebuild or edit a scene](examples/Starfall/README.md) to retime the flash, change a single value by digest, or inspect one tile of a large UI. The battle sample changes equipment per actor and advances the physics simulation in 10 ms steps.
+
+For a full-body drawing on a transparent or flat background, try `CWANG=0 sh tools/BuildBattle.sh examples/Vesper/Portrait.png build/portrait --auto`. Review the ten sections, adjust the six cuts in `Guides.json`, then pass it back with `--guides`. This draft needs review at the joints. The live equipment demo uses the separate 19-mesh duelist rig.
+
 ## Vesper in motion
 
 Each GIF plays two clips from [Field.spx](examples/Vesper/Field.spx), facing right and left. All twelve clips share one 656 × 656 page and 19 weighted meshes.

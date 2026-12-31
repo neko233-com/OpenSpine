@@ -1,0 +1,352 @@
+// Two bounded scene templates for agent-driven capture and rehearsal.
+import FileSystem;
+import OperatingSystem;
+import Gui;
+import Utf8;
+import Image;
+import "../runtime/src/Project.wang" as Project;
+import "../runtime/src/Skinning.wang" as Skin;
+import "../runtime/src/LiveBattle.wang" as Live;
+import "../runtime/src/BattleWeapon.wang" as Weapon;
+import "../src/CanvasTexture.wang" as Texture;
+import "../src/Raster.wang" as Raster;
+import "../src/Formats.wang" as Formats;
+import "../src/StageProject.wang" as Spec;
+
+class Actor{
+    Model:Project.Model;State:Live.Instance;Page:Texture.Texture;Gear:Texture.Texture;Suit:Texture.Texture;
+    fn Strike(force:float64){
+        self.State.Launch(self.Model,false,452.5,100.0,force);
+        // The strike lands above the pelvis, adding a clockwise impulse.
+        self.State.Spin-=57.0*force;
+    }
+}
+
+fn Load(root:string,name:string)->Actor{
+    const path=root+"/"+name+".spx";const read=Project.Load(path);Assert(read.Ok);
+    const image=FileSystem.read_byte_buf_limited_large(root+"/"+name+".png",8388608);Assert(image.ok);
+    const tex=Texture.Decode(1,image.data);Assert(Texture.Owns(1,tex));
+    const ice=Image.EncodePngRgba8(Weapon.Frost(),172,124,172*124,1048576);Assert(ice.Ok);
+    var weapon=ice.Data;
+    if(name=="Field"&&FileSystem.exists(root+"/Replacement.png")){
+        const custom=FileSystem.read_byte_buf_limited_large(root+"/Replacement.png",1048576);
+        Assert(custom.ok);weapon=custom.data;
+    }
+    const gear=Texture.Decode(1,weapon);
+    Assert(Texture.Owns(1,gear)&&gear.width==172&&gear.height==124);
+    var outfit=Texture.Blank();
+    if(name=="Field"){
+        Assert(tex.width==704&&tex.height==704&&read.Value.Meshes.Len()==19);
+        const suit=root+"/Wardrobe.png";
+        if(FileSystem.exists(suit)){
+            const custom=FileSystem.read_byte_buf_limited_large(suit,4194304);Assert(custom.ok);
+            outfit=Texture.Decode(1,custom.data);
+        }else{
+            // Default costume recolours cloth while retaining linework and alpha.
+            const source=Image.DecodePngRgba8(image.data,704*704,4194304,500000000);
+            Assert(source.Ok);
+            const dst=source.Data.Slice(0,source.Data.Len());
+            for i in 0..704*704{
+                const d=4*i;
+                const a=source.Data[d];const b=source.Data[d+1];const c=source.Data[d+2];
+                dst[d]=(b*2+c)/3;dst[d+1]=(a*3+b*2)/5;dst[d+2]=Math.Imin(255,(a*6+c)/6) as int32;
+            }
+            const change=Image.EncodePngRgba8(dst,704,704,704*704,4194304);Assert(change.Ok);
+            outfit=Texture.Decode(1,change.Data);
+        }
+        Assert(Texture.Owns(1,outfit)&&outfit.width==704&&outfit.height==704);
+    }
+    return new Actor{Suit:outfit,Model:read.Value,State:Live.Create(read.Value),Page:tex,Gear:gear};
+}
+
+fn Draw(r:Raster.Canvas,actor:Actor,clip:int32,time:float64,x:float64,y:float64,scale:float64){
+    const m=actor.Model;const live=actor.State;
+    const order=Project.VisibleAttachmentOrderAt(m,clip,time);
+    var pose=Project.Evaluate(m,clip,time);
+    if(live.Moving){pose=Live.Pose(live,m);}
+    for i in 0..order.Len(){
+        const item=order[i];Assert(item.Mesh&&!item.Mask);
+        const part=live.Parts[item.Index];
+        if(part.Handle<0){continue;}
+        var tex=actor.Page;
+        var left:int64=0;var top:int64=0;var w=tex.width;var h=tex.height;
+        const index=Project.AtlasIndex(m,item.Id);
+        if(index>=0){
+            const c=m.Atlas[index];Assert(c.Rotation==0&&c.OriginalWidth==0);
+            left=c.X;top=c.Y;w=c.Width;h=c.Height;
+        }
+        if(part.Handle==2){tex=actor.Suit;}
+        if(part.Handle==1){tex=actor.Gear;left=0;top=0;w=tex.width;h=tex.height;}
+        const mesh=m.Meshes[item.Index];
+        const shape=Skin.TransformMesh(pose,mesh);Assert(shape.Ok);
+        const p=shape.Points;
+        for j in 0..mesh.Indices.Len()/3{
+            const a=mesh.Indices[3*j];const b=mesh.Indices[3*j+1];const d=mesh.Indices[3*j+2];
+            Assert(Texture.Triangle(r,tex,left,top,w,h,
+                x+p[a].X*scale,y-p[a].Y*scale,1.0,mesh.Vertices[a].U,mesh.Vertices[a].V,
+                x+p[b].X*scale,y-p[b].Y*scale,1.0,mesh.Vertices[b].U,mesh.Vertices[b].V,
+                x+p[d].X*scale,y-p[d].Y*scale,1.0,mesh.Vertices[d].U,mesh.Vertices[d].V,part.Tint,255));
+        }
+    }
+}
+
+fn Label(r:Raster.Canvas,font:Gui.OwnFontControl,x:int64,base:int64,text:string,
+         size:int64,tracking:int64,color:int64,k:int64){
+    const raw=text.AsBytes();
+    var at=0;var pen=x;
+    while(at<raw.Len()){
+        const cp=Utf8.read(raw,at);
+        Assert(cp.size>0);
+        at+=cp.size;
+        const metrics=font.Model.Metrics(cp.point);
+        Assert(metrics.Ok);
+        if(cp.point!=32){
+            const g=font.Model.RasterScalar(cp.point,size);
+            Assert(g.Ok);
+            for j in 0..g.Height{for i in 0..g.Width{
+                const x0=(pen+g.OffsetX+i)*k+r.dx;const y0=(base+g.OffsetY+j)*k+r.dy;
+                if(x0+k<=0||y0+k<=0||x0>=r.width||y0>=r.height){continue;}
+                for dy in 0..k{for dx in 0..k{r.Pixel(x0+dx,y0+dy,color,g.Alpha[j*g.Width+i]);}}
+            }}
+        }
+        pen+=(metrics.Advance*size+metrics.Units/2)/metrics.Units+tracking;
+    }
+}
+
+
+fn Star(r:Raster.Canvas,x:int64,y:int64,size:int64,ink:int64){
+    if(x+size+r.dx<0||y+size+r.dy<0||x-size+r.dx>=r.width||y-size+r.dy>=r.height){return;}
+    for i in 0..size{
+        const h=(size-i)*(size-i)/size;
+        r.Box(x-h,y-i,2*h+1,1,ink);r.Box(x-h,y+i,2*h+1,1,ink);
+    }
+}
+fn Blend(a:int64,b:int64,k:int64)->int64{
+    const j=255-k;
+    return (a/65536*j+b/65536*k)/255*65536+
+        (a/256%256*j+b/256%256*k)/255*256+(a%256*j+b%256*k)/255;
+}
+fn Sky(r:Raster.Canvas,p:Spec.Stage,ms:int32,k:int64,cx:int64){
+    for y in 0..432{
+        const d=y-202;
+        const ink=Blend(0x271530,0x0d101f,d*d/210);
+        r.Box(0,y*k,960*k,k,ink);
+        const w=295-d*d/244;
+        r.Box((cx-w)*k,y*k,w*2*k,k,Blend(ink,p.Accent,(w-74)/3));
+    }
+    for i in 0..100{
+        const x=(i*173+p.Seed*23)%960;
+        const y=(i*97+1200-ms/(14+i%12)+p.Seed)%432;
+        Star(r,x*k,y*k,(1+i%4)*k,0xd49691);
+    }
+    for i in 0..3{
+        const radius=(136+i*47)*k;
+        var oldX=cx*k+radius;var oldY=209*k;
+        for j in 1..145{
+            const t=(j as float64)*0.0436332313;
+            const x=cx*k+((radius as float64)*Math.Cos(t)) as int64;
+            const y=209*k+((radius as float64)*Math.Sin(t)) as int64;
+            r.Line(oldX,oldY,x,y,0x925065);oldX=x;oldY=y;
+        }
+    }
+}
+
+fn Reveal(r:Raster.Canvas,p:Spec.Stage,hero:Actor,font:Gui.OwnFontControl,ms:int32,k:int64){
+    const cx=p.Focus as int64;const t=Spec.Sample(p.Entry,ms);const light=Spec.Sample(p.Flare,ms);
+    const f=k as float64;const gold=0xffda96;const ivory=0xfff4df;
+    Sky(r,p,ms,k,cx);
+    for i in 0..12{
+        const angle=(i as float64)*0.523598776+(ms as float64)*0.00059;
+        const radius=212.0+25.0*light;
+        Star(r,(cx+(radius*Math.Cos(angle)) as int64)*k,(209+(radius*Math.Sin(angle)) as int64)*k,8*k,gold);
+    }
+    if(t>0.01){
+        const zoom=(p.Zoom as float64)*0.00364*(0.72+0.28*t);
+        Draw(r,hero,0,(ms as float64)/1000.0,((cx as float64)-160.0*(1.0-t))*f,
+            ((p.Ground as float64)+222.0+80.0*(1.0-t))*f,zoom*f);
+    }
+    // Slanted reveal panel and moving foil.
+    const x=(976.0-476.0*Math.Min(1.0,t)) as int64;
+    for y in 0..432{
+        const a=x+(216-y)/4;
+        r.Box(a*k,y*k,600*k,k,0x111220);
+        r.Box((a+6)*k,y*k,2*k,k,p.Accent);
+        r.Box((a+15)*k,y*k,k,k,0x804250);
+        r.Box((a+413)*k,y*k,100*k,k,0x191a2b);
+    }
+    Label(r,font,x+83,86,"A S T R A L   /   0 1",18,1,gold,k);
+    r.Box((x+82)*k,109*k,313*k,2*k,0x8d555c);
+    Label(r,font,x+78,200,p.Title,64,4,ivory,k);
+    Label(r,font,x+81,247,p.Subtitle,23,2,0xf4aab9,k);
+    for i in 0..p.Stars{
+        if(ms>=460+50*i){Star(r,(x+97+48*i)*k,306*k,21*k,gold);}
+    }
+    r.Box((x+80)*k,354*k,318*k,k,0x875758);
+    Label(r,font,x+81,390,"LIMITED   /   DUELIST",17,3,gold,k);
+    for i in 0..36{
+        const u=(i*317+ms*(1+i%3)/3)%1080;
+        const v=(i*157+500-ms/8)%432;
+        if(u<x){Star(r,u*k,v*k,(3+i%7)*k,ivory);}
+    }
+    if(light>0.0){
+        Star(r,cx*k,202*k,((light*245.0) as int64)*k,ivory);
+        const alpha=Math.Min(255.0,light*234.0) as int64;
+        for y in 0..r.height{for col in 0..r.width{r.Pixel(col,y,ivory,alpha);}}
+    }
+}
+
+fn Battle(r:Raster.Canvas,p:Spec.Stage,hero:Actor,font:Gui.OwnFontControl,ms:int32,k:int64){
+    const s=hero.State;
+    r.Box(0,0,960*k,432*k,0xece6e7);
+    for i in 0..24{r.Box((34+i*40)*k,0,k,432*k,0xded6de);}
+    for i in 0..11{r.Box(0,(33+i*40)*k,960*k,k,0xded6de);}
+    const ground=p.Ground as int64;
+    r.Box(0,ground*k,960*k,120*k,0x19182a);
+    r.Box(0,ground*k,960*k,4*k,p.Accent);
+    const world=new Live.Arena{Left:0.0,Right:1200.0,Bottom:0.0,Top:470.0,CX:800.0,CY:46.0,Radius:56.0};
+    for i in 0..89{
+        const a=44.0;const v=(i-44) as float64;
+        const d=Math.Sqrt(a*a-v*v) as int64;
+        r.Box((640-d)*k,(ground-81+i)*k,(2*d+1)*k,k,0x423350);
+    }
+    Star(r,640*k,(ground-37)*k,24*k,0xffce8b);
+    if(ms>=p.Swap&&s.Revision==0){
+        Assert(s.Dress(0,[
+            new Live.Part{Id:"sabre",Handle:1,Tint:0xffffff},
+            new Live.Part{Id:"body",Handle:2,Tint:0xffffff},
+            new Live.Part{Id:"skirt",Handle:2,Tint:0xffffff},
+            new Live.Part{Id:"mantle",Handle:2,Tint:0xffffff},
+            new Live.Part{Id:"train",Handle:2,Tint:0xffffff},
+            new Live.Part{Id:"fold",Handle:2,Tint:0xffffff}
+        ]));
+    }
+    const f=k as float64;
+    if(ms<p.Impact){
+        Draw(r,hero,2,(ms as float64)/1000.0,362.0*f,(ground as float64)*f,0.8*f);
+    }else{
+        if(!s.Moving){hero.Strike((p.Impulse as float64)/100.0);}
+        var delta=ms-p.Impact-s.Ticks*10-s.Pending;
+        while(delta>0){const step=Math.Imin(delta,100) as int32;s.Advance(hero.Model,world,step);delta-=step;}
+        Draw(r,hero,-1,0.0,0.0,(ground as float64)*f,0.8*f);
+    }
+    if(ms>=p.Swap&&ms<p.Swap+200){
+        Star(r,270*k,(ground-130)*k,(p.Swap+200-ms)*k/2,0xffffff);
+    }
+    Label(r,font,34,48,"FIELD  /  01",20,3,0x4b3347,k);
+    var name="01    /    READY";
+    if(ms>=p.Swap){name="02    /    EQUIP";}
+    if(ms>=p.Impact){name="03    /    IMPACT";}
+    Label(r,font,35,ground+46,name,22,3,0xffdb98,k);
+    Label(r,font,678,ground+46,"CONTACTS   "+ToString(s.Contacts),19,2,0xf5eeee,k);
+}
+
+fn Render(p:Spec.Stage,hero:Actor,font:Gui.OwnFontControl,ms:int32,shrink:int32)->Formats.Frame{
+    const r=Raster.Create(960,432,128,1);const k=p.Scale as int64;
+    r.dx= -960*(p.TileX as int64);r.dy= -432*(p.TileY as int64);
+    if(p.Scene=="reveal"){Reveal(r,p,hero,font,ms,k);}
+    else{Battle(r,p,hero,font,ms,k);}
+    const w=960/shrink;const h=432/shrink;
+    const data=Bytes.New(w*h*4);
+    for y in 0..h{for x in 0..w{
+        var red:int64=0;var green:int64=0;var blue:int64=0;
+        for j in 0..shrink{for i in 0..shrink{
+            const color=r.Rgb(x*shrink+i,y*shrink+j);
+            red+=color/65536;green+=color/256%256;blue+=color%256;
+        }}
+        const n=(shrink*shrink) as int64;const d=4*(y*w+x);
+        data[d]=(red/n) as int32;data[d+1]=(green/n) as int32;data[d+2]=(blue/n) as int32;data[d+3]=255;
+    }}
+    return new Formats.Frame{Width:w,Height:h,Pixels:data};
+}
+
+// A sequence-wide palette keeps flashes, ink and edge colours stable.
+// WangImage owns GIF encoding and the independent decode pass.
+fn Difference(a:int32,b:int32)->int32{
+    const x=a/65536-b/65536;const y=a/256%256-b/256%256;const z=a%256-b%256;
+    return x*x+y*y+z*z;
+}
+fn RGB(data:bytes,index:int32)->int32{
+    return data[4*index]*65536+data[4*index+1]*256+data[4*index+2];
+}
+fn Gif(frames:[Formats.Frame])->bytes{
+    var colors=[0x111220,0xfff4df,0xffda96,0xece6e7,0x0d101f,0x19182a,0xffffff,0x100716,0xff346c];
+    for pass in 0..4{
+        const limits=[1500,570,200,50];
+        for i in 0..18000{
+            if(colors.Len()==256){break;}
+            const rgb=RGB(frames[i%frames.Len()].Pixels,i*3571%103680);
+            var fresh=true;
+            for j in 0..colors.Len(){if(Difference(colors[j],rgb)<limits[pass]){fresh=false;break;}}
+            if(fresh){colors.Push(rgb);}
+        }
+    }
+    const palette=Bytes.New(768);
+    for i in 0..colors.Len(){
+        palette[i*3]=colors[i]/65536;palette[i*3+1]=colors[i]/256%256;palette[i*3+2]=colors[i]%256;
+    }
+    const gif=Image.NewGifIndexedWriter(480,216,frames.Len(),0,palette,8388608,100000000);
+    Assert(gif.Ready());
+    const seen=Bytes.New(32768);const table=Bytes.New(32768);
+    var indices:[bytes]=[];
+    for i in 0..frames.Len(){
+        const pixels=Bytes.New(103680);
+        for j in 0..103680{
+            const rgb=RGB(frames[i].Pixels,j);
+            const key=rgb/524288*1024+rgb/2048%32*32+rgb/8%32;
+            if(seen[key]==0){
+                var best=200000;
+                for n in 0..colors.Len(){
+                    const d=Difference(rgb,colors[n]);
+                    if(d<best){best=d;table[key]=n;}
+                }
+                seen[key]=1;
+            }
+            pixels[j]=table[key];
+        }
+        Assert(gif.Append(pixels,10));indices.Push(pixels);
+    }
+    const out=gif.Finish();Assert(out.Ok);
+    const check=Image.NewGifAnimation(out.Data,103680,8388608,100000000,20,0);Assert(check.Ready());
+    for i in 0..frames.Len(){
+        const f=check.Next();Assert(f.Ok&&f.Index==i&&f.DelayCs==10);
+        for j in 0..103680{Assert(RGB(f.Data,j)==colors[indices[i][j]]&&f.Data[4*j+3]==255);}
+    }
+    Assert(check.Next().Done);check.Close();return out.Data;
+}
+
+fn main(){
+    const args=OperatingSystem.args();Assert(args.Len()>=1);
+    const input=FileSystem.read_byte_buf_limited_large(args[0],32768);Assert(input.ok);
+    const p=Spec.Read(input.data);
+    const digest=Crypto.Sha256(input.data.AsString());
+    if(args.Len()==1){Io.Println(digest);return;}
+    if(args[1]=="patch"){
+        AssertEq(args.Len(),6);
+        const next=Spec.Patch(input.data,args[2],args[3],args[4]);Assert(next!="");
+        const check=Spec.Read(next.AsBytes());AssertEq(check.Scene.AsBytes().Len()>0,true);
+        Assert(Json.AsBool(Json.Get(Sys.FsWriteTextNewAtomic(args[5],next),"ok")));
+        Io.Println(Crypto.Sha256(next));return;
+    }
+    AssertEq(args.Len(),5);const format=args[4].ToLower();Assert(Formats.Supported(format));
+    Assert(!FileSystem.exists(args[3]));
+    var id="Portrait";if(p.Scene=="battle"){id="Field";}
+    const hero=Load(args[1],id);
+    const font=Gui.open_pinned_noto_sans_sc(args[2]);Assert(font.Model.Ok);
+    var count=1;var delay=0;var shrink=2;
+    if(format=="gif"){count=20;delay=100;}
+    if(format=="apng"){count=20;delay=70;}
+    if(format=="mov"||format=="avi"){count=60;shrink=4;}
+    if(format=="webm"){count=50;delay=40;shrink=4;}
+    var frames:[Formats.Frame]=[];
+    for i in 0..count{
+        var ms=i*delay;if(count==1){ms=p.Time;}
+        else if(delay==0){ms=i*1000/30;}
+        frames.Push(Render(p,hero,font,ms,shrink));
+    }
+    font.Model.Close();Assert(Texture.Release(1,hero.Page));Assert(Texture.Release(1,hero.Gear));
+    if(Texture.Owns(1,hero.Suit)){Assert(Texture.Release(1,hero.Suit));}
+    var data=Bytes.New(0);
+    if(format=="gif"){data=Gif(frames);}else{const out=Formats.Encode(format,frames);Assert(out.Ok);data=out.Data;}
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufNewAtomic(args[3],data),"ok")));
+    Io.Println(digest+" frames="+ToString(count)+" contacts="+ToString(hero.State.Contacts));
+}

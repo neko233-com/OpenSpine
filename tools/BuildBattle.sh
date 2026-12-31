@@ -3,13 +3,13 @@
 set -eu
 export CWANG=0
 if [ "$#" -lt 2 ]; then
-    echo 'usage: sh tools/BuildBattle.sh LEFT.png NEW_DIRECTORY [--weapon frost|none|PNG] [--ragdoll] | [--flat | --vesper]' >&2
+    echo 'usage: sh tools/BuildBattle.sh IMAGE NEW_DIRECTORY [--weapon frost|none|PNG] [--ragdoll] | [--auto [--guides FILE] | --flat | --vesper]' >&2
     exit 2
 fi
 src=$1
 dest=$2
 [ -r tools/BattleRig.wang ] && [ -r wang.lock ] && [ -f "$src" ] || {
-    echo 'Run from the OpenSpine checkout with a readable PNG.' >&2
+    echo 'Run from the OpenSpine checkout with a readable still image.' >&2
     exit 2
 }
 if [ -z "$dest" ] || [ -e "$dest" ] || [ -L "$dest" ]; then

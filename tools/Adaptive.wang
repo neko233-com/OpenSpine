@@ -1,0 +1,192 @@
+// Adaptive single-subject profile. Horizontal guides find silhouette
+// constrictions. Per-scanline cuts follow nearby gaps and low-luminance ink.
+import "./BattlePaint.wang" as Paint;
+import "./BattleRig.wang" as Rig;
+import "./BattleMotion.wang" as Motion;
+import "../runtime/src/Project.wang" as P;
+import "../src/JsonFields.wang" as F;
+import JsonWire;
+
+pub class Result{Model:P.Model;Page:Paint.Page;Guides:string;}
+
+fn Matte(data:bytes,w:int32,h:int32)->bytes{
+    const dst=data.Slice(0,data.Len());
+    var clear=0;
+    for i in 0..w*h{if(data[4*i+3]<8){clear+=1;}}
+    if(clear>w*h/100){return dst;}
+    // Flood only the border-connected flat background. Interior highlights
+    // with the same colour are left untouched.
+    const seen=Bytes.New(w*h);
+    var q:[int32]=[];
+    for x in 0..w{q.Push(x);q.Push((h-1)*w+x);}
+    for y in 1..h-1{q.Push(y*w);q.Push((y+1)*w-1);}
+    for edge in 0..q.Len(){seen[q[edge]]=1;}
+    var i=0;const delta=[1,-1,w,-w];
+    while(i<q.Len()){
+        const n=q[i];i+=1;
+        var distance=0;
+        for j in 0..3{const d=data[n*4+j]-data[j];distance+=d*d;}
+        if(distance>900){continue;}
+        dst[n*4+3]=0;
+        for k in 0..4{
+            const b=n+delta[k];
+            if(b>=0&&b<w*h&&seen[b]==0&&(k>=2||b/w==n/w)){seen[b]=1;q.Push(b);}
+        }
+    }
+    return dst;
+}
+fn Narrow(src:bytes,w:int32,h:int32,lo:int32,target:int32,hi:int32)->int32{
+    var least=1000000;var best=target;
+    for y in lo..hi+1{
+        var ink=0;
+        for x in 0..w{if(src[(y*560+x)*4+3]>=64){ink+=1;}}
+        const distance=y-target;const cost=ink+distance*distance*5/h;
+        if(cost<least){least=cost;best=y;}
+    }
+    return best;
+}
+fn Cut(src:bytes,start:int32,step:int32,guide:int32,radius:int32)->int32{
+    var best=guide;var min=10000;
+    for j in guide-radius..guide+radius+1{
+        const p=(start+j*step)*4;
+        var value=src[p]+src[p+1]*2+src[p+2];
+        if(src[p+3]<32){value=0;}
+        value+=(j-guide)*(j-guide)*5;
+        if(value<min){best=j;min=value;}
+    }
+    return best;
+}
+
+pub fn Auto(input:bytes,width:int32,height:int32,override:bytes)->Result{
+    Assert(width>=64&&height>=64&&width<=4096&&height<=4096&&width*height<=4194304);
+    AssertEq(input.Len(),width*height*4);
+    const raw=Matte(input,width,height);
+    var top=height;var bottom=0;var left=width;var right=0;
+    for y in 0..height{for x in 0..width{
+        if(raw[(y*width+x)*4+3]<12){continue;}
+        if(x<left){left=x;}if(x>=right){right=x+1;}
+        if(y<top){top=y;}if(y>=bottom){bottom=y+1;}
+    }}
+    const sw=right-left;const sh=bottom-top;
+    if(sw<48||sh<48||sw*3<sh||sw>2*sh){Panic("Use a single full-body subject or a cleaned matte");}
+    var w=480;var h=480;
+    if(sw<sh){w=480*sw/sh;}else{h=480*sh/sw;}
+    const src=Bytes.New(560*504*4);
+    var visible=0;
+    for y in 0..h{for x in 0..w{
+        const p=4*((top+(2*y+1)*sh/(2*h))*width+left+(2*x+1)*sw/(2*w));
+        const d=4*(y*560+x);
+        for j in 0..4{src[d+j]=raw[p+j];}
+        if(src[d+3]>0){visible+=1;}
+    }}
+    if(visible*100>w*h*96||visible<w*h/20){Panic("Foreground ambiguous. Provide a transparent PNG.");}
+    var neck=29;if(w>h*8/10){neck=52;}
+    const ys=[0,Narrow(src,w,h,h*(neck-10)/100,h*neck/100,h*(neck+7)/100),
+        Narrow(src,w,h,h*62/100,h*68/100,h*74/100),
+        Narrow(src,w,h,h*79/100,h*84/100,h*89/100),h];
+    const xs=[0,w*29/100,w*71/100,w];var middle=w/2;
+    const names=["neck","waist","knee","left","right","split"];
+    const values=[ys[1],ys[2],ys[3],xs[1],xs[2],middle];
+    if(override.Len()>0){
+        const scan=JsonWire.scan_window(override,0,override.Len(),2048,4,64);Assert(scan.ok);
+        const f=F.Object(scan,0,"neck|waist|knee|left|right|split");Assert(f.Ok);
+        for i in 0..6{
+            const n=F.Numeric(scan,F.FieldAt(f,names[i]),values[i] as float64);
+            Assert(n.Ok&&n.Value>=24.0&&n.Value<=456.0&&n.Value==Math.Floor(n.Value));
+            values[i]=n.Value as int32;
+        }
+        for i in 1..4{ys[i]=values[i-1];}
+        xs[1]=values[3];xs[2]=values[4];middle=values[5];
+    }
+    for i in 0..4{Assert(ys[i+1]-ys[i]>=24);}
+    for i in 0..3{Assert(xs[i+1]-xs[i]>=24);}
+    Assert(middle>=24&&middle<=w-24);
+    var text=r#"{"#;
+    for i in 0..6{
+        if(i>0){text+=",";}
+        text+="\n  \""+names[i]+"\": "+ToString(values[i]);
+    }
+    text+="\n"+r#"}"#+"\n";
+    const labels=Bytes.New(560*504);
+    const ids=[6,9,5,7,4,8,2,3,0,1];
+    const parts:[Paint.Island]=[];
+    for i in 0..10{parts.Push(new Paint.Island{Left:0,Top:0,W:0,H:0,X:0,Y:0});}
+    for row in 0..4{
+        var cuts=xs;var offset=row*3;
+        if(row>=2){cuts=[0,middle,w];offset=6+(row-2)*2;}
+        for col in 0..cuts.Len()-1{
+            const id=ids[offset+col];
+            const a=parts[id];
+            a.Left=Math.Imax(0,cuts[col]-23) as int32;a.Top=Math.Imax(0,ys[row]-23) as int32;
+            a.W=(Math.Imin(w,cuts[col+1]+23) as int32)-a.Left;
+            a.H=(Math.Imin(h,ys[row+1]+23) as int32)-a.Top;
+            a.X=cuts[col]+col*52+3;a.Y=ys[row]+row*52+3;
+            Assert(a.X+a.W<=704&&a.Y+a.H<=704);
+        }
+    }
+    var sideA:[int32]=[];var sideB:[int32]=[];var legs:[int32]=[];
+    for y in 0..h{
+        sideA.Push(Cut(src,y*560,1,xs[1],8));sideB.Push(Cut(src,y*560,1,xs[2],8));
+        legs.Push(Cut(src,y*560,1,middle,8));
+    }
+    for x in 0..w{
+        const a=Cut(src,x,560,ys[1],8);const b=Cut(src,x,560,ys[2],8);const c=Cut(src,x,560,ys[3],8);
+        for y in 0..h{
+            if(src[(y*560+x)*4+3]==0){continue;}
+            var idx=0;
+            if(y>=b){
+                idx=6;if(y>=c){idx=8;}
+                if(x>=legs[y]){idx+=1;}
+            }else{
+                if(y>=a){idx=3;}
+                if(x>=sideA[y]){idx+=1;}
+                if(x>=sideB[y]){idx+=1;}
+            }
+            labels[y*560+x]=ids[idx]+1;
+        }
+    }
+    const page=new Paint.Page{Pixels:Bytes.New(704*704*4),Parts:parts,Filled:0,Visible:0,Aspect:1.0,Center:middle};
+    for id in 0..10{Paint.Paint(page,src,labels,id);}
+    AssertEq(page.Visible,visible);
+    const m=Motion.Skeleton("Battle | Adaptive");
+    const rest=P.Evaluate(m,-1,0.0);
+    const bones=[16,17,1,1,2,4,18,8,11,3];
+    const names2=["leftBoot","rightBoot","leftLeg","rightLeg","coat","backHair","fringe","leftArm","rightArm","face"];
+    const scale=378.0/(h as float64);
+    for i in 0..10{
+        const a=parts[i];const b=bones[i];
+        const x=(((a.Left-middle) as float64)+0.5*(a.W as float64))*scale;
+        const y=(((h-a.Top) as float64)-0.5*(a.H as float64))*scale;
+        var other=b;var amount=0;
+        if(i==2||i==3){other=14+i;amount=920000;}
+        if(i==7||i==8){other=b+1;amount=620000;}
+        if(i==5){other=5;amount=450000;}
+        if(i==4){other=1;amount=800000;}
+        Rig.Strip(m,rest,names2[i],0,x,y,scale,a.X,a.Y,a.W,a.H,false,
+            [0,a.H/2,a.H],[b,b,b],[0,other,other],[0,amount/2,amount]);
+    }
+    Motion.Animate(m,true);
+    Motion.Polish(m,false);
+    // The floor height of a fallen figure depends on silhouette width.
+    // Retain only the far edge of each scanline for the contact calculation.
+    var edge:[int32]=[];
+    for y in 0..h{
+        var x=w-1;while(x>=0&&src[(y*560+x)*4+3]<64){x-=1;}
+        edge.Push(x);
+    }
+    for i in 10..12{
+        const keys=m.Clips[i].Keys;
+        for j in 0..keys.Len(){
+            const key=keys[j];if(key.BoneIndex!=0){continue;}
+            const rad=Math.Abs(key.Rotation)*0.017453292519943295;
+            var depth=0.0;
+            for y in 0..h{
+                if(edge[y]<0){continue;}
+                const d=((edge[y]-middle) as float64)*Math.Sin(rad)-((h-y) as float64)*Math.Cos(rad);
+                depth=Math.Max(depth,d*scale);
+            }
+            key.Y=depth;if(key.Time==0.9){key.Y+=10.0;}
+        }
+    }
+    return new Result{Model:m,Page:page,Guides:text};
+}

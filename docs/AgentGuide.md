@@ -8,6 +8,7 @@
 
 | 任务 | 入口和约束 | 首选验证 |
 | --- | --- | --- |
+| 单图拆件、运行时换装、抽卡和大型 UI | [星落操作手册](../examples/Starfall/README.md)、[实例与碰撞](../runtime/src/LiveBattle.wang)、[场景字段](../src/StageProject.wang) | Stage、Battle。先查源摘要，单字段写新文件。复核换装前后、接触、分块、陈旧摘要拒绝和动图回读 |
 | 工程识别与迁移 | 原生 SPX/1–31 见 [Project.wang](../runtime/src/Project.wang) 和 [SPX](SPX.md)。同后缀的编辑器 JSON 先用 `inventory-editor-project`，原生文件用 `inspect` | Project、EditorImport、VersionFixtures。备份语义的原始快照不能当作已导入的模型 |
 | 世界坐标编辑 | [Edit](../src/Edit.wang)、[EditorState](../src/EditorState.wang)、[Batch](../src/Batch.wang)。以 GUID 和当前父级为准，路径、数组下标和显示名不能代替身份 | WorldReparent、BoneGuids、BoneRotationReplay。检查预览、提交、撤销和失去捕获 |
 | 自动化与大工程 | [批量协议](AgentBatch.md)、[IndexedProject](../src/IndexedProject.wang)、[Store](../storage/src/Store.wang) | Batch、IndexedProject、Storage。检查旧计划、坏页、跨行修改和目标冲突 |

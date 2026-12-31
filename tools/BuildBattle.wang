@@ -1,6 +1,8 @@
 // Input is one transparent upright left-facing chibi, or the explicitly
 // selected Vesper paint-over page. Never overwrite an existing deliverable.
 import Image;
+import "../src/ImageConvert.wang" as Still;
+import "./Adaptive.wang" as Adaptive;
 import "./BattleMotion.wang" as Motion;
 import "../runtime/src/BattleWeapon.wang" as Weapon;
 import FileSystem;
@@ -43,16 +45,18 @@ fn LoadWeapon(path:string)->bytes{
 fn main(){
     const args=OperatingSystem.args();
     Assert(args.Len()>=2);
-    var profile="layered";var weapon="";var ragdoll=false;
+    var profile="layered";var weapon="";var ragdoll=false;var guides="";
     var i=2;
     while(i<args.Len()){
         const option=args[i];i+=1;
         if(option=="--weapon"&&i<args.Len()&&weapon==""){weapon=args[i];Assert(weapon!="");i+=1;}
         else if(option=="--ragdoll"&&!ragdoll){ragdoll=true;}
-        else if((option=="--flat"||option=="--vesper")&&profile=="layered"){profile=option;}
+        else if(option=="--guides"&&i<args.Len()&&guides==""){guides=args[i];Assert(guides!="");i+=1;}
+        else if((option=="--auto"||option=="--flat"||option=="--vesper")&&profile=="layered"){profile=option;}
         else{Panic("Invalid or repeated battle option");}
     }
     Assert(profile=="layered"||(weapon==""&&!ragdoll));
+    Assert(profile=="--auto"||guides=="");
     const slot=args[1]+"/Weapon.png";
     Assert(!FileSystem.exists(slot));
     const src=FileSystem.read_byte_buf_limited_large(args[0],8388608);Assert(src.ok);
@@ -64,11 +68,22 @@ fn main(){
         AssertEq(Crypto.Sha256Hex(Crypto.HexEncode(png)),"8c1d62bb1906028baca7c57dfd38803e9b9b40e5ee1a65299c031de5c6d0556c");
         model=Rig.Vesper();
     }else{
-        const img=Image.DecodePngRgba8(png,4194304,8388608,500000000);
+        const img=Still.DecodeStill(args[0],png,4194304);
+        if(!img.Ok){Io.Println(img.Error);}
         Assert(img.Ok&&img.Width<=4096&&img.Height<=4096);
         const w=img.Width as int32;const h=img.Height as int32;
         var pixels=Bytes.New(0);var width=704;var height=704;
-        if(profile=="layered"){
+        if(profile=="--auto"){
+            var config=Bytes.New(0);
+            if(guides!=""){
+                const file=FileSystem.read_byte_buf_limited_large(guides,2048);Assert(file.ok);
+                config=file.data;
+            }
+            const result=Adaptive.Auto(img.Data,w,h,config);model=result.Model;
+            pixels=result.Page.Pixels;
+            Io.Println("adaptive visible="+ToString(result.Page.Visible)+" hidden="+ToString(result.Page.Filled));
+            Assert(Json.AsBool(Json.Get(Sys.FsWriteTextNewAtomic(args[1]+"/Guides.json",result.Guides),"ok")));
+        }else if(profile=="layered"){
             const page=Paint.Separate(img.Data,w,h);
             pixels=page.Pixels;
             Io.Println("Visible="+ToString(page.Visible)+" hidden="+ToString(page.Filled));

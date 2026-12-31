@@ -1,0 +1,86 @@
+import "../runtime/src/LiveBattle.wang" as Live;
+import "../runtime/src/Project.wang" as P;
+import "../src/StageProject.wang" as Spec;
+import "../tools/Adaptive.wang" as Auto;
+import FileSystem;
+
+fn Model()->P.Model{
+    const load=P.Load("examples/Vesper/Field.spx");Assert(load.Ok);return load.Value;
+}
+fn Arena()->Live.Arena{
+    return new Live.Arena{Left:0.0,Right:1200.0,Bottom:0.0,Top:470.0,CX:800.0,CY:46.0,Radius:56.0};
+}
+
+@Test
+fn PartsAreInstanceLocalAndAtomic(){
+    const m=Model();const a=Live.Create(m);const b=Live.Create(m);
+    const swap=new Live.Part{Id:"sabre",Handle:1,Tint:0xffffff};
+    const coat=new Live.Part{Id:"mantle",Handle:2,Tint:0x33eeee};
+    Assert(!a.Dress(0,[coat,swap,coat]));
+    Assert(!a.Dress(0,[coat,new Live.Part{Id:"absent",Handle:0,Tint:0}]));
+    AssertEq(a.Revision,0);
+    Assert(a.Dress(0,[coat,swap]));Assert(!a.Dress(0,[swap]));
+    swap.Handle= -1;
+    var checked=0;
+    for i in 0..a.Parts.Len(){
+        if(a.Parts[i].Id=="sabre"){AssertEq(a.Parts[i].Handle,1);checked+=1;}
+        if(a.Parts[i].Id=="mantle"){AssertEq(a.Parts[i].Handle,2);checked+=1;}
+        AssertEq(b.Parts[i].Handle,0);
+    }
+    AssertEq(checked,2);Assert(a.Dress(1,[swap]));
+}
+
+@Test
+fn FixedStepContactsAndReplay(){
+    const m=Model();const a=Live.Create(m);const b=Live.Create(m);const env=Arena();
+    a.Launch(m,false,452.5,100.0,1.22);b.Launch(m,false,452.5,100.0,1.22);
+    for i in 0..25{
+        AssertEq(a.Advance(m,env,80),8);
+        b.Advance(m,env,17);b.Advance(m,env,33);b.Advance(m,env,30);
+    }
+    Assert(a.Contacts>0&&a.Ticks==200&&a.Pending==0);
+    AssertEq(a.Contacts,b.Contacts);AssertEq(a.Angle,b.Angle);AssertEq(a.X,b.X);AssertEq(a.Y,b.Y);
+    const pose=Live.Pose(a,m);
+    for i in 1..pose.Len(){
+        const bone=m.Bones[i];const p=pose[bone.Parent];
+        const x=p.X-pose[i].X;const y=p.Y-pose[i].Y;
+        Assert(Math.Abs(x*x+y*y-bone.X*bone.X-bone.Y*bone.Y)<0.0001);
+    }
+    AssertEq(a.Advance(m,env,900),10);
+    const free=Arena();free.Radius=0.0;
+    b.Launch(m,false,452.5,100.0,1.22);
+    for i in 0..21{b.Advance(m,free,100);}
+    Assert(Math.Abs(a.X-b.X)>0.1);
+}
+
+@Test
+fn PatchOneTokenAndPreserveLayout(){
+    const file=FileSystem.read_byte_buf_limited_large("examples/Starfall/Reveal.json",32768);Assert(file.ok);
+    const raw=file.data;const src=raw.AsString();const hash=Crypto.Sha256(src);
+    const changed=Spec.Patch(raw,hash,"title",r#""ASTER""#);
+    AssertEq(changed,src.Replace("VESPER","ASTER"));
+    const p=Spec.Read(changed.AsBytes());
+    AssertEq(p.Title,"ASTER");AssertEq(Spec.Sample(p.Flare,400),1.0);
+    AssertEq(Spec.Sample(p.Flare,3000),0.0);
+    AssertEq(Spec.Patch(changed.AsBytes(),hash,"title",r#""R""#),"");
+    AssertEq(Spec.Patch(raw,hash,"missing","1"),"");
+    AssertEq(Spec.Patch(raw,hash,"title",r#""X","stars":1"#),"");
+}
+
+@Test
+fn AdaptiveMatteAndGuideReplay(){
+    const src=Bytes.New(80*96*4);
+    for y in 0..96{for x in 0..80{
+        const i=(y*80+x)*4;src[i+3]=255;
+        if((y>=6&&y<34&&x>18&&x<64)||(y>=34&&y<61&&x>5&&x<75)||
+            (y>=61&&y<91&&((x>=25&&x<36)||(x>45&&x<58)))){
+            src[i]=190;src[i+1]=90;
+        }
+    }}
+    const a=Auto.Auto(src,80,96,b"");
+    const b=Auto.Auto(src,80,96,a.Guides.AsBytes());
+    Assert(a.Page.Visible>10000&&a.Page.Filled>0);
+    AssertEq(a.Model.Meshes.Len(),10);AssertEq(P.Validate(a.Model),"");
+    Assert(a.Page.Pixels==b.Page.Pixels);
+    Assert(P.Encode(a.Model)==P.Encode(b.Model));
+}
