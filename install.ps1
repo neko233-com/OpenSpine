@@ -43,11 +43,15 @@ while ($cursor) {
 }
 $previous = $env:CWANG
 $env:CWANG = '0'
+$log = [IO.Path]::GetTempFileName()
 try {
-    $arguments = '/i "{0}" /qn /norestart INSTALLDIR="{1}"' -f $file.FullName,$target
+    $arguments = '/i "{0}" /qn /norestart INSTALLDIR="{1}" /L*v "{2}"' -f $file.FullName,$target,$log
     $result = Start-Process -FilePath "$env:SystemRoot\System32\msiexec.exe" -ArgumentList $arguments -PassThru -Wait
-    if ($result.ExitCode -notin 0,3010) { throw "Windows Installer failed ($($result.ExitCode)) at $target" }
+    if ($result.ExitCode -notin 0,3010) {
+        Select-String -LiteralPath $log -Pattern 'Return value 3|Error [0-9]{4}|Note: 1: 2[0-9]{3}' -Context 4,1 |
+            Select-Object -Last 12 | ForEach-Object { Write-Warning $_.ToString() }
+        throw "Windows Installer failed ($($result.ExitCode)) at $target" }
     if ($result.ExitCode -eq 3010) { Write-Warning 'Windows Installer reports a pending restart. No restart was requested.' }
     if (!(Test-Path -LiteralPath "$target\openspine.exe" -PathType Leaf)) { throw 'Expected application missing after installation.' }
     Write-Output "Installed OpenSpine at $target\openspine.exe"
-} finally { $env:CWANG = $previous }
+} finally { $env:CWANG = $previous; Remove-Item -LiteralPath $log -ErrorAction SilentlyContinue }
