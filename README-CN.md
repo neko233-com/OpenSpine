@@ -18,13 +18,22 @@ OpenSpine 是用 Wang 编写的二维骨骼动画编辑器。它编辑原生 SPX
 
 用 `openspine examples/Vesper/Field.spx` 打开工程，点 **Textures** 加载图集，切到 **Animation**，用 **Clip >** 和 **Play** 播放。立绘 [Portrait.spx](examples/Vesper/Portrait.spx) 单独加载。
 
-有一张朝左、透明背景的全身战斗小人原画时，用[已核验的 Wang](docs/AgentGuide.md) 在仓库根目录运行以下命令，输出目录须为新路径。
+## 从一张原画到可换武器的战斗小人
+
+下面三张动图都从[同一张原画](docs/VesperMaster.png)生成。程序拆出 9 块画材，用相邻像素补齐关节遮挡，再绑定到 19 个网格。冰蓝短枪与原剑共用握点。
+
+| 自动拆件 · 原剑 | 换装 · 冰蓝短枪 | 布娃娃倒地 |
+| :---: | :---: | :---: |
+| ![单图生成跳斩](docs/VesperDraft.gif) | ![换装后跳斩](docs/VesperFrost.gif) | ![触地回弹与停稳](docs/VesperRagdoll.gif) |
+
+用[已核验的 Wang](docs/AgentGuide.md) 在仓库根目录运行以下命令，输出目录须为新路径。
 
 ```sh
 CWANG=0 sh tools/BuildBattle.sh docs/VesperMaster.png build/my-duelist
+CWANG=0 sh tools/BuildBattle.sh docs/VesperMaster.png build/frost --weapon frost --ragdoll
 ```
 
-单图版自动生成 11 个连续网格、左右 12 段动作、SPX、JSON、图集、六张 GIF 和预算报告。上方精修版另用了补画过的分层画材。单图不会自动补出遮挡部分。
+默认模板适合透明底、朝左、双脚分开、持剑前伸、后发飘向右侧的小人。换角色时请检查 `Review.jpg` 的肩膀和手部。遮挡处由局部像素推断。用 `--weapon 自定义.png` 换上自己的 172 × 124 武器，用 `--weapon none` 卸下。布娃娃模拟结果写入死亡片段。704 × 704 单页 RGBA8 占 1.98 MB，手机帧率和功耗尚未实测。
 
 [两个版本的对照和复现](examples/Vesper/README.md) · [战斗原画](docs/VesperMaster.png) · [角色制作技能](.agents/skills/spine-character/SKILL.md)
 

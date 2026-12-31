@@ -1,6 +1,7 @@
 // Facing is mirrored once at t=0. Local keys use absolute SPX transforms.
 // Keep bone indices in one place so art profiles share the same motion library.
 import "../runtime/src/Project.wang" as P;
+import "../runtime/src/BattleDynamics.wang" as Dynamics;
 
 fn Bone(m:P.Model,name:string,parent:int32,x:float64,y:float64){
     m.Bones.Push(new P.Bone{Name:name,Parent:parent,X:x,Y:y,Rotation:0.0,Length:10.0});
@@ -211,5 +212,75 @@ pub fn Animate(m:P.Model,flat:bool){
             c.Keys=kept;
         }
         m.Clips.Push(c);
+    }
+}
+
+// Monotone Hermite interpolation, baked only on silhouette and contact
+// channels. Preserve the authored extrema and every original key time.
+fn Tangent(first:float64,last:float64)->float64{
+    if(first*last<=0.0){return 0.0;}
+    return 2.0*first*last/(first+last);
+}
+fn Interpolate(a:float64,b:float64,c:float64,d:float64,
+               before:float64,span:float64,after:float64,u:float64)->float64{
+    const v=1.0-u;const slope=(c-b)/span;
+    const start=Tangent((b-a)/before,slope)*span;
+    const end=Tangent(slope,(d-c)/after)*span;
+    return b+(c-b)*u*u*(3.0-2.0*u)+start*u*v*v-end*u*u*v;
+}
+
+fn Ease(c:P.Clip){
+    const source=c.Keys;
+    var result:[P.Key]=[];
+    for i in 0..source.Len(){
+        const b=source[i];const bone=b.BoneIndex;
+        result.Push(b);
+        if(bone!=0&&bone!=1&&bone!=3&&bone!=8&&bone!=16&&bone!=17){continue;}
+        if(i+1>=source.Len()||source[i+1].BoneIndex!=bone){continue;}
+        const next=source[i+1];const span=next.Time-b.Time;
+        if(span<0.079){continue;}
+        var a=b;var d=next;var before=span;var after=span;
+        if(i>0&&source[i-1].BoneIndex==bone){a=source[i-1];before=b.Time-a.Time;}
+        if(i+2<source.Len()&&source[i+2].BoneIndex==bone){d=source[i+2];after=d.Time-next.Time;}
+        for j in 1..3{
+            const u=(j as float64)/3.0;
+            var x=Interpolate(a.X,b.X,next.X,d.X,before,span,after,u);
+            // Retain constant horizontal speed on a planted moving foot.
+            if((bone==16||bone==17)&&b.Y==next.Y){x=b.X+(next.X-b.X)*u;}
+            result.Push(new P.Key{BoneIndex:bone,Time:b.Time+span*u,X:x,
+                Y:Interpolate(a.Y,b.Y,next.Y,d.Y,before,span,after,u),
+                Rotation:Interpolate(a.Rotation,b.Rotation,next.Rotation,d.Rotation,before,span,after,u),StepMask:0});
+        }
+    }
+    c.Keys=result;
+}
+
+pub fn Polish(m:P.Model,ragdoll:bool){
+    for i in 0..10{Ease(m.Clips[i]);}
+    if(!ragdoll){
+        for i in 10..12{
+            const keys=m.Clips[i].Keys;
+            for j in 0..keys.Len(){
+                if(keys[j].BoneIndex==13&&keys[j].Time>0.63){keys[j].Rotation*=2.5;}
+            }
+        }
+        return;
+    }
+    for side in 0..2{
+        var sign=1.0;if(side==1){sign= -1.0;}
+        const body=Dynamics.Launch(1.0);
+        const c=m.Clips[10+side];c.Keys=[];
+        for n in 0..17{
+            // Hold the last pose instead of looping back to the launch.
+            if(n>0&&n<=14){for k in 0..9{Dynamics.Step(body);}}
+            const t=(n as float64)*0.09;
+            const lean=body.Tilt/84.0;
+            Key(m,c,0,t,(body.Travel-128.0*lean)*sign,Dynamics.Support(body),-body.Tilt*sign);
+            Key(m,c,1,t,0.0,-9.0*lean,0.0);
+            for j in 0..body.Joints.Len(){
+                const link=body.Joints[j];
+                Key(m,c,link.Bone,t,0.0,0.0,link.Angle);
+            }
+        }
     }
 }

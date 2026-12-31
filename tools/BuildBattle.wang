@@ -1,10 +1,13 @@
 // Input is one transparent upright left-facing chibi, or the explicitly
 // selected Vesper paint-over page. Never overwrite an existing deliverable.
 import Image;
+import "./BattleMotion.wang" as Motion;
+import "../runtime/src/BattleWeapon.wang" as Weapon;
 import FileSystem;
 import OperatingSystem;
 import "../runtime/src/Project.wang" as P;
 import "./BattleRig.wang" as Rig;
+import "./BattlePaint.wang" as Paint;
 
 // Premultiply before averaging so RGB in transparent pixels cannot tint edges.
 fn Reduce(src:bytes,w:int32,h:int32,n:int32)->bytes{
@@ -28,29 +31,74 @@ fn Reduce(src:bytes,w:int32,h:int32,n:int32)->bytes{
     return dst;
 }
 
+fn LoadWeapon(path:string)->bytes{
+    if(path=="frost"){return Weapon.Frost();}
+    if(path=="none"){return Bytes.New(172*124*4);}
+    const file=FileSystem.read_byte_buf_limited_large(path,1048576);Assert(file.ok);
+    const img=Image.DecodePngRgba8(file.data,172*124,1048576,10000000);
+    if(!img.Ok||img.Width!=172||img.Height!=124){Panic("Expected a 172 x 124 weapon PNG");}
+    return img.Data;
+}
+
 fn main(){
     const args=OperatingSystem.args();
-    Assert(args.Len()==2||(args.Len()==3&&args[2]=="--vesper"));
+    Assert(args.Len()>=2);
+    var profile="layered";var weapon="";var ragdoll=false;
+    var i=2;
+    while(i<args.Len()){
+        const option=args[i];i+=1;
+        if(option=="--weapon"&&i<args.Len()&&weapon==""){weapon=args[i];Assert(weapon!="");i+=1;}
+        else if(option=="--ragdoll"&&!ragdoll){ragdoll=true;}
+        else if((option=="--flat"||option=="--vesper")&&profile=="layered"){profile=option;}
+        else{Panic("Invalid or repeated battle option");}
+    }
+    Assert(profile=="layered"||(weapon==""&&!ragdoll));
+    const slot=args[1]+"/Weapon.png";
+    Assert(!FileSystem.exists(slot));
     const src=FileSystem.read_byte_buf_limited_large(args[0],8388608);Assert(src.ok);
     const out=args[1]+"/Field";
     Assert(!FileSystem.exists(out+".png")&&!FileSystem.exists(out+".spx"));
     var png=src.data;
     var model=P.NewEmpty("Draft");
-    if(args.Len()==3){
+    if(profile=="--vesper"){
         AssertEq(Crypto.Sha256Hex(Crypto.HexEncode(png)),"8c1d62bb1906028baca7c57dfd38803e9b9b40e5ee1a65299c031de5c6d0556c");
         model=Rig.Vesper();
     }else{
         const img=Image.DecodePngRgba8(png,4194304,8388608,500000000);
         Assert(img.Ok&&img.Width<=4096&&img.Height<=4096);
         const w=img.Width as int32;const h=img.Height as int32;
-        var n=1;
-        while(w>704*n||h>704*n){n+=1;}
-        const width=(w+n-1)/n;const height=(h+n-1)/n;
-        const pixels=Reduce(img.Data,w,h,n);
-        model=Rig.Flat(pixels,width,height);
+        var pixels=Bytes.New(0);var width=704;var height=704;
+        if(profile=="layered"){
+            const page=Paint.Separate(img.Data,w,h);
+            pixels=page.Pixels;
+            Io.Println("Visible="+ToString(page.Visible)+" hidden="+ToString(page.Filled));
+            model=Rig.Layered(page);
+            Motion.Polish(model,ragdoll);
+        }else{
+            var n=1;
+            while(w>704*n||h>704*n){n+=1;}
+            width=(w+n-1)/n;height=(h+n-1)/n;
+            pixels=Reduce(img.Data,w,h,n);
+            model=Rig.Flat(pixels,width,height);
+        }
         const digest=Crypto.Sha256Hex(Crypto.HexEncode(pixels));
         const key="battle/v1/"+ToString(width)+"/"+ToString(height)+"/"+digest;
-        Rig.Identify(model,Crypto.Sha256(key).Substr(0,32),Crypto.Sha256(key+"/Field.png").Substr(0,32));
+        var pageId=Crypto.Sha256(key+"/Field.png").Substr(0,32);
+        if(profile=="layered"){
+            if(weapon!=""){
+                const changed=pixels.Slice(0,pixels.Len());
+                Weapon.Equip(changed,LoadWeapon(weapon));
+                pixels=changed;
+            }
+            const texture=Weapon.Extract(pixels);
+            const part=Image.EncodePngRgba8(texture,172,124,172*124,1048576);
+            Assert(part.Ok);
+            const verify=Image.DecodePngRgba8(part.Data,172*124,1048576,10000000);
+            Assert(verify.Ok&&verify.Data==texture);
+            Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufNewAtomic(slot,part.Data),"ok")));
+            pageId=Crypto.Sha256Hex(Crypto.HexEncode(pixels)).Substr(0,32);
+        }
+        Rig.Identify(model,Crypto.Sha256(key).Substr(0,32),pageId);
         const small=Image.EncodePngRgba8(pixels,width,height,1048576,4194304);
         Assert(small.Ok);png=small.Data;
     }

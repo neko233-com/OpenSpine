@@ -2,7 +2,7 @@
 
 [完整战斗原画](../../docs/VesperMaster.png) · [拆件图集](Field.png) · [立绘](Portrait.png) · [角色制作技能](../../.agents/skills/spine-character/SKILL.md)
 
-| 单图自动绑定 · 11 个网格 | 补画后精修 · 19 个网格 |
+| 单图自动拆件 · 19 个网格 | 补画后精修 · 19 个网格 |
 | :---: | :---: |
 | ![原画自动生成的左右跳斩](../../docs/VesperDraft.gif) | ![独立分件后左右跳斩](../../docs/VesperSkill.gif) |
 
@@ -37,7 +37,8 @@ openspine examples/Vesper/Portrait.spx
 
 | 工程 | 纹理 | RGBA8 像素字节 | 骨骼 | 可见网格 | 顶点 | 三角形 | 权重影响总数 |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| VesperMaster 单图 | 627 × 627 | 1,572,516 | 24 | 11 | 99 | 84 | 152 |
+| VesperMaster 自动分层 | 704 × 704 | 1,982,464 | 24 | 19 | 126 | 88 | 166 |
+| VesperMaster 连续网格草稿 | 627 × 627 | 1,572,516 | 24 | 11 | 99 | 84 | 152 |
 | Field 精修 | 656 × 656 | 1,721,344 | 24 | 19 | 126 | 88 | 168 |
 | Portrait | 1024 × 1536 | 6,291,456 | 6 | 1 | 180 | 308 | 227 |
 
@@ -50,6 +51,8 @@ openspine examples/Vesper/Portrait.spx
 
 保留同组文件名和相对位置。两组都是直通透明通道的单页图集。原生编辑始终以 SPX 为准。[交换工具](../../tools/VesperExchange.wang) 为这两份工程设置独立区域名、相对绑定姿势的位移和旋转值。通用 JSON 导出命令无法替代该工具的图集映射。未提供商业编辑器专用的 .spine 工程。
 
+回到 OpenSpine 编辑时直接打开 Field.spx。此处的 4.3 JSON 用 `value` 表示旋转，并存储相对绑定姿势的偏移。当前通用 JSON 导入器按 `angle` 和绝对坐标处理这些简单轨道，直接导回可能改变姿势。验证交换数据时需转换旋转字段并加回绑定姿势，再按相同时刻比较各骨骼的世界坐标。
+
 ## 从原画生成
 
 使用 [AgentGuide](../../docs/AgentGuide.md) 核验过的 Wang 和仓库锁文件。将编译器放在 PATH 首位或设置 OPENSPINE_WANG。在仓库根目录运行，使用新目录。
@@ -59,7 +62,22 @@ CWANG=0 sh tools/BuildBattle.sh docs/VesperMaster.png build/draft
 CWANG=0 sh tools/BuildBattle.sh examples/Vesper/Field.png build/duelist --vesper
 ```
 
-第一条接受朝左、透明底的全身战斗小人 PNG。它按透明边界和脚底位置建立连续网格，只使用已有像素，适合测试动作节奏。输入要求和调整方法见[单图战斗流程](../../.agents/skills/spine-character/references/battle.md)。第二条只接受暮星已补画的分件页，核验图集后，把 8 块画材切为 19 个网格。两条命令均输出 Field.spx、Field.png、Field.json、Field.atlas、Audit.txt、Review.jpg 和六张 GIF。运行时无需打包审片文件。
+第一条从一张朝左、透明底、双脚分开、后发向右的战斗小人 PNG 生成 9 块画材和 19 个网格。暮星原画归一化后有 151,515 个可见像素，工具在被前景遮住的区域延伸了 20,394 个像素。原画没有提供的纹理只能估算。第二条只接受暮星已经补画的 8 块分件图集。两条命令均输出 Field.spx、Field.png、Field.json、Field.atlas、Audit.txt、Review.jpg 和六张 GIF。
+
+自动分层额外生成 Weapon.png。替换武器、卸下武器或改用物理倒地时，原始骨骼编号保持不变。两种武器使用相同的 172 × 124 槽。换装只改变图集中的武器部分，布娃娃只替换左右死亡轨道。需要连续网格草稿时可单独用 `--flat`。详见[拆件补画](../../.agents/skills/spine-character/references/battle.md)与[换装和物理验收](../../.agents/skills/spine-character/references/equipment.md)。
+
+| 冰蓝短枪 | 布娃娃触地与回弹 |
+| :---: | :---: |
+| ![冰蓝短枪的跳斩](../../docs/VesperFrost.gif) | ![布娃娃倒地](../../docs/VesperRagdoll.gif) |
+
+```sh
+CWANG=0 sh tools/BuildBattle.sh docs/VesperMaster.png build/frost --weapon frost --ragdoll
+CWANG=0 sh tools/BuildBattle.sh docs/VesperMaster.png build/custom --weapon build/draft/Weapon.png
+cmp build/custom/Field.spx build/draft/Field.spx
+cmp build/custom/Field.png build/draft/Field.png
+```
+
+游戏仅需选定的工程和单页贴图。布娃娃以 100 Hz 离线求解，终点保持至 1.44 秒。按需缓存换装后的图集，避免每帧生成新纹理。
 
 Windows 可用 PowerShell 依次运行相同的 Wang 工具。以下为单图示例，使用已核验的 Windows Wang 编译器。此路径尚未在 Windows 运行。
 
@@ -86,6 +104,8 @@ if ($LASTEXITCODE) { throw 'preview' }
 
 ```sh
 export CWANG=0
+wang test tests/Battle.test.wang --strict -j 1
+wang test tests/Battle.test.wang --strict --native -j 1
 wang test tests/Vesper.test.wang --strict -j 1
 wang test tests/Vesper.test.wang --strict --native -j 1
 for ext in spx png json atlas; do
@@ -96,6 +116,8 @@ for action in Guard Move Hit Skill Death; do
 done
 cmp build/duelist/Strike.gif docs/VesperDuel.gif
 cmp build/draft/Skill.gif docs/VesperDraft.gif
+cmp build/frost/Skill.gif docs/VesperFrost.gif
+cmp build/frost/Death.gif docs/VesperRagdoll.gif
 ```
 
 [展示工具](../../tools/VesperShowcase.wang) 用真实骨骼、网格和图集裁切渲染两侧。动图 500 × 208，待机、移动、攻击、受击各 20 帧，间隔依次为 100、40、60、30 毫秒。技能和死亡各 18 帧，间隔为 90、80 毫秒。写出前用 WangImage 逐帧解码核对时间、索引与量化像素。命令 `VesperShowcase/openspine examples/Vesper 新建的空目录 字体路径` 可额外生成封面，字体为固定版本 NotoSansSC-Regular.ttf。封面取立绘 0.74 秒和左右突刺 0.48 秒。

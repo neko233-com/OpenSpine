@@ -23,13 +23,22 @@ Each GIF plays two clips from [Field.spx](examples/Vesper/Field.spx), facing rig
 
 Run `openspine examples/Vesper/Field.spx`. Click **Textures**, select **Animation**, then use **Clip >** and **Play**. [Portrait.spx](examples/Vesper/Portrait.spx) loads separately.
 
-To animate one transparent, full-body, left-facing chibi PNG, use the [verified Wang toolchain](docs/AgentGuide.md) at the repository root and choose a new output directory.
+## From one illustration to a battle rig
+
+These previews start with the same [single PNG](docs/VesperMaster.png). The generator separates nine painted parts, extends hidden edges at joints and binds 19 meshes. The original sword and the ice lance use the same grip.
+
+| Original sword | Swap to the ice lance | Ragdoll fall |
+| :---: | :---: | :---: |
+| ![Automatically layered jump](docs/VesperDraft.gif) | ![Jump with replacement weapon](docs/VesperFrost.gif) | ![Baked fall and rebound](docs/VesperRagdoll.gif) |
+
+Use the [verified Wang toolchain](docs/AgentGuide.md) at the repository root. Choose new output directories.
 
 ```sh
 CWANG=0 sh tools/BuildBattle.sh docs/VesperMaster.png build/my-duelist
+CWANG=0 sh tools/BuildBattle.sh docs/VesperMaster.png build/frost --weapon frost --ragdoll
 ```
 
-This builds an editable 11-mesh draft with all twelve clips, SPX, JSON, atlas, six GIFs and a budget report. The gallery above uses separately painted parts so the limbs can uncover hidden detail. The one-image draft uses only visible pixels.
+The default profile expects a transparent, left-facing duelist with spread feet, an extended blade and trailing hair. Check the shoulders and hands in `Review.jpg` before using a new design. Hidden material is estimated from adjacent pixels. Use `--weapon path/to/Weapon.png` for your own 172 × 124 blade or `--weapon none` to unequip. The optional fall simulation is baked into the death clips. The single 704 × 704 page costs 1.98 MB in RGBA8. Phone frame time and power remain unmeasured.
 
 [Compare both rigs and reproduce the renders](examples/Vesper/README.md) · [Original pose](docs/VesperMaster.png) · [Rigging skill](.agents/skills/spine-character/SKILL.md)
 

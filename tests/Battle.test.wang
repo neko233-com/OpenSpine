@@ -1,0 +1,83 @@
+import "../runtime/src/BattleDynamics.wang" as Dynamics;
+import "../runtime/src/BattleWeapon.wang" as Weapon;
+import "../runtime/src/Project.wang" as P;
+import "../tools/BattleMotion.wang" as Motion;
+import "../tools/BattlePaint.wang" as Paint;
+import "../tools/BattleRig.wang" as Rig;
+
+fn Close(a:float64,b:float64){Assert(Math.Abs(a-b)<0.00001);}
+
+@Test
+fn RagdollRespondsToImpulseAndRests(){
+    const slow=Dynamics.Launch(0.6);
+    const fast=Dynamics.Launch(1.4);
+    for i in 0..160{
+        Dynamics.Step(slow);Dynamics.Step(fast);
+        if(i==10){Assert(fast.Tilt>slow.Tilt&&fast.Travel>slow.Travel);}
+        Assert(Dynamics.Support(slow)>=0.0&&Dynamics.Support(fast)>=0.0);
+        for j in 0..fast.Joints.Len(){
+            const link=fast.Joints[j];
+            Assert(Math.Abs(link.Angle)<=link.Limit);
+        }
+    }
+    Assert(slow.Impacts>=1&&fast.Impacts>=1);
+    Close(slow.Tilt,84.0);Close(fast.Tilt,84.0);Close(fast.Lift,0.0);
+    Close(fast.Speed,0.0);
+}
+
+@Test
+fn RecoverableWeaponSlotOnlyTouchesItsRegion(){
+    const image=Bytes.New(704*704*4);
+    const p=(530*704+525)*4;
+    image[p]=37;image[p+173*4]=52;
+    const original=Weapon.Extract(image.Slice(0,image.Len()));
+    const frost=Weapon.Frost();
+    Weapon.Equip(image,frost);
+    Assert(Weapon.Extract(image.Slice(0,image.Len()))==frost&&frost!=original);
+    Assert(image[p]==37&&image[p+173*4]==52);
+    Weapon.Equip(image,original);
+    Assert(Weapon.Extract(image.Slice(0,image.Len()))==original);
+}
+
+@Test
+fn SmoothKeysPreserveContactsAndMirrorDynamics(){
+    const m=Motion.Skeleton("Duel");
+    Motion.Animate(m,false);
+    const launch=P.Evaluate(m,8,0.54);
+    const straight=P.Evaluate(m,0,0.46/3.0);
+    Motion.Polish(m,true);
+    AssertEq(P.Validate(m),"");
+    Close(P.Evaluate(m,8,0.54)[16].Y,launch[16].Y);
+    Assert(Math.Abs(P.Evaluate(m,0,0.46/3.0)[1].Y-straight[1].Y)>0.1);
+    for n in 0..17{
+        const t=(n as float64)*0.09;
+        const a=P.Evaluate(m,10,t);const b=P.Evaluate(m,11,t);
+        for j in 0..a.Len(){Close(a[j].X,-b[j].X);Close(a[j].Y,b[j].Y);}
+    }
+    const settled=P.Evaluate(m,10,1.26);const end=P.Evaluate(m,10,1.44);
+    for j in 0..end.Len(){Close(end[j].X,settled[j].X);Close(end[j].Y,settled[j].Y);}
+}
+
+@Test
+fn SeparateAndExtendSyntheticOpaqueJoints(){
+    const pixels=Bytes.New(112*101*4);
+    for y in 0..101{for x in 0..112{
+        if((y<66&&x>51)||(y>12&&y<57&&x>20&&x<69)||
+            (y>=57&&y<69&&x<78)||(y>=69&&y<88&&x>38&&x<99)||
+            (y>=77&&((x>28&&x<44)||(x>68&&x<84)))){
+            const k=(y*112+x)*4;pixels[k]=77;pixels[k+3]=255;
+        }
+    }}
+    const a=Paint.Separate(pixels,112,101);
+    Assert(a.Parts.Len()==9&&a.Filled>1000&&a.Visible>a.Filled);
+    const m=Rig.Layered(a);Motion.Polish(m,true);
+    AssertEq(P.Validate(m),"");
+    AssertEq(m.Meshes.Len(),19);AssertEq(m.Clips.Len(),12);
+    const sword=m.Meshes[16];
+    AssertEq(sword.Id,"sabre");
+    for i in 0..sword.Vertices.Len(){
+        AssertEq(sword.Vertices[i].Influences.Len(),1);
+        AssertEq(sword.Vertices[i].Influences[0].BoneIndex,22);
+    }
+    Assert(a.Pixels[3]==0&&a.Pixels[704*704*4-1]==0);
+}

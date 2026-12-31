@@ -4,7 +4,7 @@
 
 ## 按任务找入口
 
-角色制作先读 [spine-character](../.agents/skills/spine-character/SKILL.md)。[暮星](../examples/Vesper/README.md) 提供[单图生成双向六组动作](../.agents/skills/spine-character/references/battle.md)、独立拆件和动图审片用例。
+角色制作先读 [spine-character](../.agents/skills/spine-character/SKILL.md)。[暮星](../examples/Vesper/README.md) 提供[单图生成双向六组动作](../.agents/skills/spine-character/references/battle.md)、[武器更换与布娃娃倒地](../.agents/skills/spine-character/references/equipment.md)和动图审片用例。
 
 | 任务 | 入口和约束 | 首选验证 |
 | --- | --- | --- |

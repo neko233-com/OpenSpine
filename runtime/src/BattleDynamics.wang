@@ -1,0 +1,70 @@
+// Fixed 10 ms planar fall. The body tips about the planted side, then
+// contacts a floor through a support envelope. Angular springs operate
+// in local space, so the bone hierarchy keeps segment lengths constant.
+pub class Joint{
+    Bone:int32;Parent:int32;Angle:float64;Speed:float64;
+    Limit:float64;Stiffness:float64;Drag:float64;Rest:float64;
+}
+pub class Body{
+    Tilt:float64;Speed:float64;Lift:float64;Vertical:float64;
+    Travel:float64;Slide:float64;Impacts:int32;Joints:[Joint];
+}
+
+fn Link(b:int32,p:int32,v:float64,limit:float64,k:float64,d:float64,rest:float64)->Joint{
+    return new Joint{Bone:b,Parent:p,Angle:0.0,Speed:v,Limit:limit,Stiffness:k,Drag:d,Rest:rest};
+}
+
+// Impulse is normalized to the battle rig's 378-unit standing height.
+pub fn Launch(impulse:float64)->Body{
+    Assert(impulse>=0.5&&impulse<=1.5);
+    return new Body{Tilt:0.0,Speed:49.0*impulse,Lift:0.0,Vertical:92.0*impulse,
+        Travel:0.0,Slide:64.0*impulse,Impacts:0,Joints:[
+            Link(2,-1,-140.0*impulse,12.0,130.0,16.0,1.0),
+            Link(3,0,84.0*impulse,12.0,110.0,12.0,-3.0),
+            Link(8,0,240.0*impulse,76.0,78.0,13.0,70.0),
+            Link(9,2,64.0*impulse,8.0,125.0,15.0,3.0),
+            Link(11,0,-215.0*impulse,25.0,64.0,11.0,-13.0),
+            Link(4,1,140.0*impulse,43.0,82.0,14.0,-39.0),
+            Link(5,5,60.0*impulse,8.0,91.0,11.0,2.0),
+            Link(13,-1,-110.0*impulse,36.0,83.0,12.0,-32.0)
+        ]};
+}
+
+pub fn Step(s:Body){
+    const dt=0.01;
+    const tilt=Math.Sin(s.Tilt*0.017453292519943295);
+    s.Speed+=(95.0+520.0*tilt)*dt;
+    s.Tilt+=dt*s.Speed;
+    var impact=0.0;
+    if(s.Tilt>=84.0){
+        s.Tilt=84.0;
+        if(s.Speed>32.0){
+            impact=s.Speed;s.Speed*= -0.24;s.Impacts+=1;
+            s.Vertical+=impact*0.39;
+        }else{s.Speed=0.0;}
+    }
+    s.Vertical-=980.0*dt;s.Lift+=dt*s.Vertical;
+    if(s.Lift<=0.0){
+        s.Lift=0.0;
+        if(s.Vertical< -60.0){s.Vertical*= -0.18;}else{s.Vertical=0.0;}
+        s.Slide*=0.91;
+    }
+    s.Travel+=s.Slide*dt;
+    for i in 0..s.Joints.Len(){
+        const j=s.Joints[i];
+        var parentSpeed= -s.Speed;
+        if(j.Parent>=0){parentSpeed=s.Joints[j.Parent].Speed;}
+        const torque=j.Stiffness*(j.Rest*tilt-j.Angle)-j.Drag*j.Speed-1.6*parentSpeed;
+        j.Speed+=torque*dt-impact*0.23;
+        j.Angle+=j.Speed*dt;
+        if(Math.Abs(j.Angle)>j.Limit){
+            j.Angle=Math.Max(-j.Limit,Math.Min(j.Limit,j.Angle));
+            j.Speed*= -0.12;
+        }
+    }
+}
+
+pub fn Support(s:Body)->float64{
+    const lean=Math.Sin(s.Tilt*0.017453292519943295);
+    return 86.0*lean+44.0*lean*lean*lean+s.Lift;
+}

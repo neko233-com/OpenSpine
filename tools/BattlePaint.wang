@@ -1,0 +1,216 @@
+// Nine paint islands for a left-facing, wide-stance character. Coordinates
+// are in the normalized source frame, independent of the input resolution.
+pub class Island{
+    Left:int32;Top:int32;W:int32;H:int32;X:int32;Y:int32;
+}
+pub class Page{
+    Pixels:bytes;Parts:[Island];Filled:int32;Visible:int32;Aspect:float64;Center:int32;
+}
+
+fn Box(l:int32,t:int32,w:int32,h:int32,x:int32,y:int32)->Island{
+    return new Island{Left:l,Top:t,W:w,H:h,X:x,Y:y};
+}
+
+fn Layout()->[Island]{
+    // Back to front. Each island has room for a hidden joint overlap.
+    return [Box(238,0,322,342,4,4),Box(202,340,338,146,4,350),
+        Box(251,344,170,160,4,530),Box(119,344,170,160,178,530),
+        Box(276,272,142,132,554,350),Box(168,256,200,172,348,350),
+        Box(123,254,168,134,352,530),Box(0,254,172,124,526,530),
+        Box(72,42,314,262,330,4)];
+}
+
+fn Inside(a:Island,x:int32,y:int32)->bool{
+    return x>=a.Left&&x<a.Left+a.W&&y>=a.Top&&y<a.Top+a.H;
+}
+fn Offset(a:Island,x:int32,y:int32)->int32{
+    return ((y-a.Top+a.Y)*704+x-a.Left+a.X)*4;
+}
+
+// Piecewise guide plus local edge search. Prefer a transparent gap, then a
+// dark contour. Distance penalizes jumping to an unrelated ink line.
+fn Guide(y:int32,ys:[int32],xs:[int32])->int32{
+    for i in 1..ys.Len(){
+        if(y<=ys[i]){
+            return xs[i-1]+(xs[i]-xs[i-1])*(y-ys[i-1])/(ys[i]-ys[i-1]);
+        }
+    }
+    return xs[xs.Len()-1];
+}
+fn Edge(src:bytes,start:int32,step:int32,p:int32,r:int32)->int32{
+    var best=10000;var at=p;
+    for x in p-r..p+r+1{
+        const i=(start+x*step)*4;
+        var score=src[i]+src[i+1]*2+src[i+2];
+        if(src[i+3]<32){score=0;}
+        score+=(x-p)*(x-p)*3;
+        if(score<best){best=score;at=x;}
+    }
+    return at;
+}
+
+fn Labels(src:bytes,parts:[Island])->bytes{
+    const labels=Bytes.New(560*504);
+    const jaw=Bytes.New(560*2);
+    for x in 0..560{
+        const line=Guide(x,[0,116,132,158,194,244,306,355,559],
+            [270,270,276,275,290,289,289,278,278]);
+        const edge=Edge(src,x,560,line,8);
+        jaw[2*x]=edge/256;jaw[2*x+1]=edge%256;
+    }
+    for y in 0..504{
+        const hair=Edge(src,y*560,1,Guide(y,[0,68,89,140,181,216,259,285,503],
+            [265,265,320,359,376,373,353,331,331]),10);
+        const wrist=Edge(src,y*560,1,Guide(y,[0,274,300,320,345,362,503],
+            [161,161,146,161,150,170,170]),5);
+        const shoulder=Edge(src,y*560,1,Guide(y,[0,290,308,327,360,380,405,503],
+            [245,245,248,240,224,211,193,193]),8);
+        const rear=Edge(src,y*560,1,Guide(y,[0,291,323,353,371,389,503],
+            [312,312,329,319,329,348,348]),7);
+        const leg=Edge(src,y*560,1,Guide(y,[0,380,405,421,435,460,485,503],
+            [327,327,355,369,382,399,427,427]),4);
+        const front=Edge(src,y*560,1,Guide(y,[0,378,403,420,435,458,481,503],
+            [272,272,277,247,240,221,225,225]),4);
+        const inside=Edge(src,y*560,1,Guide(y,[0,400,416,435,450,473,503],
+            [281,281,303,331,337,354,354]),4);
+        for x in 0..560{
+            const at=y*560+x;
+            if(src[at*4+3]==0){continue;}
+            var id=0;
+            if(y<jaw[x*2]*256+jaw[x*2+1]){
+                if(x<hair&&y>=47&&(y<229||x<349)){id=8;}
+                if(y>=275&&x<155){id=7;}
+            }else if(y<350){
+                if(x<wrist){id=7;}
+                else if(x<shoulder){id=6;}
+                else if(x<rear){id=5;}
+                else if(x<398&&y>304){id=4;}
+            }else{
+                id=1;
+                if(y<359&&x<wrist){id=7;}
+                else if(y<366&&x<213){id=6;}
+                else if(y<380&&x>=rear&&x<399){id=4;}
+                else if(y<383&&x<rear){id=5;}
+                else if(y<411&&x>251&&x<350&&x<rear+10){id=5;}
+                else if(x<front){id=3;}
+                else if(x<=leg&&x>=inside){id=2;}
+            }
+            // Separate the hanging bangs above the glove from the
+            // upward guard and keep the lower quillon on the weapon.
+            if(id==6&&y<295&&x<197){id=8;}
+            if(y>=331&&y<359&&x<167){id=7;}
+            // The strip between the rear hair and shoulder belongs to
+            // the collar or the rear arm. Do not attach it to the ponytail.
+            if(id==0&&y>=268&&x<348){
+                if(y<290){id=8;}else if(x<rear){id=5;}else{id=4;}
+            }
+            // Retain fringe pixels at the edges of a guide.
+            if(!Inside(parts[id],x,y)){
+                for j in 0..parts.Len(){if(Inside(parts[j],x,y)){id=j;}}
+            }
+            if(Inside(parts[id],x,y)){labels[at]=id+1;}
+        }
+    }
+    return labels;
+}
+
+// Multi-source propagation into pixels owned by a nearer island only.
+// Never dilate the outside silhouette or borrow RGB from the occluder.
+fn Paint(page:Page,src:bytes,labels:bytes,id:int32){
+    const a=page.Parts[id];
+    const dx=Bytes.New(a.W*a.H);const dy=Bytes.New(a.W*a.H);
+    const dist=Bytes.New(a.W*a.H);
+    var queue:[int32]=[];
+    var count=0;
+    for v in 0..a.H{for u in 0..a.W{
+        const x=u+a.Left;const y=v+a.Top;const at=y*560+x;
+        if(labels[at]!=id+1){continue;}
+        const k=v*a.W+u;
+        const dst=Offset(a,x,y);
+        for b in 0..4{page.Pixels[dst+b]=src[at*4+b];}
+        count+=1;
+        if(src[at*4+3]>=224){dist[k]=1;dx[k]=32;dy[k]=32;queue.Push(k);}
+    }}
+    if(count<48){Panic("Missing paint island. Use a left-facing sword pose or --flat.");}
+    const radii=[22,23,22,22,17,20,17,0,0];
+    const delta=[-1,1,-a.W,a.W];
+    var i=0;
+    while(i<queue.Len()){
+        const k=queue[i];i+=1;
+        if(dist[k]>radii[id]){continue;}
+        for j in 0..4{
+            const n=k+delta[j];
+            if(n<0||n>=a.W*a.H||dist[n]!=0||(j<2&&n/a.W!=k/a.W)){continue;}
+            const x=a.Left+n%a.W;const y=a.Top+n/a.W;
+            const owner=labels[y*560+x]-1;
+            if(owner<=id){continue;}
+            if(id==0&&owner!=8){continue;}
+            if(id==4&&owner==8){continue;}
+            if(id==6&&owner==8&&x<192){continue;}
+            if(id==6&&owner==7){
+                const u=x-174;const v=y-316;
+                if(u*u+v*v>435){continue;}
+            }
+            const d=Offset(a,x,y);
+            const from=Offset(a,a.Left+k%a.W,a.Top+k/a.W);
+            dx[n]=dx[k]+n%a.W-k%a.W;dy[n]=dy[k]+n/a.W-k/a.W;
+            // Reflect a short patch through the local silhouette to break
+            // up long streaks. Ignore samples that belong to another island.
+            const sx=x-2*(dx[n]-32);const sy=y-2*(dy[n]-32);
+            var sample=from;
+            if(dist[k]<=6&&Inside(a,sx,sy)&&labels[sy*560+sx]==id+1&&src[(sy*560+sx)*4+3]>=224){
+                sample=Offset(a,sx,sy);
+            }
+            for b in 0..3{
+                page.Pixels[d+b]=(page.Pixels[from+b]+2*page.Pixels[sample+b])/3;
+            }
+            page.Pixels[d+3]=255;
+            dist[n]=dist[k]+1;queue.Push(n);page.Filled+=1;
+        }
+    }
+    page.Visible+=count;
+}
+
+pub fn Separate(data:bytes,w:int32,h:int32)->Page{
+    Assert(w>=64&&w<=4096&&h>=64&&h<=4096&&data.Len()==w*h*4);
+    var l=w;var r=0;var t=h;var bottom=0;var empty=0;
+    for y in 0..h{for x in 0..w{
+        const alpha=data[(y*w+x)*4+3];
+        if(alpha==0){empty+=1;}
+        if(alpha>=8){
+            if(x<l){l=x;}if(x>=r){r=x+1;}
+            if(y<t){t=y;}if(y>=bottom){bottom=y+1;}
+        }
+    }}
+    const width=r-l;const height=bottom-t;
+    if(empty<w*h/100||width<64||height<64||width*4<height*3||width*2>3*height){
+        Panic("Expected a transparent wide-stance duelist. Use --flat for a continuous mesh.");
+    }
+    const src=Bytes.New(560*504*4);
+    var lo=560;var hi=0;var visible=0;
+    for y in 0..504{for x in 0..560{
+        const i=(y*560+x)*4;
+        var total:int64=0;var red:int64=0;var green:int64=0;var blue:int64=0;
+        for k in 0..4{
+            const u=l+(4*x+1+(k%2)*2)*width/2240;
+            const v=t+(4*y+1+(k/2)*2)*height/2016;
+            const p=(v*w+u)*4;const a=data[p+3] as int64;
+            total+=a;red+=a*data[p];green+=a*data[p+1];blue+=a*data[p+2];
+        }
+        if(total==0){continue;}
+        src[i]=(red/total) as int32;src[i+1]=(green/total) as int32;
+        src[i+2]=(blue/total) as int32;src[i+3]=((total+2)/4) as int32;
+        if(src[i+3]>0){visible+=1;}
+        if(y>=482&&src[i+3]>96){
+            if(x<lo){lo=x;}if(x>hi){hi=x;}
+        }
+    }}
+    const mid=(lo+hi)/2;
+    if(hi-lo<54||mid<235||mid>325){Panic("Cannot locate both soles. Check the stance or use --flat.");}
+    const page=new Page{Pixels:Bytes.New(704*704*4),Parts:Layout(),Filled:0,Visible:0,
+        Aspect:0.9*(width as float64)/(height as float64),Center:mid};
+    const labels=Labels(src,page.Parts);
+    for i in 0..9{Paint(page,src,labels,i);}
+    if(page.Visible*100<visible*99){Panic("Pose exceeds paint islands. Use --flat.");}
+    return page;
+}

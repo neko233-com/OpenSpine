@@ -2,8 +2,8 @@
 # From the repository root. Only the compiler and file staging run in sh.
 set -eu
 export CWANG=0
-if [ "$#" -lt 2 ] || [ "$#" -gt 3 ] || { [ "$#" -eq 3 ] && [ "$3" != --vesper ]; }; then
-    echo 'usage: sh tools/BuildBattle.sh LEFT.png NEW_DIRECTORY [--vesper]' >&2
+if [ "$#" -lt 2 ]; then
+    echo 'usage: sh tools/BuildBattle.sh LEFT.png NEW_DIRECTORY [--weapon frost|none|PNG] [--ragdoll] | [--flat | --vesper]' >&2
     exit 2
 fi
 src=$1
@@ -29,8 +29,8 @@ do
     "$compiler" build "tools/$tool.wang" -o "$tmp/$tool"
 done
 shift 2
-"$tmp/BuildBattle/openspine" "$src" "$out" "$@"
-"$tmp/MobileRigAudit/openspine" "$out/Field.spx" --battle > "$out/Audit.txt" || {
+"$tmp/BuildBattle/openspine" "$src" "$out" "$@" > "$out/Audit.txt"
+"$tmp/MobileRigAudit/openspine" "$out/Field.spx" --battle >> "$out/Audit.txt" || {
     cat "$out/Audit.txt" >&2
     exit 1
 }
