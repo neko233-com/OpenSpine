@@ -1,60 +1,78 @@
-# OpenSpine 与 wang-pc-installer
+# OpenSpine 安装与打包
 
-Windows x64 日常分发使用便携包。当前源码另外支持 Windows 用户级安装预演、实验性 setup 配方，以及 macOS ARM64 命令行 DMG。两种平台都不执行安装、修复、更新、卸载、注册或启动。旧静默安装脚本会直接报告 `OwnershipAuthorityUnavailable`。
+只分发 Windows x64 MSI 和 Apple ARM64 DMG。两种安装包都没有发布者签名，DMG 未公证。先从可信来源取得对应的安装包和脚本。脚本默认核对本次交付的 SHA-256。重新构建时，必须独立核对新摘要并显式传给脚本。不要用未知文件自己计算的散列代替可信摘要。
 
-## 共用契约
+## 一键安装
 
-独立 [打包工程](../tools/installer/wang.toml) 的 [v3 锁](../tools/installer/wang.lock) 固定 [wang-pc-installer 2a8a664](https://github.com/neko233-com/wang-pc-installer/tree/2a8a66465a1f706ecc8fd654d2326489ab5f979c) 的 Installer 与 Dmg。它们不进入编辑器或运行时。使用 [已核验的编译器](AgentGuide.md)，以仓库根目录为工作目录，所有步骤显式设置 CWANG=0。复用当前提交通过验证的二进制，先核对独立生成的 SHA-256。
+将安装包放在仓库根目录的脚本旁，或使用下文的本地交付目录。命令不下载依赖，不修改系统执行策略，不请求重启。
 
-- 产品 ID 为 `neko233.openspine`，版本取根 wang.toml，作用域为 user，入口为 AOT。安装候选目录必须是新路径，失败的准备目录不作为交付物。
-- 仅枚举固定载荷。文件按路径忽略 ASCII 大小写排序，以 256 KiB 分块读取。校验目标架构、可执行文件摘要、字体和图标摘要。每个文件最多 16 MiB。拒绝空文件和清单路径冲突。
-- `OpenSpine.manifest` 是规范清单。每个条目记录目标相对路径、字节数和原始文件 SHA-256。`empty-target.plan.json` 使用空回执、版本号 0 和全部缺失的假设观察值。它不扫描机器，也不能证明文件归属。必须保持 dryRun 为 true，executionSupported 为 false。未知文件即使内容相同也不能接管。
-- 更新 pin 时同时核对两个 Git 别名、脚本中的提交以及 setup 纯解析器摘要。不要把主机绝对路径、安装配方、旧安装包、私有素材或构建缓存提交到公开仓库。
+| 环境 | 命令 | 默认位置 |
+| --- | --- | --- |
+| Windows PowerShell 5.1 或 PowerShell 7 | `.\install.ps1` | `D:\IDE\OpenSpine`，仅无 D 盘时选择 `C:\IDE\OpenSpine` |
+| Git Bash、MSYS、Cygwin、启用 Windows 互操作的 WSL | `sh ./install.sh` | 转交同一 PowerShell 入口 |
+| macOS ARM64 | `sh ./install.sh` | `~/Applications/OpenSpine.app`，命令链接位于 `~/.local/bin/openspine` |
+
+Windows 入口检查逻辑驱动器列表，无论 D 盘只读、已满或不可访问都不会重试到 C 盘。拒绝已有安装目录、驱动器根和重解析点，随后调用系统 Windows Installer，显式传递 INSTALLDIR。支持双击 MSI。直接打开时 MSI 通过 AppSearch 和 DrLocator 查找 D 盘根目录，未找到时使用 C 盘。盘符已分配但设备离线时请用脚本，避免 Windows Installer 把离线设备判为未找到。安装后从目标目录运行 `openspine.exe`。开始新版本安装前先备份自己的工程并在系统“已安装的应用”中移除旧版本。安装器管理清单内文件，不要把自己的内容写进随附样例和资源。
+
+```powershell
+.\install.ps1 -Plan
+.\install.ps1 -Dir 'E:\Tools\OpenSpine' -Msi $Package -Sha256 $ReviewedHash
+```
+
+macOS 当前交付 CLI 和 MCP。脚本只读挂载镜像，检查应用标识和可执行权限，复制到同一父目录中的临时目录，逐文件比对，卸载镜像后发布。自定义目录时不创建链接。已有应用或命令冲突直接退出。也可以直接打开 DMG，手动将应用拷贝到自有目录，从终端调用内部命令。不要关闭 Gatekeeper。
+
+```sh
+sh ./install.sh --plan
+sh ./install.sh --package "$DMG" --sha256 "$REVIEWED_SHA" --dir "$HOME/Tools/OpenSpine.app"
+"$HOME/Applications/OpenSpine.app/Contents/MacOS/openspine" production-check
+```
+
+最后一行适用于默认安装位置。移除时仅处理自己确认的应用和对应命令链接。先移走其中的自有工程。Linux 当前没有安装包。
+
+## 构建约定
+
+在仓库根目录使用[已核验的 Wang 编译器](AgentGuide.md)与显式 CWANG=0。复用同一源码已验证的 Release，禁止 Dev、其他工具链、媒体工具或外部 C。程序和校验信息保留在 build 下，Git 不收录二进制。不要归档旧版本。仓库中历史收据只用于追溯。
+
+[独立打包工程](../tools/installer/wang.toml) 通过 [v3 锁](../tools/installer/wang.lock) 固定 wang-pc-installer 的 Installer 和 Dmg 到 2a8a66465a1f706ecc8fd654d2326489ab5f979c。它们不进入应用依赖图。Windows 另需同级 wang-pc-installer 的 4b1646dbd29368c36bea50dfe05880e86f039734，或用 InstallerSource 指到该检出目录。BuildWindowsMsi 在新建的隔离工程中核对 msi/src/Cabinet.wang 原始 SHA-256，保持已发布依赖锁不变。该提交目前仅在本地。首次获取锁定依赖时才加 InstallExact。
 
 ## Windows x64
 
-在真实 Windows x64 主机执行下列命令。仅首次获取确切依赖时添加 InstallExact。
+在 Windows x64 上从源码构建并生成安装包，使用 PowerShell 7。指定经过独立校验的编译器路径和哈希。
 
 ```powershell
 $env:CWANG = '0'
-pwsh -NoProfile -File tools/BuildWindows.ps1 -InstallExact -Portable -InstallerPlan
+./tools/BuildWindows.ps1 -Compiler $Wang -CompilerSha256 $CompilerHash -Msi -PackageDirectory build/windows-msi
 ```
 
-已有同一提交的交叉链接产物时，可单独运行以下预演。Windows 与 Apple ARM64 开发机都能运行此步骤。把变量指向已核验的编译器、应用和各自的摘要。Assets 目录应含 fonts 和 icons 两个子目录。
+在 Mac 或 Windows 复用已核验的 x64 Release 和包含 fonts、icons 的目录。输入和新输出目录均在仓库内。本机脚本默认识别 build/stock-mac/windows-msi 下的本次安装包。
 
 ```powershell
 $env:CWANG = '0'
-./tools/PlanWindows.ps1 -Compiler $Wang -CompilerSha256 $CompilerHash `
+./tools/BuildWindowsMsi.ps1 -Compiler $Wang -CompilerSha256 $CompilerHash `
   -Executable $Exe -ExecutableSha256 $ExeHash -AssetDirectory $Assets `
-  -NewDirectory build/windows-plan -InstallExact
+  -NewDirectory build/stock-mac/windows-msi
 ```
 
-预演逐项生成 16 个载荷记录，包括统一的 openspine.exe、字体及 OFL、图标、许可证、双语说明、文档、Windows 配置和四个样例。Dev 版本不分发。目标路径用正斜杠。`OpenSpine.recipe` 的源路径绑定本机，只能在当前机器使用。脚本在临时目录加载锁定的纯 Wang 格式解析器，核对配方、源文件、图标、主程序和元数据。仅声明 .spx，额外支持类型和安装前后钩子均为空。禁止自动关联通用图片、视频或其他工程格式。
-
-实验性 XPRESS 封装独立于上述流程。上游 Windows 引擎在本轮跨平台 stock 构建中因 `Ptr.Resolve` 外部 FFI 被拒绝。没有生成 Windows setup 或 MSI。只有独立验证的纯 Wang 原生引擎可供后续打包，使用 BuildWindows 的 SetupEngine 和 SetupEngineSha256 参数。只允许 pack 和 inspect，旧版引擎和外部编译器不能补位。包元数据检查不构成发布者验签或生命周期验证。
+1. PlanWindows 计算 16 个成员的规范清单。检查 x64 PE、字体、OFL、图标、文档、配置和四个样例。预演不会授权对用户安装执行操作。独立调用 InstallerPlan 仅在需要诊断本机配方时使用。
+2. Wang 对每个输入持有读取句柄，按 32 KiB 数据块边界读取并与清单摘要比对。共享 Cabinet 模块写入一个内嵌 CAB，逐块填入校验和。普通和本地化 CAB 计划的总量上限为 32 MiB。旧 WMSI1/2 请求的 4 MiB 限制不参与该流程。应用单个成员另限 16 MiB。
+3. MsiDatabase 写入 14 张安装表、字符串池和摘要。Compound 写入 CFB v3、MiniFAT、FAT 与 DIFAT。用确定的产品、组件和包标识。布局变动时更新包标识种子。逐块回读全部 MSI 后才发布新目录。禁止另发 CAB、便携压缩包或安装 EXE。
+4. Windows Installer 负责当前用户安装、产品登记、HKCU 安装路径和卸载。仅用标准动作，不注册文件关联，不自动启动，不强制升级。旧 WPCI 的安装、卸载继续关闭。不得把空目标预演、无签名收据或 Wine 测试当作 Windows 真机验收。
 
 ## macOS ARM64
-
-在本机复用经过核验的 CLI。第三个参数为仓库内新目录，父目录需存在，建议位于 build 下。应用传入的摘要必须来自已核验的构建记录。下面的路径对应当前本地构建。
 
 ```sh
 export CWANG=0
 export OPENSPINE_WANG="$PWD/build/stock-mac/wang"
-sha=$(awk '$2=="release/openspine"{print $1}' build/stock-mac/SHA256SUMS)
-INSTALL_EXACT=1 tools/BuildMacDmg.sh build/stock-mac/release/openspine "$sha" build/mac-delivery
+tools/BuildMacDmg.sh build/stock-mac/release/openspine "$CLI_SHA256" build/stock-mac/macos-arm64
 ```
 
-Wang 构造 HFSX、APM 与 UDIF，并对每个实际写入的文件分块复核摘要。使用独占的 0700 目录和只新建发布。固定 16 MiB 卷最多容纳 12 MiB 载荷。当前 13 项为 CLI、Info.plist、文档、许可和样例。CLI 与完整字体合计已超预算，使用 export-workspace 时显式传入仓库锁定的字体。没有图形桌面入口。
+CLI 路径为编译阶段示例。打包完成并验收后清理该临时输入。Wang 写入 HFSX、APM 和 UDIF。16 MiB 卷最多容纳 12 MiB 载荷。当前 13 项包括 CLI、Info.plist、文档、许可和样例。字体加 CLI 超出该预算，使用 export-workspace 需显式传入锁定的字体。样例在 Contents/Resources/examples。VerifyMacDmg 独立检查 CRC、只读挂载、标识、版本、文件集合、逐文件摘要、644/755 权限和卸载后摘要。
 
-镜像生成后，[只读验收](../tools/VerifyMacDmg.sh) 用系统工具独立检查 CRC、挂载属性、标识、版本、文件集合、逐文件摘要、644/755 权限与卸载前后镜像摘要。系统工具只用于验收。不会启动应用，镜像未经开发者签名或公证。挂载后从终端使用 `OpenSpine.app/Contents/MacOS/openspine`，样例位于 `OpenSpine.app/Contents/Resources/examples/`。
-
-## 回归边界
+## 验收和清理
 
 ```sh
 export CWANG=0
 (cd tools/installer && wang test tests --strict -j 1 && wang test tests --strict --native -j 1)
-wang check tools/PackageWindows.wang
-wang check tools/VerifyWindowsSetup.wang
 ```
 
-保留当前清单、预演、摘要及目标产物。单独记录 Windows 交叉链接、Windows 配方通过、Mac 只读挂载通过、真实安装未开放等不同结论。不要根据空目标预演写入用户目录、注册表或系统设置。
+额外检查打包阶段的 MsiAdmission、错误摘要和已有目标拒绝。独立解出 MSI 全部文件，按清单逐一核对。在隔离环境分别测试 D 盘存在和缺失、自定义带空格路径、冲突、production-check、样例验证和卸载保留自有文件。单独记录真实 Windows NTFS、签名、修复、升级和回滚结果。DMG 使用临时 HOME 验证脚本，禁止测试写入用户实际应用目录。验收后只保留本次安装包和校验记录，清理自建测试容器、挂载点、重复输出、旧包和私有暂存目录，保留在用工具链和用户原有文件。

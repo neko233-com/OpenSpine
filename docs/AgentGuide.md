@@ -15,7 +15,7 @@
 
 ## 工具链和锁
 
-当前核验的是 Wang 1.1.0 候选源码 `cbc0c2f80b5b16fc73388fc451912b3cd1f9c2ad`。交付前核对上游 `dec28058`，两次提交间仅新增手动验证工作流，编译器、运行时和锁完全相同。不要推断同名正式标签，也不要替换用户全局工具链。先核对目标平台、来源提交、编译器摘要和版本。Apple ARM64 本地这次编译器 SHA-256 为 `db5a34ab0aa618bc527ecfe40d10f727587dd6604391057acf1cf01c233f5995`。Windows 另用上表清单，不能混用二者摘要。
+当前工具链为 Wang 1.1.0 候选源码 `96c6d9b5b18b9aa136bda212fbab8bc1e2934c90`。核对上游 `2019326c` 后确认增量仅为文档。Apple ARM64 本地编译器 SHA-256 为 `f37aa5272de049fdd05b76d8446acfcab74ff9e266ece740753f46e78a606a3f`。独立核对目标平台、来源、版本和摘要。Windows 旧版桌面快照仍见 StockWindows.json，新打包入口需要显式提供 Windows 编译器及其独立摘要。不要替换系统工具链。
 
 在仓库根目录的独立 shell 中执行以下命令。示例使用已核验的本地路径。其他机器将 OPENSPINE_WANG 指到自行核验的同一源码版本。所有子进程继承 CWANG=0。PowerShell 先设 `$env:CWANG='0'`。
 
@@ -102,9 +102,9 @@ cp -R src runtime storage tests examples wang.toml wang.lock "$work/frozen/"
 (cd "$work/frozen" && wang test tests --strict --native -j 1)
 ```
 
-## 分发和安装预演
+## 安装包和命令行安装
 
-遵循 [wang-pc-installer 分发手册](WindowsDistribution.md)。打包工具使用独立锁。Windows 已构建的 x64 程序通过 PlanWindows 生成规范清单、空目录预演和本地配方。Apple ARM64 通过 BuildMacDmg 复用已验证 CLI 并只读验收镜像。禁止依据预演执行安装或卸载。真实的 Windows 安装引擎、签名、回滚与用户文件归属仍需分别验证。
+遵循 [MSI 和 DMG 分发说明](WindowsDistribution.md)。交付仅包含当前 Windows x64 MSI 和 macOS ARM64 CLI DMG。根 install.ps1 与 install.sh 使用已核验的包摘要。Windows 优先 D 盘，仅无 D 盘才使用 C 盘。任何写入失败都不得改盘重试。打包工程按已发布 v3 锁和独立核验的共享 Cabinet 源文件构建，32 MiB 载荷上限足以容纳字体和许可。复核单文件、总量、32 KiB 跨界和尾块、MSI 独立解包、Wine 和真机区别、DMG 只读挂载和卸载。每次验证后清理自己的临时目录、容器、中间安装包与过期输出。禁止旧安装器、自动迁移和未授权现场安装。
 
 ## 故障处理与交付
 

@@ -9,7 +9,7 @@ description: Develop or automate the OpenSpine Wang-native 2D skeleton editor an
 
 1. Read [the active agent guide](../../../docs/AgentGuide.md), root policy and
    PLAN first. Current gates supersede version-specific receipts below.
-   Use the reviewed Wang 1.1.0 candidate cbc0c2f8, CWANG=0 and v3 Git locks.
+   Use the reviewed Wang 1.1.0 candidate 96c6d9b5, CWANG=0 and v3 Git locks.
    Windows x64 has the stock CPU window. On macOS use CLI, MCP and offscreen
    CPU replay. Historical CGL, setup and hosted runs cannot qualify this build.
 2. Visual only, including tools, experiments and tests. No audio features,
@@ -31,7 +31,7 @@ description: Develop or automate the OpenSpine Wang-native 2D skeleton editor an
 
 6. For distribution use [wang-pc-installer](../../../docs/WindowsDistribution.md)
    from the isolated v3 lock. Run PlanWindows for an existing verified x64
-   build or BuildMacDmg for the Apple ARM64 CLI. Never use a dry-run plan
+   build, BuildWindowsMsi for the MSI, or BuildMacDmg for the Apple ARM64 CLI. Never use a dry-run plan
    to authorize a write to a real installation. Verify every published byte.
 
 ## Schema and editing reference
@@ -169,7 +169,14 @@ description: Develop or automate the OpenSpine Wang-native 2D skeleton editor an
   1280x800 CPU only, new-only publication, no arbitrary OS capture.
   Scalar pinned font, RGBA8 texture limits, no GPU or IME parity claim.
 - Validate the staged VM and native suites, the release and Dev boundaries
-  and actual outputs. `-Portable` writes a verified new Windows x64 ZIP.
-  XPRESS pack/inspect is experimental. The installer project disables
-  installation until ownership is established. Do not switch to an old
-  installer to replace that gate. Preserve historical receipts above.
+  and actual outputs. Deliver only Windows x64 MSI and Apple ARM64 CLI DMG.
+  Use the isolated Installer and Dmg lock. Stage the digest-pinned Cabinet
+  module from wang-pc-installer 4b1646d. Check 32 MiB aggregate admission,
+  cross-file blocks, timestamps, compound streams, independent extraction and
+  target lifecycle separately. The WMSI1/2 wire budget remains 4 MiB.
+- Use install.ps1 or install.sh with the verified installer digest. Windows
+  defaults to D:\IDE\OpenSpine, with C:\IDE\OpenSpine only when D is absent.
+  Refuse conflicts without retries. Test in an isolated guest or temporary
+  HOME. Report Wine separately from physical Windows. Recheck the Mac image
+  read-only, detach it and clean only the current task's scratch. Retain
+  current installers and checksums, no historical archives or ZIP output.

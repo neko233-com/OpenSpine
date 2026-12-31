@@ -1,6 +1,6 @@
 # OpenSpine 0.2.0 stock desktop build
 
-Use PowerShell 7 for the Windows steps. The Windows build uses the exact
+Use PowerShell 7 for the Windows steps. The historical Windows desktop snapshot uses the exact
 Wang 1.1.0 local candidate identified by [StockWindows.json](../profiles/StockWindows.json).
 The source revision is `cbc0c2f80b5b16fc73388fc451912b3cd1f9c2ad` in the
 Wang repository. This is a candidate build. It does not change the global
@@ -15,7 +15,7 @@ original build. A cross-linked PE requires independent Windows execution.
 
 ```powershell
 $env:CWANG = '0'
-pwsh -NoProfile -File tools/BuildWindows.ps1 -InstallExact -Dev -Portable
+./tools/BuildWindows.ps1 -Compiler $Wang -CompilerSha256 $CompilerHash -InstallExact -Dev -Msi
 ```
 
 The script uses the frozen local snapshot if present, then the sibling
@@ -35,15 +35,11 @@ the Dev inspector share one source revision.
   `build/appstage/build/openspine.exe`. Validate and production-check run on it.
 - `-Dev` builds a separate, unshipped `build/devstage/build/openspine-dev.exe`.
   Its private NTFS session must receive the same verified font.
-- `-Portable` writes a new ZIP to `dist` and checks every extracted byte
-  stream against its input. The archive includes four synthetic examples.
-  Keep old output intact or select a new release version before repackaging.
-- `-InstallerPlan` generates a checked local recipe, canonical user manifest
-  and dry run via [wang-pc-installer](WindowsDistribution.md).
-- Optional `-SetupEngine`, `-SetupEngineSha256` and `-Output` exercise the experimental
-  XPRESS pack/inspect path. Use only a reviewed engine. Installation and
-  removal are disabled upstream pending independent ownership authority.
-  The portable ZIP has no registration, uninstall action or updater.
+- `-Msi` produces the Windows x64 installer with embedded CAB and exact
+  asset checks. The output must be new. Set `-PackageDirectory` to select
+  the destination under build/. Use `-InstallerPlan` alone for a dry run.
+  See [MSI and DMG instructions](WindowsDistribution.md) for the current
+  installer module pin, per-user directory rules and host verification.
 
 ## Rendering and data boundaries
 

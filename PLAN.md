@@ -5,15 +5,29 @@ and headless CLI. `D:\Code\neko233-Projects\SpineEditorX` is used only as a
 behavior checklist; no reference source or private asset is copied. All public
 fixtures are original synthetic bounded data.
 
-## Isolated desktop packaging
+## Current installer delivery
 
-[wang-pc-installer](docs/WindowsDistribution.md) pinned at 2a8a664 passed
-three scoped VM and native tests each. The Windows x64 user manifest and
-16-file recipe passed upstream parsing. The current stock Windows setup
-engine still requires unsupported Ptr.Resolve. No setup or MSI was produced.
-The unsigned Apple ARM64 CLI DMG passed system CRC and a read-only mount
-checking all 13 files, permissions and exact unmount. Signing, notarization,
-trusted ownership, actual install and rollback remain open.
+[MSI and DMG](docs/WindowsDistribution.md) are the only distribution formats.
+Stock Wang 1.1.0 at 96c6d9b5, CWANG=0. The application passed 256/256 in
+both VM and native modes on Apple ARM64. The packaging project passed 4/4
+plus the staged admission test in both modes. The sibling MSI package at
+4b1646d passed 16/16 each in VM, WBC and native, including a font-sized
+member. The existing v3 Installer and Dmg aliases stay pinned to 2a8a664.
+
+- The new Wang CFB, MSI tables and shared CAB writer produced a 15.41 MB
+  Windows x64 MSI. The Windows author running under Wine and native Apple
+  ARM64 author produced identical bytes. Independent extraction matched all
+  16 hashes. Isolated Wine tested D present, D absent and a path containing
+  spaces, production-check, a bundled SPX example, conflict refusal and
+  uninstall with an extra project retained. PowerShell syntax and the drive
+  selection function were tested separately. No physical Windows sign-off.
+- The 16.81 MB Apple ARM64 CLI DMG passed OS verification, read-only mount,
+  13 member digests and permissions, detach, default and custom temporary
+  installs, self-check, invalid digest and existing destination refusal.
+- Physical Windows and PowerShell installation, protected ownership,
+  signing, notarization, repair, upgrade and rollback remain open.
+  Experimental WPCI is outside distribution. Earlier portable and setup
+  receipts below are historical. Do not retain corresponding packages.
 
 ## Current source after 0.2.0
 

@@ -1,0 +1,99 @@
+// Fixed MSI SQL storage types. Only authored ASCII literals enter the string
+// table. Integer cells are biased, null cells zero, tables column-major.
+import Binary;
+import "./Compound.wang" as Cfb;
+
+pub class Table { Name:string; Columns:string; Types:[int32]; Rows:[string]; }
+class Strings {
+    Values:List<string>; Counts:List<int32>;
+    fn Id(text:string)->int32{
+        if(text==""){return 0;}
+        for i in 0..self.Values.Len(){
+            if(self.Values.Get(i)==text){self.Counts.Set(i,self.Counts.Get(i)+1);return i+1;}
+        }
+        Assert(self.Values.Len()<1024&&text.Len()<512);
+        self.Values.Push(text);self.Counts.Push(1);return self.Values.Len();
+    }
+}
+
+fn Summary(packageCode:string)->bytes{
+    const ids=[1,2,3,4,5,6,7,9,14,15,18,19];
+    const values=["","Installation Database","OpenSpine","neko233-com","Installer","OpenSpine x64",
+        "x64;1033",packageCode,"","","Wang",""];
+    const b=Bytes.New(1024);
+    Binary.write_le(b,0,2,65534);Binary.write_le(b,4,4,0x00020006);
+    Binary.write_le(b,24,4,1);
+    Assert(Binary.copy(b,28,Crypto.HexDecodeBytes("e0859ff2f94f6810ab9108002b27b3d9"),0,16));
+    Binary.write_le(b,44,4,48);Binary.write_le(b,52,4,ids.Len());
+    var pos=56+8*ids.Len();
+    for i in 0..ids.Len(){
+        const id=ids[i];
+        Binary.write_le(b,56+8*i,4,id);Binary.write_le(b,60+8*i,4,pos-48);
+        if(values[i]==""){
+            var kind:int32=3;var n:int32=2;
+            if(id==1){kind=2;n=1252;}else if(id==14){n=500;}else if(id==15){n=10;}
+            Binary.write_le(b,pos,4,kind);Binary.write_le(b,pos+4,4,n);pos+=8;
+        }else{
+            const s=values[i].AsBytes();
+            Binary.write_le(b,pos,4,30);Binary.write_le(b,pos+4,4,s.Len()+1);
+            Assert(Binary.copy(b,pos+8,s,0,s.Len()));pos+=8+4*((s.Len()+4)/4);
+        }
+    }
+    Binary.write_le(b,48,4,pos-48);
+    return b.Slice(0,pos);
+}
+
+fn Decimal(value:string)->int64{
+    const b=value.AsBytes();var n:int64=0;
+    for i in 0..b.Len(){Assert(b[i]>=48&&b[i]<=57);n=n*10+(b[i] as int64)-48;}
+    return n;
+}
+
+pub fn Build(tables:List<Table>,packageCode:string,cabBytes:int32)->Cfb.Layout{
+    const pool=new Strings{Values:List.New(),Counts:List.New()};
+    const streams:List<Cfb.Stream> = List.New();
+    const names=Bytes.New(2*tables.Len());
+    var count:int32=0;
+    for i in 0..tables.Len(){count+=tables.Get(i).Types.Len();}
+    const columns=Bytes.New(8*count);var k:int32=0;
+    for i in 0..tables.Len(){
+        const table=tables.Get(i);const fields=table.Columns.Split(" ");
+        const n=table.Rows.Len();Assert(fields.Len()==table.Types.Len()&&n>0);
+        const bytesOut=Bytes.New(4*n*fields.Len());var pos:int32=0;
+        Binary.write_le(names,2*i,2,pool.Id(table.Name));
+        for j in 0..fields.Len(){
+            const kind=table.Types[j];
+            Binary.write_le(columns,2*k,2,pool.Id(table.Name));
+            Binary.write_le(columns,2*(k+count),2,32769+j);
+            Binary.write_le(columns,2*(k+count*2),2,pool.Id(fields[j]));
+            Binary.write_le(columns,2*(k+count*3),2,32768+kind);k+=1;
+            var width:int32=2;
+            const text=(kind/2048)%2==1;
+            if(!text&&kind%256==4){width=4;}
+            for r in 0..n{
+                const cells=table.Rows[r].Split("\t");Assert(cells.Len()==fields.Len());
+                const value=cells[j];var v:int64=0;
+                if(value==""){Assert((kind/4096)%2==1);}
+                else if(text){v=pool.Id(value);}
+                else if(width==2){v=Decimal(value)+32768;Assert(v<=65535);}
+                else{v=Decimal(value)+2147483648;}
+                Binary.write_le(bytesOut,pos,width,v);pos+=width;
+            }
+        }
+        streams.Push(new Cfb.Stream{Name:Cfb.Name(table.Name,true),Data:bytesOut.Slice(0,pos)});
+    }
+    const refs=Bytes.New(4+4*pool.Values.Len());Binary.write_le(refs,0,4,1252);
+    const strings=Bytes.New(65536);var size:int32=0;
+    for i in 0..pool.Values.Len(){
+        const s=pool.Values.Get(i).AsBytes();
+        Binary.write_le(refs,4+4*i,2,s.Len());Binary.write_le(refs,6+4*i,2,pool.Counts.Get(i));
+        Assert(Binary.copy(strings,size,s,0,s.Len()));size+=s.Len();
+    }
+    streams.Push(new Cfb.Stream{Name:Cfb.Name("_Tables",true),Data:names});
+    streams.Push(new Cfb.Stream{Name:Cfb.Name("_Columns",true),Data:columns});
+    streams.Push(new Cfb.Stream{Name:Cfb.Name("_StringPool",true),Data:refs});
+    streams.Push(new Cfb.Stream{Name:Cfb.Name("_StringData",true),Data:strings.Slice(0,size)});
+    const summary=Crypto.HexDecodeBytes("0500530075006d006d0061007200790049006e0066006f0072006d006100740069006f006e00");
+    streams.Push(new Cfb.Stream{Name:summary,Data:Summary(packageCode)});
+    return Cfb.Allocate(streams,cabBytes);
+}

@@ -59,24 +59,22 @@ coherent feature wave. No private source or assets in public commits.
   streaming over repeated complete source/asset enumeration or copies;
   distinguish finite preview acceptance from production-scale evidence.
 
-## wang-pc-installer delivery
+## 安装和交付
 
-- Follow [distribution instructions](docs/WindowsDistribution.md). Use the
-  isolated tools/installer lock and the reviewed stock compiler. Keep Installer
-  and Dmg out of the shipped app graph. Reuse verified binaries by SHA-256.
-- Windows setup recipes are local only. Verify the exact upstream parser,
-  canonical slash paths, .spx only and empty hooks. The plan assumes a missing
-  target. No unsigned receipt grants ownership. Never run install, uninstall,
-  registry edits or auto-launch. Keep legacy lifecycle entry points closed.
-- Apple ARM64 CLI DMGs require per-file streaming integrity, a fresh private
-  destination and independent read-only mount, checksum and detach checks.
-  Do not claim a GUI, signature, notarization or managed installation.
-
-## Windows delivery
-
-- Use [StockDesktop](docs/StockDesktop.md) and the pinned Windows profile.
-  Build the unified editor/CLI/MCP executable from the isolated release stage.
-  Keep Dev inspection separate. Use the portable distribution with fonts,
-  OFL, icon, license and examples. The experimental setup engine disables
-  installation until ownership and rollback are verified. Never substitute
-  an older installer. Report binary sizes in MB with two decimal places.
+- 只交付 Windows x64 MSI、macOS ARM64 CLI DMG 和当前校验信息。使用
+  [分发手册](docs/WindowsDistribution.md) 和 [桌面说明](docs/StockDesktop.md)。
+  不打 ZIP、独立 CAB、安装 EXE。历史 WPCI 只用于追溯，禁止用它执行安装或卸载。
+- 显式 CWANG=0。打包项目使用自身的 v3 锁。Windows 独立核对
+  wang-pc-installer 的 Cabinet 源码和摘要，禁止扩大 WMSI1/2 协议接收范围。
+  32 MiB 总量与 16 MiB 单文件分开验证。保留锁定字体、许可、图标和样例。
+  逐文件核验来源、回读 MSI、独立解包和校验，禁止直接执行载荷来判断其可信性。
+  报告大小使用十进制 MB，保留两位小数。
+- 一键安装入口为 install.ps1 和 install.sh。Windows 默认 D:\IDE\OpenSpine，
+  仅没有 D 盘时才选 C:\IDE\OpenSpine。不可写、冲突或剩余空间不足不得改盘重试。
+  使用系统 MSI 服务，禁止自定义执行动作、自动启动、强制重启、接管用户目录。
+  Mac 只读挂载后核对文件、权限和卸载状态，拒绝覆盖。发布时更新脚本中的独立摘要。
+- 测试只写自有隔离目录、临时 HOME 或一次性容器。分别记录编译、Wine、真实
+  Windows、Mac 验证情况。未经真实环境验证，不宣称签名、修复、升级或回滚通过。
+- 维护 .gitignore。每轮验收后清理自己创建的挂载、容器、暂存、重复二进制和旧版
+  安装包，禁止历史归档。只保留当前产物与校验，保留用户文件、在用工具链、
+  公用缓存、Git 历史和远端发布。禁止全局清理或按通配符删除用户目录。

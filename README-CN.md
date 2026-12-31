@@ -9,11 +9,13 @@ OpenSpine 是用 Wang 编写的二维骨骼动画编辑器。它编辑原生 SPX
 用当前源码构建后，可用 `openspine export-media examples/ClockworkBird.spx Bird.webm webm`
 导出三帧骨架预览，或用 `openspine convert-image Input.png New.webp` 做无损转码。输出必须是新路径。
 
-[wang-pc-installer 分发说明](docs/WindowsDistribution.md) 涵盖 Windows x64 安装预演、配方验证和 macOS ARM64 命令行 DMG。镜像未签名或公证，当前不支持托管安装及卸载。
+## 安装 OpenSpine
+
+Windows x64 使用 MSI。把安装包放在脚本旁，运行 `.\install.ps1`，默认安装到 `D:\IDE\OpenSpine`，仅没有 D 盘时使用 `C:\IDE\OpenSpine`。Git Bash 也可运行 `sh ./install.sh`。macOS ARM64 使用 DMG，运行 `sh ./install.sh` 安装命令行程序。两种安装包尚未签名。详见[安装和打包说明](docs/WindowsDistribution.md)。
 
 ## 直接使用 0.2.0
 
-Windows x64 用户解压整个便携包，保留 `fonts`、`icons` 和 `examples`，双击 `openspine.exe` 即可打开样例。选择 **Animation**，点击时间线或按空格播放。切到 **Modeling** 编辑骨骼，保存前可以撤销。指定 `--new` 可以在新路径创建工程。关闭窗口不会自动保存。
+进入 Windows 安装目录，双击 `openspine.exe` 即可打开样例。选择 **Animation**，点击时间线或按空格播放。切到 **Modeling** 编辑骨骼，保存前可以撤销。指定 `--new` 可以在新路径创建工程。关闭窗口不会自动保存。
 
 ```powershell
 ./openspine.exe examples/ClockworkBirdMeshPreview.spx
@@ -23,7 +25,7 @@ Windows x64 用户解压整个便携包，保留 `fonts`、`icons` 和 `examples
 ./openspine.exe mcp
 ```
 
-Windows x64 的窗口、CLI 和 MCP 共用一个二进制。Linux 和 macOS 构建使用无窗口入口，可用同一套 CPU 绘制代码导出工作区 PNG。便携包内的 Noto Sans SC 附有 OFL 许可。当前实验性 setup 引擎已停用安装和卸载。
+Windows x64 的窗口、CLI 和 MCP 共用一个二进制。Linux 和 macOS 构建使用无窗口入口，可用同一套 CPU 绘制代码导出工作区 PNG。Windows 安装包内的 Noto Sans SC 附有 OFL 许可。
 
 从源码构建请使用已核验的 Wang 1.1.0 候选编译器和仓库的 v3 依赖锁，详见[构建说明](docs/StockDesktop.md)。
 

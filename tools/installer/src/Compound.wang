@@ -1,0 +1,150 @@
+// MSI profile of MS-CFB v3. One root, bounded flat stream directory, 512 B
+// sectors and 64 B mini sectors. The final regular stream is the embedded CAB.
+import Binary;
+
+const End:int64=4294967294;
+const Free:int64=4294967295;
+
+pub class Stream { Name:bytes; Data:bytes; }
+pub class Layout { Data:bytes; Cabinet:int32; }
+
+fn Put(b:bytes,p:int32,v:int64){Binary.write_le(b,p,4,v);}
+fn Short(b:bytes,p:int32,v:int64){Binary.write_le(b,p,2,v);}
+
+fn Digit(ch:int32)->int32{
+    if(ch>=48&&ch<=57){return ch-48;}
+    if(ch>=65&&ch<=90){return ch-55;}
+    if(ch>=97&&ch<=122){return ch-61;}
+    if(ch==46){return 62;}
+    Assert(ch==95);return 63;
+}
+
+pub fn Name(text:string,table:bool)->bytes{
+    const src=text.AsBytes();const b=Bytes.New(62);
+    var at:int32=0;
+    if(table){Short(b,0,0x4840);at=2;}
+    var i:int32=0;
+    while(i<src.Len()){
+        const low=Digit(src[i] as int32);i+=1;
+        var code=0x4800+low;
+        if(i<src.Len()){code=0x3800+low+64*Digit(src[i] as int32);i+=1;}
+        Short(b,at,code);at+=2;
+    }
+    return b.Slice(0,at);
+}
+
+fn Less(a:bytes,b:bytes)->bool{
+    if(a.Len()!=b.Len()){return a.Len()<b.Len();}
+    for i in 0..a.Len()/2{
+        const x=Binary.read_le(a,i*2,2);const y=Binary.read_le(b,i*2,2);
+        if(x!=y){return x<y;}
+    }
+    return false;
+}
+
+// Median split creates leaves on at most two levels. Color only the
+// incomplete bottom level red to keep equal black height on every path.
+fn Tree(b:bytes,lo:int32,hi:int32,red:int32)->int64{
+    if(hi<=lo){return Free;}
+    const mid=(lo+hi)/2;const pos=512+128*mid;
+    if(red>0){Binary.write_le(b,pos+67,1,1);}
+    Put(b,pos+68,Tree(b,lo,mid,red-1));
+    Put(b,pos+72,Tree(b,mid+1,hi,red-1));
+    return mid;
+}
+
+fn Directory(b:bytes,id:int32,name:bytes,start:int32,size:int32){
+    const p=512+128*id;
+    Assert(Binary.copy(b,p,name,0,name.Len()));
+    Short(b,p+64,name.Len()+2);Binary.write_le(b,p+66,1,2);
+    Put(b,p+76,Free);Put(b,p+116,start);Put(b,p+120,size);
+}
+fn Chain(b:bytes,table:int32,start:int32,n:int32){
+    for i in 0..n{
+        var next:int64=start+i+1;if(i==n-1){next=End;}
+        Put(b,table+(start+i)*4,next);
+    }
+}
+fn Blocks(n:int32)->int32{return (n+511)/512;}
+
+pub fn Allocate(input:List<Stream>,cabSize:int32)->Layout{
+    Assert(input.Len()>0&&input.Len()<=48&&cabSize>=4096&&cabSize<=34603008);
+    const streams:List<Stream> = List.New();
+    for k in 0..input.Len(){
+        const t=input.Get(k);
+        Assert(t.Data.Len()>0&&t.Data.Len()<=65536);
+        streams.Push(new Stream{Name:t.Name.Slice(0,t.Name.Len()),Data:t.Data.Slice(0,t.Data.Len())});
+    }
+    streams.Push(new Stream{Name:Name("WangPayload.cab",false),Data:b""});
+    const count=streams.Len();
+    var mini:int32=0;var large:int32=0;
+    for i in 0..count{
+        const s=streams.Get(i);const size=s.Data.Len();
+        Assert(s.Name.Len()>0&&s.Name.Len()<=62&&size<=65536);
+        if(size>=4096){large+=Blocks(size);}else{mini+=(size+63)/64;}
+        var j=i;
+        while(j>0&&Less(s.Name,streams.Get(j-1).Name)){
+            streams.Set(j,streams.Get(j-1));j-=1;
+        }
+        streams.Set(j,s);
+    }
+    Assert(mini>0);
+    const dirs=Blocks((count+1)*128);const miniFat=Blocks(mini*4);const miniSectors=Blocks(mini*64);
+    const cab=dirs+miniFat+miniSectors+large;
+    const fat=cab+Blocks(cabSize);
+    var nf:int32=0;var nd:int32=0;
+    while(nf*128<fat+nf+nd){
+        nf=(fat+nf+nd+127)/128;
+        if(nf>109){nd=(nf-109+126)/127;}
+    }
+    const data=Bytes.New((fat+nf+nd+1)*512);
+    Assert(Binary.copy(data,0,Crypto.HexDecodeBytes("d0cf11e0a1b11ae1"),0,8));
+    Short(data,24,62);Short(data,26,3);Short(data,28,65534);Short(data,30,9);Short(data,32,6);
+    Put(data,44,nf);Put(data,56,4096);Put(data,60,dirs);Put(data,64,miniFat);
+    Put(data,68,End);if(nd>0){Put(data,68,fat+nf);}Put(data,72,nd);
+    // The header holds the first 109 FAT sector IDs, continuation sectors
+    // store 127 each with one next pointer.
+    for i in 0..109+nd*127{
+        var p=76+4*i;
+        if(i>=109){p=(1+fat+nf+(i-109)/127)*512+4*((i-109)%127);}
+        var id=Free;if(i<nf){id=fat+i;}
+        Put(data,p,id);
+    }
+    for i in 0..nd{
+        var next=End;if(i+1<nd){next=fat+nf+i+1;}
+        Put(data,(1+fat+nf+i)*512+508,next);
+    }
+    const ft=(1+fat)*512;const mt=(1+dirs)*512;
+    Chain(data,ft,0,dirs);Chain(data,ft,dirs,miniFat);
+    Chain(data,ft,dirs+miniFat,miniSectors);Chain(data,ft,cab,Blocks(cabSize));
+    for i in fat..nf*128{
+        var id=Free;
+        if(i<fat+nf){id=4294967293;}else if(i<fat+nf+nd){id=4294967292;}
+        Put(data,ft+4*i,id);
+    }
+    for i in mini..miniFat*128{Put(data,mt+4*i,Free);}
+    Directory(data,0,Crypto.HexDecodeBytes("52006f006f007400200045006e00740072007900"),dirs+miniFat,mini*64);
+    data[578]=5;data[579]=1;Put(data,580,Free);Put(data,584,Free);
+    Assert(Binary.copy(data,592,Crypto.HexDecodeBytes("84100c0000000000c000000000000046"),0,16));
+    var level:int32=0;var width:int32=1;
+    while(width*2<=count+1){width*=2;level+=1;}
+    Put(data,588,Tree(data,1,count+1,level));
+    var small:int32=0;var big=dirs+miniFat+miniSectors;
+    for i in 0..count{
+        const item=streams.Get(i);const size=item.Data.Len();
+        if(i>0){Assert(Less(streams.Get(i-1).Name,item.Name));}
+        if(size==0){Directory(data,i+1,item.Name,cab,cabSize);continue;}
+        if(size<4096){
+            Directory(data,i+1,item.Name,small,size);
+            Chain(data,mt,small,(size+63)/64);
+            Assert(Binary.copy(data,(1+dirs+miniFat)*512+64*small,item.Data,0,size));
+            small+=(size+63)/64;
+        }else{
+            Directory(data,i+1,item.Name,big,size);
+            Chain(data,ft,big,Blocks(size));
+            Assert(Binary.copy(data,(1+big)*512,item.Data,0,size));big+=Blocks(size);
+        }
+    }
+    Assert(big==cab&&small==mini);
+    return new Layout{Data:data,Cabinet:(1+cab)*512};
+}
