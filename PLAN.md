@@ -316,3 +316,5 @@ runtime consumer checks, and both isolated Dev sessions passed. Stdio MCP
 workspace PNG still matches the Linux x64 CLI exactly. The CPU, template
 and cross-link boundaries above still apply. Local archives and their
 checksum list are ignored build products. No global release was promoted.
+
+- [x] Runtime SPX pre-split structural allocation guard: same 1 MiB max, LF <=66,099 and row tabs <=8,197 plus existing version/record limits. Tiny 66 KiB/8 KiB malformed bounds and exact original synthetic V01 named runtime consumer; Actual official Wang 1.1.0 Linux x64 native Dot cloud (not Kiri), strict542/14/0, new selected Source/native3 each (6 actual); separate WBC0 executed/3 unsupported E_WBC_INCOMPLETE, not qualified. Old suite not rerun. No new format, GUI/media or installed claim.

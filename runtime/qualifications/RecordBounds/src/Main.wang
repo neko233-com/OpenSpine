@@ -1,0 +1,52 @@
+import OpenSpineRuntime;
+
+const Fixture:string="SPX\t1\nproject\tClockwork Bird\nbone\tBody\t-1\t0000000000000000\t0000000000000000\t0000000000000000\t4054000000000000\nbone\tWing\t0\t4041800000000000\t0000000000000000\t0000000000000000\t4050400000000000\nbone\tFeather\t1\t4050400000000000\t0000000000000000\tc039000000000000\t4044000000000000\nclip\tFlap\t3ff0000000000000\nkey\t1\t0000000000000000\t4041800000000000\t0000000000000000\tc03e000000000000\nkey\t1\t3fe0000000000000\t4041800000000000\t0000000000000000\t404e000000000000\nkey\t1\t3ff0000000000000\t4041800000000000\t0000000000000000\tc03e000000000000\nend\n";
+fn RepeatedByte(value:int32,count:int32)->string{
+    const data=Bytes.New(count);
+    for i in 0..count{data[i]=value;}
+    return data.AsString();
+}
+
+@Test
+fn LineFanoutAndHeaderFieldBounds(){
+    const manyLines=RepeatedByte(10,66100);
+    const lines=OpenSpineRuntime.PackProject(manyLines);
+    Assert(!lines.Ok);AssertEq(lines.Error,"invalid SPX version or termination");
+    AssertEq(lines.Data.Len(),0);
+    const version=OpenSpineRuntime.PackProject(Fixture.Replace("SPX\t1","SPX\t1\textra"));
+    Assert(!version.Ok);AssertEq(version.Error,"invalid SPX version or termination");
+    const project=OpenSpineRuntime.PackProject(Fixture.Replace("project\tClockwork Bird","project\tA\textra"));
+    Assert(!project.Ok);AssertEq(project.Error,"missing project");
+}
+
+@Test
+fn RowFanoutRefusalAndExistingBoundaryGrammar(){
+    const tooMany=Fixture.Replace("end\n","unknown"+RepeatedByte(9,8198)+"\nend\n");
+    const rejected=OpenSpineRuntime.PackProject(tooMany);
+    Assert(!rejected.Ok);AssertEq(rejected.Error,"invalid record field count at line 10");
+    AssertEq(rejected.Data.Len(),0);AssertEq(rejected.Manifest,"");
+    // An exactly capped malformed row still reaches the ordinary grammar.
+    const capped=Fixture.Replace("end\n","unknown"+RepeatedByte(9,8197)+"\nend\n");
+    const parsed=OpenSpineRuntime.PackProject(capped);
+    Assert(!parsed.Ok);AssertEq(parsed.Error,"invalid record at line 10");
+}
+
+@Test
+fn ActualNamedRuntimePackParseAndPose(){
+    // Original public synthetic V01 fixture; no GUI, assets or image decoder.
+    const packed=OpenSpineRuntime.PackProject(Fixture);
+    Assert(packed.Ok&&packed.Data.Len()>76);
+    AssertEq(packed.Data.Slice(0,8).AsString(),"SPXRBIN1");
+    AssertEq(packed.Data.Slice(76,packed.Data.Len()).AsString(),Fixture);
+    AssertEq(packed.PayloadSha256,Crypto.Sha256(Fixture));
+    const rig=OpenSpineRuntime.Parse(packed.Data);
+    Assert(rig.Ok);AssertEq(rig.Name(),"Clockwork Bird");
+    AssertEq(rig.Manifest(),packed.Manifest);
+    const frame=rig.Sample("Flap",0.25,"");
+    Assert(frame.Ok&&frame.Bones.Len()==3&&frame.Surfaces.Len()==0);
+    Assert(Math.Abs(frame.Bones[1].A-0.9659258262890683)<0.000001);
+    Assert(Math.Abs(frame.Bones[1].C-0.25881904510252074)<0.000001);
+    const unicode=OpenSpineRuntime.PackProject(Fixture.Replace("Clockwork Bird","羽 Wing"));
+    Assert(unicode.Ok&&OpenSpineRuntime.Parse(unicode.Data).Name()=="羽 Wing");
+    Assert(!OpenSpineRuntime.PackProject(Fixture.Replace("\n","\r\n")).Ok);
+}

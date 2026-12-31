@@ -121,3 +121,5 @@ coherent feature wave. No private source or assets in public commits.
   必须指向该应用。先用 tools/VerifyMacUpdate.sh 在临时 HOME 验证占用拒绝、
   新增文件保护、改名失败恢复和重复安装。禁止停止用户进程或清理未知副本。
   每次换代同步更新镜像摘要、前后清单摘要和更新探针的前代可执行文件摘要。
+
+- Native SPX decoder must check existing byte/line/field limits before large splits, not allocate a large malformed delimiter fan-out first. Maximum legal row is 8,198 fields; retain version-specific grammar, explicit LF and Unicode bytes, line-numbered refusal. Test small delimiter fixtures and a named runtime consumer only; no large project allocations or format widening.

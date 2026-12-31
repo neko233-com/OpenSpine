@@ -1696,18 +1696,35 @@ pub fn Encode(m: Model) -> string {
 fn Failure(error: string) -> DecodeResult {
     return new DecodeResult { Ok: false, Value: NewEmpty("Invalid"), Error: error };
 }
+// Preflight allocation fan-out at the decoder's existing structural limits.
+fn AtMostSeparator(raw:bytes,separator:int32,maximum:int32)->bool{
+    if(raw.Len()<=maximum){return true;}
+    var count:int32=0;
+    for i in 0..raw.Len(){if(raw[i]==separator){count+=1;if(count>maximum){return false;}}}
+    return true;
+}
+fn AtMostTabs(line:string,maximum:int32)->bool{
+    // At most one delimiter per scalar/byte. Common short records need no copy.
+    if(line.Len()<=maximum){return true;}
+    return AtMostSeparator(line.AsBytes(),9,maximum);
+}
 pub fn Decode(text: string) -> DecodeResult {
+    if(text.Len()==0||text.Len()>1048576){return Failure("invalid file size or UTF-8");}
     var raw = text.AsBytes();
     if (raw.Len() == 0 || raw.Len() > 1048576 || Utf8.first_error(raw) >= 0) { return Failure("invalid file size or UTF-8"); }
     var at: int32 = 0;
     while (at < raw.Len() && (raw[at] == 32 || raw[at] == 9 || raw[at] == 10 || raw[at] == 13)) { at += 1; }
     if (at < raw.Len() && raw[at] == 123) { return Failure("JSON editor project is not native SPX; use inspect-editor-project or explicit import-editor-project"); }
+    // Split includes the terminal empty line. No valid wire has more than 66100 lines.
+    if(!AtMostSeparator(raw,10,66099)){return Failure("invalid SPX version or termination");}
     var lines = text.Split("\n");
     if(lines.Len()<5||lines.Len()>66100){return Failure("invalid SPX version or termination");}
+    if(!AtMostTabs(lines.Get(0),1)){return Failure("invalid SPX version or termination");}
     const versionHeader=lines.Get(0).Split("\t");if(versionHeader.Len()!=2||versionHeader.Get(0)!="SPX"){return Failure("invalid SPX version or termination");}
     const wireVersion=ParseIndex(versionHeader.Get(1));if(wireVersion<1||wireVersion>32||ToString(wireVersion)!=versionHeader.Get(1)){return Failure("invalid SPX version or termination");}
     const limits:[int32]=[8000,8000,8000,8000,8000,8000,8300,8600,12700,12700,17100,18200,22600,22632,23656,24680,29065,34200,38872,43224,47576,47577,47577,47608,51736,51768,52025,53049,54500,64000,66000,66001];
     if(lines.Len()>limits[wireVersion-1]||lines.Get(lines.Len()-1)!=""||lines.Get(lines.Len()-2)!="end"){return Failure("invalid SPX version or termination");}
+    if(!AtMostTabs(lines.Get(1),1)){return Failure("missing project");}
     var head = lines.Get(1).Split("\t");
     if (head.Len() != 2 || head.Get(0) != "project") { return Failure("missing project"); }
     var m = NewEmpty(head.Get(1));
@@ -1729,6 +1746,8 @@ pub fn Decode(text: string) -> DecodeResult {
     var slotsStarted = false;
     var total: int32 = 0;
     for i in first..lines.Len()-2 {
+        // The largest admitted record is deform-key (8198 fields).
+        if(!AtMostTabs(lines.Get(i),8197)){return Failure("invalid record field count at line "+ToString(i+1));}
         var fields = lines.Get(i).Split("\t");
         const rowKind=fields.Get(0);
         if(wireVersion>=30&&(rowKind=="transform-constraint"||rowKind=="path-constraint"||rowKind=="physics-constraint"||rowKind=="scale-curve"||rowKind=="shear-curve"||rowKind=="path-attachment")){

@@ -23,3 +23,13 @@ strips author-only metadata; original remains unchanged.
 Run the tiny independent package consumer verifier with exact compiler and
 optionally reviewed public runtime commit; never repeat full editor regressions
 during incremental development. Use synthetic assets and clean owned scratch.
+
+Before extending native SPX records, keep the existing raw byte, LF and tab
+fan-out checks aligned with the actual maximum legal field shape. A malformed
+record must not allocate arbitrary Split substrings before refusal; common
+short rows avoid an extra byte copy. Retain exact version/record semantics
+and LF policy. New tiny RecordBounds named local-path package only; official
+Wang 1.1.0 Linux x64 native Dot cloud (not Kiri) strict542/14/0 and
+three selected Source/native cases each passed (6 actual); WBC0 executed,
+3 unsupported E_WBC_INCOMPLETE. Historical declaration unchanged; no old
+suite or installed/other-target qualification.
