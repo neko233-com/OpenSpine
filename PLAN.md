@@ -8,7 +8,7 @@ fixtures are original synthetic bounded data.
 ## Current installer delivery
 
 [MSI and DMG](docs/WindowsDistribution.md) are the only distribution formats.
-Use Wang 1.1.0 at 5af4aa8c with explicit `CWANG=0` and the v3 Installer
+Use Wang 1.1.0 at e0fd00e9 with explicit `CWANG=0` and the v3 Installer
 and Dmg aliases at cb9a424. The frozen Apple ARM64 application suite at
 9624649 passed 256/256 VM and 256/256 native. Subsequent bundle directory
 handling was tested through real installed applications and the three

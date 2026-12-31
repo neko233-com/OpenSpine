@@ -1,12 +1,24 @@
 # OpenSpine 0.2.0 stock desktop build
 
-Wang 1.1.0 5af4aa8c supplies the Apple ARM64 AppKit CPU window and the
+Wang 1.1.0 e0fd00e9 supplies the Apple ARM64 AppKit CPU window and the
 Windows x64 Win32 CPU window. Both use the same Wang editor, 128/256 pixel
 tiles and bundled Noto Sans SC. Follow [installer builds](WindowsDistribution.md)
 for the exact package procedure. Run `openspine desktop-check` on the installed
 executable for two native paints, a resize and complete tile readback.
-The Mac profile uses logical points, a single window and committed text.
-Retina backing scale, full IME composition and physical input remain unverified.
+The second paint exercises a Chinese search field. On Apple ARM64, WGCP/2
+commits the text owner and logical caret with the frame. AppKit sends marked
+text, selection, commit and cancellation through WGIE. Windows uses WGCP/1.
+Physical IME candidate selection, reconversion, full shaping and Retina
+backing scale remain unverified.
+
+Use Command or Control + F to select the tree filter. Shift + arrows selects
+whole graphemes. Home and End move to the field edges. Backspace and Delete
+remove the selection or a neighboring grapheme. Select all with Command or
+Control + A. A marked span temporarily overlays the selection. Confirming
+a candidate changes the draft. Press Return separately to accept a rename.
+Outside a field or drag, Command or Control + Z undoes a project transaction,
+Shift + Z with the same modifier redoes it and the modifier + S saves to
+the open project path.
 
 Use PowerShell 7 for the Windows steps. The historical Windows desktop snapshot uses the exact
 Wang 1.1.0 local candidate identified by [StockWindows.json](../profiles/StockWindows.json).

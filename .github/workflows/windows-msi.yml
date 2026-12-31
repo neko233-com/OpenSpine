@@ -21,7 +21,7 @@ jobs:
       CWANG: '0'
       CARGO_PROFILE_DEV_DEBUG: '0'
       CARGO_INCREMENTAL: '0'
-      WANG_REV: 5af4aa8c2799eca2c736112249934f4b83fbed65
+      WANG_REV: e0fd00e9d6f535b237c954e6d968457aa9e46186
       INSTALLER_REV: cb9a424e23835731bbcb5dc4d5a13f923e4a146a
     defaults:
       run:
@@ -58,7 +58,23 @@ jobs:
           ./tools/BuildWindows.ps1 -Compiler $env:COMPILER -CompilerSha256 $env:COMPILER_SHA -InstallExact -Msi -InstallerSource "$env:RUNNER_TEMP/wang-pc-installer" -PackageDirectory "$PWD/build/delivery"
           git diff --exit-code
       - name: Verify Windows Installer on NTFS
-        run: ./tools/VerifyWindowsMsi.ps1
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $receipt = Join-Path $env:RUNNER_TEMP 'OpenSpine.msi-acceptance.json'
+          $file = 'build/delivery/OpenSpine-0.2.0-windows-x64.msi'
+          ./tools/VerifyWindowsMsi.ps1 -PreflightOnly
+          try {
+            ./install.ps1 -Preflight -Msi $file -Sha256 ('0' * 64)
+            throw 'Accepted wrong digest.'
+          } catch { if ($_.Exception.Message -notlike 'Unrecognized MSI*') { throw } }
+          ./tools/VerifyWindowsMsi.ps1 -ReceiptPath $receipt
+          $proof = Get-Content -Raw -LiteralPath $receipt | ConvertFrom-Json
+          if ($proof.environment -ne 'github-hosted-vm' -or $proof.cwang -ne '0' -or
+              $proof.msi -ne (Get-FileHash $file).Hash -or $proof.verifiedMembersPerInstall -ne 16 -or
+              $proof.manifest -ne (Get-FileHash build/delivery/OpenSpine.manifest).Hash -or
+              $proof.destinations.Count -ne 2) { throw 'Incomplete Windows receipt.' }
+          $proof | ConvertTo-Json -Compress
+          Remove-Item -LiteralPath $receipt
       - name: Record checked public file identities
         run: |
           $manifest = [IO.File]::ReadAllBytes("$PWD/build/delivery/OpenSpine.manifest")

@@ -3,6 +3,7 @@
 import Input;
 import Presentation;
 import Binary;
+import OperatingSystem;
 
 fn Extent(width:int64,height:int64)->int64 {
     if (width<1 || height<1 || width>4096 || height>4096 || width*height>8388608) { return 0; }
@@ -26,6 +27,8 @@ fn EditorKey(usage:int32)->int64 {
     if (usage==42) { return 8; }
     if (usage==43) { return 9; }
     if (usage==44) { return 32; }
+    if (usage==74) { return 36; }
+    if (usage==77) { return 35; }
     if (usage==76) { return 46; }
     if (usage==79) { return 39; }
     if (usage==80) { return 37; }
@@ -40,6 +43,20 @@ pub class Host {
     closed:bool; changed:bool; focused:bool; error:string; pending:bool;
     cancelled:bool; preedit:string; dirtyTiles:int32; revision:int64;
 
+    shift:bool; markStart:int32; markLength:int32;
+    private nextAnchor:int64;private activeAnchor:int64;
+    // WGCP/2 commits a bounded text owner and insertion point with its
+    // pixels. Zero disables the input method outside actual text fields.
+    pub fn TextAnchor(owner:int64,x:int64,y:int64){
+        self.nextAnchor=0;
+        if(owner>0&&owner<=255&&x>=0&&x<self.width&&y>=0&&y<self.height){
+            self.nextAnchor=owner*16777216+y*4096+x;
+        }
+    }
+    fn ClearMark(){
+        if(self.preedit!=""){self.changed=true;}
+        self.preedit="";self.markStart=0;self.markLength=0;
+    }
     private Handle:int64;
     private MemoryOnly:bool;
     private Visible:bool;
@@ -55,7 +72,7 @@ pub class Host {
     fn CancelInput() {
         self.cancelled=true;self.changed=true;self.ctrl=false;
         self.code=0;self.input="";self.wheel=0;
-        self.x= -1;self.y= -1;self.WheelQ8=0;self.preedit="";
+        self.x= -1;self.y= -1;self.WheelQ8=0;self.ClearMark();self.shift=false;
     }
     fn Fail(reason:string)->bool {
         self.error=reason.AsBytes().AsString();
@@ -146,9 +163,9 @@ pub class Host {
             self.changed=true;return;
         }
         if (e.Kind==14) { self.CancelInput();return; }
-        if (e.Kind==9) { self.preedit="";return; }
+        if (e.Kind==9) { self.ClearMark();return; }
         if (!self.Visible || self.width<1 || self.height<1) { return; }
-        self.ctrl=(e.Modifiers/2)%2==1;
+        self.ctrl=(e.Modifiers/2)%2==1;self.shift=e.Modifiers%2==1;
         if (e.Kind<=4) {
             if (self.At<=self.LastResize) { return; }
             self.x=Pixel(e.XQ8);self.y=Pixel(e.YQ8);
@@ -167,11 +184,11 @@ pub class Host {
         }
         if (!self.focused) { return; }
         if (e.Kind==5) { self.code=EditorKey(e.A); }
-        if (e.Kind==7) { self.input=e.Text.AsBytes().AsString();self.preedit="";self.code=258; }
-        if (e.Kind==8) { self.preedit=e.Text.AsBytes().AsString(); }
+        if (e.Kind==7) { self.input=e.Text.AsBytes().AsString();self.ClearMark();self.code=258; }
+        if (e.Kind==8) { self.preedit=e.Text.AsBytes().AsString();self.markStart=e.A;self.markLength=e.B;self.changed=true; }
     }
     fn ResetEvent() {
-        self.code=0;self.ctrl=false;self.input="";self.wheel=0;
+        self.code=0;self.ctrl=false;self.shift=false;self.input="";self.wheel=0;
         self.changed=false;self.cancelled=false;
     }
     // Keep OS entry points unreachable from the explicit portable replay.
@@ -228,6 +245,10 @@ pub class Host {
         const packet=Presentation.Encode(self.Handle,self.Epoch,self.revision,candidate,
             self.width as int32,self.height as int32,self.extent as int32,indices);
         if (!packet.Ok) { return self.Fail(packet.Code); }
+        if(OperatingSystem.platform()=="macos"){
+            Binary.write_le(packet.Data,4,2,2);
+            Binary.write_le(packet.Data,28,4,self.nextAnchor);
+        }
         const begin=Sys.GuiCpuWindowBegin(self.Handle,packet.Data);
         if (!Result.UnwrapOr(begin,false)) { return self.Fail(Result.ErrorOr(begin,"WindowBegin")); }
         self.Issued=candidate;
@@ -265,7 +286,7 @@ pub class Host {
             }
         }
         self.error="";
-        if (dirty.Len()==0) { return true; }
+        if (dirty.Len()==0&&self.activeAnchor==self.nextAnchor) { return true; }
         const max:int64=9223372036854775807;
         if (self.Issued==max) { return self.Fail("RevisionExhausted"); }
         const candidate=self.Issued+1;
@@ -281,6 +302,7 @@ pub class Host {
                 Assert(Binary.copy(self.Previous[index],0,rgba,0,rgba.Len()));
             }
         }
+        self.activeAnchor=self.nextAnchor;
         self.Issued=candidate;self.revision=candidate;self.dirtyTiles=dirty.Len();
         return true;
     }
@@ -316,7 +338,7 @@ fn Create(memory:bool)->Host {
         ResetRequired:false,Events:List.New()};
     return new Host{width:0,height:0,extent:128,x:0,y:0,code:0,ctrl:false,input:"",wheel:0,
         closed:false,changed:true,focused:memory,error:"",pending:false,cancelled:false,preedit:"",
-        dirtyTiles:0,revision:0,Handle:0,MemoryOnly:memory,Visible:memory,Epoch:0,Issued:0,
+        dirtyTiles:0,revision:0,shift:false,markStart:0,markLength:0,nextAnchor:0,activeAnchor:0,Handle:0,MemoryOnly:memory,Visible:memory,Epoch:0,Issued:0,
         WheelQ8:0,Cursor:Input.CreateCursor(1),Batch:empty,At:0,LastResize: -1,Previous:List.New()};
 }
 

@@ -1,0 +1,56 @@
+// Offsets are UTF-8 bytes. Movement and deletion use the pinned Unicode
+// extended grapheme segmenter. The draft is separate from the SPX model.
+import Input;
+import Utf8;
+
+pub class Cursor {
+    owner:string; value:string; anchor:int32; caret:int32;
+    pub fn Bind(id:string,text:string) {
+        if(self.owner==id&&self.value==text){return;}
+        self.owner=id;self.value=text;self.caret=text.AsBytes().Len();self.anchor=self.caret;
+    }
+    pub fn Start()->int32{if(self.anchor<self.caret){return self.anchor;}return self.caret;}
+    pub fn End()->int32{if(self.anchor>self.caret){return self.anchor;}return self.caret;}
+    pub fn SelectAll(){self.anchor=0;self.caret=self.value.AsBytes().Len();}
+    pub fn Apply(key:int64,ctrl:bool,shift:bool,insert:string,limit:int32)->bool{
+        const raw=self.value.AsBytes();
+        if(limit<1||limit>512||raw.Len()>512||self.Start()<0||self.End()>raw.Len()){return false;}
+        if(ctrl&&key==65){self.SelectAll();return true;}
+        const left=key==37||key==36;const right=key==39||key==35;
+        if(insert==""&&!left&&!right&&key!=8&&key!=46){return false;}
+        const seg=Input.CreateGraphemeSegmenter();
+        const map=seg.SegmentText(self.value,512,513);
+        const pos=map.ByteIndex(self.caret);
+        if(!map.IsValid()||pos<0||map.ByteIndex(self.anchor)<0){return false;}
+        var lo=self.Start();var hi=self.End();
+        if(insert==""&&(left||right)){
+            if(key==36||(ctrl&&left)){self.caret=0;}
+            else if(key==35||(ctrl&&right)){self.caret=raw.Len();}
+            else if(!shift&&lo!=hi){if(left){self.caret=lo;}else{self.caret=hi;}}
+            else if(left&&pos>0){self.caret=map.ByteAt(pos-1);}
+            else if(right&&pos<map.ClusterCount()){self.caret=map.ByteAt(pos+1);}
+            if(!shift){self.anchor=self.caret;}
+            return true;
+        }
+        if(insert==""&&lo==hi){
+            if(key==8&&pos>0){lo=map.ByteAt(pos-1);}
+            else if(key==46&&pos<map.ClusterCount()){hi=map.ByteAt(pos+1);}
+            else{return false;}
+        }
+        const added=insert.AsBytes();
+        if(added.Len()>limit-raw.Len()+hi-lo||Utf8.first_error(added)>=0){return false;}
+        for i in 0..added.Len(){if(added[i]<32||added[i]==127){return false;}}
+        const next=raw.Slice(0,lo).AsString()+insert+raw.Slice(hi,raw.Len()).AsString();
+        // Insertion or removal can join clusters across the splice.
+        const boundaries=seg.SegmentText(next,512,513);
+        if(!boundaries.IsValid()){return false;}
+        for i in 0..boundaries.BoundaryCount(){
+            const edge=boundaries.ByteAt(i);
+            if(edge>=lo+added.Len()){
+                self.value=next;self.caret=edge;self.anchor=edge;return true;
+            }
+        }
+        return false;
+    }
+}
+pub fn Create()->Cursor{return new Cursor{owner:"",value:"",anchor:0,caret:0};}

@@ -1,5 +1,7 @@
 // A visible host and isolated probes share exactly the same canvas and hits.
 import OperatingSystem;
+import "./FieldEdit.wang" as Field;
+import Input;
 import FileSystem;
 import Binary;
 import Gui;
@@ -13,6 +15,50 @@ pub class Ui {
     host:Native.Host;
     canvas:Raster.Canvas;
     private font:Text.Cache;
+    edit:Field.Cursor;
+    private fieldX:int64;private fieldH:int64;
+    pub fn PointCaret(id:string,text:string){
+        if(self.fieldH<=0||self.edit.owner!=id||self.edit.value!=text){return;}
+        const points=self.font.Positions(text,self.fieldH);
+        const clusters=Input.CreateGraphemeSegmenter().SegmentText(text,512,513);
+        if(!clusters.IsValid()||points.Len()!=text.AsBytes().Len()+1){return;}
+        var index:int32=0;
+        for i in 1..clusters.BoundaryCount(){
+            const next=clusters.ByteAt(i);
+            if((self.host.x-self.fieldX)*2<points[index]+points[next]){break;}
+            index=next;
+        }
+        self.edit.caret=index;if(!self.host.shift){self.edit.anchor=index;}
+    }
+    pub fn Field(id:string,x:int64,y:int64,w:int64,h:int64,text:string,ink:int64,accent:int64,selected:int64){
+        const c=self.edit;c.Bind(id,text);
+        const mark=self.host.preedit;var display=text;var caret=c.caret;
+        var lo=c.Start();var hi=c.End();
+        if(mark!=""){
+            const b=text.AsBytes();
+            display=b.Slice(0,lo).AsString()+mark+b.Slice(hi,b.Len()).AsString();
+            lo+=self.host.markStart;hi=lo+self.host.markLength;caret=hi;
+        }
+        const pos=self.font.Positions(display,h);
+        if(pos.Len()!=display.AsBytes().Len()+1||hi>=pos.Len()||caret>=pos.Len()){return;}
+        const shift=Math.Imax(0,pos[caret]-w+3);
+        const start=x-shift;self.fieldX=start+self.canvas.dx;self.fieldH=h;
+        const r=self.canvas;
+        const left=r.left;const right=r.right;const top=r.top;const bottom=r.bottom;
+        r.left=Math.Imax(left,x+r.dx);r.right=Math.Imin(right,x+r.dx+w);
+        r.top=Math.Imax(top,y+r.dy);r.bottom=Math.Imin(bottom,y+r.dy+h);
+        if(hi>lo){r.Box(start+pos[lo],y+3,pos[hi]-pos[lo],h-6,selected);}
+        self.Label(start,y,w+shift,h,display,ink);
+        if(mark!=""){
+            const a=c.Start();const b=a+mark.AsBytes().Len();
+            r.Box(start+pos[a],y+h-3,Math.Imax(1,pos[b]-pos[a]),1,accent);
+        }
+        const cx=start+pos[caret];
+        r.Box(cx,y+3,1,h-6,accent);
+        r.left=left;r.right=right;r.top=top;r.bottom=bottom;
+        var owner:int64=1;if(id=="assetDraft"){owner=2;}
+        self.host.TextAnchor(owner,cx+r.dx,y+r.dy+3);
+    }
     hits:List<Hit>;
     width:int64;height:int64;
     key:int64;text:string;ctrl:bool;wheel:int64;target:string;
@@ -31,6 +77,7 @@ pub class Ui {
     }
 
     pub fn Begin(){
+        self.host.TextAnchor(0,0,0);self.fieldH=0;
         self.hits.Clear();self.canvas.dx=0;self.canvas.dy=0;self.canvas.Clip(0,0,0,0);
     }
 
@@ -131,7 +178,7 @@ pub fn Create(title:string,width:int64,height:int64,interactive:bool)->Ui {
     else if(Fs.Exists(name)){path=name;}
     const font=Text.Open(path,app,restore);
     const canvas=Raster.Create(host.width,host.height,host.extent,NextOwner);
-    const v=new Ui{host:host,canvas:canvas,font:font,
+    const v=new Ui{edit:Field.Create(),fieldX:0,fieldH:0,host:host,canvas:canvas,font:font,
         hits:List.New(),width:host.width,height:host.height,key:0,text:"",ctrl:false,wheel:0,target:"",
         dirty:true,close:host.closed,captured:false,capture_path:"",splitStart:0,splitFirst:0};
     if(font.error!=""&&!host.closed){v.Fail("Bundled Noto Sans SC unavailable: "+font.error);}
@@ -151,7 +198,7 @@ pub fn Offscreen(width:int64,height:int64,fontPath:string)->Ui {
     const host=Native.Memory(width,height);
     const font=Text.Open(fontPath,"","");
     const canvas=Raster.Create(width,height,host.extent,NextOwner);
-    const v=new Ui{host:host,canvas:canvas,font:font,
+    const v=new Ui{edit:Field.Create(),fieldX:0,fieldH:0,host:host,canvas:canvas,font:font,
         hits:List.New(),width:host.width,height:host.height,key:0,text:"",ctrl:false,wheel:0,target:"",
         dirty:true,close:host.closed,captured:false,capture_path:"",splitStart:0,splitFirst:0};
     if(font.error!=""){v.Fail("Bundled Noto Sans SC unavailable: "+font.error);}

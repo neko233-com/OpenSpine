@@ -337,7 +337,7 @@ fn Hierarchy(view:Desktop.Ui,state:Editor.State,height:int64,preview:PreviewSess
     Desktop.Box(view,0,Top+28,Side,30,Background);
     const tabLabels:List<string> = List.New();const tabIds:List<string> = List.New();for i in 0..5{tabLabels.Push(labels[i]);tabIds.Push("treeTab:"+ToString(i));}
     Chrome.SegmentedIds(view,Style,3,Top+31,Side-6,24,tabLabels,tabIds,state.TreeTab,true,-1);
-    Chrome.TextField(view,Style,"treeSearch",4,Top+60,Side-80,22,preview.Hierarchy.Query,"Search tree",true,preview.Hierarchy.Searching);CompactButton(view,"treeSearchClear",Side-74,Top+60,28,"x",Ink,Surface);CompactButton(view,"treeReveal",Side-42,Top+60,38,"↗",Ink,Surface);
+    Chrome.TextField(view,Style,"treeSearch",4,Top+60,Side-80,22,preview.Hierarchy.Query,"Search tree",true,preview.Hierarchy.Searching&&state.AssetMode==0);CompactButton(view,"treeSearchClear",Side-74,Top+60,28,"x",Ink,Surface);CompactButton(view,"treeReveal",Side-42,Top+60,38,"↗",Ink,Surface);
     if(!preview.Hierarchy.Ensure(state)){CompactLabel(view,8,Top+88,Side-16,"Tree projection rejected",0xFF8866,Panel);return;}
     if(state.TreeTab==3 && state.Model.AssetRevision>0){
         var rowSpace:int64=100;if(state.CanBeginVerifiedRegion()){rowSpace=118;}const visible=Math.Imax(0,(height-rowSpace)/22);const start=Math.Imax(0,Math.Imin(state.Scroll,Math.Imax(0,preview.Hierarchy.Visible-visible)));
@@ -1303,23 +1303,33 @@ pub fn Draw(view:Desktop.Ui,state:Editor.State,path:string,preview:PreviewSessio
 pub fn Action(view:Desktop.Ui,state:Editor.State,path:string,key:int64,target:string,preview:PreviewSession) {
     if(state.AssetMode!=0){
         if(key==27){state.CancelAsset();return;}
-        if(key==8){state.BackspaceAsset();return;}
+
         if(key==13){if(state.AssetMode==6){if(state.CanCommitVerified()){state.CommitVerified(path);}else{preview.InspectImport(view,state,path);}}else{state.CommitAsset();}return;}
         if(key==513){
-            if(target=="assetClear"){state.ClearAssetDraft();}
+            if(target=="assetDraft"){view.PointCaret("assetDraft",state.AssetDraft);}
+            else if(target=="assetClear"){state.ClearAssetDraft();}
             else if(target=="assetCancel"){state.CancelAsset();}
             else if(target=="assetInspect"&&state.AssetMode==6){preview.InspectImport(view,state,path);}
             else if(target=="assetCommit"){if(state.AssetMode==6){state.CommitVerified(path);}else{state.CommitAsset();}}
             return;
         }
-        if(view.text!=""){state.AppendAssetText(view.text);}
+        view.edit.Bind("assetDraft",state.AssetDraft);
+        if(view.edit.Apply(key,view.ctrl,view.host.shift,view.text,state.DraftLimit())){
+            state.EditDraft(view.edit.value);
+        }
         return;
     }
     if(preview.Hierarchy.Searching){
         if(key==27 || key==13){preview.Hierarchy.Blur();return;}
-        if(key==8){preview.Hierarchy.Backspace();state.SetTreeScroll(0);return;}
-        if(key!=513 && view.text!=""){preview.Hierarchy.Append(view.text);state.SetTreeScroll(0);return;}
-        if(key!=513){return;}preview.Hierarchy.Blur();
+        if(key!=513){
+            view.edit.Bind("treeSearch",preview.Hierarchy.Query);
+            if(view.edit.Apply(key,view.ctrl,view.host.shift,view.text,256)&&view.edit.value!=preview.Hierarchy.Query){
+                if(preview.Hierarchy.Replace(view.edit.value)){preview.Hierarchy.Focus();state.SetTreeScroll(0);}
+            }
+            return;
+        }
+        if(target=="treeSearch"){view.PointCaret("treeSearch",preview.Hierarchy.Query);return;}
+        preview.Hierarchy.Blur();
     }
     if(key!=513 && key!=32){return;}
     if(target=="multiMode"){state.ToggleMultiMode();return;}if(target=="multiArm"){state.ArmMultiMove();return;}if(target=="multiCopy"){state.CopyMultiKeys();return;}if(target=="multiPaste"){state.PasteClipboard();return;}
@@ -1338,7 +1348,9 @@ pub fn Action(view:Desktop.Ui,state:Editor.State,path:string,key:int64,target:st
             const row=Gui.asset_browser_resolve(preview.Hierarchy.Assets,a.Guid,preview.Hierarchy.AssetManifest);
             if(row.Ok && row.VisibleIndex>=0){state.SelectAsset(a.Guid);}return;}}}return;
     }
-    if(target=="treeSearch"){preview.Hierarchy.Focus();return;}
+    if(target=="treeSearch"){
+        preview.Hierarchy.Focus();view.edit.Bind("treeSearch",preview.Hierarchy.Query);return;
+    }
     if(target=="treeSearchClear"){preview.Hierarchy.Clear();state.SetTreeScroll(0);return;}
     if(target=="treeReveal"){state.SetTreeScroll(preview.Hierarchy.Reveal(state,TreeHeight));return;}
     if(target.StartsWith("treeExpand:")){preview.Hierarchy.Toggle(state,target);return;}
@@ -1602,7 +1614,7 @@ fn BeginIkPointer(view:Desktop.Ui,state:Editor.State,preview:PreviewSession)->bo
     if(!Desktop.CapturePointer(view)){return false;}if(!state.BeginIkDrag(view.host.x,view.host.y,preview.MeshView.Scale)){Desktop.ReleasePointer(view);return false;}preview.MeshView.Freeze();return true;
 }
 pub fn HandleInput(view:Desktop.Ui,state:Editor.State,path:string,preview:PreviewSession)->int32{
-    if(view.ctrl&&view.key>=49&&view.key<=52){
+    if(view.ctrl&&view.key>=49&&view.key<=52&&state.AssetMode==0&&!preview.Hierarchy.Searching&&view.host.preedit==""){
         const widths:[int32]=[1280,1600,1920,2560];const heights:[int32]=[800,1000,1080,1440];
         const i=(view.key-49) as int32;
         if(!view.Resize(widths[i],heights[i])){state.ReportStatus("Window size unavailable at current DPI or window state");}
@@ -1614,6 +1626,9 @@ pub fn HandleInput(view:Desktop.Ui,state:Editor.State,path:string,preview:Previe
 // OS window commands are handled by HandleInput alone.
 pub fn DispatchInput(view:Desktop.Ui,state:Editor.State,path:string,preview:PreviewSession)->int32{
     var dirty=false;
+    // Composition commands stay local to the IME, including Escape and
+    // Return. Only the committed WGIE text event can change the draft.
+    if(!view.close&&view.host.preedit!=""&&view.key>0&&view.key<512){return 0;}
     if(preview.Dock.Active!=0){
         const cancel=view.close || view.key==27 || !Desktop.PointerFocused(view);
         preview.Dock.Update(view);
@@ -1674,6 +1689,17 @@ pub fn DispatchInput(view:Desktop.Ui,state:Editor.State,path:string,preview:Prev
         else if(view.key==512){state.UpdateCameraPan(view.host.x,view.host.y);dirty=true;}
     }
     else if(view.close || (view.key==27 && state.AssetMode==0 && !preview.Hierarchy.Searching)){return -1;}
+    else if(view.ctrl&&state.AssetMode==0&&view.host.focused&&!view.captured){
+        if(view.key==70){
+            preview.Hierarchy.Focus();view.edit.Bind("treeSearch",preview.Hierarchy.Query);
+            view.edit.SelectAll();return 1;
+        }
+        if(!preview.Hierarchy.Searching){
+            if(view.key==90){if(view.host.shift){state.Redo();}else{state.Undo();}return 1;}
+            if(view.key==89){state.Redo();return 1;}
+            if(view.key==83&&path!=""){state.Save(path);return 1;}
+        }
+    }
     if(state.AssetMode==0 && !state.KeyDragging && !state.CameraDragging && view.key==513 && view.target.StartsWith("dock")){preview.Dock.Begin(view,view.target,state.Animation);}
     if(preview.Dock.Active==0&&state.Paint.Enabled&&state.CanWeightPaint()&&view.key==513&&(view.target=="cameraPan"||view.target.StartsWith("meshVertex:")||view.target.StartsWith("mesh:")||(view.target.StartsWith("bone:")||view.target.StartsWith("boneGuid:"))||view.target.StartsWith("slot:")||view.target.StartsWith("ikTarget:"))&&view.host.x<view.width-Inspector-AnimWidth-4&&view.host.y>=Top&&view.host.y<view.height-Bottom){
         BeginWeightPointer(view,state,preview);return 1;
@@ -1734,7 +1760,12 @@ pub fn CheckDesktop()->bool {
         if(!ok){break;}
         if(step==1&&!view.Resize(960,680)){ok=false;break;}
         Desktop.Poll(view);
+        if(step==1){
+            if(!preview.Hierarchy.Replace("骨骼")){ok=false;break;}
+            preview.Hierarchy.Focus();
+        }
         Draw(view,state,"",preview);Desktop.Present(view);
+        if(step==1&&(view.edit.owner!="treeSearch"||view.edit.caret!=6)){ok=false;break;}
         for tick in 0..60 {
             if(view.close||view.host.Painted()){break;}
             Time.SleepMs(16);Desktop.Poll(view);

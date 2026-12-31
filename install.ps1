@@ -4,6 +4,7 @@ param(
     [string]$Msi,
     [string]$Sha256 = 'c0683c95797c526a2ff554e4080acca3ede660ec55100c488f01588d27cf6504',
     [string]$Dir,
+    [switch]$Preflight,
     [switch]$Plan
 )
 $ErrorActionPreference = 'Stop'
@@ -41,6 +42,7 @@ while ($cursor) {
     }
     $cursor = [IO.Path]::GetDirectoryName($cursor)
 }
+if ($Preflight) { Write-Output $target; return }
 $previous = $env:CWANG
 $env:CWANG = '0'
 $log = [IO.Path]::GetTempFileName()

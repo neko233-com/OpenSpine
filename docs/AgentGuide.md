@@ -15,7 +15,7 @@
 
 ## 工具链和锁
 
-当前工具链为 Wang 1.1.0 候选源码 `5af4aa8c2799eca2c736112249934f4b83fbed65`。Apple ARM64 本地编译器 SHA-256 为 `d99d7a0664460c2260b47bd28f0dc7b06dec147e7f0ba47c56256e5129016daa`。独立核对目标平台、来源、版本和摘要。Windows 旧版桌面快照仍见 StockWindows.json，新打包入口需要显式提供 Windows 编译器及其独立摘要。不要替换系统工具链。
+当前工具链为 Wang 1.1.0 候选源码 `e0fd00e9d6f535b237c954e6d968457aa9e46186`。Apple ARM64 本地编译器 SHA-256 为 `ca41ba1eb1fe3cc8b04c8240282ee427337e309c260c6ab537004e9f00b279c8`。独立核对目标平台、来源、版本和摘要。Windows 旧版桌面快照仍见 StockWindows.json，新打包入口需要显式提供 Windows 编译器及其独立摘要。不要替换系统工具链。
 
 在仓库根目录的独立 shell 中执行以下命令。示例使用已核验的本地路径。其他机器将 OPENSPINE_WANG 指到自行核验的同一源码版本。所有子进程继承 CWANG=0。PowerShell 先设 `$env:CWANG='0'`。
 
@@ -124,3 +124,9 @@ cp -R src runtime storage tests examples wang.toml wang.lock "$work/frozen/"
 | 准备交付 | 核对 `git diff --check`、源码范围、许可证和 SHA-256。仅保留当前产物与验证记录。清理自己创建的独立工作目录，禁止通配删除用户目录。未经授权不推送、打标签或发布 |
 
 当前未覆盖通用整段场景视频、超大工程常驻分页求值、多写者并发、macOS Retina 原生像素密度、完整字体塑形、实体输入法及跨平台 GPU 验收。更新本页时把新通过的范围和仍然缺少的证据分开写。
+
+### 输入法与验收边界
+
+- 树搜索、骨骼重命名和资源路径共用 FieldEdit。选区按 UTF-8 字节记录，移动和删除使用锁定的字素分段器。预编辑只覆盖显示，确认候选后才写入草稿。资源路径变更必须撤销先前的图片检查。窗口失焦或取消不得改写工程。
+- Apple ARM64 通过 WGCP/2 随完整帧提交光标与焦点。Windows 保留 WGCP/1。运行 tests/NativeWindowProbe.wang 验证帧事务，运行 tests/DesktopShortcutProbe.wang 时工作目录放置锁定的 fonts/NotoSansSC-Regular.ttf。核对选区替换、取消、重命名和撤销重做。另用系统拼音输入法检查候选位置、选词回车、失焦和重新聚焦。
+- Windows 隔离验收先用 VerifyWindowsMsi.ps1 的 -PreflightOnly，再按分发文档进行双路径安装卸载。收据只证明对应摘要与运行环境，禁止把托管虚拟机、内存事件回放写成物理设备验收。

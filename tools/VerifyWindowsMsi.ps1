@@ -1,9 +1,11 @@
 #requires -Version 7.0
 # Manual mode is exclusively for an isolated, disposable Windows x64 test
-# machine. Both reviewed hashes must be supplied independently of the files.
+# machine. Use the reviewed pair from this checkout or explicitly supply both.
 [CmdletBinding()]
 param(
     [switch]$IsolatedTestMachine,
+    [switch]$PreflightOnly,
+    [string]$ReceiptPath,
     [string]$PackageDirectory,
     [string]$ExpectedMsi,
     [string]$ExpectedManifest
@@ -13,12 +15,22 @@ if (!$IsWindows -or $env:CWANG -ne '0' -or [Runtime.InteropServices.RuntimeInfor
     throw 'Requires Windows x64 and CWANG=0.'
 }
 $root = Split-Path -Parent $PSScriptRoot
+if ($PreflightOnly -and $ReceiptPath) { throw 'Preflight cannot issue an installation receipt.' }
+if ($ReceiptPath) {
+    $ReceiptPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($ReceiptPath)
+    if ((Test-Path -LiteralPath $ReceiptPath) -or !(Test-Path -LiteralPath (Split-Path $ReceiptPath) -PathType Container)) {
+        throw 'Use a new receipt path inside an existing directory.'
+    }
+}
 if ($IsolatedTestMachine) {
+    if (!$ExpectedMsi -and !$ExpectedManifest) {
+        $ExpectedMsi = 'c0683c95797c526a2ff554e4080acca3ede660ec55100c488f01588d27cf6504'
+        $ExpectedManifest = '4ab3787fe62ce9af7ba8adafaf5b8df768d92d481c762fe4fed85c72c9f10ad2'
+    }
     if ($env:CI -or !$PackageDirectory -or $ExpectedMsi -notmatch '^[a-fA-F0-9]{64}$' -or $ExpectedManifest -notmatch '^[a-fA-F0-9]{64}$') {
         throw 'Manual acceptance requires an isolated, non-CI test machine and independent MSI and manifest digests.'
     }
     $base = (Get-Item -LiteralPath $PackageDirectory).FullName
-    if ((Get-FileHash -LiteralPath "$base/OpenSpine.manifest").Hash -ne $ExpectedManifest) { throw 'Unexpected manifest.' }
     $tempRoot = [IO.Path]::GetTempPath()
 } else {
     if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:GITHUB_REPOSITORY -ne 'neko233-com/OpenSpine' -or
@@ -28,8 +40,39 @@ if ($IsolatedTestMachine) {
     $base = "$root/build/delivery"
     $tempRoot = $env:RUNNER_TEMP
 }
-$rows = @(Get-Content -LiteralPath "$base/OpenSpine.manifest")
-if ($rows.Count -ne 26 -or $rows[2] -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$' -or $rows[1] -cne 'neko233.openspine' -or $rows[3] -cne 'windows-x64') { throw 'Unexpected application manifest.' }
+$manifest = Get-Item -LiteralPath "$base/OpenSpine.manifest" -Force
+if ($manifest.Length -gt 8192 -or ($manifest.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Invalid manifest file.' }
+$manifestHash = (Get-FileHash -LiteralPath $manifest.FullName).Hash
+if ($IsolatedTestMachine -and $manifestHash -ne $ExpectedManifest) { throw 'Unexpected manifest.' }
+$rows = @(Get-Content -LiteralPath $manifest.FullName)
+$header = @('wang-pc-installer-manifest/1','neko233.openspine','0.2.0','windows-x64','user','AOT','openspine.exe','','','16')
+if ($rows.Count -ne 26 -or ($rows[0..9] -join "`n") -cne ($header -join "`n")) { throw 'Unexpected application manifest.' }
+$members = @(
+    'docs/AgentGuide.md'
+    'docs/SPX.md'
+    'docs/StockDesktop.md'
+    'docs/WindowsDistribution.md'
+    'examples/ClockworkBird.spx'
+    'examples/ClockworkBirdMesh.spx'
+    'examples/ClockworkBirdMeshPreview.spx'
+    'examples/ClockworkBirdRegions.spx'
+    'fonts/NotoSansSC-Regular.ttf'
+    'fonts/OFL-NotoSansSC.txt'
+    'icons/openspine.ico'
+    'LICENSE'
+    'openspine.exe'
+    'profiles/StockWindows.json'
+    'README-CN.md'
+    'README.md'
+)
+$total = 0L
+for ($i = 0; $i -lt $members.Count; $i++) {
+    $fields = $rows[10+$i] -split "`t"
+    if ($fields.Count -ne 3 -or $fields[0] -cne $members[$i] -or $fields[1] -notmatch '^[1-9][0-9]{0,7}$' -or
+        [long]$fields[1] -gt 16777216 -or $fields[2] -cnotmatch '^[a-f0-9]{64}$') { throw "Invalid member $i" }
+    $total += [long]$fields[1]
+}
+if ($total -gt 33554432) { throw 'Payload exceeds CAB profile.' }
 $msi = (Get-Item -LiteralPath "$base/OpenSpine-$($rows[2])-windows-x64.msi").FullName
 $sha = (Get-FileHash -LiteralPath $msi).Hash
 if ($IsolatedTestMachine) {
@@ -44,20 +87,26 @@ if ((& $installer -Plan) -cne $default) { throw 'Default drive selection mismatc
 function Test-ProductRegistered {
     # Refuse an existing 0.2.0 product visible to this installer session.
     $engine = New-Object -ComObject WindowsInstaller.Installer
-    foreach ($code in $engine.Products) {
-        if ($code -eq '{C383E696-25EE-846A-A257-1269C9C5E627}') { return $true }
-    }
-    return $false
+    $state = $engine.GetType().InvokeMember('ProductState','GetProperty',$null,$engine,@('{C383E696-25EE-846A-A257-1269C9C5E627}'))
+    return $state -ne -1
 }
-if ($rows[2] -cne '0.2.0' -or ($IsolatedTestMachine -and (Test-ProductRegistered))) { throw 'Unexpected version or registered product.' }
 $custom = Join-Path $tempRoot "OpenSpine custom path $([guid]::NewGuid().ToString('N'))"
 foreach ($target in $default,$custom) {
+    if (Test-ProductRegistered) { throw 'Product already registered or in an unknown state.' }
     if ((Test-Path -LiteralPath $target) -or (Test-Path -LiteralPath $location)) { throw 'Expected an unused destination and product location.' }
     if ([IO.DriveInfo]::new($target.Substring(0,3)).DriveFormat -ne 'NTFS') { throw 'Expected NTFS.' }
+    $planned = & $installer -Msi $msi -Sha256 $sha -Dir $target -Preflight
+    if ($planned -ne $target) { throw 'Installer preflight mismatch.' }
+}
+Write-Host "PASS preflight x64 NTFS default=$default custom=temporary members=16 SHA256 $sha"
+if ($PreflightOnly) { return }
+foreach ($target in $default,$custom) {
+    if ((Test-ProductRegistered) -or (Test-Path -LiteralPath $location)) { throw 'Product already in use.' }
     $options = @{ Msi = $msi; Sha256 = $sha }
     if ($target -ne $default) { $options.Dir = $target }
     & $installer @options
     try {
+        if (!(Test-ProductRegistered)) { throw 'Missing product registration.' }
         if ((Get-ItemPropertyValue -LiteralPath $location -Name InstallDir).TrimEnd('\') -ne $target) { throw 'Wrong registered directory.' }
         foreach ($row in $rows[10..25]) {
             $path,$size,$hash = $row -split "`t"
@@ -79,7 +128,7 @@ foreach ($target in $default,$custom) {
         $remove = Start-Process "$env:SystemRoot\System32\msiexec.exe" -ArgumentList "/x `"$msi`" /qn /norestart" -PassThru -Wait
         if ($remove.ExitCode) { throw "Uninstall failed $($remove.ExitCode)" }
     }
-    if ($IsolatedTestMachine -and (Test-ProductRegistered)) { throw 'Product registration remained after uninstall.' }
+    if (Test-ProductRegistered) { throw 'Product registration remained after uninstall.' }
     if ((Get-Content -LiteralPath $extra) -cne 'preserve' -or (Get-ItemProperty -LiteralPath $location -Name InstallDir -ErrorAction SilentlyContinue)) { throw 'Uninstall custody failed.' }
     foreach ($row in $rows[10..25]) {
         if (Test-Path -LiteralPath (Join-Path $target ($row -split "`t")[0])) { throw 'Installed member remained.' }
@@ -87,4 +136,25 @@ foreach ($target in $default,$custom) {
     Remove-Item -LiteralPath $extra
     [IO.Directory]::Delete($target,$false)
     Write-Host "PASS $target NTFS install, 16 hashes, fixture, conflict, uninstall and extra file. SHA256 $sha"
+}
+if ($ReceiptPath) {
+    $kind = if ($IsolatedTestMachine) { 'isolated-manual' } else { 'github-hosted-vm' }
+    $receipt = [ordered]@{
+        schema = 'openspine-msi-acceptance/1'
+        environment = $kind
+        completedUtc = [DateTime]::UtcNow.ToString('o')
+        osVersion = [Environment]::OSVersion.Version.ToString()
+        architecture = 'x64'
+        cwang = $env:CWANG
+        msi = $sha
+        manifest = $manifestHash
+        defaultDirectory = $default
+        destinations = @('default','custom-with-spaces')
+        fileSystem = 'NTFS'
+        verifiedMembersPerInstall = $members.Count
+        checks = @('registered','production-check','sample','conflict','unregistered','members-removed','extra-preserved')
+    }
+    $bytes = [Text.Encoding]::UTF8.GetBytes(($receipt | ConvertTo-Json))
+    $stream = [IO.File]::Open($ReceiptPath,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write)
+    try { $stream.Write($bytes,0,$bytes.Length) } finally { $stream.Dispose() }
 }

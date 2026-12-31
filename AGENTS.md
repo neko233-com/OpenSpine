@@ -86,3 +86,13 @@ coherent feature wave. No private source or assets in public commits.
 - 维护 .gitignore。每轮验收后清理自己创建的挂载、容器、暂存、重复二进制和旧版
   安装包，禁止历史归档。只保留当前产物与校验，保留用户文件、在用工具链、
   公用缓存、Git 历史和远端发布。禁止全局清理或按通配符删除用户目录。
+
+## 文本输入与 Windows 独立验收
+
+- 输入字段的焦点、选区和历史由 Wang 编辑器持有。WGIE 预编辑仅用于显示，
+  取消、失焦或调整窗口不得提交内容。用锁定的 Input 字素边界处理移动与删除。
+  Apple WGCP/2 的候选位置随完整帧发布；Windows 保留 WGCP/1。
+- 先执行 tools/VerifyWindowsMsi.ps1 -PreflightOnly。手工模式只允许明确授权的
+  独立测试机，并使用 -IsolatedTestMachine 和 -PackageDirectory。升级交付时同步
+  更新 install.ps1 的 MSI 摘要与验收脚本的 MSI、清单摘要对。收据写入新文件。
+  托管 VM、手工隔离环境、物理硬件和输入法人工操作必须分别记录。

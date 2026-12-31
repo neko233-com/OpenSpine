@@ -71,13 +71,19 @@ EDITOR_SHA256 是经核验的编辑器摘要。脚本从根锁取得字体，打
 
 ## Windows 独立测试机
 
-自动验收只运行在 GitHub 的公开仓库 Windows 虚拟机。以下命令仅限没有装过 OpenSpine 的专用 Windows x64 测试机。它会实际安装、逐文件校验、运行样例、检查拒绝覆盖、卸载并确认额外工程仍在。需要一份从可信构建取得的清单和 MSI，两者的独立摘要来自校验记录。不要在日常使用的电脑上执行。
+使用 PowerShell 7 和当前仓库脚本。只在允许安装和卸载的独立 Windows x64 测试机上运行。将本次 MSI 和 OpenSpine.manifest 放入同一目录。脚本默认采用仓库中独立核验的摘要对。测试其他构建必须同时指定 `-ExpectedMsi` 和 `-ExpectedManifest`，从可信构建记录获取，禁止直接从待测文件推导。
 
 ```powershell
 $env:CWANG = '0'
-./tools/VerifyWindowsMsi.ps1 -IsolatedTestMachine -PackageDirectory $Directory `
-  -ExpectedMsi $ReviewedMsiSha256 -ExpectedManifest $ReviewedManifestSha256
+$test = @{ IsolatedTestMachine = $true; PackageDirectory = '.\windows-msi' }
+./tools/VerifyWindowsMsi.ps1 @test -PreflightOnly
+# 预检通过且允许在此机器安装和卸载时执行下一条
+./tools/VerifyWindowsMsi.ps1 @test -ReceiptPath .\OpenSpine.msi-acceptance.json
 ```
+
+预检只读，检查架构、摘要、16 项规范清单、产品注册、HKCU、目标盘 NTFS、目录占用及父目录重解析点。已有产品、已有路径或 D 盘不可用时停止。预检不生成安装收据。实际验收在默认目录和带空格的临时目录各安装一次，逐文件比对，运行自检和样例，检查覆盖拒绝，再卸载并核对产品注销和额外工程保留。收据必须是新文件，只有两轮通过才写入。失败时检查现场，禁止自动递归删除安装目录。
+
+托管虚拟机执行相同的安装与卸载检查并记录 github-hosted-vm。隔离主机记录 isolated-manual，不自动判定硬件类型。物理机验收需要操作员单独记录设备类型和实际桌面交互结果。收据没有签名，不作为发布者身份凭据。
 
 ## 验收和清理
 
