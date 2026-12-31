@@ -1,4 +1,5 @@
 // A real non-activating stock window and a separate, memory-only WGIE replay.
+import Binary;
 import Input;
 import Presentation;
 import OperatingSystem;
@@ -95,6 +96,34 @@ fn FrameTransactions(h:Window.Host) {
     Assert(h.closed && !h.Present(tiles) && h.Readback(0).Len()==0);
 }
 
+// Probe the Apple extension directly. A malformed or cancelled frame
+// must leave the last published revision and text owner untouched.
+fn AppleAnchorContract(){
+    const handle=Result.UnwrapOr(Sys.GuiCpuWindowOpen(256,128,"OpenSpine caret probe",0),0 as int64);
+    Assert(handle>0);
+    const info=Input.DecodeWindowInfo(Result.UnwrapOr(Sys.GuiWindowInfo(handle),b""),handle);
+    Assert(info.Ok&&info.Width==256&&info.Height==128&&info.TileExtent==128);
+    const dirty:List<int32> = [0,1];
+    const frame=Presentation.Encode(handle,info.Epoch,0,1,256,128,128,dirty);
+    Assert(frame.Ok);
+    Binary.write_le(frame.Data,28,4,16777216);
+    Assert(!Result.IsOk(Sys.GuiCpuWindowBegin(handle,frame.Data)));
+    Binary.write_le(frame.Data,4,2,2);
+    // Missing owner, x outside, y outside.
+    for anchor in [1,16777472,17301504]{
+        Binary.write_le(frame.Data,28,4,anchor);
+        Assert(!Result.IsOk(Sys.GuiCpuWindowBegin(handle,frame.Data)));
+    }
+    Binary.write_le(frame.Data,28,4,16777216+127*4096+255);
+    Assert(Result.UnwrapOr(Sys.GuiCpuWindowBegin(handle,frame.Data),false));
+    Assert(!Result.IsOk(Sys.GuiCpuWindowCommit(handle,info.Epoch,1)));
+    Assert(Result.UnwrapOr(Sys.GuiCpuWindowCancel(handle,info.Epoch,1),false));
+    const after=Input.DecodeWindowInfo(Result.UnwrapOr(Sys.GuiWindowInfo(handle),b""),handle);
+    Assert(after.Ok&&after.ActiveRevision==0&&after.LastIssued==1&&!after.FrameReady);
+    Assert(Result.UnwrapOr(Sys.GuiWindowClose(handle),false));
+    Io.Println("Apple WGCP/2 anchor bounds and incomplete frame cancellation passed");
+}
+
 fn main() {
     const args=OperatingSystem.args();
     Assert(args.Len()==0 || (args.Len()==1 && args.Get(0)=="--memory"));
@@ -104,6 +133,7 @@ fn main() {
         Io.Println("OpenSpine memory-only WGIE replay and tile transactions passed");
         return;
     }
+    if(OperatingSystem.platform()=="macos"){AppleAnchorContract();}
     const h=Window.Open("OpenSpine WGCP probe",260,9,false);
     if (h.closed) { Panic(h.error); }
     Assert(!h.Replay(Input.EncodeReset(1,0,2).Data));

@@ -45,7 +45,7 @@ if [ -z "$package" ]; then
 fi
 case "$package" in /*) ;; *) package="$PWD/$package";; esac
 case "$package" in *.dmg) ;; *) exit 2;; esac
-if [ -z "$sha" ]; then sha=8c7c59da75c5278d8d221aab7dd4c22a3c1b14b41c9a80a752a827ce77de4a76; fi
+if [ -z "$sha" ]; then sha=78a962a211677ba20f0e946bd1d28ceb4ce33c3f7b6726f4faf9e50f9c18fe05; fi
 [ -f "$package" ] && [ ! -L "$package" ] && [ "$(shasum -a 256 < "$package" | cut -d' ' -f1)" = "$sha" ] ||
     { echo 'Missing DMG or unexpected SHA256.' >&2; exit 1; }
 [ ! -e "$dir" ] && [ ! -L "$dir" ] || { echo "Destination already exists: $dir" >&2; exit 1; }

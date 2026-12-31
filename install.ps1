@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [string]$Msi,
-    [string]$Sha256 = 'c0683c95797c526a2ff554e4080acca3ede660ec55100c488f01588d27cf6504',
+    [string]$Sha256 = '7c5bfb22fa271dd6208e76af19c3a1705ca0b291489e579b9ca23828d7f4497d',
     [string]$Dir,
     [switch]$Preflight,
     [switch]$Plan

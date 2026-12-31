@@ -24,8 +24,8 @@ if ($ReceiptPath) {
 }
 if ($IsolatedTestMachine) {
     if (!$ExpectedMsi -and !$ExpectedManifest) {
-        $ExpectedMsi = 'c0683c95797c526a2ff554e4080acca3ede660ec55100c488f01588d27cf6504'
-        $ExpectedManifest = '4ab3787fe62ce9af7ba8adafaf5b8df768d92d481c762fe4fed85c72c9f10ad2'
+        $ExpectedMsi = '7c5bfb22fa271dd6208e76af19c3a1705ca0b291489e579b9ca23828d7f4497d'
+        $ExpectedManifest = '196ff14f9f4120049357c1f7db053ca437ec791181e0bf7af8cbb07af04e192b'
     }
     if ($env:CI -or !$PackageDirectory -or $ExpectedMsi -notmatch '^[a-fA-F0-9]{64}$' -or $ExpectedManifest -notmatch '^[a-fA-F0-9]{64}$') {
         throw 'Manual acceptance requires an isolated, non-CI test machine and independent MSI and manifest digests.'
