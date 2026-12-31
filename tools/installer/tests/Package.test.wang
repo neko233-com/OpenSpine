@@ -1,0 +1,47 @@
+import Installer;
+import Binary;
+import "../src/Main.wang" as Pack;
+
+fn Candidate()->Installer.Manifest{
+    const files:List<Installer.PackageFile> = List.New();
+    files.Push(new Installer.PackageFile{Path:"openspine.exe",Size:3,Sha256:Crypto.Sha256("abc")});
+    return Installer.BuildUserManifest("neko233.openspine","0.2.0","windows-x64","AOT","openspine.exe","","",files);
+}
+
+@Test
+fn CanonicalUserPlanDoesNotAdoptUnknownFiles(){
+    const m=Candidate();Assert(m.Ok&&m.Scope=="user");
+    Assert(!Installer.ParseCanonicalManifest(m.Canonical+"\n").Ok);
+    const p=Pack.InitialPlan(m);
+    Assert(p.Ok&&p.DryRun&&!p.ExecutionSupported&&p.Actions.Len()==1);
+    AssertEq(p.Actions.Get(0).Action,"WriteNew");
+    const seen:List<Installer.FileObservation> = List.New();
+    seen.Push(new Installer.FileObservation{Path:"openspine.exe",Kind:"file",Size:3,Sha256:Crypto.Sha256("abc")});
+    const conflict=Installer.PlanInstaller("install",Installer.EmptyReceipt(0),m,0,seen,false);
+    Assert(!conflict.Ok&&conflict.ConflictCount==1&&!conflict.ExecutionSupported);
+}
+
+@Test
+fn RecipeKeepsOnlySpxAndNoHooks(){
+    const paths:List<string> = List.New();paths.Push("C:/Release Folder/openspine.exe");
+    const text=Pack.Recipe(Candidate(),paths);
+    Assert(text.Contains("\next\t.spx\n")&&text.Contains("\nsupported_types\t\npost_install\t\npost_uninstall\t\n"));
+    Assert(text.Contains("file\topenspine.exe\tC:/Release Folder/openspine.exe\n"));
+    paths.Set(0,"input\npost_install\tinjected");AssertEq(Pack.Recipe(Candidate(),paths),"");
+    paths.Set(0,"input\tother");AssertEq(Pack.Recipe(Candidate(),paths),"");
+}
+
+@Test
+fn MachineAndExecutableChecks(){
+    const pe=Bytes.New(256);pe[0]=77;pe[1]=90;
+    Binary.write_le(pe,60,4,128);Binary.write_le(pe,128,4,0x4550);
+    Binary.write_le(pe,132,2,0x8664);Binary.write_le(pe,152,2,523);
+    Assert(Pack.EntryMatches(pe,false)&&!Pack.EntryMatches(pe,true));
+    Binary.write_le(pe,132,2,0xaa64);Assert(!Pack.EntryMatches(pe,false));
+    Binary.write_le(pe,60,4,4294967295);Assert(!Pack.EntryMatches(pe,false));
+    Assert(!Pack.EntryMatches(b"MZ",false));
+    const mac=Bytes.New(64);
+    Binary.write_le(mac,0,4,0xfeedfacf);Binary.write_le(mac,4,4,0x0100000c);
+    Binary.write_le(mac,12,4,2);Assert(Pack.EntryMatches(mac,true)&&!Pack.EntryMatches(mac,false));
+    Binary.write_le(mac,12,4,6);Assert(!Pack.EntryMatches(mac,true));
+}

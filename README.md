@@ -58,13 +58,13 @@ The original included sample is `examples/ClockworkBird.spx`. At 0.25 seconds in
 Flap, Wing is 15 degrees, Feather is -10 degrees in world space, and Feather's
 origin is approximately (97.78518, 16.82324).
 
-## Windows distribution
+## Desktop distribution
 
-Native Windows x64 editor/CLI builds and the per-user `wang-pc-installer/setup`
-packaging flow are documented in [Windows distribution](docs/WindowsDistribution.md).
-The setup payload bundles `openspine.exe`, `openspine-cli.exe`, and the synthetic
-examples; `tools\PackageWindows.wang` and `tools\VerifyWindowsSetup.wang`
-reproduce packaging and the real silent install/uninstall smoke test.
+Use the Windows x64 portable build for the unified editor, CLI and MCP.
+[Distribution instructions](docs/WindowsDistribution.md) cover the isolated
+wang-pc-installer profile, Windows manifest and recipe checks, and the
+unsigned Apple ARM64 **CLI-only** DMG. No managed installation or removal
+is enabled.
 
 ## Development and evidence
 

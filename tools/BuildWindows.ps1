@@ -7,6 +7,8 @@ param(
     [switch]$StageOnly,
     [switch]$Dev,
     [switch]$Portable,
+    [switch]$InstallerPlan,
+    [string]$SetupEngineSha256,
     [string]$SetupEngine,
     [string]$Output
 )
@@ -25,7 +27,13 @@ if (!$CompilerSha256) { $CompilerSha256 = $pin.sha256 }
 if ($CompilerSha256 -notmatch '^[0-9a-f]{64}$' -or (Get-FileHash -LiteralPath $Compiler).Hash -ne $CompilerSha256) {
     throw 'Unreviewed Wang compiler. Check the exact compiler path and SHA-256.'
 }
-if ($SetupEngine) { $SetupEngine = (Resolve-Path -LiteralPath $SetupEngine).Path }
+if ($SetupEngine) {
+    $SetupEngine = (Resolve-Path -LiteralPath $SetupEngine).Path
+    if ($SetupEngineSha256 -notmatch '^[0-9a-f]{64}$' -or (Get-FileHash -LiteralPath $SetupEngine).Hash -ne $SetupEngineSha256) {
+        throw 'A separately reviewed stock setup engine and SHA256 are required.'
+    }
+} elseif ($Output -or $SetupEngineSha256) { throw 'Output and engine digest require SetupEngine.' }
+if ($StageOnly -and ($InstallerPlan -or $SetupEngine)) { throw 'Installer planning requires the release executable.' }
 if ($Output) { $Output = [IO.Path]::GetFullPath($Output) }
 $previous = $env:CWANG
 $env:CWANG = '0'
@@ -131,7 +139,9 @@ try {
             'LICENSE' = Join-Path $root 'LICENSE'
             'README.md' = Join-Path $root 'README.md'
             'README-CN.md' = Join-Path $root 'README-CN.md'
+            'docs/AgentGuide.md' = Join-Path $root 'docs/AgentGuide.md'
             'docs/StockDesktop.md' = Join-Path $root 'docs/StockDesktop.md'
+            'docs/WindowsDistribution.md' = Join-Path $root 'docs/WindowsDistribution.md'
             'docs/SPX.md' = Join-Path $root 'docs/SPX.md'
             'profiles/StockWindows.json' = Join-Path $root 'profiles/StockWindows.json'
         }
@@ -169,10 +179,22 @@ try {
         }
         '{0} {1:N2} MB SHA256 {2}' -f $archive,((Get-Item $archive).Length / 1MB),(Get-FileHash $archive).Hash
     }
-    if ($SetupEngine) {
-        $pack = @('run','tools\PackageWindows.wang','--','--setup-engine',$SetupEngine)
-        if ($Output) { $pack += @('--output',$Output) }
-        Invoke-StockWang $pack
+    if ($InstallerPlan -or $SetupEngine) {
+        $plan = Join-Path $root "build/installer-plan-$([guid]::NewGuid().ToString('N'))"
+        & "$PSScriptRoot/PlanWindows.ps1" -Compiler $Compiler -CompilerSha256 $CompilerSha256 `
+            -Executable $exe -ExecutableSha256 (Get-FileHash -LiteralPath $exe).Hash `
+            -AssetDirectory $dest -NewDirectory $plan -InstallExact:$InstallExact
+        Write-Host "Windows dry run and local recipe in $plan"
+        if ($SetupEngine) {
+            $recipe = Join-Path $plan 'OpenSpine.recipe'
+            $manifest = Get-Content -LiteralPath (Join-Path $plan 'OpenSpine.manifest')
+            if (!$Output) { $Output = Join-Path $plan "OpenSpine-$($manifest[2])-setup.exe" }
+            $pack = @('run','tools/PackageWindows.wang','--','--setup-engine',$SetupEngine,
+                '--engine-sha256',$SetupEngineSha256.ToLowerInvariant(),'--recipe',$recipe,
+                '--recipe-sha256',(Get-FileHash -LiteralPath $recipe).Hash.ToLowerInvariant(),
+                '--version',$manifest[2],'--output',$Output)
+            Invoke-StockWang $pack
+        }
     }
 } finally {
     Pop-Location

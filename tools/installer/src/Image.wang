@@ -1,0 +1,90 @@
+// Unsigned CLI distribution. Validate every byte supplied by the HFSX cursor
+// against the admitted manifest before committing a new destination.
+import Dmg;
+import FileSystem;
+import Installer;
+
+class Assembly {
+    Cursor:Dmg.HfsStreamCursor;
+    Plan:Dmg.HfsStreamPlan;
+    Writer:int64; Raw:int64; Image:int64; Part:int64;
+    Index:int32; Offset:int64;
+
+    fn Stop(code:string)->string{
+        self.Cursor.Abort();
+        if(self.Writer>0){FileSystem.abort_byte_writer(self.Writer);}
+        if(self.Part>0){Crypto.Sha256Abort(self.Part);}
+        if(self.Raw>0){Crypto.Sha256Abort(self.Raw);}
+        if(self.Image>0){Crypto.Sha256Abort(self.Image);}
+        return code;
+    }
+    fn CheckPart(at:int64,data:bytes)->bool{
+        if(self.Index>=self.Plan.Files.Len()){return false;}
+        const file=self.Plan.Files.Get(self.Index);
+        const end=self.Offset+data.Len();
+        if(file.RawOffset+self.Offset!=at||end>file.Size){return false;}
+        if(self.Offset==0){self.Part=Result.UnwrapOr(Crypto.Sha256Begin(file.Size),0 as int64);}
+        if(self.Part<=0||Result.UnwrapOr(Crypto.Sha256Append(self.Part,self.Offset,data),-1 as int64)!=end){return false;}
+        self.Offset=end;
+        if(end==file.Size){
+            const digest=Result.UnwrapOr(Crypto.Sha256Finish(self.Part),"");self.Part=0;
+            if(digest!=file.ExpectedSha256){return false;}
+            self.Index+=1;self.Offset=0;
+        }
+        return true;
+    }
+    fn Append(at:int64,data:bytes)->bool{
+        const end=at+data.Len();
+        if(Result.UnwrapOr(Crypto.Sha256Append(self.Image,at,data),-1 as int64)!=end){return false;}
+        if(Result.UnwrapOr(FileSystem.append_byte_writer(self.Writer,at,data),-1 as int64)!=end){
+            self.Writer=0;return false;
+        }
+        return true;
+    }
+    fn Run(path:string)->string{
+        self.Raw=Result.UnwrapOr(Crypto.Sha256Begin(self.Plan.RawBytes),0 as int64);
+        self.Image=Result.UnwrapOr(Crypto.Sha256Begin(self.Plan.ImageBytes),0 as int64);
+        if(self.Raw<=0||self.Image<=0){return self.Stop("cannot open image digest");}
+        const handle=FileSystem.open_cooperating_byte_writer(path,self.Plan.ImageBytes);
+        self.Writer=Result.UnwrapOr(handle,0 as int64);
+        if(self.Writer<=0){return self.Stop(Result.ErrorOr(handle,"cannot create DMG"));}
+        var at:int64=0;
+        while(at<self.Plan.RawBytes){
+            const c=self.Cursor.Next(at);
+            if(!c.Ok||c.Offset!=at||c.Complete||c.Data.Len()<1||c.Data.Len()>262144){return self.Stop("invalid HFSX chunk "+c.Error);}
+            if(c.Kind=="file"&&!self.CheckPart(at,c.Data)){return self.Stop("payload changed during assembly");}
+            const end=at+c.Data.Len();
+            if(Result.UnwrapOr(Crypto.Sha256Append(self.Raw,at,c.Data),-1 as int64)!=end||!self.Append(at,c.Data)){
+                return self.Stop("raw stream failed");
+            }
+            at=end;
+        }
+        const status=self.Cursor.Receipt();
+        const rawSha=Result.UnwrapOr(Crypto.Sha256Finish(self.Raw),"");self.Raw=0;
+        if(self.Index!=self.Plan.Files.Len()||self.Offset!=0||!status.Ok||!status.RawComplete||status.EmittedBytes!=at||
+            !self.Cursor.PrepareTail(rawSha,status.RawCrc32,status.VolumeCrc32)){return self.Stop("incomplete HFSX");}
+        const tail=self.Cursor.Next(at);
+        if(!tail.Ok||tail.Offset!=at||!tail.Complete||tail.Kind!="tail"||tail.Data.Len()!=self.Plan.UdifTailBytes||
+            !self.Cursor.Receipt().ImageComplete||!self.Append(at,tail.Data)){return self.Stop("invalid UDIF trailer");}
+        const sha=Result.UnwrapOr(Crypto.Sha256Finish(self.Image),"");self.Image=0;
+        if(sha.Len()!=64||at+tail.Data.Len()!=self.Plan.ImageBytes){return self.Stop("invalid image length or digest");}
+        const result=FileSystem.commit_byte_writer(self.Writer);self.Writer=0;
+        if(!Json.AsBool(Json.Get(result,"ok"))){return "commit failed, inspect destination before retry";}
+        const v=Json.Get(result,"value");
+        if(!Json.AsBool(Json.Get(v,"visibilityKnown"))||!Json.AsBool(Json.Get(v,"pathStable"))||
+            !Json.AsBool(Json.Get(v,"committed"))||Json.AsString(Json.Get(v,"acceptedBytes"))!=ToString(self.Plan.ImageBytes)){
+            return "uncertain image publication";
+        }
+        Io.Println("unsigned DMG "+path+" SHA256 "+sha);
+        return "";
+    }
+}
+
+pub fn Publish(m:Installer.Manifest,sources:List<string>,output:string)->string{
+    const plan=Dmg.PlanManifestHfsx16("OpenSpine",m.Canonical);
+    if(!plan.Ok||plan.ManifestSha256!=m.Sha256){return "HFSX plan refused "+plan.Error;}
+    const cursor=Dmg.OpenHfsx16Stream("OpenSpine",m.Canonical,sources);
+    if(!cursor.Ready()){return "HFSX stream unavailable";}
+    const a=new Assembly{Cursor:cursor,Plan:plan,Writer:0,Raw:0,Image:0,Part:0,Index:0,Offset:0};
+    return a.Run(output);
+}

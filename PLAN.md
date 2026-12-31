@@ -5,6 +5,16 @@ and headless CLI. `D:\Code\neko233-Projects\SpineEditorX` is used only as a
 behavior checklist; no reference source or private asset is copied. All public
 fixtures are original synthetic bounded data.
 
+## Isolated desktop packaging
+
+[wang-pc-installer](docs/WindowsDistribution.md) pinned at 2a8a664 passed
+three scoped VM and native tests each. The Windows x64 user manifest and
+16-file recipe passed upstream parsing. The current stock Windows setup
+engine still requires unsupported Ptr.Resolve. No setup or MSI was produced.
+The unsigned Apple ARM64 CLI DMG passed system CRC and a read-only mount
+checking all 13 files, permissions and exact unmount. Signing, notarization,
+trusted ownership, actual install and rollback remain open.
+
 ## Current source after 0.2.0
 
 See [the agent guide](docs/AgentGuide.md) and [transaction protocol](docs/AgentBatch.md).

@@ -1,0 +1,37 @@
+// Explicit local engine and artifact identity checks. No discovery or lifecycle operations.
+import FileSystem;
+
+pub fn FileSha256(path:string)->string {
+
+    const reader=Result.UnwrapOr(FileSystem.open_byte_reader(path),0 as int64);
+    if(reader<=0){return "";}
+    const length=Result.UnwrapOr(FileSystem.byte_reader_size(reader),-1 as int64);
+    if(length<1||length>67108864){FileSystem.close_byte_reader(reader);return "";}
+    const hash=Result.UnwrapOr(Crypto.Sha256Begin(length),0 as int64);
+    if(hash<=0){FileSystem.close_byte_reader(reader);return "";}
+    var at:int64=0;
+    while(at<length){
+        const n=Math.Imin(262144,length-at);
+        const b=Result.UnwrapOr(FileSystem.read_byte_reader_range(reader,at,n),b"");
+        if(b.Len()!=n||Result.UnwrapOr(Crypto.Sha256Append(hash,at,b),-1 as int64)!=at+n){
+            Crypto.Sha256Abort(hash);FileSystem.close_byte_reader(reader);return "";
+        }
+        at+=n;
+    }
+    const closed=Result.UnwrapOr(FileSystem.close_byte_reader(reader),false);
+    const digest=Result.UnwrapOr(Crypto.Sha256Finish(hash),"");
+    if(!closed){return "";}
+    return digest;
+}
+
+pub fn Inspect(exe:string,version:string)->bool{
+    const result=Sys.Exec(exe,["inspect"],"");
+    if(!Json.Has(result,"code")||Json.AsI64(Json.Get(result,"code"))!=0){return false;}
+    const text=Json.AsString(Json.Get(result,"stdout")).Replace("\r","").Trim();
+    const rows=text.Split("\n");
+    if(rows.Len()!=10||rows[0]!="format=wang-pc-setup/1"||rows[1]!="product=neko233.openspine"||
+        rows[2]!="name=OpenSpine"||rows[3]!="version="+version||rows[4]!="publisher=neko233-com"||
+        rows[5]!="install_dir=OpenSpine"||rows[6]!="exe=openspine.exe"||rows[7]!="files=16"||
+        !rows[8].StartsWith("payload_bytes=")||!rows[9].StartsWith("payload_sha256=")){return false;}
+    Io.Println(text);return true;
+}

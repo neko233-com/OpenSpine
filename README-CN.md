@@ -9,6 +9,8 @@ OpenSpine 是用 Wang 编写的二维骨骼动画编辑器。它编辑原生 SPX
 用当前源码构建后，可用 `openspine export-media examples/ClockworkBird.spx Bird.webm webm`
 导出三帧骨架预览，或用 `openspine convert-image Input.png New.webp` 做无损转码。输出必须是新路径。
 
+[wang-pc-installer 分发说明](docs/WindowsDistribution.md) 涵盖 Windows x64 安装预演、配方验证和 macOS ARM64 命令行 DMG。镜像未签名或公证，当前不支持托管安装及卸载。
+
 ## 直接使用 0.2.0
 
 Windows x64 用户解压整个便携包，保留 `fonts`、`icons` 和 `examples`，双击 `openspine.exe` 即可打开样例。选择 **Animation**，点击时间线或按空格播放。切到 **Modeling** 编辑骨骼，保存前可以撤销。指定 `--new` 可以在新路径创建工程。关闭窗口不会自动保存。

@@ -102,6 +102,10 @@ cp -R src runtime storage tests examples wang.toml wang.lock "$work/frozen/"
 (cd "$work/frozen" && wang test tests --strict --native -j 1)
 ```
 
+## 分发和安装预演
+
+遵循 [wang-pc-installer 分发手册](WindowsDistribution.md)。打包工具使用独立锁。Windows 已构建的 x64 程序通过 PlanWindows 生成规范清单、空目录预演和本地配方。Apple ARM64 通过 BuildMacDmg 复用已验证 CLI 并只读验收镜像。禁止依据预演执行安装或卸载。真实的 Windows 安装引擎、签名、回滚与用户文件归属仍需分别验证。
+
 ## 故障处理与交付
 
 | 现象 | 下一步 |

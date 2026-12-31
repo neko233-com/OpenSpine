@@ -38,7 +38,9 @@ the Dev inspector share one source revision.
 - `-Portable` writes a new ZIP to `dist` and checks every extracted byte
   stream against its input. The archive includes four synthetic examples.
   Keep old output intact or select a new release version before repackaging.
-- Optional `-SetupEngine` and `-Output` exercise the existing experimental
+- `-InstallerPlan` generates a checked local recipe, canonical user manifest
+  and dry run via [wang-pc-installer](WindowsDistribution.md).
+- Optional `-SetupEngine`, `-SetupEngineSha256` and `-Output` exercise the experimental
   XPRESS pack/inspect path. Use only a reviewed engine. Installation and
   removal are disabled upstream pending independent ownership authority.
   The portable ZIP has no registration, uninstall action or updater.

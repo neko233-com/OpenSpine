@@ -59,6 +59,19 @@ coherent feature wave. No private source or assets in public commits.
   streaming over repeated complete source/asset enumeration or copies;
   distinguish finite preview acceptance from production-scale evidence.
 
+## wang-pc-installer delivery
+
+- Follow [distribution instructions](docs/WindowsDistribution.md). Use the
+  isolated tools/installer lock and the reviewed stock compiler. Keep Installer
+  and Dmg out of the shipped app graph. Reuse verified binaries by SHA-256.
+- Windows setup recipes are local only. Verify the exact upstream parser,
+  canonical slash paths, .spx only and empty hooks. The plan assumes a missing
+  target. No unsigned receipt grants ownership. Never run install, uninstall,
+  registry edits or auto-launch. Keep legacy lifecycle entry points closed.
+- Apple ARM64 CLI DMGs require per-file streaming integrity, a fresh private
+  destination and independent read-only mount, checksum and detach checks.
+  Do not claim a GUI, signature, notarization or managed installation.
+
 ## Windows delivery
 
 - Use [StockDesktop](docs/StockDesktop.md) and the pinned Windows profile.

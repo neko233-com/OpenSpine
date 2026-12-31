@@ -29,6 +29,11 @@ description: Develop or automate the OpenSpine Wang-native 2D skeleton editor an
    and native passes. Record target, lock, compiler, positive and negative
    checks, scope and open gates. Keep local delivery and checksums only.
 
+6. For distribution use [wang-pc-installer](../../../docs/WindowsDistribution.md)
+   from the isolated v3 lock. Run PlanWindows for an existing verified x64
+   build or BuildMacDmg for the Apple ARM64 CLI. Never use a dry-run plan
+   to authorize a write to a real installation. Verify every published byte.
+
 ## Schema and editing reference
 
 - Follow root `AGENTS.md`: ordinary builds/checks/tests/CI/packaging for runtime, Release and Dev explicitly set `CWANG=0`; never rely on a user external C/C++ toolchain, SDK/env or silently fall back to `CWANG=1`. All first-party Wang libraries (including optional TLS/HTTP2/HTTP3) must finally work in mode0; mode1 is only for explicit user-supplied foreign C ABI/external providers. Temporary external archives are migration evidence only. Do not relabel historical hosted native receipts as stock.
