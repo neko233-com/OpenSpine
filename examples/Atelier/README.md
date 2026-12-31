@@ -6,6 +6,10 @@
 | --- | --- |
 | ![Ember](../../docs/Atelier/Fox.gif) | ![Astral](../../docs/Atelier/Wyrm.gif) |
 
+## 交给 Spine 动画师
+
+给下方第一条生成命令加 `--spine` 或 `--spine-fx`，替换原有的 `--spine43`。打开输出目录下的 `Spine/Creature.spine`，一起保留 `Spine/images/`。已有工程可直接[生成新项目并回读](../../docs/SpineProject.md)。
+
 ## 发布到游戏
 
 默认使用原画明暗，主光、轮廓光和描边留给 Web 试镜。直接用 `--spine43` 导出角色，或改用 `--spine43-fx` 把粒子烘成前后景附件。已有 Atelier 目录用 [Spine43.sh](../../tools/Spine43.sh) 单独发布。看[实际回放与目录说明](../../docs/SpineDelivery.md)选择 JSON、bytes 或 skel。

@@ -1,0 +1,117 @@
+// Check an independent, data-only export of the newly saved editor project.
+// Spine rounds coordinates and may sort influences by weight or rotate faces.
+import FileSystem;
+import OperatingSystem;
+import JsonWire;
+import "../src/JsonFields.wang" as F;
+
+fn Read(path:string)->json{
+    const f=FileSystem.read_byte_buf_limited_large(path,262144);Assert(f.ok);
+    Assert(JsonWire.scan_window(f.data,0,f.data.Len(),262144,16,65536).ok);
+    const d=Json.Parse(f.data.AsString());
+    const header=Json.Get(d,"skeleton");
+    AssertEq(Json.AsString(Json.Get(header,"spine")),"4.2.43");
+    AssertEq(Json.AsString(Json.Get(header,"images")),"./images/");
+    Assert(Json.AsF64(Json.Get(header,"fps"))==60.0);
+    Assert(!Json.Has(d,"events")&&(Json.Len(Json.Get(d,"skins"))==1||Json.Len(Json.Get(d,"slots"))==0));
+    return d;
+}
+fn Names(obj:json)->[string]{
+    const b=Json.Stringify(obj).AsBytes();
+    const scan=JsonWire.scan_window(b,0,b.Len(),262144,16,65536);Assert(scan.ok);
+    const fields=F.Object(scan,0,"*");Assert(fields.Ok);
+    var names:[string]=[];
+    for i in 0..fields.Value.Len(){names.Push(fields.Value[i].Name.AsBytes().AsString());}
+    return names;
+}
+fn At(a:json,i:int32)->json{return Json.Get(a,"["+ToString(i)+"]");}
+fn N(a:json,i:int32)->float64{return Json.AsF64(At(a,i));}
+fn Text(o:json,k:string)->string{
+    const v=Json.Get(o,k);if(Json.Type(v)!="string"){return "";}return Json.AsString(v);
+}
+fn Value(o:json,k:string)->float64{
+    if(!Json.Has(o,k)){return 0.0;}return Json.AsF64(Json.Get(o,k));
+}
+fn Compare(a:json,b:json){
+    for k in ["name","bone","parent","attachment","type"]{AssertEq(Text(a,k),Text(b,k));}
+    for k in ["x","y","rotation","length","value","scaleX","scaleY","width","height","hull"]{
+        if(Math.Abs(Value(a,k)-Value(b,k))>0.0051){Panic("editor changed "+k);}
+    }
+    Assert(Math.Abs(Value(a,"time")-Value(b,"time"))<0.00011);
+}
+fn Rows(a:json,b:json,key:string){
+    const x=Json.Get(a,key);const y=Json.Get(b,key);
+    AssertEq(Json.Len(x),Json.Len(y));
+    for i in 0..Json.Len(x){Compare(At(x,i),At(y,i));}
+}
+fn Topology(a:json,b:json,step:int32){
+    AssertEq(Json.Len(a),Json.Len(b));Assert(Json.Len(a)>0&&Json.Len(a)%step==0);
+    var counts:Map<int32,int32> = Map.New();
+    for pass in 0..2{
+        var list=a;if(pass==1){list=b;}
+        for i in 0..Json.Len(list)/step{
+            const x=N(list,i*step) as int32;const y=N(list,i*step+1) as int32;
+            var z=0;if(step==3){z=N(list,i*step+2) as int32;}
+            const lo=Math.Imin(x,Math.Imin(y,z));const hi=Math.Imax(x,Math.Imax(y,z));
+            const id=(lo*1048576+hi*1024+x+y+z-lo-hi) as int32;
+            var n=0;if(counts.Has(id)){n=counts.Get(id);}
+            if(pass==0){counts.Set(id,n+1);}else{Assert(n>0);counts.Set(id,n-1);}
+        }
+    }
+}
+fn Mesh(a:json,b:json){
+    for k in ["uvs","vertices"]{
+        const x=Json.Get(a,k);const y=Json.Get(b,k);AssertEq(Json.Len(x),Json.Len(y));
+        if(k=="uvs"||Json.Len(x)==Json.Len(Json.Get(a,"uvs"))){
+            for i in 0..Json.Len(x){Assert(Math.Abs(N(x,i)-N(y,i))<0.0051);}
+        }else{
+            var at=0;
+            while(at<Json.Len(x)){
+                const links=N(x,at) as int32;Assert(links>=1&&links<=4&&N(x,at)==N(y,at));at+=1;
+                for j in 0..links{
+                    const p=at+4*j;var hit=false;
+                    for t in 0..links{
+                        const q=at+4*t;
+                        if(N(x,p)==N(y,q)&&Math.Abs(N(x,p+1)-N(y,q+1))<0.0051&&Math.Abs(N(x,p+2)-N(y,q+2))<0.0051&&Math.Abs(N(x,p+3)-N(y,q+3))<0.000011){hit=true;}
+                    }
+                    Assert(hit);
+                }
+                at+=4*links;
+            }
+            AssertEq(at,Json.Len(x));
+        }
+    }
+    Topology(Json.Get(a,"edges"),Json.Get(b,"edges"),2);
+    Topology(Json.Get(a,"triangles"),Json.Get(b,"triangles"),3);
+}
+fn Skin(doc:json)->json{if(Json.Len(Json.Get(doc,"slots"))==0){return Json.Object();}return Json.Get(At(Json.Get(doc,"skins"),0),"attachments");}
+fn main(){
+    const args=OperatingSystem.args();AssertEq(args.Len(),2);
+    const a=Read(args[0]);const b=Read(args[1]);
+    Rows(a,b,"bones");Rows(a,b,"slots");
+    const slots=Names(Skin(a));var count=0;
+    for i in 0..slots.Len(){
+        const x=Json.Get(Skin(a),slots[i]);const y=Json.Get(Skin(b),slots[i]);
+        const keys=Names(x);AssertEq(keys.Len(),Names(y).Len());
+        for j in 0..keys.Len(){
+            const left=Json.Get(x,keys[j]);const right=Json.Get(y,keys[j]);Assert(Json.Has(y,keys[j]));Compare(left,right);
+            Assert(Text(right,"path")==""||Text(right,"path")==keys[j]);
+            if(Text(left,"type")=="mesh"){Mesh(left,right);}
+            count+=1;
+        }
+    }
+    const animations=Json.Get(a,"animations");const clips=Names(animations);
+    AssertEq(clips.Len(),Names(Json.Get(b,"animations")).Len());
+    for i in 0..clips.Len(){
+        Assert(Json.Has(Json.Get(b,"animations"),clips[i]));
+        const left=Json.Get(animations,clips[i]);const right=Json.Get(Json.Get(b,"animations"),clips[i]);
+        for kind in ["bones","slots"]{
+            if(!Json.Has(left,kind)){continue;}
+            const x=Json.Get(left,kind);const y=Json.Get(right,kind);const ids=Names(x);
+            for j in 0..ids.Len(){
+                for k in ["rotate","translate","attachment"]{Rows(Json.Get(x,ids[j]),Json.Get(y,ids[j]),k);}
+            }
+        }
+    }
+    Io.Println("Verified Spine 4.2.43 project: "+ToString(Json.Len(Json.Get(a,"bones")))+" bones, "+ToString(slots.Len())+" slots, "+ToString(count)+" attachments, "+ToString(clips.Len())+" clips.");
+}

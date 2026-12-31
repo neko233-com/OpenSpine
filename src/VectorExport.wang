@@ -1,0 +1,55 @@
+import FileSystem;
+import Image;
+import "../runtime/src/Vector.wang" as V;
+import "../runtime/src/VectorPaint.wang" as Paint;
+import "../runtime/src/Project.wang" as P;
+
+fn Decimal(x:float64)->string{
+    const n=(Math.Abs(x)*1000000.0+0.5) as int64;
+    var prefix="";if(x<0.0&&n!=0){prefix="-";}
+    const whole=prefix+ToString(n/1000000);
+    if(n%1000000==0){return whole;}
+    return whole+"."+ToString(1000000+n%1000000).Substr(1,6);
+}
+fn Fill(rgb:int32)->string{
+    var s="";var v=rgb;
+    for i in 0..6{s="0123456789abcdef".Substr(v%16,1)+s;v/=16;}
+    return s;
+}
+// A sampled frame carries no binding attributes, so reloading it cannot
+// accidentally apply the same pose again.
+pub fn Svg(doc:V.Document,scale:int32)->string{
+    if(doc.Error!=""||scale<1||scale>64||doc.Width*scale>1000000||doc.Height*scale>1000000){return "";}
+    var lines:List<string> = List.New();
+    lines.Push("<svg xmlns='http://www.w3.org/2000/svg' width='"+ToString(doc.Width*scale)+"' height='"+ToString(doc.Height*scale)+"' viewBox='0 0 "+ToString(doc.Width)+" "+ToString(doc.Height)+"'>");
+    for i in 0..doc.Shapes.Len(){
+        const s=doc.Shapes[i];var path:List<string> = List.New();
+        for j in 0..s.Commands.Len(){
+            const c=s.Commands[j];path.Push(c.Op);
+            for k in 0..c.XY.Len(){path.Push(Decimal(c.XY[k]));}
+        }
+        var rule="nonzero";if(s.EvenOdd){rule="evenodd";}
+        lines.Push("<path id='"+s.Id+"' fill='#"+Fill(s.RGB)+"' fill-opacity='"+Decimal(s.Opacity)+"' fill-rule='"+rule+"' d='"+path.Join(" ")+"'/>");
+    }
+    lines.Push("</svg>");const text=lines.Join("\n")+"\n";
+    if(V.Parse(text).Error!=""){return "";}return text;
+}
+pub fn Export(path:string,art:string,output:string,clip:string,time:float64,scale:int32)->string{
+    if(!path.EndsWith(".spx")||!art.EndsWith(".svg")||(!output.EndsWith(".svg")&&!output.EndsWith(".png"))||
+       scale<1||scale>64||FileSystem.exists(output)){return "expected SPX, SVG, new .svg or .png and scale 1..64";}
+    const model=P.Load(path);if(!model.Ok){return model.Error;}
+    const file=FileSystem.read_byte_buf_limited_large(art,131072);if(!file.ok){return "cannot read bounded SVG";}
+    const pose=V.Sample(V.Parse(file.data.AsString()),model.Value,clip,time);
+    if(pose.Error!=""){return pose.Error;}
+    if(output.EndsWith(".svg")){
+        const svg=Svg(pose,scale);if(svg==""){return "sampled SVG exceeds limits";}
+        if(!Json.AsBool(Json.Get(Sys.FsWriteTextNewAtomic(output,svg),"ok"))){return "cannot publish SVG";}
+    }else{
+        const c=Paint.Render(pose,scale,model.Value.Linear);if(c.Error!=""){return c.Error;}
+        const png=Image.EncodePngRgba8(c.Pixels,c.Width,c.Height,4194304,20971520);if(!png.Ok){return "cannot encode vector frame";}
+        const check=Image.DecodePngRgba8(png.Data,4194304,20971520,1000000000);
+        if(!check.Ok||check.Width!=c.Width||check.Height!=c.Height||check.Data!=c.Pixels){return "vector PNG pixel mismatch";}
+        if(!Json.AsBool(Json.Get(Sys.FsWriteByteBufNewAtomic(output,png.Data),"ok"))){return "cannot publish PNG";}
+    }
+    return "";
+}

@@ -1,6 +1,6 @@
 ---
 name: spine-character
-description: 制作、调试和审查 OpenSpine 二维动画。用于人形立绘与战斗小人、动物步态、怪物和 Boss 攻击、游戏 UI 动效、技能特效、抽卡演出、视差场景。支持单张人形、四足和翼兽原画拆件补边、Gamma 和 Linear 色彩空间、深度图、2D 光照、描边、粒子编辑、VTuber 参数试镜、换装、布娃娃、OpenSpine SPX 与场景局部修改、动图审片和移动端预算评估。
+description: 制作、调试和审查 OpenSpine 二维动画。用于人形立绘与战斗小人、动物步态、怪物和 Boss 攻击、游戏 UI 动效、技能特效、抽卡演出、视差场景。支持兼容导出 .spine 编辑器工程、SVG 曲线分层、单张人形、四足和翼兽原画拆件补边、Gamma 和 Linear 色彩空间、深度图、2D 光照、描边、粒子编辑、VTuber 参数试镜、换装、布娃娃、OpenSpine SPX 与场景局部修改、动图审片和移动端预算评估。
 ---
 
 # OpenSpine 动画制作与审片
@@ -13,6 +13,7 @@ description: 制作、调试和审查 OpenSpine 二维动画。用于人形立�
 
 | 用户意图 | 模式和制作依据 | 第一项检查 |
 | --- | --- | --- |
+| 可编辑 .spine、SVG 分层、粒子换帧 | [交付和复核](../../../docs/SpineProject.md) | 骨骼、附件路径、网格内部边和时间轴回读 |
 | 人物立绘、Q 版战斗、左右六动作 | [画材与人物](references/illustration.md)、[human 或 human-auto](references/battle.md) | 身体比例、手势、持械侧 |
 | 宠物、四足、飞鸟、鱼、蛇 | [animal](references/animal.md) | 支撑相、关节方向、附肢延迟 |
 | 怪物、Boss、蓄力、冲撞、阶段变化 | [monster](references/monster.md) | 预警与命中窗口、弱点位置 |
@@ -41,7 +42,9 @@ sh tools/Atelier.sh web build/fox
 
 侧身四足、正面翼兽和未知单体先读[单图制作与试镜](references/atelier.md)。用 `creature 新目录 原画.png [特效.opfx]` 试分区，按 `Parts.tsv` 检查蒙版和图集。其它结构依照解剖重新分层。禁止把几何测试图当成角色交付。五种 `.motion` 回归模板仍可按[工程手册](../../../examples/Motion/README.md)更换同名 PNG、按部件改关键帧、单帧复查。
 
-原生工程保留 SPX、源画、蒙版、粒子与材质，运行时按需交付 SPXR 和资源。只在目标需要时导出 Spine 4.3 JSON 或 `.bytes`，逐项列出丢失的原生效果。不要为制作创建或要求 `.spine`。
+保留 SPX、源画、蒙版和粒子参数。**动画师交接优先给 .spine 和同级 images/**。用 `sh tools/SpineProject.sh build/dragon build/delivery --bake-fx`，复查前后景插槽、隐藏帧和动作尾帧。无需特效时省略最后一个参数。没有已授权编辑器时显式选择 `--prepare`，只报告导入数据。单独标明未烘焙效果和不支持的工程类型。游戏需要实时粒子时再讨论宿主实现。
+
+矢量图标或角色按[月蛾样例](../../../examples/Vector/Luna.svg)编写闭合路径。相邻同骨路径合成一张图，需拆开编辑时分配独立骨骼。修改曲线重绘，修改姿势只动 SPX。按目标设备投影密度选分辨率，并检查整个循环的边界。
 
 ## Spine 4.3 发布
 

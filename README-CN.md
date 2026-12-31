@@ -2,7 +2,7 @@
 
 ![暮星的全身立绘与左右突刺姿势](docs/Vesper.jpg)
 
-OpenSpine 用 Wang 实现二维动画编辑、运行和命令行工具。使用 [SPX](docs/SPX.md) 创作，用 `.opfx` 单独维护特效，按需发布 SPXR 和配套资源。Spine 4.3 JSON、二进制是可选的交换目标，工程不需要 `.spine` 文件。
+OpenSpine 用 Wang 实现二维动画编辑、运行和命令行工具。用 [SPX](docs/SPX.md) 保存源工程。**交给 Spine 动画师时优先导出 `.spine` 和同目录的 `images/`**。游戏端另选 SPXR 或 Spine 4.3 运行时格式。
 
 ## 从一张原画到可编辑的角色
 
@@ -13,9 +13,11 @@ OpenSpine 用 Wang 实现二维动画编辑、运行和命令行工具。使用 
 两张动图使用绑定网格和原生粒子，保留原画明暗。自动拆件目前适合侧身四足和正面双翼，发布前需复查分区和遮挡补边。
 
 ```sh
-CWANG=0 sh tools/Atelier.sh auto examples/Atelier/Fox.png build/fox examples/Atelier/Ember.opfx --spine43
+CWANG=0 sh tools/Atelier.sh auto examples/Atelier/Fox.png build/fox examples/Atelier/Ember.opfx --spine
 CWANG=0 sh tools/Atelier.sh web build/fox
 ```
+
+打开 `build/fox/Spine/Creature.spine`。最后一步由已授权的 Spine Professional 4.2.43 保存工程，随后重新载入核对。要在时间轴微调粒子换帧，把 `--spine` 改为 `--spine-fx`。没有官方编辑器时，先省略选项，再执行 `sh tools/SpineProject.sh --prepare build/fox build/import` 生成导入数据和散图。详见[工程导出与验收](docs/SpineProject.md)。
 
 [单图制作、粒子编辑与 Web 试镜](examples/Atelier/README.md) · [制作技能](.agents/skills/spine-character/SKILL.md) · [UI 与场景模板](examples/Motion/README.md)
 
@@ -23,7 +25,17 @@ CWANG=0 sh tools/Atelier.sh web build/fox
 
 可在独立粒子编辑器里调节[星芒](examples/Atelier/Nova.opfx)。Web 试镜将姿态与材质参数发给本机 Wang 渲染器。以上工具从当前源码运行。
 
-## 导出 Spine 4.3
+## 把矢量原画做成可编辑的 Spine 工程
+
+![月蛾的翅膀、尾翼随骨骼摆动](docs/Atelier/Luna.gif)
+
+上图由 Wang 从 [SVG 曲线](examples/Vector/Luna.svg) 和 [5 根骨骼的关键帧](examples/Vector/Luna.spx) 实际采样。最后的 `3` 表示从曲线按三倍密度重绘。打开 `build/luna/Project.spine` 可分别调整左右翅膀、尾翼和身体。继续放大时回到 SVG 源稿重新出图。
+
+```sh
+CWANG=0 sh tools/SpineProject.sh examples/Vector/Luna.spx build/luna --vector examples/Vector/Luna.svg 3
+```
+
+## 导出 Spine 4.3 游戏资源
 
 **角色不需要额外打光或自定义 Shader。** 从上面的月狐工程导出一个游戏目录。普通版本只带骨架、图集和原画贴图。带粒子版多一张透明贴图，用前后两条附件切换轨播放，骨骼仍可动画。
 

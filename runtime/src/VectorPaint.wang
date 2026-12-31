@@ -1,0 +1,94 @@
+// Horizontal area integration, four vertical samples per pixel. Only the
+// final straight RGBA8 canvas and one row of coverage are resident.
+import "./Vector.wang" as V;
+import "./ColorSpace.wang" as Color;
+
+pub class Canvas{
+    Width:int32;Height:int32;Pixels:bytes;Error:string;
+    private Space:Color.Space;private Row:[int32];private X:[int32];private Sign:[int32];
+    private Work:int64;
+    fn Span(a:int32,b:int32){
+        if(b<=a){return;}
+        for x in a/256..(b-1)/256+1{
+            self.Row[x]+=(Math.Imin(b,x*256+256)-Math.Imax(a,x*256)) as int32;
+        }
+    }
+    fn Over(at:int32,rgb:int32,alpha:int32){
+        if(alpha<=0){return;}
+        if(alpha==255||self.Pixels[at+3]==0){
+            self.Pixels[at]=rgb/65536;self.Pixels[at+1]=rgb/256%256;self.Pixels[at+2]=rgb%256;
+            self.Pixels[at+3]=alpha;return;
+        }
+        const front=(alpha as int64)*255;const back=((255-alpha) as int64)*self.Pixels[at+3];const weight=front+back;
+        var color=rgb;
+        for i in 0..3{
+            const k=at+2-i;
+            const sum=self.Space.Read(color%256)*front+self.Space.Read(self.Pixels[k])*back;
+            self.Pixels[k]=self.Space.Write((sum+weight/2)/weight) as int32;color/=256;
+        }
+        self.Pixels[at+3]=((weight+127)/255) as int32;
+    }
+    fn Scan(layer:V.Layer,y:float64,scale:float64)->bool{
+        var n=0;
+        for i in 0..layer.Edges.Len(){
+            const e=layer.Edges[i];if((e.Y>y)==(e.V>y)){continue;}
+            if(n>=256){return false;}
+            const cross=(e.X+(e.U-e.X)*((y-e.Y)/(e.V-e.Y)))*scale;
+            const x=(Math.Min(self.Width as float64,Math.Max(0.0,cross))*256.0+0.5) as int32;
+            var at=n;
+            while(at>0&&self.X[at-1]>x){
+                self.X[at]=self.X[at-1];self.Sign[at]=self.Sign[at-1];at-=1;
+            }
+            self.Work+=n-at;
+            self.X[at]=x;self.Sign[at]=1;if(e.Y>e.V){self.Sign[at]= -1;}n+=1;
+        }
+        var winding=0;var last=0;
+        for j in 0..n{
+            if((layer.EvenOdd&&j%2==1)||(!layer.EvenOdd&&winding!=0)){self.Span(last,self.X[j]);}
+            last=self.X[j];winding+=self.Sign[j];
+        }
+        return winding==0&&self.Work<=160000000;
+    }
+    fn Draw(layer:V.Layer,scale:float64)->bool{
+        if(layer.Edges.Len()==0||layer.Opacity==0.0){return true;}
+        const l=Math.Max(0.0,Math.Floor(layer.Left*scale)) as int32;
+        const t=Math.Max(0.0,Math.Floor(layer.Top*scale)) as int32;
+        const r=Math.Min(self.Width as float64,Math.Ceil(layer.Right*scale)) as int32;
+        const b=Math.Min(self.Height as float64,Math.Ceil(layer.Bottom*scale)) as int32;
+        if(r<=l||b<=t){return true;}
+        self.Work+=((b-t) as int64)*(layer.Edges.Len()*4+5*(r-l));
+        if(self.Work>160000000){return false;}
+        for y in t..b{
+            for j in 0..4{
+                if(!self.Scan(layer,((y as float64)+((j as float64)+0.5)/4.0)/scale,scale)){return false;}
+            }
+            for x in l..r{
+                const a=((self.Row[x] as float64)*layer.Opacity*255.0/1024.0+0.5) as int32;
+                self.Over(4*(y*self.Width+x),layer.RGB,a);self.Row[x]=0;
+            }
+        }
+        return true;
+    }
+}
+
+// Half-open layer range for independently baking adjacent parts.
+pub fn Paint(g:V.Geometry,scale:int32,linear:bool,first:int32,end:int32)->Canvas{
+    const out=new Canvas{Width:0,Height:0,Pixels:b"",Space:Color.Create(false),Error:"",Row:[],X:[],Sign:[],Work:0};
+    if(g.Error!=""){out.Error=g.Error;return out;}
+    if(scale<1||scale>64||g.Width<1||g.Height<1||g.Width>4096/scale||g.Height>4096/scale||
+       g.Width*g.Height*scale*scale>4194304||first<0||end>g.Layers.Len()||first>=end){
+        out.Error="invalid vector range or output exceeds 4096 per axis / 4 Mi pixels";return out;
+    }
+    out.Width=g.Width*scale;out.Height=g.Height*scale;out.Pixels=Bytes.New(4*out.Width*out.Height);
+    out.Space.Select(linear);
+    for i in 0..out.Width{out.Row.Push(0);}
+    for i in 0..256{out.X.Push(0);out.Sign.Push(0);}
+    for i in first..end{
+        if(!out.Draw(g.Layers[i],scale as float64)){out.Error="vector scan budget exceeded";out.Pixels=b"";return out;}
+    }
+    return out;
+}
+pub fn Render(doc:V.Document,scale:int32,linear:bool)->Canvas{
+    const g=V.Flatten(doc,scale as float64,scale as float64);
+    return Paint(g,scale,linear,0,g.Layers.Len());
+}

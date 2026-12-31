@@ -1,0 +1,33 @@
+import FileSystem;
+import OperatingSystem;
+import "../runtime/src/Project.wang" as P;
+import "../runtime/src/Vector.wang" as V;
+import "../runtime/src/VectorPaint.wang" as Paint;
+import "../runtime/src/ColorSpace.wang" as Color;
+import "../src/Formats.wang" as Formats;
+import "./PreviewGif.wang" as Preview;
+fn main(){
+    const args=OperatingSystem.args();Assert(args.Len()==1&&args[0].EndsWith(".gif"));
+    const file=FileSystem.read_byte_buf_limited_large("examples/Vector/Luna.svg",131072);Assert(file.ok);
+    const doc=V.Parse(file.data.AsString());AssertEq(doc.Error,"");
+    const rig=P.Load("examples/Vector/Luna.spx");Assert(rig.Ok);
+    const space=Color.Create(rig.Value.Linear);
+    var frames:[Formats.Frame]=[];
+    for i in 0..40{
+        const pose=V.Sample(doc,rig.Value,"Idle",(i as float64)/20.0);
+        const g=V.Flatten(pose,1.0,1.0);AssertEq(g.Error,"");
+        for j in 0..g.Layers.Len(){
+            const a=g.Layers[j];Assert(a.Left>0.0&&a.Right<480.0&&a.Top>0.0&&a.Bottom<216.0);
+        }
+        const c=Paint.Paint(g,1,rig.Value.Linear,0,g.Layers.Len());AssertEq(c.Error,"");
+        const p=c.Pixels;Assert(c.Width==480&&c.Height==216);
+        for j in 0..103680{
+            const at=4*j;const rgb=p[at]*65536+p[at+1]*256+p[at+2];
+            const x=j%480-240;const y=j/480-108;const glow=Math.Imax(0,24-(x*x+2*y*y)/1200);
+            const col=space.MixRGB(rgb,0x090e1d+glow*0x010202,p[at+3]);
+            p[at]=(col/65536) as int32;p[at+1]=(col/256%256) as int32;p[at+2]=(col%256) as int32;p[at+3]=255;
+        }
+        frames.Push(new Formats.Frame{Width:480,Height:216,Pixels:p});
+    }
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufNewAtomic(args[0],Preview.Gif(frames)),"ok")));
+}

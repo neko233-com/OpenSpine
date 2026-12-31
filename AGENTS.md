@@ -66,6 +66,11 @@ coherent feature wave. No private source or assets in public commits.
   streaming over repeated complete source/asset enumeration or copies;
   distinguish finite preview acceptance from production-scale evidence.
 
+## 动画工程交接
+
+- 优先按[工程手册](docs/SpineProject.md)交付可继续修改的 `.spine` 和相对路径 `images/`。保留源 SPX、SVG 和 .opfx。粒子辅助制作，按需烘焙成附件切换。游戏 4.3 数据单独输出。
+- Wang 负责图像、动画、网格和验证。只有明确导出官方工程时，才用已授权的 Spine 编辑器做项目序列化和 JSON 回读，不调用其媒体导出、图集或解包功能。缺少编辑器时明确报告。`--prepare` 只生成导入材料。拒绝重命名伪装、覆盖已有工程或提交本地工程、许可信息和日志。
+
 ## 安装和交付
 
 - 只交付 Windows x64 MSI、macOS ARM64 图形版 DMG 和当前校验信息。使用

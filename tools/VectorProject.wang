@@ -1,0 +1,62 @@
+// Bake adjacent layers in painter order. Each crop stays attached to its
+// original bone and is editable in Spine as a four-vertex mesh.
+import OperatingSystem;
+import FileSystem;
+import "../runtime/src/Project.wang" as P;
+import "../runtime/src/Skinning.wang" as Skin;
+import "../runtime/src/Vector.wang" as V;
+import "../runtime/src/VectorPaint.wang" as Paint;
+import "./SpineAuthor.wang" as Author;
+
+fn main(){
+    const args=OperatingSystem.args();Assert(args.Len()==2||args.Len()==4);
+    const read=P.Load(args[0]);Assert(read.Ok);const m=read.Value;
+    const linear=m.Linear;m.Linear=false;
+    if(!P.Encode(m).StartsWith("SPX\t1\n")){Panic("Expected a skeleton with local keys only");}
+    const rest=P.Evaluate(m,-1,0.0);
+    if(args.Len()==4){
+        const file=FileSystem.read_byte_buf_limited_large(args[2],131072);Assert(file.ok);
+        const doc=V.Parse(file.data.AsString());if(doc.Error!=""){Panic(doc.Error);}
+        var scale=0;for k in 1..65{if(ToString(k)==args[3]){scale=k;}}
+        const d=scale as float64;const g=V.Flatten(doc,d,d);if(g.Error!=""){Panic(g.Error);}
+        var first=0;var work:int64=0;
+        while(first<doc.Shapes.Len()){
+            const s=doc.Shapes[first];const bone=V.Binding(m,s.Bone);
+            if(bone<0||!Author.Safe(s.Id)){Panic("Each vector group needs data-bone and a file-safe id");}
+            var end=first+1;
+            while(end<doc.Shapes.Len()&&doc.Shapes[end].Bone==s.Bone){end+=1;}
+            work+=(doc.Width as int64)*doc.Height*scale*scale;
+            if(work>33554432){Panic("Reduce density or the number of vector groups");}
+            const c=Paint.Paint(g,scale,linear,first,end);if(c.Error!=""){Panic(c.Error);}
+            var l=c.Width;var t=c.Height;var r=0;var b=0;
+            for y in 0..c.Height{for x in 0..c.Width{
+                if(c.Pixels[(y*c.Width+x)*4+3]>0){
+                    if(x<l){l=x;}if(y<t){t=y;}if(x>=r){r=x+1;}if(y>=b){b=y+1;}
+                }
+            }}
+            if(l>=r||t>=b){Panic("Empty or off-canvas vector group: "+s.Id);}
+            Author.Crop(c.Pixels,c.Width,l,t,r-l,b-t,args[1]+"/images/"+s.Id+".png");
+            const id=s.Id;
+            const mesh=new P.MeshSlot{Id:id,Name:id,AssetPath:id,Vertices:[],Indices:[0,1,2,2,3,0]};
+            for i in 0..4{
+                var u=0.0;var v=0.0;if(i==1||i==2){u=1.0;}if(i>=2){v=1.0;}
+                const x=((l as float64)+u*((r-l) as float64))/d-(doc.Width as float64)*0.5;
+                const y=(doc.Height as float64)*0.5-((t as float64)+v*((b-t) as float64))/d;
+                const p=Skin.InversePoint(rest[bone],x,y);Assert(p.Ok);
+                mesh.Vertices.Push(new P.MeshVertex{U:u,V:v,Influences:[new P.MeshInfluence{BoneIndex:bone,
+                    X:p.Points[0].X,Y:p.Points[0].Y,WeightUnits:1000000}]});
+            }
+            m.MeshMetadata.Push(new P.MeshMetadata{Id:id,Mask:15,Hull:4,EdgeScale:2,Edges:Author.Edges(mesh),
+                Width:(r-l) as float64,Height:(b-t) as float64});
+            m.Meshes.Push(mesh);m.DrawOrder.Push(id);first=end;
+        }
+    }
+    for i in 0..m.Clips.Len(){
+        const clip=m.Clips[i];
+        for j in 0..clip.Keys.Len(){
+            const k=clip.Keys[j];const bone=m.Bones[k.BoneIndex];
+            k.X-=bone.X;k.Y-=bone.Y;k.Rotation-=bone.Rotation;
+        }
+    }
+    Author.Write(m,args[1]+"/Project.json");
+}

@@ -9,6 +9,17 @@ see `wang-toolchain.toml`; the code-visible dependency/import key is
 No file loading, image decoding, network access or renderer is performed by
 the public runtime API. The host owns these services.
 
+## Bound vector paths
+
+Use `ParseVector(svg)` on owned text, then
+`rig.SampleVector(doc, clip, seconds, leftDensity, rightDensity)` to get
+ordered filled layers with directed edges in viewport coordinates. Check
+`Error` on both results. Pass the same pixels-per-unit value twice for a
+single viewport. A setup sample uses `"-"` and time zero. The host handles
+fill rules, clipping and display. See the [SVG subset and resource
+limits](../docs/SpineProject.md) and [Luna](../examples/Vector/Luna.svg).
+SPXR does not embed the SVG.
+
 ## Reproduce a pinned dependency
 
 In your game's own ordinary `wang.toml`:

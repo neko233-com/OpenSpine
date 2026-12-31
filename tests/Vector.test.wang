@@ -1,0 +1,84 @@
+import "../runtime/src/Vector.wang" as V;
+import "../runtime/src/VectorPaint.wang" as Paint;
+import "../runtime/src/Runtime.wang" as R;
+import "../runtime/src/Project.wang" as P;
+import "../src/VectorExport.wang" as Out;
+import "../src/Mcp.wang" as Mcp;
+import "../tools/SpineAuthor.wang" as Author;
+import FileSystem;
+import Image;
+
+fn Art(paths:string)->string{return "<svg viewBox='0 0 8 8'>"+paths+"</svg>";}
+@Test
+fn VectorSyntax(){
+    const a=V.Parse(Art("<path d='m1,2h3v2l-3 0z'/>"));
+    AssertEq(a.Error,"");AssertEq(a.Shapes[0].Commands[2].XY[1],4.0);
+    for bad in ["<script/>","<image href='file:///x'/>","<audio/>","<path d='M0 0L1 2'/>","<path d='M0 0Z'/>",
+        "<path d='M0 0A1 2 3 4 5 6 7Z'/>","<path d='M0 0H1Z' id='../x'/>","<path d='M0 0V1Z' fill='url(#a)'/>",
+        "<path d='M0 0V1Z' onclick='x'/>","<path d='M0 0V1Z' fill='#000000' fill='#ffffff'/>",
+        "<path id='A' d='M0 0V1Z'/><path id='A' d='M0 0V1Z'/>","<path d='M0 0V1Z' fill-opacity='1.1'/>",
+        "<path d='M1 2C3 4","<path d='M0 0 L1000001 0Z'/>"]{Assert(V.Parse(Art(bad)).Error!="");}
+    Assert(!Author.Safe("a/b")&&!Author.Safe("..")&&Author.Safe("FxFront_0"));
+}
+@Test
+fn VectorWindingCoverageAndLight(){
+    const path="<path fill='#edc48c' fill-rule='evenodd' d='M.5 0H8V8H.5Z M2 2H6V6H2Z'/>";
+    const p=Paint.Render(V.Parse(Art(path)),1,false);AssertEq(p.Error,"");
+    AssertEq(p.Pixels[0],237);AssertEq(p.Pixels[3],128);AssertEq(p.Pixels[7],255);AssertEq(p.Pixels[4*27+3],0);
+    const full=Paint.Render(V.Parse(Art(path.Replace("evenodd","nonzero"))),1,false);AssertEq(full.Pixels[4*27+3],255);
+    const layers=V.Parse(Art("<path d='M-1 0H9V8H-1Z'/><path d='M0 0H9V8H0Z' fill='#ffffff' fill-opacity='.5'/>"));
+    const a=Paint.Render(layers,1,false);const b=Paint.Render(layers,1,true);
+    AssertEq(a.Pixels[0],128);Assert(b.Pixels[0]>=187&&b.Pixels[0]<=189);AssertEq(a.Pixels[3],b.Pixels[3]);
+    Assert(Paint.Render(layers,65,false).Error!="");
+}
+@Test
+fn VectorDensityAndPose(){
+    const doc=R.ParseVector(Art("<path data-bone='Wing' fill='#abcdef' d='M1 4Q3 0 5 4C8 7 3 8 1 4Z'/>"));
+    const low=V.Flatten(doc,1.0,1.0);const high=V.Flatten(doc,1.0,16.0);
+    Assert(high.Segments>low.Segments&&high.Segments==V.Flatten(doc,16.0,1.0).Segments);
+    Assert(V.Flatten(doc,0.0,1.0).Error!="");
+    const bird=P.Load("examples/ClockworkBird.spx");Assert(bird.Ok);
+    const rig=R.Parse(R.PackProject(P.Encode(bird.Value)).Data);Assert(rig.Ok);
+    const posed=rig.SampleVector(doc,"Flap",0.5,1.0,16.0);
+    AssertEq(posed.Error,"");Assert(posed.Layers[0].Left!=high.Layers[0].Left);
+    Assert(rig.SampleVector(doc,"Flap",1.1,1.0,1.0).Error!="");
+    Assert(rig.SampleVector(doc,"-",0.1,1.0,1.0).Error!="");
+    const svg=Out.Svg(V.Sample(doc,bird.Value,"Flap",0.5),8);
+    Assert(svg.Contains("width='64'")&&svg.Contains("Q ")&&svg.Contains("C ")&&!svg.Contains("data-bone"));
+    AssertEq(V.Parse(svg).Error,"");
+}
+@Test
+fn VectorExportNoOverwrite(){
+    const dir=FileSystem.temp_dir("openspine-vector");
+    const svg=FileSystem.join(dir,"pose.svg");const pngPath=FileSystem.join(dir,"pose.png");
+    const req=r#"{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"openspine_export_vector","arguments":{"path":"examples/Vector/Luna.spx","art":"examples/Vector/Luna.svg","output":""#+svg+r#"","clip":"Idle","time":0.5,"scale":2}}}"#;
+    Assert(Mcp.Dispatch(req.Replace("2}}}","0}}}")).Contains("isError\":true"));
+    Assert(Mcp.Dispatch(req).Contains("exported vector pose"));
+    Assert(Mcp.Dispatch(req).Contains("isError\":true"));
+    const f=FileSystem.read_byte_buf_limited_large(svg,131072);Assert(f.ok&&V.Parse(f.data.AsString()).Error=="");
+    const art=FileSystem.join(dir,"test.svg");
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteTextNewAtomic(art,Art("<path fill='#ff00ab' d='M2 2H6V6H2Z'/>")),"ok")));
+    AssertEq(Out.Export("examples/ClockworkBird.spx",art,pngPath,"-",0.0,2),"");
+    const png=FileSystem.read_byte_buf_limited_large(pngPath,1048576);Assert(png.ok);
+    const img=Image.DecodePngRgba8(png.data,103680,1048576,100000000);
+    Assert(img.Ok&&img.Width==16&&img.Height==16);
+    AssertEq(img.Data[3],0);AssertEq(img.Data[(8*16+8)*4+2],171);
+    FileSystem.grant("delete");FileSystem.remove_all(dir);FileSystem.revoke("delete");
+}
+
+@Test
+fn SpineProjectMeshOrder(){
+    const src=new P.MeshSlot{Id:"Wing",Name:"Wing",AssetPath:"Wing",Vertices:[],Indices:[]};
+    for i in 0..9{
+        const u=((i%3) as float64)/2.0;const v=((i/3) as float64)/2.0;
+        src.Vertices.Push(new P.MeshVertex{U:u,V:v,Influences:[new P.MeshInfluence{BoneIndex:i,X:u,Y:v,WeightUnits:1000000}]});
+        if(i%3>0&&i>=3){
+            for k in [i-4,i-3,i-1,i-1,i-3,i]{src.Indices.Push(k);}
+        }
+    }
+    const mesh=Author.Grid(src);AssertEq(Author.Hull(mesh),8);
+    AssertEq(mesh.Vertices[8].Influences[0].BoneIndex,4);
+    const edges=Author.Edges(mesh);AssertEq(edges.Len(),32);
+    for i in 0..edges.Len(){Assert(edges[i]%2==0);}
+    for i in 0..src.Indices.Len(){AssertEq(mesh.Vertices[mesh.Indices[i]].Influences[0].BoneIndex,src.Indices[i]);}
+}

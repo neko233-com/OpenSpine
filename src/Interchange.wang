@@ -110,7 +110,7 @@ fn ShearJsonValue(m:Project.Model,clip:int32,bone:int32,axis:int32,time:float64)
 }
 // These belong only to the default skin, even when named overrides exist.
 // In particular a clipping mask is not a placeholder or a variant.
-fn IndependentAttachmentRows(m:Project.Model)->string{
+fn IndependentAttachmentRows(m:Project.Model,editor:bool)->string{
     var out="";const order=Project.AttachmentOrder(m);
     var firstSkin=true;var usedGroups: Map<string,bool> = Map.New();
     var seenSlots:Map<string,bool> = Map.New();for oi in 0..order.Len(){const item=order[oi];if(seenSlots.Has(item.Id)){continue;}seenSlots.Set(item.Id,true);
@@ -118,7 +118,12 @@ fn IndependentAttachmentRows(m:Project.Model)->string{
         if(gi>=0){const g=m.SlotGroups[gi];if(Project.SkinSlotIndex(m,g.Id)>=0||usedGroups.Has(g.Id)){continue;}usedGroups.Set(g.Id,true);
             if(!firstSkin){out+=",";}firstSkin=false;out+=Quote(g.Id)+r#":{"#;var firstMem=true;
             for k in 0..g.Members.Len(){const mid=g.Members[k];var rAt: int32 = -1;for q in 0..m.Slots.Len(){if(m.Slots[q].Id==mid){rAt=q;}}var mAt: int32 = -1;for q in 0..m.Meshes.Len(){if(m.Meshes[q].Id==mid){mAt=q;}}
-                if(rAt>=0){const r=m.Slots[rAt];if(!firstMem){out+=",";}firstMem=false;out+=Quote(mid)+r#":{"x":"#+Num(r.X)+r#","y":"#+Num(r.Y)+r#","rotation":"#+Num(r.Rotation)+r#","width":"#+Num(r.Width)+r#","height":"#+Num(r.Height)+r#","path":"#+Quote(r.AssetPath)+"}";}
+                if(rAt>=0){const r=m.Slots[rAt];
+                    // The editor uses the dimensions of each loose PNG. FX cells
+                    // are authored at half resolution, so persist their scale.
+                    var size=r#","width":"#+Num(r.Width)+r#","height":"#+Num(r.Height);
+                    if(editor){size=r#","scaleX":2,"scaleY":2,"width":"#+Num(r.Width/2.0)+r#","height":"#+Num(r.Height/2.0);}
+                    if(!firstMem){out+=",";}firstMem=false;out+=Quote(mid)+r#":{"x":"#+Num(r.X)+r#","y":"#+Num(r.Y)+r#","rotation":"#+Num(r.Rotation)+size+r#","path":"#+Quote(r.AssetPath)+"}";}
                 else if(mAt>=0){if(!firstMem){out+=",";}firstMem=false;out+=Quote(mid)+":"+AppendMeshAttachment(m,m.Meshes[mAt]);}
             }
             out+="}";
@@ -187,8 +192,12 @@ fn DeformAttachments(m:Project.Model,clip:int32)->string{
     }
     return out+"}";
 }
-pub fn ExportSpineJson(m:Project.Model)->string {
+pub fn ExportSpineJson(m:Project.Model)->string {return SkeletonJson(m,false);}
+// Only for the project tool's validated mesh + half-density FX profile.
+pub fn ExportEditorImport(m:Project.Model)->string {return SkeletonJson(m,true);}
+fn SkeletonJson(m:Project.Model,editor:bool)->string {
     var out=r#"{"skeleton":{"hash":"","spine":"4.3.26","x":0,"y":0,"width":0,"height":0},"bones":["#;
+    if(editor){out=r#"{"skeleton":{"spine":"4.2.43","fps":60,"images":"./images/"},"bones":["#;}
     for i in 0..m.Bones.Len(){
         const b=m.Bones[i];if(i>0){out+=",";}
         out+=r#"{"name":"#+Quote(b.Name);
@@ -265,7 +274,7 @@ pub fn ExportSpineJson(m:Project.Model)->string {
         if(m.ConstraintsRaw!="" && m.ConstraintsRaw.Len()>=2){const body=m.ConstraintsRaw.Substr(1,m.ConstraintsRaw.Len()-2).Trim();if(body.Len()>0){if(!firstConstraint){out+=",";}firstConstraint=false;out+=body;}}
         out+="]";
     }
-    const independent=IndependentAttachmentRows(m);
+    const independent=IndependentAttachmentRows(m,editor);
     if(m.Skins.Len()>0){
         out+=r#","skins":["#;
         for si in 0..m.Skins.Len(){const skin=m.Skins[si];if(si>0){out+=",";}out+=r#"{"name":"#+Quote(skin.Name)+r#","attachments":{"#;var firstRow=true;

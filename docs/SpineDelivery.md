@@ -1,5 +1,7 @@
 # 把 Atelier 角色交给游戏
 
+动画师继续制作时，请先看[兼容导出 .spine 工程](SpineProject.md)。本页只讲游戏运行时。
+
 日常角色直接用原画。默认不打额外的光，也不要求游戏接入自定义 Shader。用普通带透明度的骨骼材质，先检查原画轮廓、贴图边缘和动作。只有游戏确实需要昼夜切换、受击描边或场景光源时，才由宿主选配材质。
 
 ![星龙导出后的二进制网格回放，含前后层附件](Atelier/Spine43.gif)
@@ -25,9 +27,9 @@ sh tools/Spine43.sh build/dragon build/dragon-game skel --bake-fx
 | BlackEngine 的文件加载入口 | `skel` | Creature.skel、Creature.atlas、Atlas.png |
 | 上述任一格式带粒子 | 追加 `--bake-fx` | 再带同次生成的 Fx.png |
 
-把文件放在同一目录，区分大小写。按 Spine 4.3 加载，播放 `Idle`，开启循环。BlackEngine 的 `Runtime.Load` 识别 .skel 和 .json。直接传内存可用 `Runtime.Parse(data,"skel",atlasText)` 读取 .bytes。这个发布脚本的 .skel 和 .bytes 内容相同，都只含骨架主体。通用 CLI 的 .skel 另带 OpenSpine 往返扩展，交换时用 CLI 的 .bytes 或上述脚本。制作继续用 SPX，无需 .spine。有关目标运行时的数据版本和文件类型见 [Spine 导出手册](https://esotericsoftware.com/spine-export)和[运行时资源说明](https://en.esotericsoftware.com/spine-cpp)。
+把文件放在同一目录，区分大小写。按 Spine 4.3 加载，播放 `Idle`，开启循环。BlackEngine 的 `Runtime.Load` 识别 .skel 和 .json。直接传内存可用 `Runtime.Parse(data,"skel",atlasText)` 读取 .bytes。这个发布脚本的 .skel 和 .bytes 内容相同，都只含骨架主体。通用 CLI 的 .skel 另带 OpenSpine 往返扩展，交换时用 CLI 的 .bytes 或上述脚本。制作源文件保留 SPX。有关目标运行时的数据版本和文件类型见 [Spine 导出手册](https://esotericsoftware.com/spine-export)和[运行时资源说明](https://en.esotericsoftware.com/spine-cpp)。
 
-这是 Atelier 单页网格导出器。支持骨骼、绑定网格、裁切和本地变换关键帧，导出时转换到相对绑定姿势。需要在片尾留一个关键帧。多皮肤、约束、变形或染色等超出这个脚本的范围。一般 SPX 工程另见 [CLI](../README.md)，须按实际数据检查兼容子集。未验证商业编辑器往返。
+这是 Atelier 单页网格导出器。支持骨骼、绑定网格、裁切和本地变换关键帧，导出时转换到相对绑定姿势。需要在片尾留一个关键帧。多皮肤、约束、变形或染色等超出这个脚本的范围。一般 SPX 工程另见 [CLI](../README.md)，须按实际数据检查兼容子集。编辑器交付采用单独的 4.2.43 导入配置。
 
 ## 粒子怎么选
 

@@ -39,6 +39,14 @@ description: Develop or automate the OpenSpine Wang-native 2D skeleton editor an
    copy. A local ad hoc seal supplies no publisher identity or notarization.
    Ship only the NTFS-tested Windows MSI. Cross-host PE digests may differ.
 
+## Editable Spine handoff
+
+Use [SpineProject.sh](../../../docs/SpineProject.md) for the supported editor
+profiles. Keep SPX and SVG as authoring sources. Verify the actual .spine using
+the installed Spine Professional 4.2.43 and a second data-only export.
+Keep its relative images folder. Report --prepare as import data only.
+Use attachment keys for authored particles. Never run an external media exporter.
+
 ## Atelier game delivery
 
 For a generated Creature.spx follow [Spine delivery](../../../docs/SpineDelivery.md).

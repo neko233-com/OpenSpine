@@ -8,6 +8,7 @@
 
 | 任务 | 入口和约束 | 首选验证 |
 | --- | --- | --- |
+| 兼容导出 .spine、矢量绑定和粒子换帧 | [工程手册](SpineProject.md)，交付目录保留 images/，官方编辑器只做工程写入与数据回读 | Vector.test.wang、CheckSpineProject.wang |
 | Atelier 发布到普通 Spine 播放器 | [Spine43.sh 与 BlackEngine 验证](SpineDelivery.md)，仅导出受支持的单页网格，按需烘焙粒子 | verify-atelier.sh、VerifyBlackEngine.sh、CanvasTexture、Atelier |
 | 工作色彩空间与宿主对接 | [Gamma、Linear 与校准](ColorSpace.md)、[运行时](../runtime/src/ColorSpace.wang)。CLI 用 set-color-space，新建输出。MCP 用 openspine_set_color_space 的 path、output 和 space | ColorSpace、Tint、Atelier。核对 sRGB 图集和数值图不变、混合差异、复位与外部引擎证据 |
 | 单图四足和翼兽、粒子、深度、试镜 | [制作与验证](../examples/Atelier/README.md)、[原生参数](../runtime/src/Avatar.wang)、[粒子](../runtime/src/Particles.wang) | Atelier.test、verify-atelier.sh、Web 逐帧复位和 ParticleProbe |
@@ -103,8 +104,9 @@ python3 tools/VerifyVisualCli.py "$exe"
 5. 同一批功能完成后冻结源码，只执行一次完整双模式验收。在同一快照的隔离副本内运行下面两条命令，记录测试数、跳过、失败、平台、锁和编译器。失败先缩小到文件，修复后单独记录复测与冻结版本的差异。
 
 ```sh
-mkdir -p "$work/frozen/build"
+mkdir -p "$work/frozen/build" "$work/frozen/tools"
 cp -R src runtime storage tests examples wang.toml wang.lock "$work/frozen/"
+cp tools/Battle*.wang tools/Adaptive.wang tools/MotionRecipe.wang tools/Creature.wang tools/Matte.wang tools/SpineAuthor.wang "$work/frozen/tools/"
 (cd "$work/frozen" && wang test tests --strict -j 1)
 (cd "$work/frozen" && wang test tests --strict --native -j 1)
 ```
