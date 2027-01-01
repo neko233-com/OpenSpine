@@ -159,6 +159,22 @@ cover application submissions. Physical scanout, target phones, the full
 editor at 120 Hz, commercial runtime parity and GPU validation remain open.
 The installer receipts below refer to their original binaries.
 
+## Current native editor candidate
+
+The unified Apple ARM64 EditorMain was built once from exact source
+`9d2e9f972971edec77e0b34e679c2389ce111485` with the documented Wang 1.1.0
+stock compiler, CWANG=0. The 5,744,656-byte native binary has SHA-256
+`9e257e801ef0498ec762b85c82878fcd52faf8ede57512ee38c69ac77437eea3`.
+The [current-stock verifier](tools/VerifyCurrentStockEditor.py) passed
+eight tiny CLI/MCP controls with an empty executable search path:
+audit and plan equivalence, new-only relink apply, rejected wrong plan
+and existing output, unchanged source and PNG, post-relink digest,
+indexed inventory equivalence and stale generation rejection. Only
+the binary and its receipt remain in the ignored current candidate
+directory; build/test scratch was removed. This is a source-qualified
+native candidate, not a desktop window, installed application, new DMG
+or MSI, or cross-target release receipt. See [the exact build gate](docs/StockDesktop.md#current-unified-stock-candidate).
+
 ## Current installer delivery
 
 [MSI and DMG](docs/WindowsDistribution.md) are the only distribution formats.

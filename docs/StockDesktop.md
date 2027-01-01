@@ -47,6 +47,39 @@ evidence, unsupported inputs and regression commands, see the
 [agent guide](AgentGuide.md). The Windows receipts below apply to their
 original build. A cross-linked PE requires independent Windows execution.
 
+## Current unified stock candidate
+
+To qualify one clean current source snapshot (locked cache already
+installed), run the maintainer verifier:
+
+```sh
+python3 tools/VerifyCurrentStockEditor.py build/stock-mac/wang "$(git rev-parse HEAD)"
+```
+
+The verifier pins the official Apple ARM64 compiler SHA-256, checks the
+tracked source and lock before and after one CWANG=0 native unified build,
+then runs a 117-byte tracked original Wang-generated PNG fixture, a
+two-reference missing asset repair and a generation-pinned bone inventory
+through the actual CLI/MCP executable. Python only transports and checks
+bytes/JSON; it does not generate or decode media. An empty PATH prevents
+external tool fallback during the executable smoke. The scope is eight
+positive/refusal controls, not a comprehensive desktop regression.
+The new-only ignored candidate directory retains one binary and
+receipt; temporary build and fixture files are removed.
+
+The actual checkpoint used OpenSpine `9d2e9f972971edec77e0b34e679c2389ce111485`
+(tree `a12fb8fb70c47893be7c8a6e8fa00db10a37c854`), Wang compiler
+`dc88d44c4058109838ec7199960cabbd9400c867af90cddc46ca29cb2a273070`
+and root lock SHA `8df96a5db5ba7e69b6313ff03bbd064f0622b81937f73e24ab2d30d039bae16c`.
+Native output: 5,744,656 bytes,
+SHA-256 `9e257e801ef0498ec762b85c82878fcd52faf8ede57512ee38c69ac77437eea3`,
+receipt `177a206089712bbb124ad9b57d9fc40c85ddaf80e135b0a3426cfc88480cf8bd`.
+All eight smoke controls passed. This qualifies a packaging input, not
+a visible window, real keyboard/IME, installed application, DMG/MSI,
+Windows target or public release. Do not substitute this binary for the
+existing installer or change historical package pins without a new
+reviewed package and verification.
+
 ## Reproduce the build
 
 ```powershell
