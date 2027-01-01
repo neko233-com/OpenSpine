@@ -97,3 +97,76 @@ fn RawWindowsAndSameStampFallback(){
     AssertEq(a.Scan(3000002),"");Assert(a.Changed);AssertEq(page.NextAudit,0);
     Assert(!Pages.Matches(file,data));Assert(Pages.Matches(file,small));Clear(dir);
 }
+
+@Test
+fn HeldRangeReuseChecksShiftedSuffixAndTruncation(){
+    const dir=FileSystem.temp_dir("held-update");const path=dir+"/page";
+    const check=Pages.NewCompare();const spare=Bytes.New(200000);
+    const a=Bytes.New(196608);a[6]=42;a[65537]=99;a[196607]=55;
+    const b=Bytes.New(196621);b[6]=42;b[65540]=8;b[65550]=99;b[196620]=55;
+    const ha=Pages.Digest(a);const hb=Pages.Digest(b);
+    Assert(Pages.WriteNew(path,a));Assert(check.Refill(path,spare,0,a.Len(),ha));
+    Assert(check.MatchesPrefix(path,spare,a.Len()));Assert(!check.Matches(path,spare));
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufAtomic(path,b),"ok")));
+    Assert(check.Refill(path,spare,a.Len(),b.Len(),hb));
+    Assert(check.MatchesPrefix(path,spare,b.Len()));Assert(!check.MatchesPrefix(path,spare,a.Len()));
+    Assert(!check.Refill(path,spare,b.Len(),b.Len(),ha));
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufAtomic(path,a),"ok")));
+    Assert(!check.Refill(path,spare,b.Len(),b.Len(),hb));
+    Assert(check.Refill(path,spare,b.Len(),a.Len(),ha));Assert(check.MatchesPrefix(path,spare,a.Len()));
+    Assert(!check.Refill(path,spare,0,200001,ha));Assert(!check.MatchesPrefix(path,spare,-1));Clear(dir);
+}
+@Test
+fn ReplayedArtworkStillChecksOwnershipAndRecovery(){
+    const dir=FileSystem.temp_dir("watch-replay");const path=dir+"/Hero.spx";
+    const art=dir+"/Hair.png";const output=dir+"/Hero.page-0.png";
+    const marker=dir+"/Hero.openspine-hot.json";
+    AssertEq(P.Save(Actor(),path),"");Paint(dir+"/Eyes.png","abcdefff");Paint(art,"234567ff");
+    AssertEq(Hot.Configure(path,["packed-512","both","Hero"]).Error,"");
+    const w=Hot.NewWatch(path);w.Background=true;
+    Assert(w.Tick(0).Contains(r#""revisionReused":false"#));
+    const first=Sys.FsReadByteBuf(output);
+    Paint(art,"44556677");Assert(w.Tick(100000).Contains(r#""pageWrites":1"#));
+    const second=Sys.FsReadByteBuf(output);Assert(first!=second);
+    const committed=Sys.FsReadByteBuf(marker);
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufAtomic(output,b"external"),"ok")));
+    Paint(art,"234567ff");
+    Assert(w.Tick(200000).Contains("externally edited output"));
+    AssertEq(Sys.FsReadByteBuf(output),b"external");AssertEq(Sys.FsReadByteBuf(marker),committed);
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufAtomic(output,second),"ok")));
+    Assert(w.Tick(2000000).Contains(r#""revisionReused":true"#));
+    AssertEq(Sys.FsReadByteBuf(output),first);
+    Paint(art,"44556677");Assert(w.Tick(2200000).Contains(r#""packedPageEncodes":0"#));
+    AssertEq(Sys.FsReadByteBuf(output),second);AssertEq(Sys.FsReadByteBuf(marker),committed);
+    Paint(art,"445566aa");Assert(w.Tick(2400000).Contains(r#""revisionReused":false"#));
+    Assert(Sys.FsReadByteBuf(output)!=second);
+    AssertEq(Hot.Configure(path,["off"]).Error,"");Assert(w.Tick(4000000).Contains("disabled"));
+    Clear(dir);
+}
+@Test
+fn IdleDiskPollStillChecksAuthorityAndSettings(){
+    const dir=FileSystem.temp_dir("watch-authority");const path=dir+"/Hero.spx";
+    const model=Actor();AssertEq(P.Save(model,path),"");
+    Paint(dir+"/Eyes.png","334455ff");Paint(dir+"/Hair.png","789abcff");
+    AssertEq(Hot.Configure(path,["assets","binary","Hero"]).Error,"");
+    const w=Hot.NewWatch(path);w.Background=true;
+    Assert(w.Tick(0).Contains(r#""pageWrites":2"#));
+    AssertEq(w.Tick(50000),"");
+    model.Bones[1].X+=1;AssertEq(P.Save(model,path),"");
+    Assert(w.Tick(100000).Contains(r#""skeletonWrites":1"#));
+    const file=dir+"/Hero.openspine-hot.json";const initial=Sys.FsReadByteBuf(file);
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteTextNewAtomic(path+".psd.json","invalid"),"ok")));
+    Assert(w.Tick(150000).Contains(r#""ok":false"#));
+    AssertEq(Sys.FsReadByteBuf(file),initial);
+    FileSystem.grant("delete");FileSystem.remove(path+".psd.json");FileSystem.revoke("delete");
+    Paint(dir+"/Hair.png","8899aaff");
+    Assert(w.Tick(200000).Contains(r#""pageWrites":1"#));
+    const valid=Sys.FsReadByteBuf(file);Assert(valid!=initial);
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteTextNewAtomic(path+".session","live"),"ok")));
+    Paint(dir+"/Hair.png","abcdefcc");
+    Assert(w.Tick(250000).Contains("live"));AssertEq(Sys.FsReadByteBuf(file),valid);
+    FileSystem.grant("delete");FileSystem.remove(path+".session");FileSystem.revoke("delete");
+    AssertEq(w.Tick(300000),"");AssertEq(Sys.FsReadByteBuf(file),valid);
+    AssertEq(Hot.Configure(path,["off"]).Error,"");Assert(w.Tick(1500000).Contains("disabled"));
+    Clear(dir);
+}

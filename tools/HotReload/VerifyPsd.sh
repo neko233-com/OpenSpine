@@ -190,6 +190,9 @@ structure G 7 removed 202 false 1
 grep -Fq '"disabled":["202"]' structure.log
 [ "$fixed" = "$(identity Hero/Project.spx Game/Hero.json Game/Hero.bytes Game/Hero.atlas Hero/layer_303.png)" ]
 structure H 8 restored 202 false 1
+grep -Fq '"revisionReused":true' structure.log
+grep -Fq '"packedSourceDecodes":0' structure.log
+grep -Fq '"packedPageEncodes":0' structure.log
 grep -Fq '"disabled":[]' structure.log
 [ "$fixed" = "$(identity Hero/Project.spx Game/Hero.json Game/Hero.bytes Game/Hero.atlas Hero/layer_303.png)" ]
 [ "$restored" = "$(shasum -a 256 Hero/layer_202.png Game/Hero.page-0.png)" ]

@@ -128,6 +128,39 @@ request, late failure rollback and two competing publishers (exactly one
 success). Run `python3 tools/VerifyBatch.py <built-native-openspine>`.
 
 
+## Planning keyframe edits
+
+For a run of `set-key` and `set-step` operations, send one request in the
+intended order. The planner edits its private candidate and validates each
+step. A later edit cannot repair an invalid intermediate state. Updating a
+transform preserves existing step bits. Inserting a key starts with mask 0.
+Changing a mask requires an existing key. An intervening operation such as
+a bone rename starts a new run, so use the new identity for following edits.
+
+The planner reserves space for new key rows and a possible SPX/6 mask on
+every existing key. Close to the byte or line limit, it keeps the full
+per-operation SPX round trips. Every successful plan still passes final
+encoding, decoding and the same review digest checks.
+
+[BatchTimingProbe](../tests/BatchTimingProbe.wang) uses a 19,702-byte synthetic
+SPX with 259 keys. The 64 operations replace 16 keys, add 16 keys and set
+32 masks. The probe checks the plan hash against the previous planner.
+On macOS ARM64 with Wang 1.1.0 and `CWANG=0`, median `Batch.Plan` time over
+three native runs fell from 345.00 ms at `014179a` to 11.98 ms. Median
+peak process RSS fell from 378.50 MB to 12.06 MB. Planning time excludes
+startup, fixture creation, disk publication and editor refresh. The memory
+measurement includes the whole process. These figures apply to this fixture.
+
+```sh
+set -eu
+export CWANG=0
+mkdir -p build
+work=$(mktemp -d "$PWD/build/key-plan.XXXXXXXX")
+trap 'rm -r -- "$work"' EXIT
+wang build tests/BatchTimingProbe.wang -o "$work/probe"
+PATH=/nonexistent /usr/bin/time -l "$work/probe/openspine"
+```
+
 ## Live Dev review and one history entry (native macOS gate)
 
 The stock desktop Agent button reads only an adjacent request after an

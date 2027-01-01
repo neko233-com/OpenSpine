@@ -107,3 +107,23 @@ MCP 工具 `openspine_configure_export` 的参数为 `path` 和 `options`。后�
 - 配置是最多 16 KiB 的 UTF-8 严格 JSON。需要 1–8 个目标，每个 stem 最多 1024 字节。缺字段、重复字段、未知字段、非布尔开关或不可读的配置都会停止导出并返回错误。配置命令不会替换无效文件。有效设置采用单文件原子更新，多人修改同一份设置时请协调写入顺序。
 - 原画路径按 SPX 附件记录定位。引擎端的 `.atlas` 通过同目录页名引用 PNG，可整体移动。不要将输出页设为输入原画，也不要把一个目标的 `.atlas`、`.page-0.png` 等文件路径用作另一个目标的目录。
 - SPX 仍是可编辑源，`.opfx`、SVG、原画等配套资源独立维护。自动导出使用 [Spine 4.3 交换子集](SpineProject.md)。配置、协作历史和原生扩展不会写入便携二进制。
+
+## 持续换图
+
+在共同工作目录中启动一个监视器，可同时指定多个 SPX。先用 `export-settings` 确认它们各自指向独立的目标。下面两种入口任选一种。
+
+```sh
+CWANG=0 OPENSPINE_WATCH_MIB=384 sh tools/HotReload/Watch.sh build/editor/openspine 100 Source/Hero.spx Source/Pet.spx
+```
+
+```powershell
+$env:CWANG = '0'
+$env:OPENSPINE_WATCH_MIB = '384'
+pwsh -NoProfile -File tools/HotReload/Watch.ps1 build/editor/openspine.exe 100 Source/Hero.spx Source/Pet.spx
+```
+
+脚本只负责调度。Wang 命令 `watch-exports-window WORK_MIB INTERVAL_MS INPUT.spx [MORE.spx ...]` 允许 1 至 2048 MiB，脚本默认 384。每个工程首次轮询单独预热，之后按检查次数、源图数、发布的页尺寸、压缩数据和失败重试估算工作量。达到预算后停止派发，等待已经开始的任务结束，再以 75 退出。脚本只为该退出码重启监视器。其他退出码原样返回。预算独立于合图缓存上限，无法限制单次冷发布或进程的实际 RSS。
+
+换进程后会冷启动。此时引擎保留最后一份有效资源，重新检查源文件后继续发布。换代期间多次保存可能合并为最终状态。直接运行 `watch-exports`、桌面窗口和引擎不会自动重启。需要固定进程测量时使用[连续换图验收](VerifySoak.md)。
+
+磁盘工程不超过 64 KiB 且未关联 PSD 或协作会话时，空闲轮询直接对照已核验的 SPX 和配置字节。检测到任何变化、上次出错或到了周期审计时间，恢复完整检查。已缓存且不超过 256 KiB 的源图每次轮询可直接比较字节，每次合计最多 512 KiB。缓存未命中、图片更大或本轮额度不足时继续执行前述轮查。同大小、同修改时间的替换仍会被识别。

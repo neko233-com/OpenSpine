@@ -9,7 +9,7 @@
 | 任务 | 入口和约束 | 首选验证 |
 | --- | --- | --- |
 | 关联 PSD 和自动合图 | [按图层 ID 增量刷新](PsdSync.md)、[绑定姿势与换装](PsdRig.md)、[合图上限与实测](AtlasPack.md)、[实绘图集探针](HotArtProbe.md)、[两工程联调](VerifyPsd.md) | PsdIncremental、PsdSync、PsdRig、PsdWatch、HotPack、HotPacked。改色对比 SPX 字节，移动对比绑定坐标与引擎 UV，删除和恢复核对透明图及动画 |
-| 多窗口和引擎联调 | [桌面开关](EditorExport.md)、[相对路径和 MCP](HotConfig.md)、[自动图集](HotAtlas.md)、[提交标志](HotPublish.md)、[BlackEngine 实例](EngineReload.md)、[异步合图验收](VerifyAsync.md) | HotConfig、HotAtlas、HotPublish、HotInputs、HotExport、HotPatch、EditorBackground、EditorExport、EditorWatch。用[多工程验收](VerifyAssets.md)核对独立换图与共享原画 |
+| 多窗口和引擎联调 | [桌面开关](EditorExport.md)、[相对路径和 MCP](HotConfig.md)、[自动图集](HotAtlas.md)、[提交标志](HotPublish.md)、[BlackEngine 实例](EngineReload.md)、[异步合图验收](VerifyAsync.md)、[连续换图和内存](VerifySoak.md) | HotConfig、HotAtlas、HotPublish、HotInputs、HotExport、HotPatch、EditorBackground、EditorExport、EditorWatch。用[多工程验收](VerifyAssets.md)核对独立换图与共享原画 |
 | PSD 与 Cubism 输入 | [逐层 PNG 和网格](PsdLayers.md)、[清单和组合导入](CubismModel.md)、[MOC3 局部修改](Moc3.md) | PsdLayers、CubismModel、Moc3。核对透明通道、引用摘要、顶点与局部形变 |
 | 同机协作 | [会话协议](SharedSession.md)、[桌面审阅](EditorLive.md)。连接文件含密钥 | SharedSession、LocalSession、EditorLive。分开验证版本冲突、事件和完成保存 |
 | GPU 观察 | [离屏 Metal](GpuObservation.md) 或 [WebGPU 单网格](WebGpuObservation.md) | 独立 GPU 入口、WebGpuObservation、回读和绘制边界 |
@@ -52,7 +52,7 @@ wang get . --reachable \
   --install Presentation --commit cb86c5af4fd1cae878ac7fc9d0466a6e9d8be2cd \
   --install ByteCodec --commit e5fda831df8bcdfb8f518cdf58fb2223ad042fce \
   --install WangJson --commit 773cb30ac82968053c8108b3193bffce6f522b84 \
-  --install Image --commit 476005dbf264b7ee791600ead37e4d32ed4c825d \
+  --install Image --commit 04f2911c46b94f5519b8ca499b9fa8a006e72003 \
   --install Av --commit 4cac3997b17d9862e779b0392f14752e440ae10b
 ```
 

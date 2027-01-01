@@ -1,4 +1,4 @@
-// Only paths and hashes survive a poll. File stamps are hints. A rotating
+// The watcher may supply a bounded compressed-source depot. A rotating
 // audit catches same-size edits on filesystems with coarse timestamps.
 import "./HotAtlas.wang" as Atlas;
 import "./HotPageFile.wang" as Sheets;
@@ -48,7 +48,8 @@ pub class Inputs {
     pub fn Accept(){
         for i in 0..self.Pages.Len(){self.Pages[i].Published=self.Pages[i].Digest.AsBytes().AsString();}
     }
-    pub fn Scan(now:int64)->string{
+    pub fn Scan(now:int64)->string{return self.ScanUsing(now,Sheets.NewDepot());}
+    pub fn ScanUsing(now:int64,files:Sheets.Depot)->string{
         self.Changed=false;self.Invalidated=[];
         if(self.Pages.Len()==0){return "";}
         const audit=self.Next;var count=0;
@@ -65,18 +66,33 @@ pub class Inputs {
             var gap=1000000/self.Pages.Len();if(gap<125000){gap=125000;}
             self.NextCheck=now+gap;
         }
-        var total:int64=0;var hashes="";
+        var total:int64=0;var hashes="";var tiny=524288;
+        var changed=self.Key=="";
         for i in 0..self.Pages.Len(){
-            const page=self.Pages[i];const stamp=Stamp(page.Path);
+            const page=self.Pages[i];
+            if(page.Size>0&&page.Size<=262144&&page.Size<=tiny&&page.Digest==page.Published&&page.Stamp!=""){
+                tiny-=page.Size as int32;
+                const at=files.Find(page.Path,page.Digest);
+                if(at>=0&&files.Check.Matches(page.Path,files.Entries[at].Data)){
+                    total+=page.Size;
+                    if(total>33554432){return "aggregate source PNG budget exceeded";}
+                    continue;
+                }
+                if(at>=0){page.Stamp="";}
+            }
+            const stamp=Stamp(page.Path);
             if(stamp=="!"||stamp=="-"){return "missing or unsafe source PNG: "+page.Path;}
             if(stamp!=page.Stamp||(now>=page.NextAudit&&(i+self.Pages.Len()-audit)%self.Pages.Len()<count)){
                 var limit=33554432-total;if(limit>8388608){limit=8388608;}
                 const size=Json.AsI64(Json.Get(Json.Get(Sys.FsStat(page.Path,false),"value"),"size"));
                 if(size<1||size>limit){return "PNG read or input budget failed: "+page.Path;}
-                const hash=Sheets.Audit(page.Path,size);
+                const id=files.Get(page.Path,size);
+                if(id<0||files.Entries[id].Data.Len()!=size){return "unreadable or unstable PNG: "+page.Path;}
+                const hash=files.Entries[id].Hash;
                 if(hash.Len()!=64||Stamp(page.Path)!=stamp){
                     return "empty or unstable PNG: "+page.Path;
                 }
+                if(page.Digest!=hash){changed=true;self.Key="";}
                 page.Stamp=stamp;page.Digest=hash;page.Size=size;
                 // Only the same-stamp fallback is paced. Changed metadata
                 // and explicit PSD invalidations always bypass this deadline.
@@ -87,9 +103,11 @@ pub class Inputs {
             if(page.Published!=""&&page.Published!=page.Digest){
                 self.Invalidated.Push(page.Path.AsBytes().AsString());
             }
-            hashes+=page.Digest;
         }
-        self.Changed=self.Key!=hashes;self.Key=hashes;
+        if(changed){
+            for i in 0..self.Pages.Len(){hashes+=self.Pages[i].Digest;}
+            self.Changed=self.Key!=hashes;self.Key=hashes;
+        }
         return "";
     }
 }

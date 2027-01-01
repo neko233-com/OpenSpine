@@ -6,6 +6,8 @@
 
 [联调适配器](../tools/HotReload/Watcher.wang)对 262,144 像素及以上的页启用独立的 WangImage 行缓存。收到完整标准 PNG 后仍校验文件摘要，再用已验证的行恢复像素。压缩块相同且预测上下文相同才可复用。普通编码按需完整解码，所有页与最终提交文件一致后才切换显示。用 `OPENSPINE_PACK_TRACE=1` 运行 relay 时可看 `decodedRows`、`reusedRows` 和 `pollUs`。见[多工程验收](VerifyAsync.md)。
 
+每页追踪两份最近的压缩数据，按订阅限制保留容量。命中旧摘要仍会分块核对磁盘内容。新画面优先覆盖备用缓冲，解码只接受文件的有效长度。小页可复用本订阅已解码的像素。每份订阅独立验证文件，确认整批页面和提交标志后才把结果复制到同尺寸的活动纹理。损坏的候选文件不能污染正在播放的像素。见[连续换图验收](VerifySoak.md)。
+
 桌面读取端的历史行保留额外的压缩数据和 RGBA 副本。8192 方页仅这一份像素缓存就占 256 MiB，还需活跃纹理和更新期间的临时像素。移动设备请按实际内存和最大纹理尺寸选择更小的页，内存敏感的单次读取可直接使用无状态解码。
 
 ## 准备
@@ -45,7 +47,7 @@ build/reader/relay 600 Game/Assets/Hero json Run Game/Assets/Fox bytes -
 | --- | --- |
 | `atlasPages`、`regions` | BlackEngine 实际读到的图集页数和命名区域数 |
 | `decodedBytes` | 本订阅自动载入的直通 Alpha RGBA8 字节数。手工图集为 0。未计压缩文件、更新时的暂存、窗口副本和 GPU 存储 |
-| `pageDecodes`、`reusedDecodes` | 最近成功换代时实际解码、复用同目标其他订阅解码结果的页数。沿用自己已有的页面时两者都不增加 |
+| `pageDecodes`、`reusedDecodes`、`cachedDecodes` | 最近成功换代时新解码、复用同目标其他订阅、恢复本订阅已解码小页的页数。沿用当前未变页面时三者均不增加 |
 | `surfaces`、`textureSwitches` | 当前姿势含三角形的表面数，以及相邻表面之间切换贴图页的次数。首次绑定不计入 |
 | `drawRuns` | 按引擎绘制顺序，连续使用相同页面和混合模式的段数。游戏材质或裁剪还可能拆批 |
 | `firstU`、`firstV` | 首个绘制表面的第一个顶点在整张贴图中的 UV，原点为左上角 |

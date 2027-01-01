@@ -32,3 +32,44 @@ fn InvalidLaterOperationRejectsEntireCandidateAndDuplicateAliases(){
 fn KeyClipBoneCreationAndExactCurveIdentity(){
     const source=Project.Encode(Project.NewSample());const req=Request(source,r#"{"op":"add-bone","name":"Extra","parent":"Wing","x":10,"y":0,"rotation":0,"length":5},{"op":"add-clip","name":"Idle","duration":1},{"op":"set-key","clip":"Idle","bone":"Extra","timeHex":"0000000000000000","x":10,"y":0,"rotation":0},{"op":"set-key","clip":"Idle","bone":"Extra","time":1,"x":20,"y":0,"rotation":90},{"op":"set-curve","clip":"Idle","bone":"Extra","time":0,"channel":"x","x1":0.25,"y1":10,"x2":0.75,"y2":20},{"op":"move-key","clip":"Flap","bone":"Wing","time":0.5,"to":0.6},{"op":"set-clip","clip":"Idle","name":"IdleLoop","duration":1}"#);const p=Batch.Plan(source,req);Assert(p.Ok);AssertEq(p.Operations.Len(),7);const read=Project.Decode(p.ModelText);Assert(read.Ok);AssertEq(read.Value.Bones.Len(),4);AssertEq(read.Value.Clips[1].Name,"IdleLoop");AssertEq(read.Value.Curves.Len(),1);AssertEq(read.Value.Clips[0].Keys[1].Time,0.6);
 }
+@Test
+fn KeyRunsMatchSequentialEditsAcrossGuidAndNameChanges(){
+    const ids=Edit.EnableBoneGuids(Project.NewSample());Assert(ids.Ok);
+    const source=Project.Encode(ids.Value);const wing=Project.BoneGuid(ids.Value,1);
+    const put=r#"{"op":"set-key","clip":"Flap","boneGuid":""#+wing+r#"","timeHex":"3fd0000000000000","x":13,"y":1,"rotation":2}"#;
+    const mask=r#"{"op":"set-step","clip":"Flap","bone":"Wing","time":0.25,"mask":5}"#;
+    const rename=r#"{"op":"rename-bone","bone":"Wing","name":"Fin"}"#;
+    const replace=r#"{"op":"set-key","clip":"Flap","bone":"Fin","time":0.25,"x":44,"y":4,"rotation":9}"#;
+    const request=Request(source,put+","+mask+","+rename+","+replace);
+    const plan=Batch.Plan(source,request);Assert(plan.Ok);AssertEq(plan.Operations.Len(),4);
+    const a=Edit.SetKey(ids.Value,0,1,0.25,13.0,1.0,2.0);Assert(a.Ok);
+    const b=Edit.SetStepMask(a.Value,0,1,0.25,5);Assert(b.Ok);
+    const c=Edit.RenameBoneGuid(b.Value,wing,"Wing","Fin");Assert(c.Ok);
+    const d=Edit.SetKey(c.Value,0,1,0.25,44.0,4.0,9.0);Assert(d.Ok);
+    AssertEq(plan.ModelText,Project.Encode(d.Value));AssertEq(plan.ResultSha256,Crypto.Sha256(plan.ModelText));
+    AssertEq(Project.Encode(ids.Value),source);
+}
+@Test
+fn RejectInvalidIntermediateKeysEvenIfLaterRepaired(){
+    const curve=Edit.SetCurve(Project.NewSample(),0,1,0.0,0,0.25,10.0,0.75,20.0);Assert(curve.Ok);
+    const source=Project.Encode(curve.Value);
+    const start=r#"{"op":"set-key","clip":"Flap","bone":"Wing","time":1,"x":35,"y":5,"rotation":42},"#;
+    const conflict=r#"{"op":"set-step","clip":"Flap","bone":"Wing","time":0,"mask":1}"#;
+    const reset=r#"{"op":"set-step","clip":"Flap","bone":"Wing","time":0,"mask":0}"#;
+    const invalid=Batch.Plan(source,Request(source,start+conflict+","+reset));
+    Assert(!invalid.Ok);AssertEq(invalid.FailedIndex,1);AssertEq(invalid.ModelText,"");
+    AssertEq(invalid.Error,Edit.SetStepMask(curve.Value,0,1,0.0,1).Error);
+    const split=r#"{"op":"set-key","clip":"Flap","bone":"Wing","time":0.25,"x":35,"y":5,"rotation":12}"#;
+    const denied=Batch.Plan(source,Request(source,start+split));
+    Assert(!denied.Ok);AssertEq(denied.FailedIndex,1);AssertEq(denied.Operations.Len(),0);
+    AssertEq(denied.Error,Edit.SetKey(curve.Value,0,1,0.25,35.0,5.0,12.0).Error);
+    const missing=r#"{"op":"set-step","clip":"Flap","bone":"Wing","time":0.25,"mask":4}"#;
+    AssertEq(Batch.Plan(source,Request(source,missing)).Error,"unknown key");
+    const ik=Edit.SetIk(Project.NewSample(),"Aim",1,2,20.0,10.0,1);Assert(ik.Ok);
+    const chain=Project.Encode(ik.Value);
+    const move=r#"{"op":"set-key","clip":"Flap","bone":"Feather","time":0,"x":42,"y":0,"rotation":0}"#;
+    const repair=r#"{"op":"set-key","clip":"Flap","bone":"Feather","time":0,"x":65,"y":0,"rotation":42}"#;
+    const broken=Batch.Plan(chain,Request(chain,start+move+","+repair));
+    Assert(!broken.Ok);AssertEq(broken.FailedIndex,1);AssertEq(broken.ModelText,"");
+    AssertEq(broken.Error,Edit.SetKey(ik.Value,0,2,0.0,42.0,0.0,0.0).Error);
+}

@@ -20,6 +20,8 @@ sh tools/OpenProjects.sh openspine Art/Hero.spx Art/Pet.spx
 
 桌面编辑器和 `watch-exports` 在后台合图。布局不变时，仅重绘有变化的区域和边缘。用仓库中的四张[角色原画](docs/HotArtProbe.md)制作 8192 方页，替换 252×252 贴片时，写入端和读取端均复用 7936 行。另一个工程在大页首次打包期间已完成[双格式热重载](docs/VerifyAsync.md)。
 
+长时间换图可用 [Watch.sh 或 Watch.ps1](docs/HotConfig.md#持续换图) 监视多个工程。发布进程达到工作预算后，先完成在途任务再重启，引擎继续播放最后一次通过校验的版本。[连续换图验收](docs/VerifySoak.md) 分开记录新画面、撤销重做和各进程内存。
+
 从 PSD 新建工程时，运行 `openspine import-psd-linked Art/Kite.psd Art/Kite 64`。打开 `Art/Kite/Project.spx` 或运行 `openspine watch-exports 200 Art/Kite/Project.spx` 即可监听原画。带稳定 ID 的图层新增时自动创建附件，移动和缩放会同步到各皮肤，保留骨骼、网格拓扑、权重、形变和动画。删除时用透明图保留绑定，恢复相同 ID 就能沿用原动画。已有拆层工程可[补建关联](docs/PsdSync.md)。参见 [BlackEngine 双工程验收](docs/VerifyPsd.md)和 [4096、8192 图集实测](docs/AtlasPack.md)。
 
 在工具栏 **Export** 中打开 **Export on save** 和 **Atlas + PNGs**。每个目标可单独选择 **JSON**、**Binary (.bytes)** 或两者。再打开 **Preview edits**，编辑停下 350 毫秒后，当前窗口会发布尚未保存的骨骼和动画改动。SPX 仍由你保存。

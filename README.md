@@ -24,6 +24,8 @@ sh tools/OpenProjects.sh openspine Art/Hero.spx Art/Pet.spx
 
 The editor and `watch-exports` pack in the background. With a stable layout they redraw changed regions and their padded edges. In the [illustration benchmark](docs/HotArtProbe.md), replacing a 252×252 tile on an 8192² page reused 7936 rows at both ends. [A second project](docs/VerifyAsync.md) refreshed in BlackEngine during the first project's initial pack.
 
+For long CLI sessions, [Watch.sh and Watch.ps1](docs/HotConfig.md#持续换图) let the publisher finish pending jobs and restart after a configurable amount of work. The game keeps its last valid frame. The [continuous reload checks](docs/VerifySoak.md) distinguish a new painting from undoing an edit and track memory per process.
+
 To start from layered artwork, run `openspine import-psd-linked Art/Kite.psd Art/Kite 64` and open `Art/Kite/Project.spx` or run `openspine watch-exports 200 Art/Kite/Project.spx`. For layers with stable IDs, the watcher adds new attachments and follows moves and resizes across skins. It keeps bones, topology, weights, deformations and animation. Deleting a layer turns its PNG transparent so restoring the same ID recovers the binding. [Atlas benchmarks](docs/AtlasPack.md) cover first publication and bone-only edits at 4096 and 8192. See [linking an existing rig](docs/PsdSync.md) and the [two-project PSD test](docs/VerifyPsd.md).
 
 In **Export**, enable **Export on save** and **Atlas + PNGs**. Choose JSON, binary or both for each target. Enable **Preview edits** to publish unsaved bone and animation edits after a 350 ms pause. Save the SPX separately.

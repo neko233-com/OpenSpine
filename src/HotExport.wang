@@ -135,13 +135,39 @@ pub fn Release(handle:int64)->bool{
     if(handle<0){return true;}return Json.AsBool(Json.Get(Sys.FsUnlock(handle),"ok"));
 }
 
+// Idle hint only. Close real sidecars immediately, and send every
+// error except a missing file through the normal status/authority checks.
+fn MissingSidecar(path:string)->bool{
+    const opened=FileSystem.open_byte_reader(path);
+    const absent:Result<int64,string> = Result.Error("NotFound");
+    if(opened==absent){return true;}
+    const h=Result.UnwrapOr(opened,0 as int64);
+    if(h>0){FileSystem.close_byte_reader(h);}
+    return false;
+}
 pub class Watch {
     Path:string;LastStamp:string;LastInput:string;NextAudit:int64;LastError:string;
     Background:bool;Trace:bool;
+    private Known:[Config.Config];private Revision:string;private Disk:string;private DiskHash:string;
+    fn RefreshSettings(path:string,reviewed:string){
+        if(reviewed!=""&&self.Revision==reviewed&&self.Known.Len()>0&&
+           Config.FileState(path+".export.json")==1&&Config.ParentsSafe(path)&&Config.FileState(path)==1&&
+           self.Cache.SettingsRevision(path)==reviewed){return;}
+        self.Known=[];self.Revision="";
+        const c=Config.ReadBound(path,reviewed);self.Known.Push(c);
+        if(c.Error==""&&c.Present){self.Revision=reviewed.AsBytes().AsString();}
+    }
     Inputs:Art.Inputs;Layers:PSD.Monitor;Suspended:string;Cache:Publish.Cache;
     fn Notice(error:string,report:string)->string{
         if(error!=""&&self.LastError==error){return "";}
         self.LastError=error.AsBytes().AsString();
+        if(error==""&&self.Layers.Text==""&&report!=""){
+            // Envelope the canonical JSON from our own publisher directly.
+            var clock="";
+            if(self.Trace){clock=r#","timeUs":"#+ToString(Time.NowUs());}
+            return r#"{"ok":true,"project":"#+Json.Stringify(Json.FromString(self.Path))+
+                r#","result":"#+report+clock+"}";
+        }
         const obj=Json.Object();Json.Set(obj,"project",Json.FromString(self.Path));
         Json.Set(obj,"ok",Json.FromBool(error==""));
         if(self.Trace){Json.Set(obj,"timeUs",Json.FromI64(Time.NowUs()));}
@@ -159,6 +185,21 @@ pub class Watch {
     }
     pub fn PollBound(now:int64,mode:string,snapshot:string,identity:string,authority:string)->string{
         const path=self.Path;const cfg=path+".export.json";
+        // Only skip an unchanged poll. A single difference, an expired
+        // audit or a previous error must take the regular authority path.
+        if(mode=="disk"&&self.Background&&self.LastStamp.StartsWith("disk:")&&
+           self.LastError==""&&self.Suspended==""&&self.Layers.Path==""&&
+           self.DiskHash!=""&&self.Revision!=""&&self.Inputs.Source==self.DiskHash&&
+           now<self.NextAudit&&self.Disk.Len()<=65536){
+            if(MissingSidecar(path+".session")&&MissingSidecar(path+".psd.json")&&
+               self.Cache.SameDiskInputs(path,self.DiskHash,self.Revision)){
+                self.Layers.Files=[];self.Layers.Text="";self.Layers.Rig="";
+                const issue=self.Inputs.ScanUsing(now,self.Cache.Pages.Files);
+                if(issue==""&&!self.Inputs.Changed&&self.Inputs.Invalidated.Len()==0){return "";}
+            }
+            // Recheck on the ordinary path after PSD and session checks.
+            self.LastStamp="";
+        }
         var stamp=mode+":"+Art.Stamp(cfg)+"/"+Art.Stamp(path+".session");
         const preview=mode=="preview"||mode=="draft";
         const memory=mode=="live"||preview;
@@ -175,7 +216,7 @@ pub class Watch {
         }
         var scanned=false;
         if(stamp==self.LastStamp&&now<self.NextAudit){
-            const issue=self.Inputs.Scan(now);
+            const issue=self.Inputs.ScanUsing(now,self.Cache.Pages.Files);
             if(issue!=""){return self.Notice(issue,"");}
             if(!self.Inputs.Changed){return "";}
             scanned=true;
@@ -187,10 +228,10 @@ pub class Watch {
             reviewed=identity.Substr(0,64);
         }
         if(self.Background&&reviewed==""&&Config.FileState(cfg)==1){
-            reviewed=Config.Revision(path);
+            reviewed=self.Cache.SettingsRevision(path);
             if(reviewed==""){return self.Notice("unreadable export settings","");}
         }
-        const c=Config.ReadBound(path,reviewed);
+        self.RefreshSettings(path,reviewed);const c=self.Known[0];
         if(c.Error!=""){self.Inputs.Reset();return self.Notice(c.Error,"");}
         if(self.Background&&c.Present&&reviewed==""){return self.Notice("export settings changed during poll","");}
         const structural=self.Layers.Rig!=""||(self.Layers.Text!=""&&Json.AsBool(Json.Get(Json.Parse(self.Layers.Text),"rigChanged")));
@@ -201,9 +242,17 @@ pub class Watch {
         }
         var text=snapshot;
         if(!memory||self.Layers.Rig!=""){
-            const raw=FileSystem.read_byte_buf_limited(path,1048576);
-            if(!raw.ok||Utf8.first_error(raw.data)>=0){return self.Notice("unreadable SPX","");}
-            text=raw.data.AsString();
+            if(self.Background&&self.DiskHash!=""&&self.Cache.DiskMatches(path,self.DiskHash)){
+                text=self.Disk;
+            }else{
+                const raw=FileSystem.read_byte_buf_limited(path,1048576);
+                if(!raw.ok||Utf8.first_error(raw.data)>=0){return self.Notice("unreadable SPX","");}
+                text=raw.data.AsString();
+                if(self.Background){
+                    self.Disk=raw.data.AsString();self.DiskHash=Crypto.Sha256(text);
+                    self.Cache.BindDisk(text);
+                }
+            }
             if(self.Layers.Rig!=""&&Crypto.Sha256(text)!=self.Layers.Rig){
                 return self.Notice("SPX changed during linked refresh","");
             }
@@ -231,7 +280,7 @@ pub class Watch {
                 scanned=false;
             }
             if(!scanned){
-                const issue=self.Inputs.Scan(now);if(issue!=""){return self.Notice(issue,"");}
+                const issue=self.Inputs.ScanUsing(now,self.Cache.Pages.Files);if(issue!=""){return self.Notice(issue,"");}
             }
         }else{self.Inputs.Reset();}
         const key=revision+self.Inputs.Key;
@@ -250,7 +299,7 @@ pub class Watch {
             for i in 0..self.Inputs.Pages.Len(){
                 const page=self.Inputs.Pages[i];
                 self.Cache.Art.Pages.Push(new Art.Page{Path:page.Path.AsBytes().AsString(),
-                    Stamp:page.Stamp.AsBytes().AsString(),Digest:"",Published:"",Size:page.Size,NextAudit:0});
+                    Stamp:page.Stamp.AsBytes().AsString(),Digest:page.Digest.AsBytes().AsString(),Published:"",Size:page.Size,NextAudit:0});
             }
         }
         if(self.Trace){
@@ -265,7 +314,7 @@ pub class Watch {
     }
 }
 pub fn NewWatch(path:string)->Watch{
-    return new Watch{Background:false,Trace:false,Path:path.AsBytes().AsString(),LastStamp:"",LastInput:"",NextAudit:0,LastError:"",Inputs:Art.Create(),Layers:PSD.Create(),Suspended:"",Cache:Publish.NewCache(true)};
+    return new Watch{Disk:"",DiskHash:"",Known:[],Revision:"",Background:false,Trace:false,Path:path.AsBytes().AsString(),LastStamp:"",LastInput:"",NextAudit:0,LastError:"",Inputs:Art.Create(),Layers:PSD.Create(),Suspended:"",Cache:Publish.NewCache(true)};
 }
 
 // One watch per native task. Only immutable snapshots, scalar fields and
@@ -277,6 +326,18 @@ fn RunWorker(inbox:Channel<string>,outbox:Channel<string>,cancel:Channel<int>,ga
     while(true){
         const action=inbox.Receive();if(action=="quit"){return;}
         if(action=="drop"){watch.Cache.Reset();outbox.Send(r#"{}"#);continue;}
+        if(action=="disk"||action=="cycle"){
+            const line=watch.PollBound(Time.NowUs(),"disk","","","disk");
+            var cost="";
+            if(action=="cycle"){
+                // Charge inspections even on failures or unchanged results.
+                var n:int64=65536+8192*watch.Inputs.Pages.Len();
+                if(watch.LastError!=""){n+=16777216;}
+                else if(line!=""){n+=watch.Cache.Cost;}
+                cost=ToString(n)+"|";
+            }
+            outbox.Send(cost+ToString(watch.Cache.Memory())+"|"+line);continue;
+        }
         const header=Json.Parse(action);
         const mode=Json.AsString(Json.Get(header,"mode"));
         const identity=Json.AsString(Json.Get(header,"id"));
@@ -285,7 +346,7 @@ fn RunWorker(inbox:Channel<string>,outbox:Channel<string>,cancel:Channel<int>,ga
         if(mode=="preview"||mode=="draft"){text=inbox.Receive();}
         const line=watch.PollBound(Time.NowUs(),mode,text,identity,revision);
         const msg=Json.Object();
-        Json.Set(msg,"bytes",Json.FromI64(watch.Cache.Pages.Memory()));
+        Json.Set(msg,"bytes",Json.FromI64(watch.Cache.Memory()));
         if(line!=""){Json.Set(msg,"line",Json.FromString(line));}
         if(mode!="disk"){
             const files=Json.Array();
@@ -301,14 +362,14 @@ fn RunWorker(inbox:Channel<string>,outbox:Channel<string>,cancel:Channel<int>,ga
 }
 pub class Worker {
     private Inbox:Channel<string>;private Outbox:Channel<string>;private Cancel:Channel<int>;private Handle:Task;
-    Busy:bool;Closed:bool;Mode:string;Due:int64;Used:int64;Memory:int64;
+    Busy:bool;Closed:bool;Mode:string;Due:int64;Used:int64;Memory:int64;Charge:int64;Warmed:bool;
     pub fn Request(mode:string,text:string,identity:string,revision:string)->bool{
         if(self.Busy||self.Closed||self.Handle.IsDone()){return false;}
         if(self.Cancel.Len()>0){self.Cancel.Receive();}
-        const h=Json.Object();Json.Set(h,"mode",Json.FromString(mode));
-        Json.Set(h,"id",Json.FromString(identity));Json.Set(h,"revision",Json.FromString(revision));
-        if(mode=="drop"){self.Inbox.Send("drop");}
+        if(mode=="disk"||mode=="cycle"||mode=="drop"){self.Inbox.Send(mode);}
         else{
+            const h=Json.Object();Json.Set(h,"mode",Json.FromString(mode));
+            Json.Set(h,"id",Json.FromString(identity));Json.Set(h,"revision",Json.FromString(revision));
             self.Inbox.Send(Json.Stringify(h));
             if(mode=="preview"||mode=="draft"){self.Inbox.Send(text);}
         }
@@ -319,7 +380,20 @@ pub class Worker {
     pub fn Take()->string{
         if(self.Closed||!self.Busy||self.Outbox.Len()==0){return "";}
         self.Busy=false;
-        const raw=self.Outbox.Receive();const msg=Json.Parse(raw);
+        var raw=self.Outbox.Receive();
+        if(self.Mode=="cycle"){
+            const sep=raw.IndexOf("|");
+            // Each fresh task first inspects the current generation. Do
+            // not rotate immediately just for opening an existing large page.
+            if(self.Warmed){self.Charge=Json.AsI64(Json.Parse(raw.Substr(0,sep)));}
+            self.Warmed=true;raw=raw.Substr(sep+1,raw.Len());
+        }
+        if(self.Mode=="disk"||self.Mode=="cycle"){
+            const at=raw.IndexOf("|");self.Memory=Json.AsI64(Json.Parse(raw.Substr(0,at)));
+            if(at+1==raw.Len()){return "";}
+            self.Used=Time.NowUs();return raw.Substr(at+1,raw.Len());
+        }
+        const msg=Json.Parse(raw);
         self.Memory=Json.AsI64(Json.Get(msg,"bytes"));
         if(Json.Has(msg,"line")){self.Used=Time.NowUs();}
         return raw;
@@ -338,24 +412,27 @@ pub fn Start(path:string)->Worker{
     const gate=Managed.Gate();
     const work=Task.Launch(RunWorker,inbox,outbox,cancel,gate);
     return new Worker{Inbox:inbox,Outbox:outbox,Cancel:cancel,Handle:work,Busy:false,Closed:false,
-        Mode:"",Due:0,Used:0,Memory:0};
+        Mode:"",Due:0,Used:0,Memory:0,Charge:0,Warmed:false};
 }
 
 // Bound simultaneous publication separately from retained idle caches.
 pub class Pool {
-    Items:[Worker];Next:int32;
+    Items:[Worker];Next:int32;Limit:int64;Spent:int64;Drained:bool;
     pub fn Pump(now:int64,interval:int32)->string{
         var active=0;var retained:int64=0;
         for i in 0..self.Items.Len(){
             const item=self.Items[i];
             if(item.Failed()){return "background export worker stopped";}
             const done=item.Take();
-            if(done!=""){
-                const line=Json.AsString(Json.Get(Json.Parse(done),"line"));
-                if(line!=""){Io.Println(line);}
-            }
+            if(done!=""&&(item.Mode=="disk"||item.Mode=="cycle")){Io.Println(done);}
+            if(item.Charge>0){self.Spent+=item.Charge;item.Charge=0;}
             if(item.Busy){if(item.Mode!="drop"){active+=1;}}
             else{retained+=item.Memory;}
+        }
+        if(self.Limit>0&&self.Spent>=self.Limit){
+            // No new requests. A publication in flight must finish its
+            // own readback, marker and rollback before the parent rotates.
+            self.Drained=active==0;return "";
         }
         while(retained>402653184){
             var index:int32= -1;
@@ -370,7 +447,8 @@ pub class Pool {
             if(active>=3){break;}
             const item=self.Items[self.Next];self.Next=(self.Next+1)%self.Items.Len();
             if(item.Busy||now<item.Due){continue;}
-            if(!item.Request("disk","","","disk")){return "cannot queue export poll";}
+            var mode="disk";if(self.Limit>0){mode="cycle";}
+            if(!item.Request(mode,"","","disk")){return "cannot queue export poll";}
             item.Due=now+(interval as int64)*1000;active+=1;
         }
         return "";
@@ -381,7 +459,9 @@ pub class Pool {
         return ok;
     }
 }
-pub fn WatchAll(paths:[string],interval:int32)->string{
+pub fn WatchAll(paths:[string],interval:int32)->string{return WatchWindow(paths,interval,0);}
+pub fn WatchWindow(paths:[string],interval:int32,mib:int32)->string{
+    if(mib<0||mib>2048){return "invalid watch work budget";}
     if(interval<50||interval>60000||paths.Len()<1||paths.Len()>32){return "expected 50..60000 ms and 1..32 projects";}
     var names:[string]=[];var used:Map<string,bool> = Map.New();
     for i in 0..paths.Len(){
@@ -389,11 +469,15 @@ pub fn WatchAll(paths:[string],interval:int32)->string{
         if(path==""||used.Has(path.ToLower())){return "invalid or duplicate project path";}
         used.Set(path.ToLower(),true);names.Push(path);
     }
-    const pool=new Pool{Items:[],Next:0};
+    const pool=new Pool{Items:[],Next:0,Limit:(mib as int64)*1048576,Spent:0,Drained:false};
     for i in 0..names.Len(){pool.Items.Push(Start(names[i]));}
     while(true){
-        const problem=pool.Pump(OperatingSystem.monotonic_ms()*1000,interval);
+        const problem=pool.Pump(Time.NowUs(),interval);
         if(problem!=""){pool.Close();return problem;}
+        if(pool.Drained){
+            if(!pool.Close()){return "background export shutdown failed";}
+            return "";
+        }
         Time.SleepMs(8);
     }
     return "";

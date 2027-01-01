@@ -165,7 +165,7 @@ fn CheckRig(name:string,revision:int32){
 }
 // The relay reports actual BlackEngine surface UVs. The first vertex of
 // the Arm lattice is the top left (0,0) in local texture coordinates.
-fn Surface(name:string,format:string,page:Atlas.Page,r:Atlas.Region,changed:bool)->int64{
+fn Surface(name:string,format:string,page:Atlas.Page,r:Atlas.Region,changed:bool,restored:bool)->int64{
     const row=Json.Parse(Sys.FsReadByteBuf(name+"-"+format+".log").AsString());
     AssertEq(Json.AsI64(Json.Get(row,"decodedBytes")),4*page.Width*page.Height);
     const u=Json.AsF64(Json.Get(row,"firstU"));const v=Json.AsF64(Json.Get(row,"firstV"));
@@ -174,8 +174,12 @@ fn Surface(name:string,format:string,page:Atlas.Page,r:Atlas.Region,changed:bool
     Assert(Math.Abs(v*(page.Height as float64)-(r.Y as float64))<0.0001);
     const fresh=Json.AsI64(Json.Get(row,"pageDecodes"));
     var expected=1;if(!changed){expected=0;}
-    AssertEq(fresh+Json.AsI64(Json.Get(row,"reusedDecodes")),expected);
-    return fresh;
+    const cached=Json.AsI64(Json.Get(row,"cachedDecodes"));
+    if(!restored){AssertEq(cached,0);}
+    AssertEq(fresh+cached+Json.AsI64(Json.Get(row,"reusedDecodes")),expected);
+    // If a commit arrives between polls, the first subscription to see
+    // the restored page may have borrowed the old pixels from its peer.
+    return fresh+cached;
 }
 fn Verify(name:string,revision:int32){
     CheckRig(name,revision);
@@ -195,9 +199,10 @@ fn Verify(name:string,revision:int32){
         AssertEq(r.Rotation,0);
         if(layer==0){
             const changed=revision!=4; // moving a mesh keeps the same texture and UVs
-            var decodes=Surface(name,"bytes",page,r,changed);
-            if(name=="Hero"){decodes+=Surface(name,"json",page,r,changed);}
-            if(changed){AssertEq(decodes,1);}else{AssertEq(decodes,0);}
+            const restored=revision==7;
+            var local=Surface(name,"bytes",page,r,changed,restored);
+            if(name=="Hero"){local+=Surface(name,"json",page,r,changed,restored);}
+            if(changed){AssertEq(local,1);}else{AssertEq(local,0);}
         }
         const piece=Image.DecodePngRgba8(Sys.FsReadByteBuf(name+"/"+id),48,16384,1000000);
         Assert(piece.Ok);AssertEq(piece.Width,f.Width);AssertEq(piece.Height,f.Height);

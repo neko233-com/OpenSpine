@@ -97,9 +97,11 @@ fn Parse(old:Snapshot,owner:string,stem:string)->Record{
 }
 class Write {
     Path:string; Before:Snapshot; Next:bytes; NextHash:string; Page:int32;
-    fn Commit(data:bytes)->bool{
-        if(self.Before.Data.Len()>262144){
-            if(!Sheets.Matches(self.Path,self.Before.Data)){return false;}
+    fn Commit(data:bytes,cache:Cache)->bool{
+        if(self.Before.Hash!=""){
+            var old=self.Before.Data;
+            if(old.Len()==0){old=cache.Frames[cache.Active].Art.Pages[self.Page].Data;}
+            if(!cache.Pages.Files.Check.Matches(self.Path,old)){return false;}
         }else{
             const current=Read(self.Path,33554432);
             if(current.Error!=""||current.Hash!=self.Before.Hash){return false;}
@@ -111,17 +113,79 @@ class Write {
     fn Verify()->bool{
         const current=Read(self.Path,33554432);return current.Error==""&&current.Hash==self.NextHash;
     }
-    fn Restore()->bool{
+    fn Restore(cache:Cache)->bool{
         if(!self.Verify()){return false;}
         if(self.Before.Hash==""){return Managed.Remove(self.Path);}
-        if(self.NextHash==""){return Sheets.WriteNew(self.Path,self.Before.Data);}
-        return Success(Sys.FsWriteByteBufAtomic(self.Path,self.Before.Data));
+        var old=self.Before.Data;
+        if(old.Len()==0){old=cache.Frames[cache.Active].Art.Pages[self.Page].Data;}
+        if(self.NextHash==""){return Sheets.WriteNew(self.Path,old);}
+        return Success(Sys.FsWriteByteBufAtomic(self.Path,old));
     }
 }
 class Job {
+    Identity:string;Inputs:int32;Reused:bool;
+    fn Build(cache:Cache,source:string,assets:bool,pack:int32,wantJ:bool,wantB:bool,lease:Atlas.SourceLease)->string{
+        const owner=self.Owner;const sourceHash=self.SourceHash;const pages=cache.Pages;
+        const model=P.Decode(source);if(!model.Ok){return model.Error;}
+        if(assets){
+            if(pack==0){
+                self.Art=pages.Build(owner,model.Value);
+                for i in 0..self.Art.Pages.Len(){self.SourcePng.Set(self.Art.Pages[i].Path.ToLower(),true);}
+                self.Inputs=self.Art.Pages.Len();
+            }else{
+                const files=Atlas.PackedPaths(owner,model.Value);
+                if(files.Error!=""){return files.Error;}
+                for i in 0..files.Files.Len(){self.SourcePng.Set(files.Files[i].ToLower(),true);}
+                self.Inputs=files.Files.Len();
+                self.Art=pages.PackSnapshot(owner,model.Value,pack,lease);
+            }
+            if(self.Art.Error!=""){return self.Art.Error;}
+            if(self.Inputs>0&&(self.Art.Pages.Len()<1||self.Art.Pages.Len()>32)){return "invalid sheet count";}
+            // Two attachments can select different rectangles of one source.
+            // Address their atlas regions separately on this export-only decode.
+            if(self.Art.Aliases.Len()>0){
+                model.Value.AssetRevision=0;model.Value.Assets=[];model.Value.AssetBindings=[];
+                const n=model.Value.Slots.Len();
+                for i in 0..n{model.Value.Slots[i].AssetPath=self.Art.Aliases[i].AsBytes().AsString();}
+                for i in 0..model.Value.Meshes.Len(){
+                    model.Value.Meshes[i].AssetPath=self.Art.Aliases[n+i].AsBytes().AsString();
+                }
+            }
+        }
+        var signature=sourceHash;
+        if(wantJ){signature+="j";}if(wantB){signature+="b";}
+        for i in 0..self.Art.Aliases.Len(){signature+="\n"+self.Art.Aliases[i];}
+        const identity=Crypto.Sha256(signature);
+        self.Reused=identity!=""&&identity==cache.Key;
+        if(self.Reused){
+            self.JsonData=cache.JsonData.Slice(0,cache.JsonData.Len());
+            self.BinData=cache.BinData.Slice(0,cache.BinData.Len());
+            self.JsonHash=cache.JsonHash.AsBytes().AsString();self.BinHash=cache.BinHash.AsBytes().AsString();
+        }
+        if(wantJ&&!self.Reused){
+            const text=Interchange.ExportSpineJson(model.Value);const raw=text.AsBytes();
+            if(raw.Len()==0||raw.Len()>4194304||Utf8.first_error(raw)>=0||
+               !JsonWire.scan_window(raw,0,raw.Len(),4194304,64,524288).ok){return "invalid Spine JSON or export budget exceeded";}
+            self.JsonData=raw;self.JsonHash=Crypto.Sha256(text);
+        }
+        if(wantB&&!self.Reused){
+            const blob=Spine.EncodeForPath(model.Value,"4.3.26","asset.bytes");
+            if(!blob.Ok){return blob.Error;}
+            if(blob.Data.Len()==0||blob.Data.Len()>4194304){return "portable binary budget exceeded";}
+            self.BinData=blob.Data;self.BinHash=Digest(blob.Data);
+        }
+        if(!self.Reused){cache.Store(identity,self);}
+        return "";
+    }
+    fn ClearChanges(){
+        self.Locks=[];self.Files=[];self.Markers=[];self.Receipt=[];self.Fields=[];self.Stems=[];
+        self.PageWrites=0;self.AtlasWrites=0;self.SkeletonWrites=0;
+        self.PageRemovals=0;self.Changed=0;self.RollbackBytes=0;
+    }
     Owner:string;SourceHash:string;JsonData:bytes;BinData:bytes;JsonHash:string;BinHash:string;
     SourcePng:Map<string,bool>;Art:Atlas.Bundle;PageWrites:int32;AtlasWrites:int32;SkeletonWrites:int32;PageRemovals:int32;
     Locks:[int64];Files:[Write];Markers:[Write];Changed:int32;RollbackBytes:int64;
+    fn Hold(id:int64){self.Locks.Push(id);}
     fn Lock(stem:string)->string{
         if(!Directory(stem)){return "missing or unsafe export directory: "+stem;}
         const path=stem+".openspine-hot.lock";
@@ -137,14 +201,32 @@ class Job {
     }
     // Only atlas texts and markers vary per destination. Page and skeleton
     // bytes stay shared across targets. An empty next hash retires a surplus page.
-    fn Payload(path:string,was:string,next:string,atlas:bytes,page:int32)->string{
+    fn Payload(path:string,was:string,next:string,atlas:bytes,page:int32,cache:Cache)->string{
         var limit:int64=4194304;
         if(page>=0){limit=33554432;}
         if(atlas.Len()>0){limit=1048576;}
-        const current=Read(path,limit);if(current.Error!=""){return current.Error;}
+        // The active frame is also the rollback payload. Never trust the
+        // path or marker alone, including on a two-revision cache hit.
+        const check=cache.Pages.Files.Check;
+        if(was!=""&&was==next){
+            if(page>=0&&check.Matches(path,self.Art.Pages[page].Data)){return "";}
+            if(atlas.Len()>0&&check.Matches(path,atlas)){return "";}
+            if(page<0&&atlas.Len()==0){
+                if(path.EndsWith(".json")&&check.Matches(path,self.JsonData)){return "";}
+                if(path.EndsWith(".bytes")&&check.Matches(path,self.BinData)){return "";}
+            }
+        }
+        var current=new Snapshot{Error:"",Hash:"",Data:b""};var retained=0;
+        if(page>=0&&was!=""&&cache.Active>=0){
+            const old=cache.Frames[cache.Active].Art.Pages;
+            if(page<old.Len()&&old[page].Hash==was&&cache.Pages.Files.Check.Matches(path,old[page].Data)){
+                current.Hash=was.AsBytes().AsString();retained=old[page].Data.Len();
+            }
+        }
+        if(retained==0){current=Read(path,limit);if(current.Error!=""){return current.Error;}}
         if(current.Hash!=""&&current.Hash!=was){return "unmanaged or externally edited output: "+path;}
         if(current.Hash==next){return "";}
-        self.RollbackBytes+=current.Data.Len();
+        self.RollbackBytes+=retained+current.Data.Len();
         if(self.RollbackBytes>33554432){return "rollback memory budget exceeded";}
         if(next==""){self.PageRemovals+=1;}
         else if(page>=0){self.PageWrites+=1;}
@@ -153,17 +235,36 @@ class Job {
         self.Files.Push(new Write{Path:path.AsBytes().AsString(),Before:current,Next:atlas.Slice(0,atlas.Len()),
             NextHash:next.AsBytes().AsString(),Page:page});return "";
     }
-    fn Prepare(target:Config.Target)->string{
+    // Preserve inactive formats and retired pages. Only a byte-identical
+    // canonical receipt may reuse the parsed fields from a prior commit.
+    Receipt:[bytes];Fields:[Record];Stems:[string];
+    fn Prior(old:Snapshot,stem:string,cache:Cache)->Record{
+        if(cache.Active>=0){
+            const active=cache.Frames[cache.Active];
+            if(active.Owner==self.Owner){
+                for i in 0..active.Receipt.Len(){
+                    if(active.Receipt[i]!=old.Data||active.Stems[i]!=stem){continue;}
+                    const prev=active.Fields[i];
+                    var hashes:[string]=[];
+                    for j in 0..prev.Hashes.Len(){hashes.Push(prev.Hashes[j].AsBytes().AsString());}
+                    return new Record{Error:"",J:prev.J.AsBytes().AsString(),B:prev.B.AsBytes().AsString(),
+                        AtlasHash:prev.AtlasHash.AsBytes().AsString(),Assets:prev.Assets,Hashes:hashes};
+                }
+            }
+        }
+        return Parse(old,self.Owner,stem);
+    }
+    fn Prepare(target:Config.Target,cache:Cache)->string{
         const stem=target.Stem;const path=stem+".openspine-hot.json";
         const old=Read(path,32768);if(old.Error!=""){return old.Error;}
-        const record=Parse(old,self.Owner,stem);if(record.Error!=""){return record.Error;}
+        const record=self.Prior(old,stem,cache);if(record.Error!=""){return record.Error;}
         const n=self.Files.Len();var j=record.J;var b=record.B;
         if(target.JsonEnabled){
-            const error=self.Payload(stem+".json",j,self.JsonHash,b"",-1);if(error!=""){return error;}
+            const error=self.Payload(stem+".json",j,self.JsonHash,b"",-1,cache);if(error!=""){return error;}
             j=self.JsonHash;
         }
         if(target.BinaryEnabled){
-            const error=self.Payload(stem+".bytes",b,self.BinHash,b"",-1);if(error!=""){return error;}
+            const error=self.Payload(stem+".bytes",b,self.BinHash,b"",-1,cache);if(error!=""){return error;}
             b=self.BinHash;
         }
         const count=self.Art.Pages.Len();
@@ -172,7 +273,7 @@ class Job {
             const atlas=Atlas.Text(self.Art,stem).AsBytes();
             if(atlas.Len()==0||atlas.Len()>1048576){return "invalid atlas target or atlas budget exceeded: "+stem;}
             const hash=Digest(atlas);
-            const problem=self.Payload(stem+".atlas",record.AtlasHash,hash,atlas,-1);
+            const problem=self.Payload(stem+".atlas",record.AtlasHash,hash,atlas,-1,cache);
             if(problem!=""){return problem;}
             record.AtlasHash=hash;
             var extent=count;if(extent<record.Hashes.Len()){extent=record.Hashes.Len();}
@@ -188,37 +289,41 @@ class Job {
                     if(!IsHash(next)){return "invalid source page digest";}
                     hashes.Push(next.AsBytes().AsString());
                 }
-                const error=self.Payload(path,was,next,b"",i);
+                const error=self.Payload(path,was,next,b"",i,cache);
                 if(error!=""){return error;}
             }
             record.Hashes=hashes;
         }
         const next=Marker(self.Owner,self.SourceHash,stem,target.JsonEnabled,target.BinaryEnabled,j,b,record);
+        if(cache.Enabled){
+            record.J=j.AsBytes().AsString();record.B=b.AsBytes().AsString();
+            self.Receipt.Push(next);self.Fields.Push(record);self.Stems.Push(stem.AsBytes().AsString());
+        }
         if(next!=old.Data||self.Files.Len()!=n){
             self.Markers.Push(new Write{Path:path,Before:old,Next:next,NextHash:Digest(next),Page: -1});
             self.Changed+=1;
         }
         return "";
     }
-    fn Rollback(count:int32)->bool{
+    fn Rollback(count:int32,cache:Cache)->bool{
         if(count==0){return true;}
         var ok=true;
         for i in 0..count{
             const n=count-i-1;
-            if(n>=self.Files.Len()){if(!self.Markers[n-self.Files.Len()].Restore()){ok=false;}}
-            else if(!self.Files[n].Restore()){ok=false;}
+            if(n>=self.Files.Len()){if(!self.Markers[n-self.Files.Len()].Restore(cache)){ok=false;}}
+            else if(!self.Files[n].Restore(cache)){ok=false;}
         }
         return ok;
     }
-    fn Apply(change:Write,data:bytes,index:int32)->string{
-        const done=change.Commit(data);var written=index;
+    fn Apply(change:Write,data:bytes,index:int32,cache:Cache)->string{
+        const done=change.Commit(data,cache);var written=index;
         if(done){
             written+=1;
-            if(data.Len()>262144){
-                if(Sheets.Matches(change.Path,data)){return "";}
+            if(data.Len()>0){
+                if(cache.Pages.Files.Check.Matches(change.Path,data)){return "";}
             }else if(change.Verify()){return "";}
         }
-        if(!self.Rollback(written)){return "rollback incomplete, inspect files: "+change.Path;}
+        if(!self.Rollback(written,cache)){return "rollback incomplete, inspect files: "+change.Path;}
         return "publication failed: "+change.Path;
     }
     fn Commit(cache:Cache)->string{
@@ -228,15 +333,15 @@ class Job {
             else if(change.Page>=0){data=self.Art.Pages[change.Page].Data;}
             else if(change.Next.Len()>0){data=change.Next;}
             else if(change.Path.EndsWith(".bytes")){data=self.BinData;}
-            const error=self.Apply(change,data,i);if(error!=""){return error;}
+            const error=self.Apply(change,data,i,cache);if(error!=""){return error;}
         }
         if(self.Markers.Len()>0&&!cache.Current(self.Owner,self.SourceHash)){
-            if(!self.Rollback(self.Files.Len())){return "rollback incomplete after changed export inputs";}
+            if(!self.Rollback(self.Files.Len(),cache)){return "rollback incomplete after changed export inputs";}
             return "export inputs changed before marker";
         }
         for i in 0..self.Markers.Len(){
             const change=self.Markers[i];
-            const error=self.Apply(change,change.Next,self.Files.Len()+i);if(error!=""){return error;}
+            const error=self.Apply(change,change.Next,self.Files.Len()+i,cache);if(error!=""){return error;}
         }
         return "";
     }
@@ -250,21 +355,101 @@ pub fn PublishWithAssets(sourcePath:string,source:string,targets:[Config.Target]
 pub fn PublishPacked(sourcePath:string,source:string,targets:[Config.Target],assets:bool,pack:int32)->Result{
     return PublishCached(sourcePath,source,targets,assets,pack,NewCache(false));
 }
-// Watchers keep only their current small wire payloads. A paint update
-// can change region aliases when a page is resized, even with identical SPX.
+// Workers keep two verified revisions for rapid edits and undo. Frames
+// own immutable PNGs, never the mutable encoder canvas. Receipt, output
+// ownership, locks and stale-edit checks still run on every publication.
 pub class Cache {
-    Pages:Atlas.Store;
+    Pages:Atlas.Store;Cost:int64;
+    private Frames:[Job];private Active:int32;
+    private Source:bytes;private SourceHash:string;private SettingsData:bytes;private SettingsHash:string;
+    pub fn BindDisk(text:string){
+        self.Source=text.AsBytes();self.SourceHash=Crypto.Sha256(text);
+    }
+    pub fn SettingsRevision(path:string)->string{
+        const file=path+".export.json";
+        if(self.SettingsHash!=""&&self.Pages.Files.Check.Matches(file,self.SettingsData)){
+            return self.SettingsHash.AsBytes().AsString();
+        }
+        const input=FileSystem.read_byte_buf_limited(file,16384);
+        if(!input.ok||input.data.Len()==0||Utf8.first_error(input.data)>=0){return "";}
+        self.SettingsData=input.data;self.SettingsHash=Crypto.Sha256(input.data.AsString());
+        return self.SettingsHash.AsBytes().AsString();
+    }
+    // A short, unlinked disk project can check exact bytes instead of
+    // allocating stat envelopes and stamp strings for each idle poll.
+    pub fn SameDiskInputs(path:string,source:string,settings:string)->bool{
+        return self.Source.Len()<=65536&&self.SourceHash==source&&self.SettingsHash==settings&&
+            self.Pages.Files.Check.Matches(path,self.Source)&&
+            self.Pages.Files.Check.Matches(path+".export.json",self.SettingsData);
+    }
+    pub fn DiskMatches(path:string,hash:string)->bool{
+        return hash==self.SourceHash&&self.Pages.Files.Check.Matches(path,self.Source);
+    }
+    pub fn Memory()->int64{
+        var total=self.Pages.Memory();
+        for i in 0..self.Frames.Len(){
+            const f=self.Frames[i];total+=f.JsonData.Len()+f.BinData.Len();
+            for j in 0..f.Art.Pages.Len(){total+=f.Art.Pages[j].Data.Len();}
+        }
+        return total;
+    }
+    fn Pick(owner:string,source:string,key:string)->int32{
+        if(key!=""){
+            for i in 0..self.Frames.Len(){
+                const f=self.Frames[i];
+                if(f.Identity!=key||f.Owner!=owner||f.SourceHash!=source){continue;}
+                var valid=true;
+                for j in 0..self.Art.Pages.Len(){
+                    const p=self.Art.Pages[j];const id=self.Pages.Files.Find(p.Path,p.Digest);
+                    if(id<0||!self.Pages.Files.Check.Matches(p.Path,self.Pages.Files.Entries[id].Data)){
+                        valid=false;break;
+                    }
+                }
+                if(valid){f.ClearChanges();return i;}
+            }
+        }
+        const job=new Job{Receipt:[],Fields:[],Stems:[],Identity:"",Inputs:0,Reused:false,Owner:owner.AsBytes().AsString(),SourceHash:source.AsBytes().AsString(),
+            JsonData:b"",BinData:b"",JsonHash:"",BinHash:"",SourcePng:Map.New(),
+            Art:new Atlas.Bundle{Error:"",Pages:[],Aliases:[]},PageWrites:0,AtlasWrites:0,SkeletonWrites:0,PageRemovals:0,
+            Locks:[],Files:[],Markers:[],Changed:0,RollbackBytes:0};
+        if(self.Frames.Len()<2){self.Frames.Push(job);return self.Frames.Len()-1;}
+        var slot=0;if(self.Active==0){slot=1;}
+        self.Frames[slot]=job;return slot;
+    }
+    fn Accept(slot:int32,key:string){
+        const job=self.Frames[slot];
+        // Coarse work accounting for supervised long sessions. This is
+        // independent of the live cache size and of OS measurements.
+        self.Cost=524288;
+        if(job.Identity==""){
+            self.Cost+=2097152;
+            for i in 0..job.Art.Pages.Len(){
+                const page=job.Art.Pages[i];
+                self.Cost+=6*(page.Data.Len() as int64)+(page.Width as int64)*page.Height;
+            }
+        }
+        job.Identity=key.AsBytes().AsString();self.Active=slot;
+        // Release references to superseded files and temporary lock handles.
+        job.Locks=[];job.Files=[];job.Markers=[];
+    }
     Settings:string;CheckDisk:bool;Cancel:Channel<int>;Art:Inputs.Inputs;
     fn Current(path:string,hash:string)->bool{
         if(self.Settings==""){return true;}
         if(self.Cancel.Len()>0||Config.FileState(path+".session")!=0||
-           Config.Revision(path)!=self.Settings){return false;}
-        if(self.CheckDisk){
+           self.SettingsRevision(path)!=self.Settings){return false;}
+        if(self.CheckDisk&&!self.DiskMatches(path,hash)){
             const raw=FileSystem.read_byte_buf_limited(path,1048576);
             if(!raw.ok||Crypto.Sha256Hex(Crypto.HexEncode(raw.data))!=hash){return false;}
         }
         for i in 0..self.Art.Pages.Len(){
             const input=self.Art.Pages[i];
+            if(input.Size<=262144&&input.Digest!=""){
+                const id=self.Pages.Files.Find(input.Path,input.Digest);
+                if(id>=0){
+                    if(!self.Pages.Files.Check.Matches(input.Path,self.Pages.Files.Entries[id].Data)){return false;}
+                    continue;
+                }
+            }
             if(Inputs.Stamp(input.Path)!=input.Stamp){return false;}
         }
         return true;
@@ -272,7 +457,7 @@ pub class Cache {
     private Enabled:bool;private Key:string;
     private JsonData:bytes;private BinData:bytes;
     private JsonHash:string;private BinHash:string;
-    pub fn Reset(){self.Pages.Reset();self.ClearWire();}
+    pub fn Reset(){self.Pages.Reset();self.ClearWire();self.Frames=[];self.Active= -1;}
     fn ClearWire(){self.Key="";self.JsonData=b"";self.BinData=b"";self.JsonHash="";self.BinHash="";}
     fn Store(key:string,job:Job){
         self.ClearWire();
@@ -287,7 +472,8 @@ pub fn NewCache(enabled:bool)->Cache{
     var store=Atlas.NewStore();
     if(!enabled){store=Atlas.SharedStore();}
     const cancel:Channel<int> = Channel.Create(1);
-    return new Cache{Pages:store,Settings:"",CheckDisk:false,Cancel:cancel,Art:Inputs.Create(),Enabled:enabled,Key:"",JsonData:b"",BinData:b"",JsonHash:"",BinHash:""};
+    if(enabled){store.Capture=true;}
+    return new Cache{Cost:0,Source:b"",SourceHash:"",SettingsData:b"",SettingsHash:"",Pages:store,Frames:[],Active: -1,Settings:"",CheckDisk:false,Cancel:cancel,Art:Inputs.Create(),Enabled:enabled,Key:"",JsonData:b"",BinData:b"",JsonHash:"",BinHash:""};
 }
 fn LinkRevision(owner:string)->string{
     const path=owner+".psd.json";
@@ -334,75 +520,39 @@ fn ExportAssets(sourcePath:string,source:string,targets:[Config.Target],assets:b
         active+=1;wantJ=wantJ||t.JsonEnabled;wantB=wantB||t.BinaryEnabled;
     }
     const sourceHash=Crypto.Sha256(source);
-    const job=new Job{Owner:owner,SourceHash:sourceHash,JsonData:b"",BinData:b"",JsonHash:"",BinHash:"",
-        SourcePng:Map.New(),Art:new Atlas.Bundle{Error:"",Pages:[],Aliases:[]},PageWrites:0,AtlasWrites:0,SkeletonWrites:0,PageRemovals:0,
-        Locks:[],Files:[],Markers:[],Changed:0,RollbackBytes:0};
+    var fingerprint="";var frameKey="";
+    if(cache.Enabled&&assets&&active>0&&cache.Settings!=""&&cache.Art.Pages.Len()>0){
+        for i in 0..cache.Art.Pages.Len(){fingerprint+=cache.Art.Pages[i].Digest;}
+        frameKey=cache.Settings+"/"+ToString(pack)+"/"+ToString(wantJ)+ToString(wantB)+"/"+Crypto.Sha256(fingerprint);
+    }
+    const slot=cache.Pick(owner,sourceHash,frameKey);const job=cache.Frames[slot];
+    const replay=job.Identity!="";
     var reused=false;var inputCount=0;const pages=cache.Pages;
     const priorHits=pages.PackedReuses();const decoded=pages.PackedSourceDecodes();
     const patched=pages.PackedPagePatches();const blits=pages.PackedTileBlits();
     const rows=pages.PackedRowEncodes();const kept=pages.PackedRowReuses();
-    if(active>0){
-        const model=P.Decode(source);if(!model.Ok){return Failed(model.Error);}
-        if(assets){
-            if(pack==0){
-                job.Art=pages.Build(owner,model.Value);
-                for i in 0..job.Art.Pages.Len(){job.SourcePng.Set(job.Art.Pages[i].Path.ToLower(),true);}
-                inputCount=job.Art.Pages.Len();
-            }else{
-                const files=Atlas.PackedPaths(owner,model.Value);
-                if(files.Error!=""){return Failed(files.Error);}
-                for i in 0..files.Files.Len(){job.SourcePng.Set(files.Files[i].ToLower(),true);}
-                inputCount=files.Files.Len();
-                job.Art=pages.PackSnapshot(owner,model.Value,pack,lease);
-            }
-            if(job.Art.Error!=""){return Failed(job.Art.Error);}
-            if(inputCount>0&&(job.Art.Pages.Len()<1||job.Art.Pages.Len()>32)){return Failed("invalid sheet count");}
-            // Two attachments can select different rectangles of one source.
-            // Address their atlas regions separately on this export-only decode.
-            if(job.Art.Aliases.Len()>0){
-                model.Value.AssetRevision=0;model.Value.Assets=[];model.Value.AssetBindings=[];
-                const n=model.Value.Slots.Len();
-                for i in 0..n{model.Value.Slots[i].AssetPath=job.Art.Aliases[i].AsBytes().AsString();}
-                for i in 0..model.Value.Meshes.Len(){
-                    model.Value.Meshes[i].AssetPath=job.Art.Aliases[n+i].AsBytes().AsString();
-                }
-            }
-        }
-        var signature=sourceHash;
-        if(wantJ){signature+="j";}if(wantB){signature+="b";}
-        for i in 0..job.Art.Aliases.Len(){signature+="\n"+job.Art.Aliases[i];}
-        const identity=Crypto.Sha256(signature);
-        reused=identity!=""&&identity==cache.Key;
-        if(reused){
-            job.JsonData=cache.JsonData.Slice(0,cache.JsonData.Len());
-            job.BinData=cache.BinData.Slice(0,cache.BinData.Len());
-            job.JsonHash=cache.JsonHash;job.BinHash=cache.BinHash;
-        }
-        if(wantJ&&!reused){
-            const text=Interchange.ExportSpineJson(model.Value);const raw=text.AsBytes();
-            if(raw.Len()==0||raw.Len()>4194304||Utf8.first_error(raw)>=0||
-               !JsonWire.scan_window(raw,0,raw.Len(),4194304,64,524288).ok){return Failed("invalid Spine JSON or export budget exceeded");}
-            job.JsonData=raw;job.JsonHash=Crypto.Sha256(text);
-        }
-        if(wantB&&!reused){
-            const blob=Spine.EncodeForPath(model.Value,"4.3.26","asset.bytes");
-            if(!blob.Ok){return Failed(blob.Error);}
-            if(blob.Data.Len()==0||blob.Data.Len()>4194304){return Failed("portable binary budget exceeded");}
-            job.BinData=blob.Data;job.BinHash=Digest(blob.Data);
-        }
-        if(!reused){cache.Store(identity,job);}
+    if(replay){
+        reused=true;inputCount=cache.Art.Pages.Len();
+        if(pack!=0&&!lease.Release()){return Failed("PSD snapshot unlock failed");}
+    }else if(active>0){
+        const failure=job.Build(cache,source,assets,pack,wantJ,wantB,lease);
+        if(failure!=""){return Failed(failure);}
+        inputCount=job.Inputs;reused=job.Reused;
+    }
+    if(frameKey!=""&&!replay&&pages.Identity!=fingerprint){
+        return Failed("source PNG changed during snapshot");
     }
     var error="";
     for i in 0..targets.Len(){
         const t=targets[i];if(!t.JsonEnabled&&!t.BinaryEnabled){continue;}
         error=job.Lock(t.Stem);if(error!=""){break;}
-        error=job.Prepare(t);if(error!=""){break;}
+        error=job.Prepare(t,cache);if(error!=""){break;}
     }
     if(error==""&&link!=""&&lease.Handle<0){
         const handle=Acquire(owner);
         if(handle<0){error="PSD sync busy during publication";}
         else{
-            job.Locks.Push(handle);
+            job.Hold(handle);
             if(LinkRevision(owner)!=link){error="linked PSD changed during packing";}
         }
     }
@@ -421,7 +571,10 @@ fn ExportAssets(sourcePath:string,source:string,targets:[Config.Target],assets:b
     Json.Set(report,"pack",Json.FromI64(pack));Json.Set(report,"sourcePngs",Json.FromI64(inputCount));
     Json.Set(report,"pages",Json.FromI64(job.Art.Pages.Len()));
     Json.Set(report,"rgbaBytes",Json.FromI64(texels*4));Json.Set(report,"pngBytes",Json.FromI64(encoded));
-    const hits=pages.PackedReuses()-priorHits;
+    var hits=pages.PackedReuses()-priorHits;
+    if(replay&&pack!=0){hits+=job.Art.Pages.Len();}
+    Json.Set(report,"revisionReused",Json.FromBool(replay));
+    if(cache.Enabled){cache.Accept(slot,frameKey);}
     Json.Set(report,"packedPagePatches",Json.FromI64(pages.PackedPagePatches()-patched));
     Json.Set(report,"packedTileBlits",Json.FromI64(pages.PackedTileBlits()-blits));
     Json.Set(report,"packedRowEncodes",Json.FromI64(pages.PackedRowEncodes()-rows));
