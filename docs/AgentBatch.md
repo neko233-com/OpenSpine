@@ -1423,3 +1423,60 @@ apply field refusals. Source and fixture directory entries stayed
 unchanged after preparation; owned fixture and binary cleanup passed.
 No native unit harness rerun, listener/network, constraint evaluation,
 visible editor, installer or other-platform claim.
+
+
+## Read-only timeline review to executable batch request
+
+`prepare-translate-track-batch INPUT.spx SOURCE_SHA256 CLIP DELTA_HEX
+KEY_ID...` and `prepare-paste-track-batch INPUT.spx SOURCE_SHA256 CLIP
+ANCHOR_HEX PACKET.json PACKET_SHA256` bridge the prior read-only
+timeline previews to the existing reviewed v1 Batch transaction.
+Their closed MCP equivalents are `openspine_prepare_translate_track_batch`
+with exactly `path,sourceSha256,clip,deltaHex,ids` and
+`openspine_prepare_paste_track_batch` with exactly
+`path,sourceSha256,clip,anchorHex,packet,packetSha256`.
+The same canonical regular saved source (≤1 MiB), selection, exact
+float64 bits, marker/curve budgets and packet (≤32 KiB) checks apply.
+
+The successful `openspine-prepared-timeline-batch/v1` report includes
+the exact JSON request text and its SHA-256, the existing
+`openspine-agent-plan/v1` receipt, the original read-only timeline
+preview, and `applied:false`. There is exactly one existing Batch
+operation: translate with canonical ordered selected old IDs and exact
+delta bits, or paste with the exact canonical packet JSON embedded as
+a string (the existing Batch grammar) and exact anchor bits. The outer
+request is bounded by the existing 64 KiB Batch limit. The existing
+in-memory `Batch.Plan` must agree with the original preview's proposed
+result digest; source, request, result and plan digests are checked.
+The source and any packet are reread unchanged. Preparing emits no
+file, applies nothing, and adds no new write authority or operation.
+It is not a concurrent snapshot guarantee.
+
+After separate review, the caller can save the exact returned
+`request` string as a new request file, run the existing `plan-batch`
+and check its receipt, then deliberately invoke the existing
+`apply-batch` with the exact reviewed plan SHA to create a new same-dir
+SPX. No new apply route is added. Changing request whitespace requires
+a new plan; a stale or wrong plan and an existing destination refuse.
+
+Actual official Wang 1.1.0 Apple ARM64 `CWANG=0` strict ownership
+passed (209 modules, 6152 functions, 822 structs). The selected
+translation Source case passed, followed by a paste Source refusal
+caused by using an object instead of the existing string packet
+grammar. The targeted string-only correction retained all guards and
+the previously passed translation case, and the affected selected
+paste case passed. Together these two direct Source cases confirmed
+exact request/preview/plan and new-output bytes, with refusal controls.
+
+A separate real native stock Main CLI build passed (5,550,704 bytes;
+SHA-256 `fe316b88603f11b5ec81c90332432d03c40c0c94e6762db4ecf918ede4e5a9fb`).
+One owned tiny fixture checked both direct/local stdio prepared
+requests and four malformed, stale or extra-field refusals; preparation
+left source, packet and all fixture entries unchanged. A separate
+caller wrote each exact request and exercised existing native
+`plan-batch` and `apply-batch`, verifying both new SPX hashes against
+the preview and plan. Wrong plan, existing output and altered request
+each refused on both paths. Original source and packet were unchanged;
+owned test scratch and native binary cleanup passed. No native unit
+harness rerun, user files, listener/network, UI, installer or
+other-platform qualification.

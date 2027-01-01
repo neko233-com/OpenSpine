@@ -1,0 +1,61 @@
+// Prepare exact existing v1 Agent batch requests from checked timeline previews.
+// Read-only: caller must separately save receipt request and use existing Batch.
+import FileSystem;
+import Utf8;
+import "./HotConfig.wang" as Config;
+import "./Batch.wang" as Batch;
+import "./TrackInventory.wang" as Tracks;
+import "./ClipboardReview.wang" as Clipboard;
+import "../storage/src/Manifest.wang" as Manifest;
+pub class Report{Ok:bool;Error:string;Text:string;}
+fn Fail(error:string)->Report{return new Report{Ok:false,Error:error,Text:""};}
+fn Canonical(raw:string)->string{
+    const path=Config.Resolve("",raw);if(path==""){return "";}
+    var root=FileSystem.root().Replace("\\","/");if(!root.EndsWith("/")){root+="/";}
+    if(raw!=path&&raw!=root+path){return "";}return path;
+}
+fn Read(path:string,cap:int64)->bytes{
+    if(!Config.ParentsPresent(path)||Config.FileState(path)!=1){return b"";}
+    const r=FileSystem.read_byte_buf_limited_large(path,cap);
+    if(!r.ok||r.data.Len()==0||Utf8.first_error(r.data)>=0||!Config.ParentsPresent(path)||Config.FileState(path)!=1){return b"";}
+    return r.data;
+}
+fn ValidSource(path:string,sha:string)->bool{return path!=""&&path.AsBytes().Len()<=4096&&Config.Normalize(path)==path&&Manifest.ValidHex64(sha);}
+fn Prepare(src:string,raw:bytes,sha:string,preview:json,operation:json)->Report{
+    const request=Json.Object();Json.Set(request,"schema",Json.FromString("openspine-agent-batch/v1"));Json.Set(request,"expectedSourceSha256",Json.FromString(sha));
+    const ops=Json.Array();Json.Push(ops,operation);Json.Set(request,"operations",ops);const text=Json.Stringify(request);
+    if(text.AsBytes().Len()>65536){return Fail("prepared batch request budget exceeded");}
+    const expected=Json.AsString(Json.Get(preview,"resultSha256"));
+    if(Json.AsString(Json.Get(preview,"sourceSha256"))!=sha||!Manifest.ValidHex64(expected)||Json.Type(Json.Get(preview,"applied"))!="bool"||Json.AsBool(Json.Get(preview,"applied"))){return Fail("preview identity mismatch");}
+    const plan=Batch.Plan(raw.AsString(),text);
+    if(!plan.Ok){return Fail(plan.Error);}
+    if(plan.SourceSha256!=sha||plan.BatchSha256!=Crypto.Sha256(text)||plan.ResultSha256!=expected||
+       plan.Operations.Len()!=1||plan.PlanSha256!=Crypto.Sha256("openspine-agent-batch/v1\n"+sha+"\n"+plan.BatchSha256+"\n"+expected)){return Fail("prepared batch differs from timeline preview");}
+    if(Read(src,1048576)!=raw){return Fail("saved SPX changed during batch preparation");}
+    const out=Json.Object();Json.Set(out,"schema",Json.FromString("openspine-prepared-timeline-batch/v1"));
+    Json.Set(out,"request",Json.FromString(text));Json.Set(out,"requestSha256",Json.FromString(plan.BatchSha256));
+    Json.Set(out,"plan",Batch.Report(plan));Json.Set(out,"preview",preview);Json.Set(out,"applied",Json.FromBool(false));
+    return new Report{Ok:true,Error:"",Text:Json.Stringify(out)};
+}
+pub fn Translate(path:string,sha:string,clip:string,delta:string,ids:[string])->Report{
+    const src=Canonical(path);if(!ValidSource(src,sha)){return Fail("invalid source identity");}
+    const raw=Read(src,1048576);if(raw.Len()==0||Crypto.Sha256(raw.AsString())!=sha){return Fail("stale or invalid saved SPX");}
+    const preview=Tracks.TranslateReview(src,sha,clip,delta,ids);if(!preview.Ok){return Fail(preview.Error);}
+    const receipt=Json.Parse(preview.Text);const moves=Json.Get(receipt,"moves");if(Json.Len(moves)!=ids.Len()){return Fail("prepared translation identity mismatch");}
+    const ordered=Json.Array();for i in 0..Json.Len(moves){Json.Push(ordered,Json.Get(Json.Get(moves,"["+ToString(i)+"]"),"oldId"));}
+    const op=Json.Object();Json.Set(op,"op",Json.FromString("translate-track-keys"));Json.Set(op,"ids",ordered);Json.Set(op,"deltaHex",Json.FromString(delta));
+    return Prepare(src,raw,sha,receipt,op);
+}
+pub fn Paste(path:string,sha:string,clip:string,anchor:string,packetPath:string,packetSha:string)->Report{
+    const src=Canonical(path);const packetFile=Canonical(packetPath);
+    if(!ValidSource(src,sha)||packetFile==""||packetFile.AsBytes().Len()>4096||!packetFile.EndsWith(".json")||!Manifest.ValidHex64(packetSha)||packetFile==src){return Fail("invalid source or packet identity");}
+    const raw=Read(src,1048576);const packet=Read(packetFile,32768);
+    if(raw.Len()==0||Crypto.Sha256(raw.AsString())!=sha||packet.Len()==0||Crypto.Sha256(packet.AsString())!=packetSha){return Fail("stale or invalid saved SPX or packet");}
+    const preview=Clipboard.PasteReview(src,sha,clip,anchor,packetFile,packetSha);if(!preview.Ok){return Fail(preview.Error);}
+    const receipt=Json.Parse(preview.Text);if(Json.AsString(Json.Get(receipt,"packetSha256"))!=packetSha){return Fail("prepared packet identity mismatch");}
+    const parsed=Json.Parse(packet.AsString());if(Json.Stringify(parsed)!=packet.AsString()){return Fail("expected canonical clipboard packet");}
+    const op=Json.Object();Json.Set(op,"op",Json.FromString("paste-track-keys"));Json.Set(op,"clip",Json.FromString(clip));Json.Set(op,"anchorHex",Json.FromString(anchor));Json.Set(op,"packet",Json.FromString(packet.AsString()));
+    const result=Prepare(src,raw,sha,receipt,op);if(!result.Ok){return result;}
+    if(Read(packetFile,32768)!=packet){return Fail("clipboard packet changed during batch preparation");}
+    return result;
+}

@@ -250,6 +250,18 @@ solve, sample, write or apply authority was added. Actual official Wang
 built native Main CLI verified local stdio parity/refusal on a tiny
 saved IK fixture and unchanged files. No native test harness claim.
 
+The reviewed translation and clipboard paste operations now have
+read-only CLI/MCP preparation of exact existing v1 batch requests, with
+request/preview/plan digest equality, canonical packet string and source/
+packet reread. An explicit separate caller may save the returned request
+and use the existing reviewed new-only Batch publish path; no added write
+authority. Actual official Wang 1.1.0 strict plus two selected Source cases
+passed (paste after targeted grammar correction), distinct real native Main
+local stdio matched both prepared requests and four refusals; existing
+plan/apply then created two owned new sibling snapshots with exact reviewed
+result hashes, refused wrong/altered plans and overwrites, and preserved
+initial source/packet. No native test harness or release claim.
+
 The larger storage, scalable manifest/index paging and general
 multi-entity transactions remain open. See the [scoped inventory receipt](docs/TypedProjectStorage.md#bounded-bone-inventory-pagination)
 and [multi-row receipt](docs/TypedProjectStorage.md#one-generation-indexed-multi-row-transaction).
