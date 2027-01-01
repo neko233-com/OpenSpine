@@ -828,3 +828,66 @@ changed weight rows restored the complete original canonical project.
 Isolated, stale, singular, deform, malformed and new-only file refusal
 controls passed. No full suite, physical editor brush, other target or
 installer claim.
+
+## Transfer an existing mesh deform track
+
+This separate operation transfers one existing clip's deform track
+between two already authored compatible mesh attachments, for example
+two skin variants with different neutral geometry or artwork. It
+does not change ordinary skin cloning, weight editing or deformation
+retargeting.
+
+```sh
+openspine transfer-mesh-deform Rig.spx Transfer.json Variant.spx
+```
+
+```json
+{
+  "schema": "openspine-transfer-mesh-deform/v1",
+  "expectedSourceSha256": "<exact canonical SPX SHA-256>",
+  "sourceMesh": "BaseWing",
+  "targetMesh": "AlternateWing",
+  "clip": "Flap"
+}
+```
+
+Both distinct mesh IDs and the exact existing clip name are required.
+Vertex order, triangle indices, per-vertex influence counts, ordered
+bone indices and integer weight units must match exactly. UVs and
+neutral local coordinates may differ intentionally. The selected target
+clip must not already have a deform track. Copy up to 64 source keys and
+16,384 scalars within the existing 32,768 project scalar and 1024
+key/curve budgets; source/result SPX at most 1 MiB, strict request at
+most 64 KiB.
+
+Relative mode 0 copies exact local deltas and preserves key time, step
+and curve records. Absolute mode 1 copies the displacement from the
+source neutral onto the target neutral; every resulting absolute value
+must be exactly representable as float32 and recover the same numeric
+displacement without rounding. Mode 2 and mismatched influence layouts
+are not admitted. After canonical encoding and decoding, check the
+existing evaluator's world displacement relative to each mesh's own
+neutral at every copied key and every adjacent midpoint, within
+0.000001 scene units. The source absolute-mode float32 interpolator can
+round differently with a different neutral; sampled drift refuses.
+This is bounded sampled displacement parity, not a proof of identical
+absolute silhouettes, exact interpolation at every possible time, or
+arbitrary topology/weight retargeting.
+
+The operation adds only the selected target track, preserving existing
+keys, curves, geometry, UVs, assets and other clip data. It reads only
+regular non-symlink source/request paths under the existing Wang
+filesystem root and rechecks their exact bytes, then atomically creates
+a new same-directory SPX. No input overwrite; externally serialize edits
+during review and publication (not a concurrent filesystem snapshot).
+
+Actual official Wang 1.1.0 macOS ARM64 `CWANG=0` CLI ownership passed
+(202 modules, 6077 functions, 813 structs); two new selected Source VM
+and native cases passed (4/4). The weighted relative and unweighted
+absolute rigs transferred three keys, a sampled curve and a stepped
+segment. Actual world displacements agreed at key/midpoint and clip-end
+samples, and removing the appended relative track restored exact
+original canonical bytes. Unrepresentable Float32 shift, incompatible
+topology/weights, existing target track, stale source, redirected
+request and existing output refused. No broad suite, physical editor,
+other platform or installer claim.

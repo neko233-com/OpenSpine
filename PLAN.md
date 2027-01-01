@@ -123,6 +123,15 @@ deformation keys refuse rather than silently invalidating tracks.
 Stock Mac Wang 1.1.0 CLI ownership passed (201 modules, 6070 functions,
 812 structs), both selected VM/native cases passed 4/4. See
 [weight smoothing scope](docs/AgentBatch.md#deterministic-selected-mesh-weight-smoothing).
+Existing compatible mesh attachments now support explicit same-layout
+deform-track transfer for one clip. Relative values copy exactly;
+absolute source-mode values shift onto the target neutral only when
+exact float32 representation and recovered displacement hold. Key/curve/
+step data and the original rig are preserved, and the actual evaluator
+checks sampled key and midpoint displacement against each own neutral.
+Stock Mac Wang 1.1.0 CLI ownership passed (202 modules, 6077 functions,
+813 structs), both new selected VM/native cases passed 4/4. See
+[deform transfer scope](docs/AgentBatch.md#transfer-an-existing-mesh-deform-track).
 The indexed pilot now also reviews one existing setup bone row and one
 clip row together, bound to the generation/root and their exact token
 digests. Clip inspection is bounded canonical document read, not a new

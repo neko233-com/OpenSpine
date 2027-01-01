@@ -1,0 +1,88 @@
+import FileSystem;
+import "../src/DeformTransfer.wang" as Transfer;
+import "../src/Edit.wang" as Edit;
+import "../runtime/src/Project.wang" as P;
+import "../runtime/src/Skinning.wang" as Skin;
+fn Good(r:Edit.EditResult)->P.Model{Assert(r.Ok);return r.Value;}
+fn Fixture(weighted:bool)->P.Model{
+    var m=Good(Edit.NewMeshTriangle(P.NewSample(),"A","Front","A.png",0,[0.0,0.0,4.0,0.0,0.0,3.0]));
+    m=Good(Edit.NewMeshTriangle(m,"B","Variant","B.png",0,[2.0,1.0,6.0,1.0,2.0,4.0]));
+    if(weighted){for i in 0..3{
+        m=Good(Edit.SetVertexWeights(m,"A",i,[0,1],[700000,300000]));
+        m=Good(Edit.SetVertexWeights(m,"B",i,[0,1],[700000,300000]));
+    }}
+    return m;
+}
+fn Request(source:string)->string{return r#"{"schema":"openspine-transfer-mesh-deform/v1","expectedSourceSha256":""#+Crypto.Sha256(source)+r#"","sourceMesh":"A","targetMesh":"B","clip":"Flap"}"#;}
+fn RelativeRig()->P.Model{
+    var m=Fixture(true);
+    m=Good(Edit.SetDeformKey(m,0,"A",0.25,0,false,[1.0,0.0,0.0,2.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0]));
+    m=Good(Edit.SetDeformKey(m,0,"A",0.75,0,true,[3.0,0.0,0.0,4.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0]));
+    m=Good(Edit.SetDeformKey(m,0,"A",1.0,0,false,[0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0]));
+    return Good(Edit.SetDeformCurve(m,0,"A",0.25,0.75,0.375,0.0,0.625,1.0));
+}
+fn AbsoluteRig()->P.Model{
+    var m=Fixture(false);
+    m=Good(Edit.SetDeformKey(m,0,"A",0.25,1,false,[1.0,0.0,4.0,1.0,0.0,3.0]));
+    m=Good(Edit.SetDeformKey(m,0,"A",0.75,1,true,[3.0,0.0,4.0,2.0,0.0,3.0]));
+    m=Good(Edit.SetDeformKey(m,0,"A",1.0,1,false,[0.0,0.0,4.0,0.0,0.0,3.0]));
+    return Good(Edit.SetDeformCurve(m,0,"A",0.25,0.75,0.375,0.0,0.625,1.0));
+}
+fn CheckDisplacement(m:P.Model){
+    for time in [0.0,0.25,0.5,0.75,0.875,1.0]{
+        const pose=P.Evaluate(m,0,time);const a=Skin.TransformMesh(pose,m.Meshes[0]);const b=Skin.TransformMesh(pose,m.Meshes[1]);
+        const first=Skin.EvaluateMesh(m,0,0,time);const second=Skin.EvaluateMesh(m,1,0,time);Assert(a.Ok&&b.Ok&&first.Ok&&second.Ok);
+        for i in 0..a.Points.Len(){
+            Assert(Math.Abs((first.Points[i].X-a.Points[i].X)-(second.Points[i].X-b.Points[i].X))<0.000001);
+            Assert(Math.Abs((first.Points[i].Y-a.Points[i].Y)-(second.Points[i].Y-b.Points[i].Y))<0.000001);
+        }
+    }
+}
+fn CheckTrack(original:P.Model,actual:P.Model,mode:int32){
+    AssertEq(actual.DeformKeys.Len(),original.DeformKeys.Len()+3);AssertEq(actual.DeformCurves.Len(),original.DeformCurves.Len()+1);
+    AssertEq(P.DeformMode(actual,0,"B"),mode);
+    for i in 0..3{
+        const source=original.DeformKeys[i];const target=actual.DeformKeys[original.DeformKeys.Len()+i];
+        AssertEq(target.MeshId,"B");AssertEq(target.Time,source.Time);AssertEq(target.Step,source.Step);AssertEq(target.Mode,source.Mode);
+        if(mode==0){AssertEq(target.Values,source.Values);}
+    }
+    const c=actual.DeformCurves[1];const a=original.DeformCurves[0];AssertEq(c.MeshId,"B");
+    AssertEq(c.RawStart,a.RawStart);AssertEq(c.RawEnd,a.RawEnd);AssertEq(c.Start,a.Start);AssertEq(c.End,a.End);
+    AssertEq(c.X1,a.X1);AssertEq(c.X2,a.X2);AssertEq(c.Y1,a.Y1);AssertEq(c.Y2,a.Y2);
+}
+@Test
+fn RelativeWeightedTransferPreservesCurveStepAndRest(){
+    const m=RelativeRig();const source=P.Encode(m);const r=Transfer.Plan(source,Request(source));AssertEq(r.Error,"");
+    const out=P.Decode(r.Text);Assert(out.Ok);CheckTrack(m,out.Value,0);CheckDisplacement(out.Value);
+    // Re-remove only the appended target track; all source geometry, UVs,
+    // setup and other tracks should return to the original canonical bytes.
+    var originalKeys:[P.DeformKey]=[];for i in 0..m.DeformKeys.Len(){originalKeys.Push(out.Value.DeformKeys[i]);}
+    var originalCurves:[P.DeformCurve]=[];for i in 0..m.DeformCurves.Len(){originalCurves.Push(out.Value.DeformCurves[i]);}
+    out.Value.DeformKeys=originalKeys;out.Value.DeformCurves=originalCurves;
+    AssertEq(P.Encode(out.Value),source);
+}
+@Test
+fn AbsoluteFloat32TransferAndNewOnlyOutputRefusals(){
+    const m=AbsoluteRig();const source=P.Encode(m);const r=Transfer.Plan(source,Request(source));AssertEq(r.Error,"");
+    const out=P.Decode(r.Text);Assert(out.Ok);CheckTrack(m,out.Value,1);CheckDisplacement(out.Value);
+    AssertEq(out.Value.DeformKeys[3].Values,[3.0,1.0,6.0,2.0,2.0,4.0]);
+    AssertEq(P.SampleDeform(out.Value,"B",0,0.875).Values,out.Value.DeformKeys[4].Values);
+    Assert(Transfer.Plan(source,Request(source+" ")).Error.Contains("stale"));
+    Assert(Transfer.Plan(source,Request(source).Replace(r#""targetMesh":"B""#,r#""targetMesh":"A""#)).Error!="");
+    Assert(Transfer.Plan(source,Request(source).Replace(r#""clip":"Flap""#,r#""clip":"Absent""#)).Error!="");
+    Assert(Transfer.Plan(r.Text,Request(r.Text)).Error.Contains("already exists"));
+    const wrong=Good(Edit.SetMeshTriangle(m,"B",0,0,2,1));const w=P.Encode(wrong);
+    Assert(Transfer.Plan(w,Request(w)).Error.Contains("topology"));
+    const weights=Good(Edit.SetVertexWeights(m,"B",0,[1],[1000000]));const changed=P.Encode(weights);
+    Assert(Transfer.Plan(changed,Request(changed)).Error.Contains("influence"));
+    const fractional=Good(Edit.SetVertexPosition(m,"B",0,0.1,1.0,0.0,0.0));const unrepresentable=P.Encode(fractional);
+    Assert(Transfer.Plan(unrepresentable,Request(unrepresentable)).Error.Contains("exactly representable"));
+    const dir=FileSystem.temp_dir("deform-transfer");const src=dir+"/Rig.spx";const spec=dir+"/Transfer.json";const dst=dir+"/Variant.spx";
+    AssertEq(P.Save(m,src),"");const req=Request(source);Assert(Json.AsBool(Json.Get(Sys.FsWriteTextNewAtomic(spec,req),"ok")));
+    AssertEq(Transfer.Run(src,spec,dst),"");AssertEq(Sys.FsReadByteBuf(dst).AsString(),r.Text);
+    Assert(Transfer.Run(src,spec,dst)!="");Assert(Transfer.Run(src,spec,src)!="");
+    const link=FileSystem.symlink_result("Transfer.json",dir+"/Redirect.json");Assert(Json.AsBool(Json.Get(link,"ok")));
+    Assert(Transfer.Run(src,dir+"/Redirect.json",dir+"/Rejected.spx")!="");Assert(!FileSystem.exists(dir+"/Rejected.spx"));
+    AssertEq(Sys.FsReadByteBuf(src).AsString(),source);AssertEq(Sys.FsReadByteBuf(spec).AsString(),req);
+    AssertEq(Sys.FsReadByteBuf(dst).AsString(),r.Text);FileSystem.grant("delete");FileSystem.remove_all(dir);FileSystem.revoke("delete");
+}

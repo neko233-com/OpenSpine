@@ -1,0 +1,123 @@
+// Explicit same-layout deform transfer between already authored meshes.
+import FileSystem;
+import JsonWire;
+import Utf8;
+import "./JsonFields.wang" as F;
+import "./Edit.wang" as Edit;
+import "./HotConfig.wang" as Config;
+import "../runtime/src/Project.wang" as P;
+import "../runtime/src/Skinning.wang" as Skin;
+import "../storage/src/Manifest.wang" as Manifest;
+pub class Result{Error:string;Text:string;}
+fn Failure(error:string)->Result{return new Result{Error:error,Text:""};}
+fn Compatible(a:P.MeshSlot,b:P.MeshSlot)->bool{
+    if(a.Vertices.Len()!=b.Vertices.Len()||a.Indices.Len()!=b.Indices.Len()){return false;}
+    for i in 0..a.Indices.Len(){if(a.Indices[i]!=b.Indices[i]){return false;}}
+    for i in 0..a.Vertices.Len(){
+        const x=a.Vertices[i].Influences;const y=b.Vertices[i].Influences;
+        if(x.Len()!=y.Len()){return false;}
+        for j in 0..x.Len(){if(x[j].BoneIndex!=y[j].BoneIndex||x[j].WeightUnits!=y[j].WeightUnits){return false;}}
+    }
+    return true;
+}
+fn SampleMatches(m:P.Model,source:int32,target:int32,clip:int32,time:float64)->bool{
+    const poses=P.Evaluate(m,clip,time);
+    const a=m.Meshes[source];const b=m.Meshes[target];
+    const neutralA=Skin.TransformMesh(poses,a);const neutralB=Skin.TransformMesh(poses,b);
+    const animA=Skin.TransformMeshDeformed(poses,a,P.SampleDeform(m,a.Id,clip,time));
+    const animB=Skin.TransformMeshDeformed(poses,b,P.SampleDeform(m,b.Id,clip,time));
+    if(!neutralA.Ok||!neutralB.Ok||!animA.Ok||!animB.Ok||neutralA.Points.Len()!=a.Vertices.Len()||neutralB.Points.Len()!=a.Vertices.Len()||
+       animA.Points.Len()!=a.Vertices.Len()||animB.Points.Len()!=a.Vertices.Len()){return false;}
+    for i in 0..a.Vertices.Len(){
+        const dx=(animA.Points[i].X-neutralA.Points[i].X)-(animB.Points[i].X-neutralB.Points[i].X);
+        const dy=(animA.Points[i].Y-neutralA.Points[i].Y)-(animB.Points[i].Y-neutralB.Points[i].Y);
+        if(dx!=dx||dy!=dy||Math.Abs(dx)>0.000001||Math.Abs(dy)>0.000001){return false;}
+    }
+    return true;
+}
+pub fn Plan(source:string,request:string)->Result{
+    const raw=request.AsBytes();if(raw.Len()<1||raw.Len()>65536||Utf8.first_error(raw)>=0){return Failure("invalid deform transfer request");}
+    const scan=JsonWire.scan_window(raw,0,raw.Len(),65536,4,8192);if(!scan.ok){return Failure("invalid deform transfer JSON");}
+    const f=F.Object(scan,0,"schema|expectedSourceSha256|sourceMesh|targetMesh|clip");
+    if(!f.Ok||f.Value.Len()!=5||F.Text(scan,F.FieldAt(f,"schema"))!="openspine-transfer-mesh-deform/v1"){return Failure("invalid transfer schema or fields");}
+    const sha=F.Text(scan,F.FieldAt(f,"expectedSourceSha256"));
+    if(source.AsBytes().Len()>1048576||!Manifest.ValidHex64(sha)||Crypto.Sha256(source)!=sha){return Failure("stale deform source or size limit");}
+    const parsed=P.Decode(source);if(!parsed.Ok||P.Encode(parsed.Value)!=source){return Failure("expected canonical source SPX");}
+    var m=parsed.Value;const sid=F.Text(scan,F.FieldAt(f,"sourceMesh"));const tid=F.Text(scan,F.FieldAt(f,"targetMesh"));const cname=F.Text(scan,F.FieldAt(f,"clip"));
+    const si=Edit.FindMesh(m,sid);const ti=Edit.FindMesh(m,tid);var clip:int32=-1;
+    for i in 0..m.Clips.Len(){if(m.Clips[i].Name==cname){clip=i;}}
+    if(si<0||ti<0||si==ti||clip<0){return Failure("expected distinct existing meshes and exact clip");}
+    if(!Compatible(m.Meshes[si],m.Meshes[ti])){return Failure("deform transfer requires exact topology and influence identity");}
+    const mode=P.DeformMode(m,clip,sid);
+    if(mode!=0&&mode!=1){return Failure("expected existing mode 0 or mode 1 source deform track");}
+    if(P.DeformMode(m,clip,tid)>=0){return Failure("target deform track already exists");}
+    const srcNeutral=P.DeformNeutral(m.Meshes[si],mode);const dstNeutral=P.DeformNeutral(m.Meshes[ti],mode);
+    var keyCount:int32=0;var total:int32=0;var copyScalars:int32=0;var curveCount:int32=0;
+    for i in 0..m.DeformKeys.Len(){
+        const k=m.DeformKeys[i];total+=k.Values.Len();
+        if(k.ClipIndex==clip&&k.MeshId==sid){keyCount+=1;copyScalars+=k.Values.Len();}
+    }
+    for i in 0..m.DeformCurves.Len(){const c=m.DeformCurves[i];if(c.ClipIndex==clip&&c.MeshId==sid){curveCount+=1;}}
+    if(keyCount<1||keyCount>64||copyScalars>16384||total+copyScalars>32768||m.DeformKeys.Len()+keyCount>1024||m.DeformCurves.Len()+curveCount>1024){
+        return Failure("deform transfer key/scalar budget");
+    }
+    const oldKeys=m.DeformKeys.Len();const oldCurves=m.DeformCurves.Len();var times:[float64]=[];
+    for i in 0..oldKeys{
+        const key=m.DeformKeys[i];if(key.ClipIndex!=clip||key.MeshId!=sid){continue;}
+        var values:[float64]=[];
+        for j in 0..key.Values.Len(){
+            var value=key.Values[j];
+            if(mode==1){
+                const displacement=value-srcNeutral[j];value=dstNeutral[j]+displacement;
+                // Absolute source-authored tracks require exactly representable
+                // float32 key values. Do not silently round to another motion.
+                if(!P.ValidNumber(value)||(value as float32) as float64!=value||value-dstNeutral[j]!=displacement){
+                    return Failure("target absolute deform displacement not exactly representable");
+                }
+            }
+            values.Push(value);
+        }
+        m.DeformKeys.Push(new P.DeformKey{ClipIndex:clip,MeshId:tid.AsBytes().AsString(),Time:key.Time,Mode:key.Mode,Step:key.Step,Values:values});
+        times.Push(key.Time);
+    }
+    for i in 0..oldCurves{
+        const c=m.DeformCurves[i];if(c.ClipIndex!=clip||c.MeshId!=sid){continue;}
+        m.DeformCurves.Push(new P.DeformCurve{ClipIndex:clip,MeshId:tid.AsBytes().AsString(),Start:c.Start,End:c.End,RawStart:c.RawStart,RawEnd:c.RawEnd,X1:c.X1,Y1:c.Y1,X2:c.X2,Y2:c.Y2});
+    }
+    const wire=P.Encode(m);if(wire==""||wire.AsBytes().Len()>1048576){return Failure("invalid transferred deform data or project budget");}
+    const checked=P.Decode(wire);if(!checked.Ok||P.Encode(checked.Value)!=wire){return Failure("invalid canonical deform transfer");}
+    // Verify world displacement against each mesh's own neutral at source
+    // keys and each adjacent midpoint. Absolute source-mode float32 sampled
+    // values may round differently under a translated base, so fail closed
+    // at the tested samples; not an all-time floating-point proof.
+    for i in 0..times.Len(){
+        if(!SampleMatches(checked.Value,si,ti,clip,times[i])){return Failure("deform key displacement drift");}
+        if(i+1<times.Len()){
+            const middle=times[i]+(times[i+1]-times[i])*0.5;
+            if(!SampleMatches(checked.Value,si,ti,clip,middle)){return Failure("deform midpoint displacement drift");}
+        }
+    }
+    return new Result{Error:"",Text:wire};
+}
+fn Canonical(raw:string)->string{
+    const path=Config.Resolve("",raw);if(path==""){return "";}
+    var root=FileSystem.root().Replace("\\","/");if(!root.EndsWith("/")){root+="/";}
+    if(raw!=path&&raw!=root+path){return "";}return path;
+}
+fn Read(path:string,cap:int64)->bytes{
+    if(!Config.ParentsPresent(path)||Config.FileState(path)!=1){return b"";}
+    const r=FileSystem.read_byte_buf_limited_large(path,cap);
+    if(!r.ok||r.data.Len()==0||!Config.ParentsPresent(path)||Config.FileState(path)!=1){return b"";}
+    return r.data;
+}
+pub fn Run(path:string,request:string,output:string)->string{
+    const src=Canonical(path);const spec=Canonical(request);const dst=Canonical(output);
+    if(src==""||spec==""||dst==""||Config.Normalize(src)!=src||Config.Normalize(dst)!=dst||!spec.EndsWith(".json")||
+       Config.Parent(src)!=Config.Parent(dst)||src==dst||Config.FileState(dst)!=0){return "expected same-directory new source.spx output";}
+    const source=Read(src,1048576);const req=Read(spec,65536);
+    if(source.Len()==0||req.Len()==0||Utf8.first_error(source)>=0||Utf8.first_error(req)>=0){return "invalid transfer source or request";}
+    const plan=Plan(source.AsString(),req.AsString());if(plan.Error!=""){return plan.Error;}
+    if(Read(src,1048576)!=source||Read(spec,65536)!=req){return "source or request changed during review";}
+    if(!Config.ParentsPresent(dst)||!Json.AsBool(Json.Get(Sys.FsWriteTextNewAtomic(dst,plan.Text),"ok"))){return "new deform transfer output refused";}
+    return "";
+}
