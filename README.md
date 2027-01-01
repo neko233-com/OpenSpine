@@ -942,6 +942,18 @@ candidate ghost positions and nothing mutates until release. A successful
 release applies one uniform offset as one Undo; the translated IDs remain
 selected. Ordinary single-key drags remain available when Multi is off.
 
+In Multi mode, **Del N** deletes exactly the 1–64 selected keys in one
+clip as one Undoable edit, including mixed track types. An empty
+selection or armed drag cannot delete the cursor's bone key. The original
+project, selection and history remain intact on invalid/stale or duplicate
+IDs, cross-clip selections, protected sampled endpoints or orphaned curves.
+Resolve the protected curve explicitly first; deletion never silently
+rewrites curves. Single-key Delete retains its ordinary behavior outside Multi.
+The [focused regression](tests/MultiDelete.test.wang) passed four VM and
+four macOS native cases using the documented stock Wang 1.1.0 compiler;
+the desktop entry passed strict ownership checking. Visible-window click
+replay and installer qualification are separate gates.
+
 Agent CLI `inspect-track-keys` now includes exact `boneTrack:<clip>:<bone identity>:<time hex>` IDs as well as the nine non-bone tracks.
 `translate-track-keys INPUT OUTPUT DELTA KEY_ID...` accepts signed decimal
 offsets or exact `hex:<16 lowercase IEEE754 float64 hex digits>`. Reviewed

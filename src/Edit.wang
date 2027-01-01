@@ -1623,6 +1623,48 @@ pub fn TranslateTrackKeys(m:Project.Model,ids:[string],delta:float64)->EditResul
     const issue=candidate.Translate(ids,delta);
     return candidate.CheckedResult(issue);
 }
+// Delete only exact selected rows from one canonical private copy. Never
+// infer a marker from the cursor, remove a curve, or reinterpret a stale ID.
+pub fn DeleteTrackKeys(model:Project.Model,clip:int32,ids:[string])->EditResult{
+    if(clip<0||clip>=model.Clips.Len()||ids.Len()<1||ids.Len()>64){return Failure("expected 1..64 exact keys in one clip");}
+    const copy=Copy(model);if(!copy.Ok){return copy;}const m=copy.Value;
+    var selected:[TrackKeyRef]=[];var seen:Map<string,bool> = Map.New();
+    for i in 0..ids.Len(){
+        const key=FindTrackKey(m,ids[i]);
+        if(!key.Ok||key.Clip!=clip){return Failure("unknown selected key or different clip");}
+        const tag=MoveTag(key.Kind,key.Index);
+        if(seen.Has(tag)){return Failure("duplicate selected key");}
+        if(SampledEndpoint(m,key)){return Failure("explicitly convert sampled source curve before deleting endpoint");}
+        if(key.Kind==2&&Project.SkinSlotIndex(m,m.AttachmentKeys[key.Index].GroupId)>=0){return Failure("use skin placeholder edits for managed slot");}
+        seen.Set(tag,true);selected.Push(key);
+    }
+    // Each kind has its own array; descending indices cannot shift another
+    // selected row. The selection is capped, so this sort is bounded by 64.
+    for i in 1..selected.Len(){
+        var at=i;
+        while(at>0&&(selected[at-1].Kind>selected[at].Kind||
+            (selected[at-1].Kind==selected[at].Kind&&selected[at-1].Index<selected[at].Index))){
+            selected.Swap(at-1,at);at-=1;
+        }
+    }
+    for i in 0..selected.Len(){
+        const key=selected[i];const at=key.Index;
+        if(key.Kind==0){m.EventKeys.Remove(at);}
+        else if(key.Kind==1){m.DrawKeys.Remove(at);}
+        else if(key.Kind==2){m.AttachmentKeys.Remove(at);}
+        else if(key.Kind==3){m.SkinKeys.Remove(at);}
+        else if(key.Kind==4){m.TintKeys.Remove(at);}
+        else if(key.Kind==5){m.ScaleKeys.Remove(at);}
+        else if(key.Kind==6){m.ShearKeys.Remove(at);}
+        else if(key.Kind==7){m.DeformKeys.Remove(at);}
+        else if(key.Kind==8){m.IkKeys.Remove(at);}
+        else if(key.Kind==9){m.Clips[clip].Keys.Remove(at);}
+        else{return Failure("unknown track kind");}
+    }
+    // Existing canonical validation refuses any remaining native/affine
+    // curve whose exact endpoints would be orphaned by these deletions.
+    return Checked(m);
+}
 pub fn TranslatedSelection(before:Project.Model,after:Project.Model,ids:[string],delta:float64)->[string]{
     const plan=PlanTrackTranslation(before,ids,delta);var result:[string]=[];if(!plan.Ok){return result;}
     for i in 0..plan.Moves.Len(){const move=plan.Moves[i];const scope=TrackScope(before,move.Key);var count=TrackKeyCount(after,move.Key.Kind);if(move.Key.Kind==9){count=after.Clips[plan.Clip].Keys.Len();}

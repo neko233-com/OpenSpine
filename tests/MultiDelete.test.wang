@@ -1,0 +1,100 @@
+import "../runtime/src/Project.wang" as Project;
+import "../src/Edit.wang" as Edit;
+import "../src/EditorState.wang" as Editor;
+import "../src/EditorImport.wang" as Legacy;
+fn Good(result:Edit.EditResult)->Project.Model{Assert(result.Ok);return result.Value;}
+fn WithEvents(m:Project.Model)->Project.Model{
+    var v=Good(Edit.SetEventDefinition(m,"Hit",17,0.0,""));
+    v=Good(Edit.SetEventKey(v,"First",0,0.25,"Hit",0,0,0.0,""));
+    v=Good(Edit.SetEventKey(v,"Middle",0,0.25,"Hit",0,0,0.0,""));
+    return Good(Edit.SetEventKey(v,"Last",0,0.5,"Hit",0,0,0.0,""));
+}
+fn Geometry()->Project.Model{
+    var m=Good(Edit.SetRegion(Project.NewSample(),"Region","Region",0,"Art/R.png",0.0,0.0,0.0,40.0,40.0));
+    m=Good(Edit.NewMeshTriangle(m,"Mesh","Mesh","Art/M.png",0,[0.0,0.0,80.0,0.0,40.0,80.0]));
+    m=Good(Edit.SetSlotGroup(m,"Body","Region",["Region","Mesh"]));
+    m=Good(Edit.SetAttachmentKey(m,0,0.5,"Body","Mesh"));
+    m=Good(Edit.SetAttachmentKey(m,0,0.75,"Body",""));
+    m=Good(Edit.SetDeformKey(m,0,"Mesh",0.25,0,false,[10.0,0.0,0.0,0.0,0.0,0.0]));
+    m=Good(Edit.SetRegion(m,"Layer","Layer",0,"Art/L.png",100.0,0.0,0.0,20.0,20.0));
+    return Good(Edit.SetDrawKey(m,0,0.5,["Layer","Region","Mesh"]));
+}
+@Test
+fn MixedRowsDeleteOnlyExactMarkersInEitherOrder(){
+    var m=WithEvents(Geometry());
+    m=Good(Edit.SetTintKey(m,0,0,"Layer",0.5,2,false,true,new Project.TintColor{R:0.0,G:0.0,B:0.0,A:0.5}));
+    m=Good(Edit.SetScaleKey(m,0,0,0,0.5,1.25,false,true));
+    m=Good(Edit.SetShearKey(m,0,0,0,0.5,10.0,false,true));
+    m=Good(Edit.EnableBoneGuids(m));const original=Project.Encode(m);
+    const ids=[Edit.BoneTrackKeyAt(m,0,0).Id,Edit.BoneTrackKeyAt(m,0,2).Id,
+        "eventKey:First","eventKey:Last",Edit.TrackKeyAt(m,1,0).Id,Edit.TrackKeyAt(m,2,0).Id,
+        Edit.TrackKeyAt(m,4,0).Id,Edit.TrackKeyAt(m,5,0).Id,Edit.TrackKeyAt(m,6,0).Id,Edit.TrackKeyAt(m,7,0).Id];
+    const result=Edit.DeleteTrackKeys(m,0,ids);Assert(result.Ok);
+    const after=result.Value;
+    AssertEq(after.Clips[0].Keys.Len(),1);AssertEq(after.Clips[0].Keys[0].Time,0.5);
+    AssertEq(after.EventKeys.Len(),1);AssertEq(after.EventKeys[0].Id,"Middle");
+    AssertEq(after.AttachmentKeys.Len(),1);AssertEq(after.AttachmentKeys[0].Time,0.75);
+    AssertEq(after.DrawKeys.Len(),0);AssertEq(after.TintKeys.Len(),0);AssertEq(after.ScaleKeys.Len(),0);
+    AssertEq(after.ShearKeys.Len(),0);AssertEq(after.DeformKeys.Len(),0);
+    AssertEq(after.SlotGroups.Len(),1);AssertEq(after.Meshes.Len(),1);
+    var reversed:[string]=[];for i in 0..ids.Len(){reversed.Push(ids[ids.Len()-1-i]);}
+    AssertEq(Project.Encode(Good(Edit.DeleteTrackKeys(m,0,reversed))),Project.Encode(after));
+    AssertEq(Project.Encode(m),original);
+    for i in 0..ids.Len(){Assert(!Edit.FindTrackKey(after,ids[i]).Ok);}
+}
+@Test
+fn SkinAndIkRowsUseSameExactIdentity(){
+    const skin=Good(Edit.EnableNativeSkins(Geometry()));Assert(skin.SkinKeys.Len()>0);
+    const key=Edit.TrackKeyAt(skin,3,0);const row=skin.SkinKeys[0];
+    const expected=Good(Edit.RemoveSkinKey(skin,key.Clip,key.Time,row.GroupId));
+    AssertEq(Project.Encode(Good(Edit.DeleteTrackKeys(skin,key.Clip,[key.Id]))),Project.Encode(expected));
+    var m=Project.NewEmpty("IK");
+    m.Bones.Push(new Project.Bone{Name:"Root",Parent:-1,X:0.0,Y:0.0,Rotation:0.0,Length:10.0});
+    m.Bones.Push(new Project.Bone{Name:"Child",Parent:0,X:10.0,Y:0.0,Rotation:0.0,Length:10.0});
+    m.Bones.Push(new Project.Bone{Name:"Tip",Parent:1,X:10.0,Y:0.0,Rotation:0.0,Length:1.0});
+    m=Good(Edit.AddClip(m,"Move",1.0));m=Good(Edit.SetIk(m,"Aim",0,1,10.0,10.0,1));
+    m=Good(Edit.SetIkKey(m,0,"Aim",2,0.0,1.0,false));m=Good(Edit.SetIkKey(m,0,"Aim",2,0.5,0.5,false));
+    const id=Edit.TrackKeyAt(m,8,0).Id;const original=Project.Encode(m);
+    const removed=Good(Edit.DeleteTrackKeys(m,0,[id]));
+    AssertEq(Project.Encode(removed),Project.Encode(Good(Edit.RemoveIkKey(m,0,"Aim",2,0.0))));
+    AssertEq(Project.Encode(m),original);
+}
+@Test
+fn StaleForeignDuplicateAndProtectedEndpointsRefuseWholeSelection(){
+    var m=WithEvents(Project.NewSample());m=Good(Edit.AddClip(m,"Other",1.0));
+    m=Good(Edit.SetKey(m,1,1,0.0,0.0,0.0,0.0));
+    m=Good(Edit.SetCurve(m,0,1,0.0,0,0.2,1.0,0.8,9.0));
+    const exact=Project.Encode(m);const first="eventKey:First";const endpoint=Edit.BoneTrackKeyAt(m,0,0).Id;
+    const foreign=Edit.BoneTrackKeyAt(m,1,0).Id;
+    Assert(!Edit.DeleteTrackKeys(m,0,[]).Ok);
+    Assert(!Edit.DeleteTrackKeys(m,0,[first,"eventKey:Missing"]).Ok);
+    Assert(!Edit.DeleteTrackKeys(m,0,[first,first]).Ok);
+    Assert(!Edit.DeleteTrackKeys(m,0,[first,foreign]).Ok);
+    Assert(!Edit.DeleteTrackKeys(m,0,[first,endpoint]).Ok);
+    var over:[string]=[];for i in 0..65{over.Push(first);}Assert(!Edit.DeleteTrackKeys(m,0,over).Ok);
+    AssertEq(Project.Encode(m),exact);
+    var state=Editor.Create();state.Model=m;state.Clip=0;state.ResetHistory();Assert(state.SetWorkspace(3));Assert(state.ToggleMultiMode());
+    Assert(state.ToggleMultiKey(first));Assert(state.ToggleMultiKey(endpoint));Assert(!state.DeleteTimelineKeys());
+    AssertEq(Project.Encode(state.Model),exact);AssertEq(state.History.Snapshots.Len(),1);AssertEq(state.MultiKeys.Len(),2);
+    const raw=r#"{"format":"spine-editor-x-project","version":1,"skeletons":[{"name":"Source","document":{"skeleton":{"spine":"4.3"},"bones":[{"name":"Root"}],"animations":{"Move":{"bones":{"Root":{"translate":[{"x":0,"y":0,"curve":[0.2,0,0.8,10,0.2,0,0.8,0]},{"time":1,"x":10,"y":0}]}}}}}}]}"#;
+    const imported=Legacy.ConvertLegacy(raw);Assert(imported.Ok);
+    const source=WithEvents(imported.Value);const snapshot=Project.Encode(source);
+    const result=Edit.DeleteTrackKeys(source,0,["eventKey:First",Edit.BoneTrackKeyAt(source,0,0).Id]);
+    Assert(!result.Ok);Assert(result.Error.Contains("sampled"));AssertEq(Project.Encode(source),snapshot);
+}
+@Test
+fn StateDeleteDoesNotFallBackToCursorAndUndoIsOneStep(){
+    var s=Editor.Create();s.Model=WithEvents(Project.NewSample());s.Clip=0;s.ResetHistory();Assert(s.SetWorkspace(3));
+    Assert(s.SelectBone(1));Assert(s.Scrub(0.5));Assert(s.HasCurrentKey());
+    const original=Project.Encode(s.Model);Assert(s.ToggleMultiMode());
+    Assert(!s.CanDeleteTimelineKeys());Assert(!s.DeleteTimelineKeys());AssertEq(Project.Encode(s.Model),original);
+    Assert(s.ToggleMultiKey("eventKey:First"));Assert(s.ToggleMultiKey(Edit.BoneTrackKeyAt(s.Model,0,2).Id));
+    Assert(s.ArmMultiMove());Assert(!s.DeleteTimelineKeys());AssertEq(Project.Encode(s.Model),original);Assert(s.ArmMultiMove());
+    Assert(s.CanDeleteTimelineKeys());Assert(s.DeleteTimelineKeys());AssertEq(s.MultiKeys.Len(),0);
+    AssertEq(s.History.Snapshots.Len(),2);AssertEq(s.Model.EventKeys.Len(),2);
+    AssertEq(s.Model.Clips[0].Keys.Len(),2);Assert(s.HasCurrentKey());const after=Project.Encode(s.Model);
+    Assert(s.Undo());AssertEq(Project.Encode(s.Model),original);
+    Assert(s.Redo());AssertEq(Project.Encode(s.Model),after);
+    Assert(!s.DeleteTimelineKeys());AssertEq(Project.Encode(s.Model),after);
+    Assert(s.ToggleMultiMode());Assert(s.DeleteTimelineKeys());AssertEq(s.Model.Clips[0].Keys.Len(),1);
+}

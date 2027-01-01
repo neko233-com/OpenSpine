@@ -42,6 +42,14 @@ passed the two-project synthetic watch check: A JSON and binary
 advanced together to generation two while B stayed at generation one.
 No full frozen suite, Windows, installer refresh or unlimited-session
 acceptance is claimed for this wave.
+
+Multi-selection deletion now targets the exact selected timeline markers
+rather than falling back to the cursor's single bone key. The bounded
+atomic edit covers all ten track kinds, preserves protected curves,
+and records one Undo. Wang 1.1.0 stock macOS desktop-entry ownership
+check passed (198 modules, 5998 functions, 796 structs); the four new
+[MultiDelete tests](tests/MultiDelete.test.wang) passed in both VM and
+native modes. No window-click or installer acceptance is claimed.
 The synchronous packing lane and each background worker retain their own
 inactive PNG storage per large output page, with the active revision reserved
 for rollback. Keep a single canonical SPX decode and ordered layout while
