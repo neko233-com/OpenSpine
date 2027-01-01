@@ -10,6 +10,12 @@ import "./Interchange.wang" as Interchange;
 import "./SpineBinary.wang" as Spine;
 import "../runtime/src/Project.wang" as Project;
 import "../storage/src/Manifest.wang" as Manifest;
+import "./JsonFields.wang" as Strict;
+import "./AtlasImport.wang" as AtlasText;
+import "./SpineJson.wang" as JsonSpine;
+import "./ArtPng.wang" as Art;
+import "./Edit.wang" as Edit;
+import Image;
 pub class Report{Ok:bool;Error:string;Text:string;}
 class Output{Leaf:string;Data:bytes;Sha:string;}
 fn Bad(error:string)->Report{return new Report{Ok:false,Error:error,Text:""};}
@@ -133,4 +139,130 @@ pub fn Export(path:string,expected:string,output:string,mode:string)->Report{
         return Bad(error);
     }
     return new Report{Ok:true,Error:"",Text:manifest};
+}
+
+// Reverse the exact v1 portable bundle profile, not arbitrary foreign packs.
+// The manifest hash is supplied by the caller, not a signature or authority.
+fn Text(scan:JsonWire.Scan,f:Strict.Fields,key:string)->string{return Strict.Text(scan,Strict.FieldAt(f,key));}
+fn Nat(scan:JsonWire.Scan,f:Strict.Fields,key:string)->int64{return Manifest.ParseNat(Strict.Raw(scan,Strict.FieldAt(f,key)));}
+fn FileCap(name:string)->int64{
+    if(name=="Skeleton.atlas"){return 262144;}
+    if(name=="Skeleton.json"||name=="Skeleton.bytes"){return 4194304;}
+    return 8388608;
+}
+fn Frame(id:string,r:AtlasText.Region)->Project.AtlasRect{
+    var w=r.Width;var h=r.Height;if(r.Rotation==90||r.Rotation==270){w=r.Height;h=r.Width;}
+    if(r.Rotation==0&&r.OffsetX==0&&r.OffsetY==0&&r.OriginalWidth==r.Width&&r.OriginalHeight==r.Height){
+        return new Project.AtlasRect{Id:id.AsBytes().AsString(),X:r.X,Y:r.Y,Width:w,Height:h,OriginalWidth:0,OriginalHeight:0,OffsetX:0,OffsetY:0,Rotation:0};
+    }
+    return new Project.AtlasRect{Id:id.AsBytes().AsString(),X:r.X,Y:r.Y,Width:w,Height:h,OriginalWidth:r.OriginalWidth,OriginalHeight:r.OriginalHeight,OffsetX:r.OffsetX,OffsetY:r.OffsetY,Rotation:r.Rotation};
+}
+// Reconstruct only the atlas grammar emitted by our v1 exporter. The
+// broader conventional atlas parser remains unchanged; otherwise a valid
+// foreign sampler/metadata declaration could silently disappear on import.
+fn CanonicalAtlas(catalog:AtlasText.Catalog)->string{
+    var out="";
+    for p in 0..catalog.Pages.Len(){
+        const page=catalog.Pages[p];if(p>0){out+="\n";}
+        out+=page.Name+"\nsize: "+ToString(page.Width)+","+ToString(page.Height)+"\nfilter: Linear,Linear\npma: false\n";
+        for i in 0..catalog.Regions.Len(){
+            const r=catalog.Regions[i];if(r.PageIndex!=p){continue;}
+            out+=r.Name+"\nbounds: "+ToString(r.X)+","+ToString(r.Y)+","+ToString(r.Width)+","+ToString(r.Height)+"\n";
+            if(r.Rotation!=0||r.OffsetX!=0||r.OffsetY!=0||r.OriginalWidth!=r.Width||r.OriginalHeight!=r.Height){
+                out+="offsets: "+ToString(r.OffsetX)+","+ToString(r.OffsetY)+","+ToString(r.OriginalWidth)+","+ToString(r.OriginalHeight)+"\n";
+                if(r.Rotation!=0){out+="rotate: "+ToString(r.Rotation)+"\n";}
+            }
+        }
+    }
+    return out;
+}
+pub fn Import(path:string,manifestSha:string,mode:string,output:string)->Report{
+    const dir=Canonical(path);const dest=Canonical(output);
+    if(dir==""||dest==""||dir.AsBytes().Len()>3960||!Directory(dir)||Config.Parent(dest)!=dir+"/"||Config.Normalize(dest)!=dest||
+       !Manifest.ValidHex64(manifestSha)||(mode!="json"&&mode!="binary")||Config.FileState(dest)!=0){return Bad("expected exact bundle manifest and a new SPX inside the bundle directory");}
+    const manifestPath=dir+"/Manifest.json";const raw=Read(manifestPath,65536);
+    if(raw.Len()==0||Digest(raw)!=manifestSha||Utf8.first_error(raw)>=0){return Bad("invalid or stale bundle manifest");}
+    const scan=JsonWire.scan_window(raw,0,raw.Len(),65536,8,4096);if(!scan.ok){return Bad("invalid bounded manifest JSON");}
+    const f=Strict.Object(scan,0,"schema|sourceSha256|mode|spineVersion|pageCount|encodedPageBytes|decodedPixels|files");
+    if(!f.Ok||f.Value.Len()!=8||Text(scan,f,"schema")!="openspine-portable-spine-bundle/v1"||
+       Text(scan,f,"spineVersion")!="4.3.26"||!Manifest.ValidHex64(Text(scan,f,"sourceSha256"))){return Bad("unsupported manifest schema or identity");}
+    const profile=Text(scan,f,"mode");
+    if((profile!="both"&&profile!="json"&&profile!="binary")||(profile!="both"&&profile!=mode)){return Bad("selected skeleton not in manifest mode");}
+    const pageCount=Nat(scan,f,"pageCount");const encoded=Nat(scan,f,"encodedPageBytes");const pixels=Nat(scan,f,"decodedPixels");
+    if(pageCount<1||pageCount>32||encoded<1||encoded>33554432||pixels<1||pixels>16777216){return Bad("manifest page budget refused");}
+    var names:[string]=[];
+    if(profile=="both"||profile=="json"){names.Push("Skeleton.json");}
+    if(profile=="both"||profile=="binary"){names.Push("Skeleton.bytes");}
+    const atlasIndex=names.Len();names.Push("Skeleton.atlas");
+    for i in 0..(pageCount as int32){names.Push("Skeleton.page-"+ToString(i)+".png");}
+    const at=Strict.FieldAt(f,"files");if(Strict.Kind(scan,at)!="array_start"){return Bad("invalid manifest files array");}
+    var i=at+1;var index:int32=0;var pageBytes:int64=0;var entries:[Output]=[];
+    while(Strict.Kind(scan,i)!="array_end"){
+        if(index>=names.Len()){return Bad("unexpected manifest file");}
+        const row=Strict.Object(scan,i,"name|bytes|sha256");
+        if(!row.Ok||row.Value.Len()!=3){return Bad("invalid manifest file record");}
+        const name=Text(scan,row,"name");const size=Nat(scan,row,"bytes");const sha=Text(scan,row,"sha256");
+        if(name!=names[index]||size<1||size>FileCap(name)||!Manifest.ValidHex64(sha)){return Bad("unexpected file name, size or digest");}
+        if(index>atlasIndex){if(size>encoded-pageBytes){return Bad("manifest encoded page budget refused");}pageBytes+=size;}
+        const data=Read(dir+"/"+name,size);
+        if(data.Len() as int64!=size||Digest(data)!=sha){return Bad("bundle payload missing or changed: "+name);}
+        entries.Push(Entry(name,data));index+=1;i=Strict.Next(scan,i);
+        if(Strict.Kind(scan,i)=="comma"){i+=1;}else if(Strict.Kind(scan,i)!="array_end"){return Bad("invalid manifest file array");}
+    }
+    if(index!=names.Len()||pageBytes!=encoded){return Bad("incomplete manifest file closure");}
+    const atlasRaw=entries[atlasIndex].Data;
+    if(Utf8.first_error(atlasRaw)>=0){return Bad("invalid atlas UTF-8");}
+    const atlas=AtlasText.Parse(atlasRaw.AsString());if(!atlas.Ok||atlas.Pages.Len() as int64!=pageCount){return Bad("invalid bundle atlas page count");}
+    if(CanonicalAtlas(atlas)!=atlasRaw.AsString()){return Bad("expected canonical atlas grammar from portable v1 exporter");}
+    var totalPixels:int64=0;var regions:Map<string,int32> = Map.New();var uses:[bool]=[];var pageUsed:Map<int32,bool> = Map.New();var usedPages:int32=0;
+    for p in 0..atlas.Pages.Len(){
+        const page=atlas.Pages[p];const data=entries[atlasIndex+1+p].Data;
+        const w=page.Width as int64;const h=page.Height as int64;const count=w*h;
+        if(page.Name!=names[atlasIndex+1+p]||page.Reason!=""||w<1||h<1||w>4096||h>4096||count>4194304||count>pixels-totalPixels){return Bad("invalid atlas page identity or pixel budget");}
+        totalPixels+=count;
+        var image=Art.View(data);if(image.Len()==0){image=data;}
+        const checked=Image.DecodePngRgba8(image,count,8388608,2000000000);
+        if(!checked.Ok||checked.Width!=w||checked.Height!=h||checked.Data.Len() as int64!=count*4){return Bad("invalid bundle PNG or dimension mismatch");}
+    }
+    if(totalPixels!=pixels){return Bad("manifest decoded pixel count mismatch");}
+    for r in 0..atlas.Regions.Len(){
+        const region=atlas.Regions[r];
+        if(region.Reason!=""||regions.Has(region.Name)){return Bad("unsupported or ambiguous atlas region");}
+        regions.Set(region.Name,r);uses.Push(false);if(!pageUsed.Has(region.PageIndex)){pageUsed.Set(region.PageIndex,true);usedPages+=1;}
+    }
+    if(usedPages!=pageCount as int32){return Bad("unused atlas page");}
+    var jsonIndex:int32=-1;var binIndex:int32=-1;
+    for j in 0..atlasIndex{if(entries[j].Leaf=="Skeleton.json"){jsonIndex=j;}else if(entries[j].Leaf=="Skeleton.bytes"){binIndex=j;}}
+    var decoded=new Project.DecodeResult{Ok:false,Error:"missing selected skeleton",Value:Project.NewEmpty("Imported")};
+    if(mode=="json"&&jsonIndex>=0){
+        const data=entries[jsonIndex].Data;if(Utf8.first_error(data)>=0){return Bad("invalid skeleton UTF-8");}
+        decoded=JsonSpine.Import(data.AsString(),"Imported");
+    }else if(mode=="binary"&&binIndex>=0){decoded=Spine.DecodeCore(entries[binIndex].Data,"Imported");}
+    if(!decoded.Ok||decoded.Value.Atlas.Len()!=0||decoded.Value.AssetRevision!=0){return Bad("portable skeleton import refused: "+decoded.Error);}
+    // Recreate existing frame semantics on the locally owned imported rig,
+    // then enroll the catalog once. No intermediate per-attachment SPX copy.
+    var m=decoded.Value;const n=m.Slots.Len();const count=n+m.Meshes.Len();
+    if(count<1||count>288){return Bad("portable attachment count refused");}
+    for j in 0..count{
+        var id="";var alias="";
+        if(j<n){id=m.Slots[j].Id;alias=m.Slots[j].AssetPath;}
+        else{id=m.Meshes[j-n].Id;alias=m.Meshes[j-n].AssetPath;}
+        if(!regions.Has(alias)){return Bad("skeleton alias not found in atlas");}
+        const r=regions.Get(alias);const region=atlas.Regions[r];uses[r]=true;
+        const frame=Frame(id,region);if(!Project.ValidAtlasFrame(frame)){return Bad("invalid atlas frame");}
+        const page=atlas.Pages[region.PageIndex].Name;
+        if(j<n){m.Slots[j].AssetPath=page.AsBytes().AsString();}else{m.Meshes[j-n].AssetPath=page.AsBytes().AsString();}
+        m.Atlas.Push(frame);
+    }
+    for j in 0..uses.Len(){if(!uses[j]){return Bad("unused atlas region");}}
+    if(Project.Validate(m)!=""){return Bad("invalid bound portable rig");}
+    const enrolled=Edit.EnableAssetCatalog(m);if(!enrolled.Ok){return Bad(enrolled.Error);}
+    const wire=Project.Encode(enrolled.Value);if(wire==""||wire.AsBytes().Len()>1048576){return Bad("imported SPX exceeds canonical budget");}
+    if(Read(manifestPath,65536)!=raw){return Bad("manifest changed during review");}
+    for j in 0..entries.Len(){const e=entries[j];if(Read(dir+"/"+e.Leaf,e.Data.Len() as int64)!=e.Data){return Bad("bundle payload changed during review");}}
+    if(!Config.ParentsPresent(dest)||!Json.AsBool(Json.Get(Sys.FsWriteTextNewAtomic(dest,wire),"ok"))){return Bad("new imported SPX publication refused");}
+    const receipt=Json.Object();Json.Set(receipt,"schema",Json.FromString("openspine-import-spine-bundle/v1"));
+    Json.Set(receipt,"manifestSha256",Json.FromString(manifestSha));Json.Set(receipt,"mode",Json.FromString(mode));
+    Json.Set(receipt,"attachments",Json.FromI64(count));Json.Set(receipt,"pages",Json.FromI64(pageCount));Json.Set(receipt,"resultSha256",Json.FromString(Crypto.Sha256(wire)));
+    return new Report{Ok:true,Error:"",Text:Json.Stringify(receipt)};
 }

@@ -107,6 +107,14 @@ and readers must wait for the manifest (not an atomic directory
 transaction). Stock Mac Wang 1.1.0 CLI ownership passed (200 modules,
 6052 functions, 809 structs), selected VM/native cases passed 4/4.
 See [portable bundle scope](docs/AgentBatch.md#one-shot-portable-spine-bundle).
+The paired exact v1 bundle importer now reopens either selected skeleton
+profile against every declared payload digest and canonical atlas
+grammar. It rebuilds actual page references and trim/rotation frames
+in an editable SPX with a new asset catalog, writes a new-only SPX inside
+the bundle and refuses foreign sampler or stale/ambiguous data. Stock
+Mac Wang 1.1.0 CLI ownership passed (200 modules, 6058 functions,
+809 structs), selected new VM/native cases passed 4/4. See
+[verified bundle reopening](docs/AgentBatch.md#reopen-a-verified-portable-bundle).
 The indexed pilot now also reviews one existing setup bone row and one
 clip row together, bound to the generation/root and their exact token
 digests. Clip inspection is bounded canonical document read, not a new

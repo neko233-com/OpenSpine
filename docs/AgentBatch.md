@@ -717,3 +717,50 @@ hashes and deterministic repeat matched, source and artwork retained exact
 bytes. JSON-only/binary-only and late corrupt page, stale SHA, redirected
 source/destination and existing destination refusal passed. No broad
 historical suite, other target, physical editor or installer qualification.
+
+## Reopen a verified portable bundle
+
+Use the paired import to reopen an exported `openspine-portable-spine-bundle/v1`
+bundle as an editable SPX with its actual PNG atlas bindings:
+
+```sh
+openspine import-spine-bundle ExportedRig "$MANIFEST_SHA" json ExportedRig/FromJson.spx
+openspine import-spine-bundle ExportedRig "$MANIFEST_SHA" binary ExportedRig/FromBytes.spx
+```
+
+The supplied manifest SHA-256 is an exact identity, not a signature or
+proof of authorship. The destination is a new direct sibling of the
+manifest, inside the selected canonical bundle directory. The manifest
+must have the exact v1 field sets (no duplicate/unknown fields), ordered
+known file names and complete mode-specific payload closure. Every file
+listed is bounded and hash-verified, including the alternate skeleton if
+the manifest declares both. Unlisted unrelated files are not read.
+The same page/array/encoded/pixel limits as the exporter apply, with a
+64 KiB manifest bound. Atlas text must match the canonical grammar the
+v1 exporter actually emits, including Linear/Linear sampling, straight
+alpha and exact bounds/offset/rotation rows. Foreign metadata, such as a
+different sampler, refuses even if the altered hash is correct. The
+ordinary standalone imported-atlas parser is unchanged.
+
+The selected skeleton uses the existing supported JSON or portable
+binary parser. Every attachment path must resolve to an unambiguous
+atlas region, every region/page must be used, and each referenced PNG
+is validated against the declared dimensions. Restore physical page
+paths and original trim/rotation metadata on one locally owned rig,
+check the native model and enroll a new asset catalog. Imported models
+receive new catalog identities; this is not lossless SPX serialization,
+preservation of original authoring GUIDs, or universal Spine format
+support. Exact manifest and payload bytes are rechecked before publishing
+the new SPX with atomic new-only file creation. Existing files, including
+the manifest and artwork, are not changed. As for the exporter,
+externally serialize edits; no concurrent snapshot is claimed.
+
+Actual stock Wang 1.1.0 macOS ARM64 CWANG=0 CLI check passed (200 modules,
+6058 functions, 809 structs; single-owner ownership), and both newly
+selected import tests passed Source VM and native (4/4). The own exported
+both-profile rig reopened through either JSON or bytes with four
+attachments and two exact page images, maintained rotated/trimmed mesh
+geometry, and verified the resulting canonical SPX digest. Stale
+alternate skeleton/page, duplicate manifest field, traversal, hash-valid
+Nearest sampler, redirected source and new-only output refusals passed.
+No old full suite, other target, physical editor or installer claim.

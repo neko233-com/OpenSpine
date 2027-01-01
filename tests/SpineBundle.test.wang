@@ -70,3 +70,66 @@ fn PortableLateInvalidSourceAndDestinationRefuse(){
     const bin=Bundle.Export(path,sha,dir+"/BinOnly","binary");Assert(bin.Ok);Assert(!FileSystem.exists(dir+"/BinOnly/Skeleton.json"));
     AssertEq(Sys.FsReadByteBuf(path).AsString(),wire);AssertEq(Sys.FsReadByteBuf(dir+"/Sheet.png"),a);AssertEq(Sys.FsReadByteBuf(dir+"/Other.png"),b);Clean(dir);
 }
+
+fn CheckImported(path:string,receipt:Bundle.Report,a:bytes,b:bytes,dir:string){
+    Assert(receipt.Ok);const saved=Sys.FsReadByteBuf(path).AsString();const result=Json.Parse(receipt.Text);
+    AssertEq(Json.AsString(Json.Get(result,"resultSha256")),Crypto.Sha256(saved));AssertEq(Json.AsI64(Json.Get(result,"attachments")),4);
+    const loaded=P.Decode(saved);Assert(loaded.Ok);const m=loaded.Value;AssertEq(P.Encode(m),saved);Assert(m.AssetRevision>0);
+    AssertEq(m.Assets.Len(),2);AssertEq(m.AssetBindings.Len(),4);AssertEq(m.Atlas.Len(),4);
+    AssertEq(m.Slots[0].AssetPath,"Skeleton.page-0.png");AssertEq(m.Slots[1].AssetPath,"Skeleton.page-0.png");AssertEq(m.Slots[2].AssetPath,"Skeleton.page-1.png");
+    AssertEq(m.Meshes[0].AssetPath,"Skeleton.page-0.png");
+    const r=m.Atlas[P.AtlasIndex(m,m.Meshes[0].Id)];AssertEq(r.X,1);AssertEq(r.Y,0);AssertEq(r.Width,2);AssertEq(r.Height,3);
+    AssertEq(r.Rotation,270);AssertEq(r.OriginalWidth,4);AssertEq(r.OriginalHeight,3);AssertEq(r.OffsetX,1);AssertEq(r.OffsetY,1);
+    AssertEq(Sys.FsReadByteBuf(dir+"/Skeleton.page-0.png"),a);AssertEq(Sys.FsReadByteBuf(dir+"/Skeleton.page-1.png"),b);
+}
+@Test
+fn PortableBundleRoundTripReopensBothSkeletonProfiles(){
+    const root=FileSystem.temp_dir("portable-import");const src=root+"/Rig.spx";const dir=root+"/Bundle";
+    const a=Paint(root+"/Sheet.png",8);const b=Paint(root+"/Other.png",18);const m=Model();const wire=P.Encode(m);AssertEq(P.Save(m,src),"");
+    const published=Bundle.Export(src,Crypto.Sha256(wire),dir,"both");Assert(published.Ok);
+    const manifest=Sys.FsReadByteBuf(dir+"/Manifest.json");const sha=Digest(manifest);
+    const j=Bundle.Import(dir,sha,"json",dir+"/FromJson.spx");CheckImported(dir+"/FromJson.spx",j,a,b,dir);
+    const k=Bundle.Import(dir,sha,"binary",dir+"/FromBinary.spx");CheckImported(dir+"/FromBinary.spx",k,a,b,dir);
+    Assert(!Bundle.Import(dir,sha,"binary",dir+"/FromJson.spx").Ok);
+    AssertEq(Sys.FsReadByteBuf(dir+"/Manifest.json"),manifest);AssertEq(Sys.FsReadByteBuf(src).AsString(),wire);
+    AssertEq(Sys.FsReadByteBuf(root+"/Sheet.png"),a);AssertEq(Sys.FsReadByteBuf(root+"/Other.png"),b);Clean(root);
+}
+@Test
+fn PortableBundleImportStrictClosureAndStalePayloadsRefuse(){
+    const root=FileSystem.temp_dir("portable-import-red");const src=root+"/Rig.spx";const dir=root+"/Bundle";const output=dir+"/Imported.spx";
+    Paint(root+"/Sheet.png",6);Paint(root+"/Other.png",16);const m=Model();const wire=P.Encode(m);AssertEq(P.Save(m,src),"");
+    const published=Bundle.Export(src,Crypto.Sha256(wire),dir,"both");Assert(published.Ok);
+    const manifest=Sys.FsReadByteBuf(dir+"/Manifest.json");const sha=Digest(manifest);
+    Assert(!Bundle.Import(dir,Crypto.Sha256("stale"),"json",output).Ok);
+    Assert(!Bundle.Import(dir,sha,"json",root+"/Outside.spx").Ok);
+    const bin=Sys.FsReadByteBuf(dir+"/Skeleton.bytes");Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufAtomic(dir+"/Skeleton.bytes",b"bad"),"ok")));
+    Assert(!Bundle.Import(dir,sha,"json",output).Ok);
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufAtomic(dir+"/Skeleton.bytes",bin),"ok")));
+    const page=Sys.FsReadByteBuf(dir+"/Skeleton.page-1.png");Paint(dir+"/Skeleton.page-1.png",23);
+    Assert(!Bundle.Import(dir,sha,"binary",output).Ok);
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufAtomic(dir+"/Skeleton.page-1.png",page),"ok")));
+    const text=manifest.AsString();
+    const duplicate=text.Replace(r#""schema":"#,r#""schema":"openspine-portable-spine-bundle/v1","schema":"#);
+    Assert(duplicate!=text);Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufAtomic(dir+"/Manifest.json",duplicate.AsBytes()),"ok")));
+    Assert(!Bundle.Import(dir,Crypto.Sha256(duplicate),"json",output).Ok);
+    const traversal=text.Replace("Skeleton.page-1.png","../Other.png");Assert(traversal!=text);
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufAtomic(dir+"/Manifest.json",traversal.AsBytes()),"ok")));
+    Assert(!Bundle.Import(dir,Crypto.Sha256(traversal),"json",output).Ok);
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufAtomic(dir+"/Manifest.json",manifest),"ok")));
+    // A matching externally supplied hash does not admit foreign atlas
+    // semantics. Rewrite the declared record to match changed sampler bytes.
+    const originalAtlas=Sys.FsReadByteBuf(dir+"/Skeleton.atlas");
+    const nearest=originalAtlas.AsString().Replace("Linear,Linear","Nearest,Nearest").AsBytes();Assert(nearest!=originalAtlas);
+    const row=Json.Get(Json.Get(Json.Parse(text),"files"),"[2]");AssertEq(Json.AsString(Json.Get(row,"name")),"Skeleton.atlas");
+    const oldRow=Json.Stringify(row);Json.Set(row,"bytes",Json.FromI64(nearest.Len()));Json.Set(row,"sha256",Json.FromString(Digest(nearest)));
+    const altered=text.Replace(oldRow,Json.Stringify(row));Assert(altered!=text);
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufAtomic(dir+"/Skeleton.atlas",nearest),"ok")));
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufAtomic(dir+"/Manifest.json",altered.AsBytes()),"ok")));
+    const refused=Bundle.Import(dir,Crypto.Sha256(altered),"json",output);Assert(!refused.Ok);Assert(refused.Error.Contains("canonical atlas"));
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufAtomic(dir+"/Skeleton.atlas",originalAtlas),"ok")));
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufAtomic(dir+"/Manifest.json",manifest),"ok")));
+    const link=FileSystem.symlink_result("Bundle",root+"/Alias");Assert(Json.AsBool(Json.Get(link,"ok")));
+    Assert(!Bundle.Import(root+"/Alias",sha,"json",root+"/Alias/Imported.spx").Ok);
+    Assert(!FileSystem.exists(output));Assert(!FileSystem.exists(root+"/Outside.spx"));AssertEq(Sys.FsReadByteBuf(src).AsString(),wire);
+    AssertEq(Sys.FsReadByteBuf(dir+"/Manifest.json"),manifest);Clean(root);
+}
