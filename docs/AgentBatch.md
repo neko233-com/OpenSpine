@@ -1037,3 +1037,45 @@ without output; input source/catalog, atlas and both pages were unchanged.
 The owned binary and fixture were removed. The known native test harness
 slot-capacity issue was not rerun. No visible editor, listener/network,
 installer, broader native test harness or other-platform claim.
+
+## MCP read-only indexed clip and mixed row review
+
+Two explicit MCP routes extend the existing indexed bone inventory without
+adding any MCP generation writer:
+
+- `openspine_inspect_index_clip_page`: `path` (existing .spxstore),
+  `generation`, `rootSha256`, `offset` (0–128), `limit` (1–64).
+- `openspine_plan_indexed_bone_clip_batch`: `path`, `generation`,
+  `rootSha256`, `boneGuid`, `boneTokenSha256`, `clipOrdinal` (0–127),
+  `clipTokenSha256`, `request` (JSON file), and `requestSha256`.
+
+Each uses the closed raw JSON-RPC envelope and 32 KiB request cap, exact
+canonical integer lexemes and field types, bounded paths, and existing
+canonical GUID/digest checks. Clip pages retain the existing bounded
+canonical document read (not independently indexed persistent clip IDs).
+The mixed review calls the existing two-row planner with application
+explicitly disabled; it verifies the returned receipt's `applied:false`
+and actual batch request digest before returning the plan. It does not
+publish a new generation, edit HEAD, write a page, or provide an apply
+MCP route. The existing explicit CLI apply workflow and externally
+serialized writer contract are unchanged.
+
+Actual official Wang 1.1.0 macOS ARM64 `CWANG=0` CLI ownership passed
+(203 modules, 6095 functions, 816 structs); two selected direct JSON-RPC
+Source VM cases passed (2/2). Clip page/end and mixed review receipts
+matched the direct reader/planner exactly. Stale generation, root, row
+token and request digest, malformed numeric/duplicate/extra arguments and
+an absent apply tool refused. HEAD, journal, original manifest/page and
+source/request bytes stayed unchanged; the proposed next manifest was
+absent.
+
+A separate actual native stock CLI `src/Main.wang --mode server --no-plugins`
+build succeeded (5,402,096 bytes; SHA-256
+`a44de5a326a23631909944307811f551b00d579ac284253ace746b7178a1053e`).
+In one owned synthetic local stdio session, the page and plan returned
+exactly the direct native CLI receipts; stale request digest, injected
+apply flag and the absent apply tool refused. All nine owned fixture file
+and directory entries, including source/request and store HEAD, journal,
+manifest and pages, were unchanged after initial index creation. The
+owned binary and fixture were removed. No native test harness rerun,
+network listener, visible editor, installer or other-platform claim.

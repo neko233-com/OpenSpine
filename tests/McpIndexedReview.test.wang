@@ -1,0 +1,109 @@
+import FileSystem;
+import "../runtime/src/Project.wang" as Project;
+import "../src/Edit.wang" as Edit;
+import "../src/IndexedProject.wang" as Index;
+import "../src/Mcp.wang" as Mcp;
+import "../storage/src/Store.wang" as Store;
+class Fixture{Folder:string;Path:string;Dir:string;Request:string;Root:string;Generation:int64;Text:string;Model:Project.Model;BoneGuid:string;BoneToken:string;ClipToken:string;}
+fn Body(r:Index.Report)->json{AssertEq(r.Error,"");Assert(r.Ok);return Json.Parse(r.Text);}
+fn Good(r:Edit.EditResult)->Project.Model{Assert(r.Ok);return r.Value;}
+fn Clean(f:Fixture){FileSystem.grant("delete");FileSystem.remove_all(f.Folder);FileSystem.revoke("delete");}
+fn Write(f:Fixture,text:string){Assert(Json.AsBool(Json.Get(Sys.FsWriteTextAtomic(f.Request,text),"ok")));}
+fn Make(model:Project.Model)->Fixture{
+    const folder=FileSystem.temp_dir("indexed-bone-clip");const path=folder+"/Rig.spx";const dir=folder+"/Rig.spxstore";
+    const m=Good(Edit.EnableBoneGuids(model));const text=Project.Encode(m);AssertEq(Project.Save(m,path),"");
+    const made=Body(Index.Create(path,dir));const gen=Json.AsI64(Json.Get(made,"generation"));const root=Json.AsString(Json.Get(made,"rootSha256"));
+    const guid=Project.BoneGuid(m,0);const bone=Body(Index.Inspect(dir,guid));const page=Body(Index.InspectClipPage(dir,gen,root,0,1));
+    const clip=Json.Get(Json.Get(page,"rows"),"[0]");
+    AssertEq(Json.AsI64(Json.Get(clip,"ordinal")),0);AssertEq(Json.AsString(Json.Get(clip,"name")),m.Clips[0].Name);
+    AssertEq(Json.AsString(Json.Get(page,"sourceSha256")),Crypto.Sha256(text));
+    AssertEq(Json.AsString(Json.Get(clip,"tokenSha256")),Crypto.Sha256("clip\t"+m.Clips[0].Name+"\t"+Project.FloatHex(m.Clips[0].Duration)));
+    return new Fixture{Folder:folder,Path:path,Dir:dir,Request:folder+"/edit.json",Root:root,Generation:gen,Text:text,Model:m,
+        BoneGuid:guid,BoneToken:Json.AsString(Json.Get(bone,"tokenSha256")),ClipToken:Json.AsString(Json.Get(clip,"tokenSha256"))};
+}
+fn Rename(m:Project.Model,i:int32,name:string)->json{
+    const a=Json.Object();Json.Set(a,"op",Json.FromString("rename-bone-guid"));Json.Set(a,"guid",Json.FromString(Project.BoneGuid(m,i)));
+    Json.Set(a,"oldName",Json.FromString(m.Bones[i].Name));Json.Set(a,"name",Json.FromString(name));return a;
+}
+fn Clip(m:Project.Model)->json{
+    const a=Json.Object();Json.Set(a,"op",Json.FromString("set-clip"));Json.Set(a,"clip",Json.FromString(m.Clips[0].Name));
+    Json.Set(a,"name",Json.FromString("NewClip"));Json.Set(a,"duration",Json.FromI64(1));return a;
+}
+fn Request(f:Fixture,ops:json)->string{
+    const value=Json.Object();Json.Set(value,"schema",Json.FromString("openspine-agent-batch/v1"));Json.Set(value,"expectedSourceSha256",Json.FromString(Crypto.Sha256(f.Text)));
+    Json.Set(value,"operations",ops);return Json.Stringify(value);
+}
+fn Pair(f:Fixture)->json{const ops=Json.Array();Json.Push(ops,Rename(f.Model,0,"主体"));Json.Push(ops,Clip(f.Model));return ops;}
+fn Envelope(name:string,args:json)->string{
+    const p=Json.Object();Json.Set(p,"name",Json.FromString(name));Json.Set(p,"arguments",args);
+    const r=Json.Object();Json.Set(r,"jsonrpc",Json.FromString("2.0"));Json.Set(r,"id",Json.FromI64(7));Json.Set(r,"method",Json.FromString("tools/call"));Json.Set(r,"params",p);return Json.Stringify(r);
+}
+fn Result(req:string)->json{return Json.Get(Json.Parse(Mcp.Dispatch(req)),"result");}
+fn Text(r:json)->string{return Json.AsString(Json.Get(Json.Get(Json.Get(r,"content"),"[0]"),"text"));}
+fn OK(r:json)->bool{return Json.Type(r)=="object"&&Json.Type(Json.Get(r,"isError"))=="bool"&&!Json.AsBool(Json.Get(r,"isError"));}
+fn Refused(req:string)->bool{
+    const parsed=Json.Parse(Mcp.Dispatch(req));const r=Json.Get(parsed,"result");
+    return Json.Type(Json.Get(parsed,"error"))=="object"||(Json.Type(r)=="object"&&Json.Type(Json.Get(r,"isError"))=="bool"&&Json.AsBool(Json.Get(r,"isError")));
+}
+fn Identity(f:Fixture)->json{
+    const a=Json.Object();Json.Set(a,"path",Json.FromString(f.Dir));Json.Set(a,"generation",Json.FromI64(f.Generation));Json.Set(a,"rootSha256",Json.FromString(f.Root));return a;
+}
+fn ClipArgs(f:Fixture,offset:int64,limit:int64)->json{
+    const a=Identity(f);Json.Set(a,"offset",Json.FromI64(offset));Json.Set(a,"limit",Json.FromI64(limit));return a;
+}
+fn PlanArgs(f:Fixture,digest:string)->json{
+    const a=Identity(f);Json.Set(a,"boneGuid",Json.FromString(f.BoneGuid));Json.Set(a,"boneTokenSha256",Json.FromString(f.BoneToken));
+    Json.Set(a,"clipOrdinal",Json.FromI64(0));Json.Set(a,"clipTokenSha256",Json.FromString(f.ClipToken));Json.Set(a,"request",Json.FromString(f.Request));Json.Set(a,"requestSha256",Json.FromString(digest));return a;
+}
+fn Schema(name:string,fields:int32){
+    const l=Json.Parse(Mcp.Dispatch(r#"{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}"#));const tools=Json.Get(Json.Get(l,"result"),"tools");
+    var count:int32=0;
+    for i in 0..Json.Len(tools){
+        const row=Json.Get(tools,"["+ToString(i)+"]");const actual=Json.AsString(Json.Get(row,"name"));
+        Assert(actual!="openspine_apply_indexed_bone_clip_batch");
+        if(actual!=name){continue;}count+=1;
+        const schema=Json.Get(row,"inputSchema");AssertEq(Json.Type(Json.Get(schema,"additionalProperties")),"bool");Assert(!Json.AsBool(Json.Get(schema,"additionalProperties")));
+        AssertEq(Json.Len(Json.Get(schema,"required")),fields);AssertEq(Json.Len(Json.Get(schema,"properties")),fields);
+    }
+    AssertEq(count,1);
+}
+@Test
+fn McpIndexedClipPageAndMixedPlanReadOnlyParity(){
+    const pageName="openspine_inspect_index_clip_page";const planName="openspine_plan_indexed_bone_clip_batch";
+    Schema(pageName,5);Schema(planName,9);
+    const f=Make(Project.NewSample());const store=Store.Bind(f.Dir,0);const hp=Store.HeadPath(store);const jp=Store.JournalPath(store);const mp=Store.GenPath(store,f.Generation,f.Root);
+    const head=Sys.FsReadByteBuf(hp);const journal=Sys.FsReadByteBuf(jp);const manifest=Sys.FsReadByteBuf(mp);const old=Store.LoadHead(store);Assert(old.Ok);
+    const chunk=old.M.Chunks[0];AssertEq(chunk.Segments.Len(),1);const pagePath=Store.PagePath(store,chunk.Segments[0].Sha);const page=Sys.FsReadByteBuf(pagePath);
+    const req=Request(f,Pair(f));Write(f,req);
+    const directPage=Index.InspectClipPage(f.Dir,f.Generation,f.Root,0,1);Assert(directPage.Ok);
+    const inspected=Result(Envelope(pageName,ClipArgs(f,0,1)));Assert(OK(inspected));AssertEq(Text(inspected),directPage.Text);
+    const end=Result(Envelope(pageName,ClipArgs(f,1,1)));Assert(OK(end));AssertEq(Json.Len(Json.Get(Json.Parse(Text(end)),"rows")),0);
+    const direct=Index.ReviewBoneClip(f.Dir,f.Generation,f.Root,f.BoneGuid,f.BoneToken,0,f.ClipToken,f.Request,false,"");Assert(direct.Ok);
+    const args=PlanArgs(f,Crypto.Sha256(req));const r=Result(Envelope(planName,args));Assert(OK(r));AssertEq(Text(r),direct.Text);
+    const receipt=Json.Parse(Text(r));AssertEq(Json.AsString(Json.Get(Json.Get(receipt,"batch"),"batchSha256")),Crypto.Sha256(req));
+    AssertEq(Json.Type(Json.Get(receipt,"applied")),"bool");Assert(!Json.AsBool(Json.Get(receipt,"applied")));
+    const newRoot=Json.AsString(Json.Get(receipt,"resultRootSha256"));Assert(newRoot!=f.Root);Assert(!FileSystem.exists(Store.GenPath(store,f.Generation+1,newRoot)));
+    AssertEq(Sys.FsReadByteBuf(hp),head);AssertEq(Sys.FsReadByteBuf(jp),journal);AssertEq(Sys.FsReadByteBuf(mp),manifest);AssertEq(Sys.FsReadByteBuf(pagePath),page);
+    AssertEq(Sys.FsReadByteBuf(f.Path).AsString(),f.Text);AssertEq(Sys.FsReadByteBuf(f.Request).AsString(),req);Clean(f);
+}
+@Test
+fn McpIndexedReviewStaleAndAmbiguousRequestsRefuse(){
+    const pageName="openspine_inspect_index_clip_page";const planName="openspine_plan_indexed_bone_clip_batch";
+    const f=Make(Project.NewSample());const store=Store.Bind(f.Dir,0);const hp=Store.HeadPath(store);const jp=Store.JournalPath(store);const mp=Store.GenPath(store,f.Generation,f.Root);
+    const head=Sys.FsReadByteBuf(hp);const journal=Sys.FsReadByteBuf(jp);const manifest=Sys.FsReadByteBuf(mp);
+    const req=Request(f,Pair(f));Write(f,req);const digest=Crypto.Sha256(req);
+    const args=PlanArgs(f,digest);const call=Envelope(planName,args);const gen=r#""generation":"#+ToString(f.Generation);
+    for malformed in [call.Replace(gen,gen+".0"),call.Replace(gen,gen+"e0"),call.Replace(r#""clipOrdinal":0"#,r#""clipOrdinal":128"#),
+        call.Replace(r#""clipOrdinal":0"#,r#""clipOrdinal":0,"clipOrdinal":0"#),call.Replace(r#""arguments":{"#,r#""arguments":{"apply":true,"#)]{
+        Assert(malformed!=call);Assert(Refused(malformed));
+    }
+    const stale=PlanArgs(f,Crypto.Sha256(req+" "));Assert(Refused(Envelope(planName,stale)));
+    const bone=PlanArgs(f,digest);Json.Set(bone,"boneTokenSha256",Json.FromString(f.Root));Assert(Refused(Envelope(planName,bone)));
+    const clip=PlanArgs(f,digest);Json.Set(clip,"clipTokenSha256",Json.FromString(f.Root));Assert(Refused(Envelope(planName,clip)));
+    const generation=PlanArgs(f,digest);Json.Set(generation,"generation",Json.FromI64(f.Generation+1));Assert(Refused(Envelope(planName,generation)));
+    const badPage=ClipArgs(f,0,1);Json.Set(badPage,"rootSha256",Json.FromString(Crypto.Sha256("stale")));Assert(Refused(Envelope(pageName,badPage)));
+    Assert(Refused(Envelope(pageName,ClipArgs(f,2,1))));
+    Assert(Refused(Envelope("openspine_apply_indexed_bone_clip_batch",args)));
+    AssertEq(Sys.FsReadByteBuf(hp),head);AssertEq(Sys.FsReadByteBuf(jp),journal);AssertEq(Sys.FsReadByteBuf(mp),manifest);
+    AssertEq(Sys.FsReadByteBuf(f.Path).AsString(),f.Text);AssertEq(Sys.FsReadByteBuf(f.Request).AsString(),req);Clean(f);
+}

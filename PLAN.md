@@ -174,6 +174,15 @@ external single-writer ownership remains required. Stock Mac Wang 1.1.0
 CLI ownership passed (198 modules, 6030 functions, 802 structs), all
 three new mixed tests and one affected existing multi-row control passed
 VM and native (8/8). See [mixed transaction scope](docs/AgentBatch.md#mixed-bone-and-clip-row-transaction).
+The indexed clip page and mixed bone/clip plan are now also available as
+closed read-only MCP tools, with exact generation/root, row tokens and
+reviewed request SHA; the existing CLI apply is not exposed through MCP.
+Stock Mac Wang 1.1.0 CLI ownership passed (203 modules, 6095 functions,
+816 structs), selected direct JSON-RPC Source tests passed 2/2, and the
+real native CLI local stdio page/plan matched direct receipts while stale
+and explicit apply requests refused; the complete tiny fixture remained
+unchanged after index creation. See
+[MCP indexed review](docs/AgentBatch.md#mcp-read-only-indexed-clip-and-mixed-row-review).
 The larger storage, scalable manifest/index paging and general
 multi-entity transactions remain open. See the [scoped inventory receipt](docs/TypedProjectStorage.md#bounded-bone-inventory-pagination)
 and [multi-row receipt](docs/TypedProjectStorage.md#one-generation-indexed-multi-row-transaction).
