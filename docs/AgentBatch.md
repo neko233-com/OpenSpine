@@ -921,3 +921,35 @@ Both supported mesh type spellings produced identical output. Stale source,
 legacy/unsupported/inherited/cyclic links, redirected input and existing
 output refused with original bytes unchanged. No broad suite, physical
 editor, other platform or installer claim.
+
+## MCP verified Spine interchange
+
+Three additive MCP tools reuse the corresponding checked CLI delegates:
+
+| Tool | Exact arguments (all strings) |
+| --- | --- |
+| `openspine_export_spine_bundle` | `path`, `sourceSha256`, `output`, `mode` (`json`, `binary` or `both`) |
+| `openspine_import_spine_bundle` | `path` (bundle directory), `manifestSha256`, `output`, `mode` (`json` or `binary`) |
+| `openspine_import_spine_materialized_links` | `path` (Spine JSON), `sourceSha256`, `output` |
+
+The three routes list closed schemas. Exact raw request envelopes, params
+and argument objects reject duplicate or unknown fields, non-string
+arguments and requests exceeding 32 KiB; notifications do not perform
+edits. All existing digest, path, bounded asset, new-only output and
+publication rules of each delegate apply. No additional filesystem
+permission, runtime interchange profile or external process is introduced.
+The older MCP routes are unchanged.
+
+Actual official Wang 1.1.0 macOS ARM64 `CWANG=0` CLI ownership passed
+(203 modules, 6089 functions, 816 structs). Two selected Source VM/native
+cases passed (4/4) on direct JSON-RPC dispatch: listing exact schemas,
+portable manifest/payload byte parity with direct export, canonical import
+parity after accounting for the one independently generated asset GUID and
+its corresponding binding (each receipt SHA checked against its own raw
+result), and exact materialized-link SPX parity. The initial test assumed
+independent fresh asset GUIDs were identical; the fixture was corrected
+without changing the product. Stale digest, invalid mode, out-of-directory
+output, notification, duplicate/extra/wrong-type args and existing output
+refused without additional publication. Owned fixtures were cleaned.
+No external stdio client session, physical editor, full suite, installer or
+other-platform claim.

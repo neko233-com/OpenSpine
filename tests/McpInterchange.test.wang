@@ -1,0 +1,104 @@
+import FileSystem;
+import Image;
+import "../src/Mcp.wang" as Mcp;
+import "../src/SpineBundle.wang" as Bundle;
+import "../src/LinkedMeshImport.wang" as Links;
+import "../runtime/src/Project.wang" as P;
+fn Clean(dir:string){FileSystem.grant("delete");FileSystem.remove_all(dir);FileSystem.revoke("delete");}
+fn Request(name:string,path:string,digestKey:string,digest:string,output:string,mode:string)->string{
+    const args=Json.Object();Json.Set(args,"path",Json.FromString(path));Json.Set(args,digestKey,Json.FromString(digest));Json.Set(args,"output",Json.FromString(output));
+    if(mode!=""){Json.Set(args,"mode",Json.FromString(mode));}
+    const params=Json.Object();Json.Set(params,"name",Json.FromString(name));Json.Set(params,"arguments",args);
+    const req=Json.Object();Json.Set(req,"jsonrpc",Json.FromString("2.0"));Json.Set(req,"id",Json.FromI64(18));Json.Set(req,"method",Json.FromString("tools/call"));Json.Set(req,"params",params);
+    return Json.Stringify(req);
+}
+fn Result(req:string)->json{return Json.Get(Json.Parse(Mcp.Dispatch(req)),"result");}
+fn Text(result:json)->string{return Json.AsString(Json.Get(Json.Get(Json.Get(result,"content"),"[0]"),"text"));}
+fn Failed(result:json)->bool{return Json.Type(result)=="object"&&Json.Type(Json.Get(result,"isError"))=="bool"&&Json.AsBool(Json.Get(result,"isError"));}
+fn Refused(req:string)->bool{const reply=Json.Parse(Mcp.Dispatch(req));return Json.Type(Json.Get(reply,"error"))=="object"||Failed(Json.Get(reply,"result"));}
+fn OK(result:json)->bool{return Json.Type(result)=="object"&&Json.Type(Json.Get(result,"isError"))=="bool"&&!Json.AsBool(Json.Get(result,"isError"));}
+fn CheckSchema(tools:json,name:string,required:int32){
+    var count:int32=0;
+    for i in 0..Json.Len(tools){
+        const row=Json.Get(tools,"["+ToString(i)+"]");if(Json.AsString(Json.Get(row,"name"))!=name){continue;}
+        count+=1;const schema=Json.Get(row,"inputSchema");
+        AssertEq(Json.AsString(Json.Get(schema,"type")),"object");AssertEq(Json.Type(Json.Get(schema,"additionalProperties")),"bool");Assert(!Json.AsBool(Json.Get(schema,"additionalProperties")));
+        AssertEq(Json.Len(Json.Get(schema,"required")),required);AssertEq(Json.Len(Json.Get(schema,"properties")),required);
+    }
+    AssertEq(count,1);
+}
+@Test
+fn InterchangeMcpListAndVerifiedPortableBundleParity(){
+    const listed=Json.Parse(Mcp.Dispatch(r#"{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}"#));
+    const tools=Json.Get(Json.Get(listed,"result"),"tools");
+    const exportName="openspine_export_spine_bundle";const importName="openspine_import_spine_bundle";
+    CheckSchema(tools,exportName,4);CheckSchema(tools,importName,4);CheckSchema(tools,"openspine_import_spine_materialized_links",3);
+    const dir=FileSystem.temp_dir("mcp-bundle");const path=dir+"/Rig.spx";const direct=dir+"/Direct";const out=dir+"/Mcp";
+    const pixel=Bytes.New(4);pixel[0]=16;pixel[1]=32;pixel[2]=48;pixel[3]=255;
+    const image=Image.EncodePngRgba8(pixel,1,1,4,4096);Assert(image.Ok);
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufNewAtomic(dir+"/Sheet.png",image.Data),"ok")));
+    const m=P.NewSample();m.Slots.Push(new P.RegionSlot{Id:"Body",Name:"Body",BoneIndex:0,AssetPath:"Sheet.png",X:0.0,Y:0.0,Rotation:0.0,Width:1.0,Height:1.0});
+    const wire=P.Encode(m);const sha=Crypto.Sha256(wire);AssertEq(P.Save(m,path),"");
+    const oracle=Bundle.Export(path,sha,direct,"both");Assert(oracle.Ok);
+    const call=Request(exportName,path,"sourceSha256",sha,out,"both");
+    Assert(Failed(Result(Request(exportName,path,"sourceSha256",Crypto.Sha256("stale"),out,"both"))));Assert(!FileSystem.exists(out));
+    Assert(Failed(Result(Request(exportName,path,"sourceSha256",sha,out,"invalid"))));Assert(!FileSystem.exists(out));
+    const published=Result(call);Assert(OK(published));AssertEq(Text(published),oracle.Text);
+    const manifest=Sys.FsReadByteBuf(out+"/Manifest.json").AsString();AssertEq(manifest,oracle.Text);const rows=Json.Get(Json.Parse(manifest),"files");
+    AssertEq(Json.Len(rows),4);
+    for i in 0..Json.Len(rows){
+        const name=Json.AsString(Json.Get(Json.Get(rows,"["+ToString(i)+"]"),"name"));AssertEq(Sys.FsReadByteBuf(out+"/"+name),Sys.FsReadByteBuf(direct+"/"+name));
+    }
+    Assert(Failed(Result(call)));
+    const hash=Crypto.Sha256(manifest);const output=out+"/Imported.spx";
+    Assert(Failed(Result(Request(importName,out,"manifestSha256",hash,dir+"/Outside.spx","json"))));Assert(!FileSystem.exists(dir+"/Outside.spx"));
+    const bad=Result(Request(importName,out,"manifestSha256",Crypto.Sha256("stale"),output,"json"));Assert(Failed(bad));Assert(!FileSystem.exists(output));
+    const reopened=Result(Request(importName,out,"manifestSha256",hash,output,"json"));Assert(OK(reopened));
+    const reopenedDirect=Bundle.Import(out,hash,"json",out+"/Direct.spx");Assert(reopenedDirect.Ok);
+    const actualWire=Sys.FsReadByteBuf(output).AsString();const oracleWire=Sys.FsReadByteBuf(out+"/Direct.spx").AsString();
+    AssertEq(Json.AsString(Json.Get(Json.Parse(Text(reopened)),"resultSha256")),Crypto.Sha256(actualWire));
+    AssertEq(Json.AsString(Json.Get(Json.Parse(reopenedDirect.Text),"resultSha256")),Crypto.Sha256(oracleWire));
+    const actual=P.Decode(actualWire);const reference=P.Decode(oracleWire);Assert(actual.Ok&&reference.Ok);
+    AssertEq(P.Encode(actual.Value),actualWire);AssertEq(P.Encode(reference.Value),oracleWire);
+    AssertEq(actual.Value.Assets.Len(),1);AssertEq(reference.Value.Assets.Len(),1);
+    AssertEq(actual.Value.AssetBindings.Len(),1);AssertEq(reference.Value.AssetBindings.Len(),1);
+    const a=actual.Value.Assets[0];const b=reference.Value.Assets[0];
+    AssertEq(a.Path,"Skeleton.page-0.png");AssertEq(b.Path,a.Path);
+    AssertEq(actual.Value.AssetBindings[0].AttachmentId,"Body");AssertEq(reference.Value.AssetBindings[0].AttachmentId,"Body");
+    AssertEq(actual.Value.AssetBindings[0].Guid,a.Guid);AssertEq(reference.Value.AssetBindings[0].Guid,b.Guid);
+    // Fresh catalog enrollment assigns independent GUIDs; permit only the
+    // exact asset and attachment-binding fields to differ.
+    const normalized=actualWire.Replace("asset\t"+a.Guid+"\t"+a.Path+"\n","asset\t"+b.Guid+"\t"+b.Path+"\n").Replace("asset-binding\tBody\t"+a.Guid+"\n","asset-binding\tBody\t"+b.Guid+"\n");
+    AssertEq(normalized,oracleWire);
+    Assert(Failed(Result(Request(importName,out,"manifestSha256",hash,output,"binary"))));
+    AssertEq(Sys.FsReadByteBuf(out+"/Manifest.json").AsString(),manifest);AssertEq(Sys.FsReadByteBuf(path).AsString(),wire);AssertEq(Sys.FsReadByteBuf(dir+"/Sheet.png"),image.Data);Clean(dir);
+}
+fn Parent()->string{return r#"{"type":"mesh","path":"Art/Base.png","uvs":[0,0,1,0,0,1],"triangles":[0,1,2],"vertices":[2,0,0,0,0.5,1,-4,0,0.5,2,0,4,0,0.5,1,0,0,0.5,2,0,0,3,0.5,1,-4,3,0.5],"hull":3,"width":4,"height":3}"#;}
+fn Link()->string{return r#"{"type":"linkedmesh","path":"Art/Alt.png","skin":"default","source":"Shape","timelines":false}"#;}
+fn Fixture()->string{
+    return r#"{"skeleton":{"spine":"4.3.26"},"bones":[{"name":"Root","length":4},{"name":"Tip","parent":"Root","x":4,"length":2}],"slots":[{"name":"Body","bone":"Root","attachment":"Shape"}],"skins":[{"name":"default","attachments":{"Body":{"Shape":"#+Parent()+
+        r#"}}},{"name":"Alternate","attachments":{"Body":{"Shape":"#+Link()+r#"}}}],"animations":{"Move":{"attachments":{"Alternate":{"Body":{"Shape":{"deform":[{"time":0},{"time":1,"vertices":[2,0,2,0]}]}}}}}}}"#;
+}
+@Test
+fn InterchangeMcpLinkedMeshesStrictEnvelopeAndNewOnly(){
+    const name="openspine_import_spine_materialized_links";const dir=FileSystem.temp_dir("mcp-linked");const path=dir+"/Rig.json";const output=dir+"/Rig.spx";
+    const source=Fixture();const sha=Crypto.Sha256(source);Assert(Json.AsBool(Json.Get(Sys.FsWriteTextNewAtomic(path,source),"ok")));
+    const expected=Links.Plan(source,sha);AssertEq(expected.Error,"");
+    const call=Request(name,path,"sourceSha256",sha,output,"");
+    const extra=call.Replace(r#""arguments":{"#,r#""arguments":{"extra":"x","#);
+    const duplicate=call.Replace(r#""arguments":{"#,r#""arguments":{"sourceSha256":"x","#);
+    const type=call.Replace(r#""sourceSha256":""#+sha+r#"""#,r#""sourceSha256":123"#);
+    const duplicateEnvelope=call.Replace(r#""params":{"#,r#""params":{},"params":{"#);
+    Assert(extra!=call&&duplicate!=call&&type!=call&&duplicateEnvelope!=call);
+    for req in [extra,duplicate,type,duplicateEnvelope]{
+        Assert(Refused(req));Assert(!FileSystem.exists(output));
+    }
+    const original=Json.Parse(call);const notice=Json.Object();
+    Json.Set(notice,"jsonrpc",Json.FromString("2.0"));Json.Set(notice,"method",Json.FromString("tools/call"));Json.Set(notice,"params",Json.Get(original,"params"));
+    AssertEq(Mcp.Dispatch(Json.Stringify(notice)),"");Assert(!FileSystem.exists(output));
+    Assert(Failed(Result(Request(name,path,"sourceSha256",Crypto.Sha256("stale"),output,""))));Assert(!FileSystem.exists(output));
+    const r=Result(call);Assert(OK(r));Assert(Text(r).Contains("saved materialized mesh links"));
+    AssertEq(Sys.FsReadByteBuf(output).AsString(),expected.Text);AssertEq(Sys.FsReadByteBuf(path).AsString(),source);
+    Assert(Failed(Result(call)));AssertEq(Sys.FsReadByteBuf(output).AsString(),expected.Text);
+    Clean(dir);
+}

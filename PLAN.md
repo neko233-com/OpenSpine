@@ -140,6 +140,14 @@ review publishes only a new sibling SPX. Stock Mac Wang 1.1.0 CLI
 ownership passed (203 modules, 6086 functions, 816 structs), both new
 selected VM/native cases passed 4/4. See
 [materialized mesh links](docs/AgentBatch.md#explicit-spine-43-materialized-mesh-links).
+The three verified Spine interchange operations also expose explicit closed
+MCP schemas and the same digest/new-only delegates. Scoped raw request
+checks reject ambiguous arguments without changing older MCP routes.
+Stock Mac Wang 1.1.0 CLI ownership passed (203 modules, 6089 functions,
+816 structs); both new direct JSON-RPC Source/native tests passed 4/4,
+including portable export parity, canonical fresh-GUID-aware import parity,
+and exact materialized mesh link output. See
+[MCP interchange scope](docs/AgentBatch.md#mcp-verified-spine-interchange).
 The indexed pilot now also reviews one existing setup bone row and one
 clip row together, bound to the generation/root and their exact token
 digests. Clip inspection is bounded canonical document read, not a new

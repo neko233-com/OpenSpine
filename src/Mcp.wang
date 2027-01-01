@@ -31,6 +31,9 @@ import "./SpineBinary.wang" as Spinebin;
 import "./SpineProject.wang" as NativeSpine;
 import "./SpineProjectMesh.wang" as NativeMesh;
 import "./SpineJson.wang" as Spinejson;
+import "./SpineBundle.wang" as SpineBundle;
+import "./LinkedMeshImport.wang" as LinkedMeshImport;
+import "./JsonFields.wang" as Strict;
 import "./Edit.wang" as Edit;
 
 fn Tool(name:string,description:string,properties:string)->json {
@@ -68,12 +71,18 @@ fn Tool(name:string,description:string,properties:string)->json {
     else if(name=="openspine_export_workspace"){required=r#"["path","output","font","mode"]"#;}
     if(name=="openspine_plan_missing_asset_relink"){required=r#"["path","sourceSha256","revision","guid","oldPath","targetPath","targetSha256"]"#;}
     else if(name=="openspine_apply_missing_asset_relink"){required=r#"["path","sourceSha256","revision","guid","oldPath","targetPath","targetSha256","output","planSha256"]"#;}
+    if(name=="openspine_export_spine_bundle"){required=r#"["path","sourceSha256","output","mode"]"#;}
+    else if(name=="openspine_import_spine_bundle"){required=r#"["path","manifestSha256","mode","output"]"#;}
+    else if(name=="openspine_import_spine_materialized_links"){required=r#"["path","sourceSha256","output"]"#;}
     const schema=Json.Parse(r#"{"type":"object","properties":"#+properties+r#","required":"#+required+r#"}"#);
-    if(name=="openspine_inspect_index_page"||name=="openspine_audit_asset_page"||name=="openspine_plan_missing_asset_relink"||name=="openspine_apply_missing_asset_relink"){Json.Set(schema,"additionalProperties",Json.FromBool(false));}
+    if(name=="openspine_inspect_index_page"||name=="openspine_audit_asset_page"||name=="openspine_plan_missing_asset_relink"||name=="openspine_apply_missing_asset_relink"||IsBundleInterchange(name)){Json.Set(schema,"additionalProperties",Json.FromBool(false));}
     Json.Set(t,"inputSchema",schema);return t;
 }
 fn ToolsResult()->json {
     const list=Json.Array();
+    Json.Push(list,Tool("openspine_export_spine_bundle","Export a reviewed canonical SPX to an exclusive new portable Spine bundle directory.",r#"{"path":{"type":"string"},"sourceSha256":{"type":"string","minLength":64,"maxLength":64},"output":{"type":"string"},"mode":{"type":"string","enum":["json","binary","both"]}}"#));
+    Json.Push(list,Tool("openspine_import_spine_bundle","Reopen the exact verified own v1 bundle as a new SPX inside that directory.",r#"{"path":{"type":"string"},"manifestSha256":{"type":"string","minLength":64,"maxLength":64},"mode":{"type":"string","enum":["json","binary"]},"output":{"type":"string"}}"#));
+    Json.Push(list,Tool("openspine_import_spine_materialized_links","Import explicit same-slot Spine 4.3.26 mesh links with disabled timeline inheritance as a new sibling SPX.",r#"{"path":{"type":"string"},"sourceSha256":{"type":"string","minLength":64,"maxLength":64},"output":{"type":"string"}}"#));
     Json.Push(list,Tool("openspine_inspect_cubism","Inspect Cubism model3 references and package digests.",r#"{"path":{"type":"string"}}"#));
     Json.Push(list,Tool("openspine_import_cubism","Bind selected model3 ArtMeshes, textures and keyforms in a sibling SPX.",r#"{"path":{"type":"string"},"request":{"type":"string"},"output":{"type":"string"}}"#));
     Json.Push(list,Tool("openspine_edit_cubism","Rewrite an adjacent Cubism manifest with checked edits.",r#"{"path":{"type":"string"},"request":{"type":"string"},"output":{"type":"string"}}"#));
@@ -196,6 +205,43 @@ fn SaveEdited(model:Project.Model,args:json)->json {
     const encoded=Project.Encode(model);if(encoded==""){return TextResult("edited model failed validation",true);}
     const written=Sys.FsWriteTextNewAtomic(output,encoded);if(!Json.AsBool(Json.Get(written,"ok"))){return TextResult("write failed",true);}
     return TextResult("saved -> "+output,false);
+}
+fn IsBundleInterchange(name:string)->bool{
+    return name=="openspine_export_spine_bundle"||name=="openspine_import_spine_bundle"||name=="openspine_import_spine_materialized_links";
+}
+// This new write-capable route requires an unambiguous raw request and a
+// closed string-only argument object. Existing MCP routes remain unchanged.
+fn ExactBundleRequest(scan:JsonWire.Scan,name:string)->bool{
+    if(scan.data.Len()>32768){return false;}
+    const envelope=Strict.Object(scan,0,"jsonrpc|id|method|params");
+    if(!envelope.Ok||envelope.Value.Len()!=4){return false;}
+    const params=Strict.Object(scan,Strict.FieldAt(envelope,"params"),"name|arguments");
+    if(!params.Ok||params.Value.Len()!=2||Strict.Text(scan,Strict.FieldAt(params,"name"))!=name){return false;}
+    var keys="path|sourceSha256|output";var count:int32=3;
+    if(name=="openspine_export_spine_bundle"){keys+="|mode";count=4;}
+    if(name=="openspine_import_spine_bundle"){keys="path|manifestSha256|mode|output";count=4;}
+    const args=Strict.Object(scan,Strict.FieldAt(params,"arguments"),keys);
+    if(!args.Ok||args.Value.Len()!=count){return false;}
+    for i in 0..args.Value.Len(){if(Strict.Kind(scan,args.Value[i].Value)!="string"){return false;}}
+    return true;
+}
+fn BundleInterchange(name:string,args:json)->json{
+    const path=ArgString(args,"path");const output=ArgString(args,"output");const mode=ArgString(args,"mode");
+    var digest=ArgString(args,"sourceSha256");
+    if(name=="openspine_import_spine_bundle"){digest=ArgString(args,"manifestSha256");}
+    if(path==""||output==""||path.AsBytes().Len()>4096||output.AsBytes().Len()>4096||digest.AsBytes().Len()!=64){
+        return TextResult("expected exact bounded path, digest and new output",true);
+    }
+    if(name=="openspine_export_spine_bundle"){
+        const r=SpineBundle.Export(path,digest,output,mode);
+        if(!r.Ok){return TextResult(r.Error,true);}return TextResult(r.Text,false);
+    }
+    if(name=="openspine_import_spine_bundle"){
+        const r=SpineBundle.Import(path,digest,mode,output);
+        if(!r.Ok){return TextResult(r.Error,true);}return TextResult(r.Text,false);
+    }
+    const error=LinkedMeshImport.Run(path,digest,output);
+    if(error!=""){return TextResult(error,true);}return TextResult("saved materialized mesh links -> "+output,false);
 }
 fn CallResult(name:string,args:json)->json {
     if(name=="openspine_production_check"){
@@ -531,7 +577,8 @@ fn Failure(id:json,code:int64,message:string)->json {const r=Json.Object();Json.
 pub fn Dispatch(request:string)->string {
     if(request.Len()>2097152){return Json.Stringify(Failure(Json.Null(),-32600,"request too large"));}
     const wire=request.AsBytes();
-    if(!JsonWire.scan_window(wire,0,wire.Len(),2097152,64,65536).ok){return Json.Stringify(Failure(Json.Null(),-32700,"parse error"));}
+    const scan=JsonWire.scan_window(wire,0,wire.Len(),2097152,64,65536);
+    if(!scan.ok){return Json.Stringify(Failure(Json.Null(),-32700,"parse error"));}
     const req=Json.Parse(request);
     if(Json.Type(req)!="object"||ArgString(req,"jsonrpc")!="2.0"||ArgString(req,"method")==""){return Json.Stringify(Failure(Json.Null(),-32600,"invalid request"));}
     // A notification must not accidentally trigger an editing tool.
@@ -558,7 +605,11 @@ pub fn Dispatch(request:string)->string {
     }
     if(method=="prompts/list"){const r=Json.Object();Json.Set(r,"prompts",Json.Array());return Json.Stringify(Success(id,r));}
     if(method=="tools/list"){return Json.Stringify(Success(id,ToolsResult()));}
-    if(method=="tools/call"){const params=Json.Get(req,"params");const name=ArgString(params,"name");if(name==""){return Json.Stringify(Failure(id,-32602,"missing tool name"));}const result=CallResult(name,Json.Get(params,"arguments"));return Json.Stringify(Success(id,result));}
+    if(method=="tools/call"){const params=Json.Get(req,"params");const name=ArgString(params,"name");if(name==""){return Json.Stringify(Failure(id,-32602,"missing tool name"));}if(IsBundleInterchange(name)){
+            if(!ExactBundleRequest(scan,name)){return Json.Stringify(Success(id,TextResult("expected exact unambiguous interchange arguments",true)));}
+            const result=BundleInterchange(name,Json.Get(params,"arguments"));return Json.Stringify(Success(id,result));
+        }
+        const result=CallResult(name,Json.Get(params,"arguments"));return Json.Stringify(Success(id,result));}
     return Json.Stringify(Failure(id,-32601,"method not found: "+method));
 }
 
