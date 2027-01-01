@@ -1,25 +1,41 @@
 // Synthetic only. Run in the disposable workspace created by VerifyPsd.sh.
-// Raw 12x8 RGB PSD, two independent 6x8 layers with stable lyid tags.
+// Raw 12x8 RGB PSD. All revisions use stable lyid tags.
 import Binary;
 import Image;
 import OperatingSystem;
 import "../runtime/src/Project.wang" as P;
 import "../src/Edit.wang" as Edit;
+import "../runtime/src/Skinning.wang" as Skin;
 import "../src/AtlasImport.wang" as Atlas;
 
 fn Count(n:int32)->string{
     const b=Bytes.New(4);Binary.write_be(b,0,4,n);return Crypto.HexEncode(b);
 }
 fn Sized(hex:string)->string{return Count(hex.Len()/2)+hex;}
-fn Record(name:string,left:int32,id:int32)->string{
-    const channel=Count(50); // raw compression marker and 48 samples
-    const bounds=Count(0)+Count(left)+Count(8)+Count(left+6);
+class Layer { Id:int32; Name:string; Left:int32; Top:int32; Width:int32; Height:int32; }
+fn Layout(revision:int32)->[Layer]{
+    var left=6;var width=6;var height=8;
+    if(revision>=4){left=5;}
+    if(revision>=5){width=4;height=6;}
+    var items:[Layer]=[
+        new Layer{Id:101,Name:"Arm",Left:0,Top:0,Width:6,Height:8},
+        new Layer{Id:202,Name:"Gem",Left:left,Top:0,Width:width,Height:height}
+    ];
+    if(revision>=3){items.Push(new Layer{Id:303,Name:"Orb",Left:1,Top:1,Width:4,Height:4});}
+    return items;
+}
+fn Record(r:Layer)->string{
+    const channel=Count(2+r.Width*r.Height);
+    const bounds=Count(r.Top)+Count(r.Left)+Count(r.Top+r.Height)+Count(r.Left+r.Width);
     return bounds+"0004ffff"+channel+"0000"+channel+"0001"+channel+"0002"+channel+
-        "3842494d6e6f726dff000000"+Sized("000000000000000003"+Crypto.HexEncode(name.AsBytes())+
-        "3842494d6c79696400000004"+Count(id));
+        "3842494d6e6f726dff000000"+Sized("000000000000000003"+Crypto.HexEncode(r.Name.AsBytes())+
+        "3842494d6c79696400000004"+Count(r.Id));
 }
 fn Sample(actor:string,revision:int32,layer:int32,x:int32,y:int32,c:int32)->int32{
+    if(layer==1&&revision==6){return 0;}
     if(c==0){
+        if(layer==2){return 233;}
+        if(layer==1&&revision>=2){return 174;}
         var n=23;if(actor=="Pet"){n=71;}
         return n+layer*(75+revision*38);
     }
@@ -30,15 +46,22 @@ fn Sample(actor:string,revision:int32,layer:int32,x:int32,y:int32,c:int32)->int3
 }
 fn Source(actor:string,revision:int32)->bytes{
     const header="3842505300010000000000000003000000080000000c000800030000000000000000";
-    var info="0002"+Record("Arm",0,101)+Record("Gem",6,202);
+    const items=Layout(revision);
+    var info="0002";if(items.Len()==3&&revision!=6){info="0003";}
+    for i in 0..items.Len(){
+        if(revision==6&&i==1){continue;}
+        info+=Record(items[i]);
+    }
     const rgb=Bytes.New(288);
-    for layer in 0..2{
+    for layer in 0..items.Len(){
+        if(revision==6&&layer==1){continue;}
+        const r=items[layer];
         const order=[3,0,1,2];
         for i in 0..4{
-            const c=order[i];const plane=Bytes.New(48);
-            for y in 0..8{for x in 0..6{
-                const v=Sample(actor,revision,layer,x,y,c);plane[6*y+x]=v;
-                if(c<3){rgb[96*c+y*12+layer*6+x]=v;}
+            const c=order[i];const plane=Bytes.New(r.Width*r.Height);
+            for y in 0..r.Height{for x in 0..r.Width{
+                const v=Sample(actor,revision,layer,x,y,c);plane[r.Width*y+x]=v;
+                if(c<3){rgb[96*c+(r.Top+y)*12+r.Left+x]=v;}
             }}
             info+="0000"+Crypto.HexEncode(plane);
         }
@@ -48,6 +71,7 @@ fn Source(actor:string,revision:int32)->bytes{
 fn Write(path:string,raw:bytes){
     Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufNewAtomic(path,raw),"ok")));
 }
+fn Versions()->[string]{return ["A","B","C","D","E","F","G","H"];}
 fn Seed(){
     const actors=["Hero","Pet"];
     for i in 0..2{
@@ -55,7 +79,29 @@ fn Seed(){
         Write(name+".psd",Source(name,0));Write(name+"-B.psd",Source(name,1));
     }
     const last=Source("Hero",2);
-    Write("Hero-C.psd",last);Write("Truncated.psd",last.Slice(0,last.Len()-1));
+    Write("Truncated.psd",last.Slice(0,last.Len()-1));
+    const versions=Versions();
+    for i in 2..versions.Len(){Write("Hero-"+versions[i]+".psd",Source("Hero",i));}
+}
+// Preserve every field of this bounded fixture except layer_303's appended
+// region and order entry, bind coordinates and optional dimensions. Check
+// transformed coordinates separately against the source rectangle and UV.
+fn Protected(text:string)->string{
+    var rows="";const lines=text.Split("\n");
+    for i in 0..lines.Len(){
+        const line=lines[i];
+        if(line.StartsWith("region\tlayer_303\t")||line=="draw-order\tlayer_303"){continue;}
+        if(line.StartsWith("vertex\t")||line.StartsWith("mesh-meta\t")){
+            const fields=line.Split("\t");
+            for k in 0..fields.Len(){
+                if(fields[0]=="vertex"&&k>=4&&(k%4==0||k%4==1)){continue;}
+                if(fields[0]=="mesh-meta"&&(k==5||k==6)){continue;}
+                rows+=fields[k]+"\t";
+            }
+        }else{rows+=line;}
+        rows+="\n";
+    }
+    return Crypto.Sha256(rows);
 }
 fn Rig(name:string){
     const project=P.Load(name+"/Project.spx");Assert(project.Ok);
@@ -74,9 +120,11 @@ fn Rig(name:string){
     e=Edit.SetTint(e.Value,2,gem,new P.TintColor{R:0.6,G:0.8,B:1.0,A:1.0});Assert(e.Ok);
     const text=P.Encode(e.Value);Assert(text!="");
     Write(name+"/Edited.spx",text.AsBytes());
+    Write(name+"/protected.sha256",Protected(text).AsBytes());
 }
-fn CheckRig(name:string){
+fn CheckRig(name:string,revision:int32){
     const p=P.Load(name+"/Project.spx");Assert(p.Ok);const m=p.Value;
+    AssertEq(Protected(P.Encode(m)),Sys.FsReadByteBuf(name+"/protected.sha256").AsString());
     AssertEq(m.Bones[3].Name,"Wrist");AssertEq(m.Bones[3].Parent,1);
     AssertEq(m.Meshes.Len(),4);AssertEq(m.Meshes[1].Id,"layer_202");
     AssertEq(m.Skins.Len(),2);AssertEq(m.SkinVariants.Len(),4);
@@ -89,10 +137,35 @@ fn CheckRig(name:string){
     AssertEq(m.Clips[0].Name,"Wave");AssertEq(m.Clips[0].Keys.Len(),3);
     AssertEq(m.Clips[0].Keys[1].Rotation,20.0);AssertEq(m.DeformKeys.Len(),2);
     AssertEq(m.DeformKeys[0].Values[1],0.5);
+    const frames=Layout(revision);const setup=P.Evaluate(m,-1,0.0);
+    for skin in ["default","Holiday"]{
+        const order=P.VisibleAttachmentOrderAtSkin(m,skin,0,0.5);
+        AssertEq(order.Len(),frames.Len());
+        for i in 0..2{
+            const r=frames[i];Assert(order[i].Mesh);
+            const mesh=m.Meshes[order[i].Index];
+            AssertEq(mesh.AssetPath,"layer_"+ToString(r.Id)+".png");
+            const index=P.MeshMetadataIndex(m,mesh.Id);Assert(index>=0);
+            AssertEq(m.MeshMetadata[index].Width,r.Width as float64);
+            AssertEq(m.MeshMetadata[index].Height,r.Height as float64);
+            const points=Skin.TransformMesh(setup,mesh);Assert(points.Ok);
+            for k in 0..points.Points.Len(){
+                const v=mesh.Vertices[k];const p=points.Points[k];
+                Assert(Math.Abs(p.X-(r.Left as float64)-v.U*(r.Width as float64))<0.00001);
+                Assert(Math.Abs(p.Y-((8-r.Top) as float64)+v.V*(r.Height as float64))<0.00001);
+            }
+        }
+        if(revision>=3){
+            Assert(!order[2].Mesh);const slot=m.Slots[order[2].Index];
+            AssertEq(slot.Id,"layer_303");AssertEq(slot.AssetPath,"layer_303.png");
+            AssertEq(slot.X,3.0);AssertEq(slot.Y,5.0);
+            AssertEq(slot.Width,4.0);AssertEq(slot.Height,4.0);
+        }
+    }
 }
 // The relay reports actual BlackEngine surface UVs. The first vertex of
 // the Arm lattice is the top left (0,0) in local texture coordinates.
-fn Surface(name:string,format:string,page:Atlas.Page,r:Atlas.Region)->int64{
+fn Surface(name:string,format:string,page:Atlas.Page,r:Atlas.Region,changed:bool)->int64{
     const row=Json.Parse(Sys.FsReadByteBuf(name+"-"+format+".log").AsString());
     AssertEq(Json.AsI64(Json.Get(row,"decodedBytes")),4*page.Width*page.Height);
     const u=Json.AsF64(Json.Get(row,"firstU"));const v=Json.AsF64(Json.Get(row,"firstV"));
@@ -100,36 +173,43 @@ fn Surface(name:string,format:string,page:Atlas.Page,r:Atlas.Region)->int64{
     Assert(Math.Abs(u*(page.Width as float64)-(r.X as float64))<0.0001);
     Assert(Math.Abs(v*(page.Height as float64)-(r.Y as float64))<0.0001);
     const fresh=Json.AsI64(Json.Get(row,"pageDecodes"));
-    AssertEq(fresh+Json.AsI64(Json.Get(row,"reusedDecodes")),1);
+    var expected=1;if(!changed){expected=0;}
+    AssertEq(fresh+Json.AsI64(Json.Get(row,"reusedDecodes")),expected);
     return fresh;
 }
 fn Verify(name:string,revision:int32){
-    CheckRig(name);
+    CheckRig(name,revision);
     const atlas=Atlas.Read("Game/"+name+".atlas");Assert(atlas.Ok);
-    AssertEq(atlas.Pages.Len(),1);AssertEq(atlas.Regions.Len(),2);
+    const frames=Layout(revision);
+    AssertEq(atlas.Pages.Len(),1);AssertEq(atlas.Regions.Len(),frames.Len());
     const page=atlas.Pages[0];AssertEq(page.Name,name+".page-0.png");
     const png=Image.DecodePngRgba8(Sys.FsReadByteBuf("Game/"+page.Name),1048576,8388608,500000000);
     Assert(png.Ok);AssertEq(png.Width,page.Width);AssertEq(png.Height,page.Height);
-    AssertEq(png.Data.Len(),2*(6+4)*(8+4)*4);
-    const ids=["layer_101.png","layer_202.png"];
-    for layer in 0..2{
-        var idx=0;if(atlas.Regions[0].Name!=ids[layer]){idx=1;}
-        const r=atlas.Regions[idx];AssertEq(r.Name,ids[layer]);AssertEq(r.PageIndex,0);
-        AssertEq(r.Width,6);AssertEq(r.Height,8);AssertEq(r.Rotation,0);
+    if(revision<3){AssertEq(png.Data.Len(),2*(6+4)*(8+4)*4);}
+    for layer in 0..frames.Len(){
+        const f=frames[layer];const id="layer_"+ToString(f.Id)+".png";
+        var idx=0;
+        while(idx<atlas.Regions.Len()&&atlas.Regions[idx].Name!=id){idx+=1;}
+        Assert(idx<atlas.Regions.Len());const r=atlas.Regions[idx];
+        AssertEq(r.PageIndex,0);AssertEq(r.Width,f.Width);AssertEq(r.Height,f.Height);
+        AssertEq(r.Rotation,0);
         if(layer==0){
-            var decodes=Surface(name,"bytes",page,r);
-            if(name=="Hero"){decodes+=Surface(name,"json",page,r);}
-            AssertEq(decodes,1);
+            const changed=revision!=4; // moving a mesh keeps the same texture and UVs
+            var decodes=Surface(name,"bytes",page,r,changed);
+            if(name=="Hero"){decodes+=Surface(name,"json",page,r,changed);}
+            if(changed){AssertEq(decodes,1);}else{AssertEq(decodes,0);}
         }
-        const piece=Image.DecodePngRgba8(Sys.FsReadByteBuf(name+"/"+ids[layer]),48,16384,1000000);
-        Assert(piece.Ok);AssertEq(piece.Width,6);AssertEq(piece.Height,8);
+        const piece=Image.DecodePngRgba8(Sys.FsReadByteBuf(name+"/"+id),48,16384,1000000);
+        Assert(piece.Ok);AssertEq(piece.Width,f.Width);AssertEq(piece.Height,f.Height);
         // Validate the full two-pixel extrusion, including translucent edges.
-        Assert(r.X>=2&&r.Y>=2&&r.X+8<=png.Width&&r.Y+10<=png.Height);
-        for row in 0..12{for col in 0..10{for c in 0..4{
+        Assert(r.X>=2&&r.Y>=2&&r.X+f.Width+2<=png.Width&&r.Y+f.Height+2<=png.Height);
+        const rows=f.Height+4;const cols=f.Width+4;
+        for row in 0..rows{for col in 0..cols{for c in 0..4{
             var x=col-2;var y=row-2;
-            if(x<0){x=0;}if(x>5){x=5;}if(y<0){y=0;}if(y>7){y=7;}
+            if(x<0){x=0;}if(x>=f.Width){x=f.Width-1;}
+            if(y<0){y=0;}if(y>=f.Height){y=f.Height-1;}
             const v=Sample(name,revision,layer,x,y,c);
-            AssertEq(piece.Data[(y*6+x)*4+c],v);
+            AssertEq(piece.Data[(y*f.Width+x)*4+c],v);
             AssertEq(png.Data[((row+r.Y-2)*png.Width+col+r.X-2)*4+c],v);
         }}}
     }
@@ -140,7 +220,7 @@ fn main(){
     Assert(args.Len()>=2&&(args[1]=="Hero"||args[1]=="Pet"));
     if(args.Len()==2&&args[0]=="rig"){Rig(args[1]);return;}
     Assert(args.Len()==3&&args[0]=="verify");
-    const versions=["A","B","C"];
-    for i in 0..3{if(args[2]==versions[i]){Verify(args[1],i);return;}}
+    const versions=Versions();
+    for i in 0..versions.Len(){if(args[2]==versions[i]){Verify(args[1],i);return;}}
     Sys.OsExit(2);
 }

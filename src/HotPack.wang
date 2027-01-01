@@ -123,7 +123,7 @@ pub fn New(edge:int32)->Grid{return new Grid{Edge:edge,Tiles:[],Keys:Map.New(),A
 // The decode lifetime is one publication. A source with several regions is
 // expanded only once even if those regions land on different output pages.
 pub class Pixels {
-    Rgba:bytes;LastSheet:int32;
+    Rgba:bytes;Remaining:int32;
     pub fn Load(raw:bytes,width:int32,height:int32)->bool{
         if(self.Rgba.Len()!=0){return true;}
         var view=Art.View(raw);if(view.Len()==0){view=raw;}
@@ -132,17 +132,21 @@ pub class Pixels {
         self.Rgba=out.Data;return true;
     }
     pub fn Blit(canvas:bytes,stride:int32,sourceWidth:int32,place:Placement,t:Tile)->bool{
-        const count=4*t.Width;
-        for y in 0..t.H(){
-            var row=y-t.PadY;if(row<0){row=0;}if(row>=t.Height){row=t.Height-1;}
-            const from=4*((row+t.Y)*sourceWidth+t.X);
-            const to=4*((y+place.Top)*stride+place.Left+t.PadX);
-            if(!Binary.copy(canvas,to,self.Rgba,from,count)){return false;}
-            // Replicate RGBA unmodified, even the RGB under zero alpha.
-            for x in 0..t.PadX{
-                if(!Binary.copy(canvas,to-4*(1+x),self.Rgba,from,4)||
-                   !Binary.copy(canvas,to+count+4*x,self.Rgba,from+count-4,4)){return false;}
-            }
+        const count=4*t.Width;const dstStep=4*stride;const srcStep=4*sourceWidth;
+        const from=t.Y*srcStep+t.X*4;
+        const first=(place.Top+t.PadY)*dstStep+4*place.Left;
+        const to=first+t.PadX*4;
+        if(!Binary.copy_rows(canvas,to,dstStep,self.Rgba,from,srcStep,count,t.Height)){return false;}
+        // Preserve the full straight RGBA texel. Extrude top and bottom
+        // from the completed row so both corners are copied with it.
+        for x in 0..t.PadX{
+            if(!Binary.copy_rows(canvas,to-4*(1+x),dstStep,self.Rgba,from,srcStep,4,t.Height)||
+               !Binary.copy_rows(canvas,to+count+4*x,dstStep,self.Rgba,from+count-4,srcStep,4,t.Height)){return false;}
+        }
+        const last=first+(t.Height-1)*dstStep;
+        for y in 0..t.PadY{
+            if(!Binary.copy(canvas,first-(1+y)*dstStep,canvas,first,4*t.W())||
+               !Binary.copy(canvas,last+(1+y)*dstStep,canvas,last,4*t.W())){return false;}
         }
         return true;
     }

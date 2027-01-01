@@ -18,15 +18,25 @@ fn Enabled(c:Config.Config)->bool{
     for i in 0..c.Targets.Len(){if(c.Targets[i].JsonEnabled||c.Targets[i].BinaryEnabled){return true;}}
     return false;
 }
-fn Deliver(path:string,source:string,c:Config.Config)->Report{
+fn Deliver(path:string,source:string,c:Config.Config,revision:string)->Report{
     if(c.Error!=""){return Failed(c.Error);}
     if(!Enabled(c)){return Idle("disabled");}
     const normalized=Config.Normalize(path);
     if(normalized==""){return Failed("invalid auto-export source path");}
-    if(c.Assets){
-        const issue=PSD.Refresh(normalized);if(issue!=""){return Failed(issue);}
+    // A move can change bind coordinates without touching a single PNG.
+    var text=source;
+    if(FileSystem.exists(normalized+".psd.json")){
+        const monitor=PSD.Create();
+        const issue=monitor.CheckBound(normalized,Time.NowUs(),revision);
+        if(issue!=""){return Failed(issue);}
+        if(monitor.Rig!=""){text="";}
     }
-    const out=Publish.PublishPacked(normalized,source,c.Targets,c.Assets,c.Pack);
+    if(text==""){
+        const input=FileSystem.read_byte_buf_limited(normalized,1048576);
+        if(!input.ok||Utf8.first_error(input.data)>=0){return Failed("unreadable SPX");}
+        text=input.data.AsString();
+    }
+    const out=Publish.PublishPacked(normalized,text,c.Targets,c.Assets,c.Pack);
     return new Report{Error:out.Error.AsBytes().AsString(),Text:out.Text.AsBytes().AsString()};
 }
 pub fn AfterSave(path:string,source:string)->string{
@@ -35,24 +45,22 @@ pub fn AfterSave(path:string,source:string)->string{
     if(c.Error!=""){return c.Error;}
     if(!Enabled(c)){return "";}
     if(FileSystem.exists(path+".session")){return "an attached session owns auto-export; publish there";}
-    return Deliver(path,source,c).Error;
+    return Deliver(path,source,c,Crypto.Sha256(source)).Error;
 }
 pub fn Live(path:string,source:string)->Report{
     if(!FileSystem.exists(path+".export.json")){return Idle("disabled");}
-    return Deliver(path,source,Config.Read(path));
+    return Deliver(path,source,Config.Read(path),"");
 }
 pub fn Now(path:string)->Report{
     const c=Config.Read(path);
     if(c.Error!=""){return Failed(c.Error);}
     if(!c.Present||!c.Enabled){return Idle("disabled");}
     if(FileSystem.exists(path+".session")){return Failed("live session controls this export");}
-    const input=FileSystem.read_byte_buf_limited(path,1048576);
-    if(!input.ok||Utf8.first_error(input.data)>=0){return Failed("unreadable SPX");}
     var handle:int64= -1;
     if(FileSystem.exists(path+".preview.lock")){
         handle=Lease(path);if(handle<0){return Failed("desktop preview controls this export");}
     }
-    const result=Deliver(path,input.data.AsString(),c);
+    const result=Deliver(path,"",c,"leased");
     if(!Release(handle)){return Failed("preview lock release failed");}
     return result;
 }
@@ -142,15 +150,19 @@ pub class Watch {
     // disk = CLI, editor = saved assets only, live = host snapshot,
     // preview = reviewed snapshot from the window holding the lease.
     pub fn Poll(now:int64,mode:string,snapshot:string,identity:string)->string{
+        var authority="";if(mode=="disk"){authority="disk";}
+        return self.PollBound(now,mode,snapshot,identity,authority);
+    }
+    pub fn PollBound(now:int64,mode:string,snapshot:string,identity:string,authority:string)->string{
         const path=self.Path;const cfg=path+".export.json";
         var stamp=mode+":"+Art.Stamp(cfg)+"/"+Art.Stamp(path+".session");
         const memory=mode=="live"||mode=="preview";
         if(memory){stamp+="/"+identity;}else{stamp+="/"+Art.Stamp(path);}
-        self.Layers.Files=[];self.Layers.Text="";
+        self.Layers.Files=[];self.Layers.Text="";self.Layers.Rig="";
         if(mode=="live"||!FileSystem.exists(path+".session")){
-            const change=self.Layers.Check(path,now);
+            const change=self.Layers.CheckBound(path,now,authority);
             if(change!=""){self.LastStamp="";return self.Notice(change,"");}
-            if(self.Layers.Text!=""){
+            if(self.Layers.Text!=""||self.Layers.Rig!=""){
                 self.LastStamp="";self.Inputs.Invalidate(self.Layers.Files);
             }
         }
@@ -169,16 +181,20 @@ pub class Watch {
         }
         const c=Config.ReadBound(path,reviewed);
         if(c.Error!=""){self.Inputs.Reset();return self.Notice(c.Error,"");}
-        if(!Enabled(c)||(mode!="disk"&&!c.Assets)){
+        const structural=self.Layers.Rig!=""||(self.Layers.Text!=""&&Json.AsBool(Json.Get(Json.Parse(self.Layers.Text),"rigChanged")));
+        if(!Enabled(c)||(mode!="disk"&&!c.Assets&&!structural)){
             self.Inputs.Reset();self.Suspended="";self.Cache.Reset();
             if(self.LastInput=="disabled"&&self.LastError==""&&self.Layers.Text==""){return "";}
             self.LastInput="disabled";return self.Notice("",Idle("disabled").Text);
         }
         var text=snapshot;
-        if(!memory){
+        if(!memory||self.Layers.Rig!=""){
             const raw=FileSystem.read_byte_buf_limited(path,1048576);
             if(!raw.ok||Utf8.first_error(raw.data)>=0){return self.Notice("unreadable SPX","");}
             text=raw.data.AsString();
+            if(self.Layers.Rig!=""&&Crypto.Sha256(text)!=self.Layers.Rig){
+                return self.Notice("SPX changed during linked refresh","");
+            }
         }
         const source=Crypto.Sha256(text);const settings=Json.Array();
         for i in 0..c.Targets.Len(){

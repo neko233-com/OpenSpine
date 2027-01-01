@@ -1,6 +1,8 @@
 // Each explicit PSD link owns only verified layer_<id>.png siblings.
-// The author's rig, its file and its bindings are read-only.
+// Pixels, optional geometry and finally the link share one guarded commit.
 import FileSystem;
+import Image;
+import "./PsdRig.wang" as Rig;
 import JsonWire;
 import Utf8;
 import "./HotConfig.wang" as Paths;
@@ -35,29 +37,61 @@ fn ReadDigest(path:string,limit:int64)->string{
     const hex=Json.AsString(Json.Get(r,"value"));if(hex.Len()==0){return "";}
     return Crypto.Sha256Hex(hex);
 }
+class Delta {
+    Before:string;After:string;Files:json;Extracted:int32;
+    Added:json;Removed:json;Restored:json;Moved:json;Resized:json;
+    fn Structural()->bool{
+        return Json.Len(self.Added)+Json.Len(self.Removed)+Json.Len(self.Restored)+
+            Json.Len(self.Moved)+Json.Len(self.Resized)>0;
+    }
+    fn Describe(doc:json){
+        Json.Set(doc,"beforeSpxSha256",Json.FromString(self.Before));
+        Json.Set(doc,"afterSpxSha256",Json.FromString(self.After));
+        Json.Set(doc,"rigChanged",Json.FromBool(self.Before!=self.After));
+        Json.Set(doc,"structureChanged",Json.FromBool(self.Structural()));
+        Json.Set(doc,"added",self.Added);Json.Set(doc,"removed",self.Removed);
+        Json.Set(doc,"restored",self.Restored);Json.Set(doc,"moved",self.Moved);Json.Set(doc,"resized",self.Resized);
+        Json.Set(doc,"changed",Json.FromI64(Json.Len(self.Files)));Json.Set(doc,"files",self.Files);
+        Json.Set(doc,"extracted",Json.FromI64(self.Extracted));
+    }
+}
+fn Begin(hash:string)->Delta{
+    return new Delta{Before:hash.AsBytes().AsString(),After:hash.AsBytes().AsString(),Files:Json.Array(),Extracted:0,
+        Added:Json.Array(),Removed:Json.Array(),Restored:Json.Array(),Moved:Json.Array(),Resized:Json.Array()};
+}
+
 class Entry {
     Id:string;Stable:bool;Name:string;Left:int32;Top:int32;Width:int32;Height:int32;
     Visible:bool;Opacity:int32;Fingerprint:string;Png:string;
-    fn Compatible(layer:Layers.SliceLayer)->bool{
-        return self.Stable==layer.Stable&&(self.Stable||self.Name==layer.Name)&&
-            self.Left==layer.Left&&self.Top==layer.Top&&self.Width==layer.Width&&self.Height==layer.Height&&
-            self.Visible==layer.Visible&&self.Opacity==layer.Opacity;
+    Disabled:bool;
+    fn Disable(digest:string){self.Disabled=true;self.Png=digest.AsBytes().AsString();}
+    fn Frame()->Rig.Frame{
+        return new Rig.Frame{Id:self.Id.AsBytes().AsString(),Name:self.Name.AsBytes().AsString(),
+            Left:self.Left,Top:self.Top,Width:self.Width,Height:self.Height,
+            Visible:self.Visible,Opacity:self.Opacity};
     }
     fn Valid()->bool{
         const n=P.ParseEventInteger(self.Id);const b=self.Name.AsBytes();
-        if(!n.Ok||n.Value<0||b.Len()==0||b.Len()>128||!Digest(self.Fingerprint)){return false;}
+        if(!n.Ok||n.Value<0||ToString(n.Value)!=self.Id||b.Len()==0||b.Len()>128||!Digest(self.Fingerprint)){return false;}
         for i in 0..b.Len(){if(b[i]<32||b[i]==127){return false;}}
+        if(self.Disabled&&(!self.Stable||self.Png=="")){return false;}
         if(self.Png==""){if(!self.Stable){return false;}}else if(!Digest(self.Png)){return false;}
         return self.Left>= -65536&&self.Top>= -65536&&self.Width>0&&self.Width<=16384&&
             self.Height>0&&self.Height<=16384&&self.Width*self.Height<=2090000&&
             self.Left<=65536-self.Width&&self.Top<=65536-self.Height&&self.Opacity>=0&&self.Opacity<=255;
     }
 }
+fn SmallInt(row:json,key:string)->bool{
+    const value=Json.Get(row,key);
+    return Json.Type(value)=="int"&&Json.AsF64(value)>= -65536.0&&Json.AsF64(value)<=65536.0;
+}
 class LinkData {
-    Source:string;Digest:string;Width:int32;Height:int32;Items:[Entry];
+    Source:string;Digest:string;Width:int32;Height:int32;Items:[Entry];Legacy:bool;RigHash:string;
     fn Encode(path:string)->string{
         const doc=Json.Object();const items=Json.Array();
-        Json.Set(doc,"schema",Json.FromString("openspine-psd-link/v1"));
+        var schema="openspine-psd-link/v2";if(self.Legacy){schema="openspine-psd-link/v1";}
+        Json.Set(doc,"schema",Json.FromString(schema));
+        if(!self.Legacy){Json.Set(doc,"rigSha256",Json.FromString(self.RigHash));}
         Json.Set(doc,"project",Json.FromString(Owner(path)));
         Json.Set(doc,"source",Json.FromString(Paths.Relative(path,self.Source)));
         Json.Set(doc,"sourceSha256",Json.FromString(self.Digest));
@@ -70,7 +104,9 @@ class LinkData {
             Json.Set(entry,"width",Json.FromI64(item.Width));Json.Set(entry,"height",Json.FromI64(item.Height));
             Json.Set(entry,"visible",Json.FromBool(item.Visible));Json.Set(entry,"opacity",Json.FromI64(item.Opacity));
             Json.Set(entry,"fingerprint",Json.FromString(item.Fingerprint));
-            Json.Set(entry,"pngSha256",Json.FromString(item.Png));Json.Push(items,entry);
+            Json.Set(entry,"pngSha256",Json.FromString(item.Png));
+            if(!self.Legacy){Json.Set(entry,"disabled",Json.FromBool(item.Disabled));}
+            Json.Push(items,entry);
         }
         Json.Set(doc,"layers",items);
         const checksum=Crypto.Sha256(Json.Stringify(doc));
@@ -81,6 +117,15 @@ class LinkData {
         const raw=text.AsBytes();
         if(Utf8.first_error(raw)>=0||!JsonWire.scan_window(raw,0,raw.Len(),262144,4,16384).ok){return false;}
         const doc=Json.Parse(text);
+        if(Json.Type(doc)!="object"||Json.Type(Json.Get(doc,"schema"))!="string"){return false;}
+        const schema=Json.AsString(Json.Get(doc,"schema"));self.Legacy=schema=="openspine-psd-link/v1";
+        if(!self.Legacy){
+            if(schema!="openspine-psd-link/v2"||Json.Type(Json.Get(doc,"rigSha256"))!="string"){return false;}
+            self.RigHash=Json.AsString(Json.Get(doc,"rigSha256"));
+            if(self.RigHash!=""&&!Digest(self.RigHash)){return false;}
+        }
+        if(Json.Type(Json.Get(doc,"source"))!="string"||Json.Type(Json.Get(doc,"sourceSha256"))!="string"||
+           !SmallInt(doc,"width")||!SmallInt(doc,"height")){return false;}
         const relative=Json.AsString(Json.Get(doc,"source"));
         self.Source=Paths.Resolve(Paths.Parent(path),relative);
         self.Digest=Json.AsString(Json.Get(doc,"sourceSha256"));
@@ -89,38 +134,52 @@ class LinkData {
         self.Width=w as int32;self.Height=h as int32;
         const rows=Json.Get(doc,"layers");
         if(Json.Type(rows)!="array"||Json.Len(rows)<1||Json.Len(rows)>256){return false;}
-        var seen:Map<string,bool> = Map.New();var owned=0;
+        var seen:Map<string,bool> = Map.New();var owned=0;var pixels:int64=0;
         for i in 0..Json.Len(rows){
-            const row=Json.Get(rows,"["+ToString(i)+"]");const id=Json.AsString(Json.Get(row,"id"));
+            const row=Json.Get(rows,"["+ToString(i)+"]");
+            if(Json.Type(row)!="object"){return false;}
+            for key in ["id","name","fingerprint","pngSha256"]{if(Json.Type(Json.Get(row,key))!="string"){return false;}}
+            for key in ["left","top","width","height","opacity"]{if(!SmallInt(row,key)){return false;}}
+            if(Json.Type(Json.Get(row,"stable"))!="bool"||Json.Type(Json.Get(row,"visible"))!="bool"){return false;}
+            var disabled=false;
+            if(!self.Legacy){
+                if(Json.Type(Json.Get(row,"disabled"))!="bool"){return false;}
+                disabled=Json.AsBool(Json.Get(row,"disabled"));
+            }
+            const id=Json.AsString(Json.Get(row,"id"));
             const item=new Entry{Id:id,Stable:Json.AsBool(Json.Get(row,"stable")),Name:Json.AsString(Json.Get(row,"name")),
                 Left:Json.AsI64(Json.Get(row,"left")) as int32,Top:Json.AsI64(Json.Get(row,"top")) as int32,
                 Width:Json.AsI64(Json.Get(row,"width")) as int32,Height:Json.AsI64(Json.Get(row,"height")) as int32,
                 Visible:Json.AsBool(Json.Get(row,"visible")),Opacity:Json.AsI64(Json.Get(row,"opacity")) as int32,
-                Fingerprint:Json.AsString(Json.Get(row,"fingerprint")),Png:Json.AsString(Json.Get(row,"pngSha256"))};
-            if(!item.Valid()||seen.Has(id)){return false;}
+                Fingerprint:Json.AsString(Json.Get(row,"fingerprint")),Png:Json.AsString(Json.Get(row,"pngSha256")),
+                Disabled:disabled};
+            if(!item.Valid()||seen.Has(id)||(!self.Legacy&&item.Png=="")){return false;}
+            pixels+=item.Width*item.Height;if(pixels>8388608){return false;}
             seen.Set(id,true);
             if(item.Png!=""){owned+=1;}
             self.Items.Push(item);
         }
         return owned>0&&self.Encode(path)==text;
     }
-    fn Describe(path:string,action:string,files:json,extracted:int32)->Report{
-        const doc=Json.Object();const pending=Json.Array();var active=0;
+    fn Describe(path:string,action:string,delta:Delta)->Report{
+        const doc=Json.Object();const pending=Json.Array();const disabled=Json.Array();var active=0;
         for i in 0..self.Items.Len(){
             const row=self.Items[i];
-            if(row.Png==""){Json.Push(pending,Json.FromString(row.Id));}else{active+=1;}
+            if(row.Png==""){Json.Push(pending,Json.FromString(row.Id));}
+            else if(row.Disabled){Json.Push(disabled,Json.FromString(row.Id));}
+            else{active+=1;}
         }
         Json.Set(doc,"action",Json.FromString(action));
         Json.Set(doc,"source",Json.FromString(Paths.Relative(path,self.Source)));
         Json.Set(doc,"sourceSha256",Json.FromString(self.Digest));
         Json.Set(doc,"layers",Json.FromI64(active));Json.Set(doc,"pending",pending);
-        Json.Set(doc,"changed",Json.FromI64(Json.Len(files)));Json.Set(doc,"files",files);
-        Json.Set(doc,"extracted",Json.FromI64(extracted));
+        Json.Set(doc,"disabled",disabled);Json.Set(doc,"rigSha256",Json.FromString(self.RigHash));
+        delta.Describe(doc);
         return new Report{Error:"",Text:Json.Stringify(doc),Source:self.Source.AsBytes().AsString(),
             PsdSha256:self.Digest.AsBytes().AsString()};
     }
 }
-fn Empty()->LinkData{return new LinkData{Source:"",Digest:"",Width:0,Height:0,Items:[]};}
+fn Empty()->LinkData{return new LinkData{Source:"",Digest:"",Width:0,Height:0,Items:[],Legacy:false,RigHash:""};}
 fn Manifest(path:string)->string{
     const file=path+".psd.json";if(Paths.FileState(file)!=1){return "";}
     const raw=FileSystem.read_byte_buf_limited(file,262144);
@@ -131,20 +190,69 @@ pub fn Inspect(path:string)->Report{
     const project=Paths.Normalize(path);
     if(!SafeProject(project)){return Fail("expected regular project under working root");}
     const data=Empty();if(!data.Read(project,Manifest(project))){return Fail("missing or modified PSD link");}
-    return data.Describe(project,"inspect",Json.Array(),0);
+    return data.Describe(project,"inspect",Begin(""));
 }
 
-// Keep the rollback bytes only for PNGs whose encoded content actually changes.
+// Keep rollback bytes only for changed PNGs and an optional SPX change.
 // A failed check never restores over an intervening external edit.
 class Change {
     Path:string;Old:string;Next:string;Before:bytes;After:bytes;
     fn Apply()->bool{
-        return Paths.ParentsSafe(self.Path)&&ReadDigest(self.Path,8388608)==self.Old&&
-            Success(Sys.FsWriteByteBufAtomic(self.Path,self.After));
+        if(self.After.Len()==0||!Paths.ParentsSafe(self.Path)){return false;}
+        if(self.Old==""){
+            return Paths.FileState(self.Path)==0&&Success(Sys.FsWriteByteBufNewAtomic(self.Path,self.After));
+        }
+        return ReadDigest(self.Path,8388608)==self.Old&&Success(Sys.FsWriteByteBufAtomic(self.Path,self.After));
     }
     fn Restore()->bool{
-        return Paths.ParentsSafe(self.Path)&&ReadDigest(self.Path,8388608)==self.Next&&
-            Success(Sys.FsWriteByteBufAtomic(self.Path,self.Before))&&ReadDigest(self.Path,8388608)==self.Old;
+        if(!Paths.ParentsSafe(self.Path)||ReadDigest(self.Path,8388608)!=self.Next){return false;}
+        if(self.Old==""){return Delete(self.Path);}
+        return Success(Sys.FsWriteByteBufAtomic(self.Path,self.Before))&&ReadDigest(self.Path,8388608)==self.Old;
+    }
+}
+class Plan {
+    Changes:[Change];Rollback:int64;Output:int64;Delta:Delta;
+    // Reserve exactly one changed PNG. The caller supplies its already
+    // verified owned pixels directly instead of duplicating the entire batch.
+    fn Reserve(file:string,leaf:string,old:string,png:string,length:int32)->string{
+        if(!Digest(png)){return "layer digest unavailable: "+leaf;}
+        self.Output+=length;
+        if(length<1||length>8388608||self.Output>37748736){return "PSD PNG output budget exceeded";}
+        var prior=b"";
+        if(old==""){
+            if(Paths.FileState(file)!=0){return "new layer target already exists or is unsafe: "+file;}
+        }else{
+            const before=FileSystem.read_byte_buf_limited_large(file,8388608);
+            if(!before.ok||Hash(before.data)!=old){return "stale layer: "+file;}
+            self.Rollback+=before.data.Len();
+            if(self.Rollback>33554432){return "PSD rollback budget exceeded";}
+            prior=before.data;
+        }
+        self.Changes.Push(new Change{Path:file.AsBytes().AsString(),Old:old.AsBytes().AsString(),Next:png.AsBytes().AsString(),
+            Before:prior,After:b""});
+        Json.Push(self.Delta.Files,Json.FromString(leaf));
+        return "";
+    }
+    // Preserve the authored attachment, its dimensions and every animation
+    // reference. Restoring this ID forces a fresh PSD decode.
+    fn Disable(dir:string,item:Entry)->string{
+        const leaf=Name(item.Id);const area=item.Width*item.Height;
+        if(self.Output+area*4>37748736){return "PSD PNG output budget exceeded";}
+        const blank=Bytes.New(area*4);
+        const png=Image.EncodePngRgba8(blank,item.Width,item.Height,area,8388608);
+        if(!png.Ok){return "transparent PNG failed: "+png.Error;}
+        const verified=Image.DecodePngRgba8(png.Data,area,8388608,500000000);
+        if(!verified.Ok||verified.Width!=item.Width||verified.Height!=item.Height||verified.Data!=blank){
+            return "transparent PNG verification failed";
+        }
+        const digest=Hash(png.Data);
+        if(item.Png!=digest){
+            const issue=self.Reserve(dir+leaf,leaf,item.Png,digest,png.Data.Len());
+            if(issue!=""){return issue;}
+            self.Changes[self.Changes.Len()-1].After=png.Data;
+        }
+        item.Disable(digest);Json.Push(self.Delta.Removed,Json.FromString(item.Id));
+        return "";
     }
 }
 fn Verify(path:string,items:[Entry])->string{
@@ -161,17 +269,19 @@ fn Current(path:string,projectHash:string,prior:string,next:LinkData)->bool{
     else if(Manifest(path)!=prior){return false;}
     return ReadDigest(path,1048576)==projectHash&&ReadDigest(next.Source,8388608)==next.Digest;
 }
-fn Commit(path:string,projectHash:string,prior:string,next:LinkData,changes:[Change])->string{
+fn Commit(path:string,delta:Delta,prior:string,next:LinkData,changes:[Change])->string{
     const text=next.Encode(path);
     if(!Empty().Read(path,text)){return "cannot encode PSD link";}
-    if(changes.Len()>0&&!Current(path,projectHash,prior,next)){return "stale PSD, project or link before publication";}
+    if(changes.Len()>0&&!Current(path,delta.Before,prior,next)){return "stale PSD, project or link before publication";}
+    if(delta.Structural()&&Paths.FileState(path+".session")!=0){return DraftConflict();}
     var count=0;var error="";
     for i in 0..changes.Len(){
         if(!changes[i].Apply()){error="layer changed or publication failed: "+changes[i].Path;break;}
         count+=1;
     }
     if(error==""){error=Verify(path,next.Items);}
-    if(error==""&&!Current(path,projectHash,prior,next)){error="stale PSD, project or link during publication";}
+    if(error==""&&delta.Structural()&&Paths.FileState(path+".session")!=0){error=DraftConflict();}
+    if(error==""&&!Current(path,delta.After,prior,next)){error="stale PSD, project or link during publication";}
     if(error==""){
         const file=path+".psd.json";
         if(prior==""){
@@ -182,19 +292,23 @@ fn Commit(path:string,projectHash:string,prior:string,next:LinkData,changes:[Cha
     while(error!=""&&count>0){
         count-=1;if(!changes[count].Restore()){restored=false;}
     }
-    if(!restored){return error+" (rollback incomplete, inspect conflicting PNGs)";}
+    if(!restored){return error+" (rollback incomplete, inspect project and PNGs)";}
     return error;
 }
 fn Remove(path:string,prior:string)->bool{
     if(!SafeProject(path)||Manifest(path)!=prior){return false;}
+    return Delete(path+".psd.json");
+}
+fn Delete(file:string)->bool{
     const caps=FileSystem.caps();var had=false;
     for i in 0..caps.Len(){if(caps.Get(i)=="delete"){had=true;}}
     if(!had){FileSystem.grant("delete");}
-    const ok=Success(Sys.FsRemove(path+".psd.json"));
+    const ok=Success(Sys.FsRemove(file));
     if(!had){FileSystem.revoke("delete");}
     return ok;
 }
-fn Work(path:string,source:string,action:string)->Report{
+fn DraftConflict()->string{return "PSD structure changed; save or close active edits before sync";}
+fn Work(path:string,source:string,action:string,allowRig:bool,expected:string)->Report{
     const create=action=="link";const prior=Manifest(path);const prev=Empty();
     if(create){
         if(Paths.FileState(path+".psd.json")!=0){return Fail("PSD link already exists or is unsafe");}
@@ -203,7 +317,7 @@ fn Work(path:string,source:string,action:string)->Report{
     }else if(!prev.Read(path,prior)){return Fail("missing or modified PSD link");}
     if(action=="unlink"){
         if(!Remove(path,prior)){return Fail("PSD link removal failed");}
-        return prev.Describe(path,action,Json.Array(),0);
+        return prev.Describe(path,action,Begin(""));
     }
     const spx=FileSystem.read_byte_buf_limited(path,1048576);
     if(!spx.ok||Utf8.first_error(spx.data)>=0){return Fail("cannot read SPX");}
@@ -220,24 +334,26 @@ fn Work(path:string,source:string,action:string)->Report{
     const raw=FileSystem.read_byte_buf_limited_large(prev.Source,8388608);
     if(!raw.ok){return Fail("cannot read bounded PSD source");}
     const digest=Hash(raw.data);
-    var known:Map<string,string> = Map.New();var active:Map<string,int32> = Map.New();var owned=0;
+    const delta=Begin(Hash(spx.data));
+    if(!Digest(digest)||!Digest(delta.Before)){return Fail("PSD or SPX digest unavailable");}
+    const edit=allowRig&&(expected==""||expected==delta.Before)&&Paths.FileState(path+".session")==0;
+    var known:Map<string,string> = Map.New();var owned:Map<string,int32> = Map.New();var pending=false;
     const conflict=Verify(path,prev.Items);if(conflict!=""){return Fail(conflict);}
     for i in 0..prev.Items.Len(){
         const item=prev.Items[i];
-        if(item.Png!=""){
-            if(!refs.Has("layer_"+item.Id)){return Fail("SPX no longer binds "+Name(item.Id));}
-            active.Set(item.Id,i);owned+=1;
-        }
-        known.Set(item.Id,item.Fingerprint);
+        if(item.Png==""){pending=true;continue;}
+        if(!refs.Has("layer_"+item.Id)){return Fail("SPX no longer binds "+Name(item.Id));}
+        owned.Set(item.Id,i);
+        if(!item.Disabled){known.Set(item.Id,item.Fingerprint);}
     }
-    const files=Json.Array();
-    if(!create&&prev.Digest==digest){return prev.Describe(path,action,files,0);}
+    if(!create&&!pending&&prev.Digest==digest){return prev.Describe(path,action,delta);}
     const batch=Layers.Extract(raw.data,known);
     if(batch.Error!=""){return Fail(batch.Error);}
     if(!create&&(batch.Width!=prev.Width||batch.Height!=prev.Height)){return Fail("PSD canvas changed");}
-    const next=new LinkData{Source:prev.Source.AsBytes().AsString(),Digest:digest,Width:batch.Width,Height:batch.Height,Items:[]};
-    var changes:[Change]=[];var rollback:int64=0;var matched=0;var extracted=0;
-    var names:Map<string,int32> = Map.New();
+    const next=new LinkData{Source:prev.Source.AsBytes().AsString(),Digest:digest,Width:batch.Width,Height:batch.Height,
+        Items:[],Legacy:false,RigHash:prev.RigHash.AsBytes().AsString()};
+    const plan=new Plan{Changes:[],Rollback:0,Output:0,Delta:delta};
+    var names:Map<string,int32> = Map.New();var present:Map<string,bool> = Map.New();
     for i in 0..batch.Layers.Len(){
         const label=batch.Layers[i].Name;
         if(names.Has(label)){names.Set(label,2);}else{names.Set(label,1);}
@@ -248,40 +364,83 @@ fn Work(path:string,source:string,action:string)->Report{
         if(!layer.Stable&&(names.Get(layer.Name)!=1||layer.Name=="layer_"+id||layer.Name.EndsWith("/layer_"+id))){
             return Fail("ambiguous PSD layer without stable ID: "+layer.Name);
         }
-        var png="";
-        if(layer.Png.Len()>0){extracted+=1;}
+        present.Set(id,true);
+        const now=new Entry{Id:id,Stable:layer.Stable,Name:layer.Name,Left:layer.Left,Top:layer.Top,
+            Width:layer.Width,Height:layer.Height,Visible:layer.Visible,Opacity:layer.Opacity,
+            Fingerprint:layer.Fingerprint,Png:"",Disabled:false};
+        var priorPng="";
         if(create){
             if(!refs.Has("layer_"+id)){return Fail("SPX does not bind "+leaf);}
-            png=Hash(layer.Png);
-        }else if(active.Has(id)){
-            const index=active.Get(id);const old=prev.Items[index];matched+=1;
-            if(!old.Compatible(layer)||(!layer.Stable&&index!=i)){return Fail("layer identity, placement, visibility or opacity changed: "+leaf);}
-            png=old.Png;
-            if(layer.Png.Len()>0){
-                png=Hash(layer.Png);
-                if(png!=old.Png){
-                    const before=FileSystem.read_byte_buf_limited_large(file,8388608);
-                    if(!before.ok||Hash(before.data)!=old.Png){return Fail("stale layer: "+file);}
-                    rollback+=before.data.Len();
-                    if(rollback>33554432){return Fail("PSD rollback budget exceeded");}
-                    changes.Push(new Change{Path:file,Old:old.Png.AsBytes().AsString(),Next:png.AsBytes().AsString(),
-                        Before:before.data,After:layer.Png});
-                    Json.Push(files,Json.FromString(leaf));
-                }
+        }else if(owned.Has(id)){
+            const index=owned.Get(id);const old=prev.Items[index];
+            priorPng=old.Png;
+            if(old.Stable!=layer.Stable||old.Visible!=layer.Visible||old.Opacity!=layer.Opacity){
+                return Fail("layer identity, visibility or opacity changed: "+leaf);
             }
-        }else if(!layer.Stable||refs.Has("layer_"+id)){
-            return Fail("ambiguous new PSD layer: "+leaf);
+            const moved=old.Left!=now.Left||old.Top!=now.Top;
+            const resized=old.Width!=now.Width||old.Height!=now.Height;
+            if(!now.Stable&&(index!=i||old.Name!=now.Name||moved||resized)){
+                return Fail("ambiguous PSD layer without stable ID: "+leaf);
+            }
+            if((moved||resized||old.Disabled)&&!edit){return Fail(DraftConflict());}
+            if(moved||resized){
+                const error=Rig.Move(model,old.Frame(),now.Frame(),next.Height);
+                if(error!=""){return Fail(error);}
+                if(moved){Json.Push(delta.Moved,Json.FromString(id));}
+                if(resized){Json.Push(delta.Resized,Json.FromString(id));}
+            }
+            if(old.Disabled){Json.Push(delta.Restored,Json.FromString(id));}
+        }else{
+            if(!layer.Stable||refs.Has("layer_"+id)){return Fail("ambiguous new PSD layer: "+leaf);}
+            if(!edit){return Fail(DraftConflict());}
+            const error=Rig.Add(model,now.Frame(),next.Height);
+            if(error!=""){return Fail(error);}
+            Json.Push(delta.Added,Json.FromString(id));
         }
-        if((create||active.Has(id))&&!Digest(png)){return Fail("layer digest unavailable: "+leaf);}
-        next.Items.Push(new Entry{Id:id,Stable:layer.Stable,Name:layer.Name,Left:layer.Left,Top:layer.Top,
-            Width:layer.Width,Height:layer.Height,Visible:layer.Visible,Opacity:layer.Opacity,Fingerprint:layer.Fingerprint,Png:png});
+        if(layer.Png.Len()>0){
+            delta.Extracted+=1;now.Png=Hash(layer.Png);
+            if(!create&&priorPng!=now.Png){
+                const error=plan.Reserve(file,leaf,priorPng,now.Png,layer.Png.Len());
+                if(error!=""){return Fail(error);}
+                plan.Changes[plan.Changes.Len()-1].After=layer.Png;
+            }
+        }else{now.Png=priorPng.AsBytes().AsString();}
+        if(!Digest(now.Png)){return Fail("layer digest unavailable: "+leaf);}
+        next.Items.Push(now);
     }
-    if(matched!=owned){return Fail("PSD lost a bound layer ID");}
-    const error=Commit(path,Hash(spx.data),prior,next,changes);
+    // Keep inactive IDs after active records, so index checks for older
+    // layers without lyid still refer to the current PSD record sequence.
+    var pixels:int64=0;
+    for i in 0..next.Items.Len(){pixels+=next.Items[i].Width*next.Items[i].Height;}
+    for i in 0..prev.Items.Len(){
+        const old=prev.Items[i];
+        if(present.Has(old.Id)||old.Png==""){continue;}
+        if(!old.Stable){return Fail("PSD lost a layer without stable ID");}
+        pixels+=old.Width*old.Height;
+        if(pixels>8388608||next.Items.Len()>=256){return Fail("linked PSD layer budget exceeded including disabled layers");}
+        if(!old.Disabled){
+            if(!edit){return Fail(DraftConflict());}
+            const problem=plan.Disable(dir,old);if(problem!=""){return Fail(problem);}
+        }
+        next.Items.Push(old);
+    }
+    if(Json.Len(delta.Added)+Json.Len(delta.Moved)+Json.Len(delta.Resized)>0){
+        const encoded=P.Encode(model);
+        if(encoded==""||encoded.AsBytes().Len()>1048576||!P.Decode(encoded).Ok){
+            return Fail("updated SPX exceeds limits or failed validation: "+P.Validate(model));
+        }
+        delta.After=Crypto.Sha256(encoded);
+        if(!Digest(delta.After)){return Fail("SPX digest unavailable");}
+        if(delta.After!=delta.Before){
+            next.RigHash=delta.After.AsBytes().AsString();
+            plan.Changes.Push(new Change{Path:path,Old:delta.Before,Next:delta.After,Before:spx.data,After:encoded.AsBytes()});
+        }
+    }
+    const error=Commit(path,delta,prior,next,plan.Changes);
     if(error!=""){return Fail(error);}
-    return next.Describe(path,action,files,extracted);
+    return next.Describe(path,action,delta);
 }
-fn Run(path:string,source:string,action:string)->Report{
+fn Run(path:string,source:string,action:string,allowRig:bool,expected:string)->Report{
     const project=Paths.Normalize(path);
     if(!SafeProject(project)){return Fail("expected regular project under working root");}
     const lock=project+".psd.lock";const state=Paths.FileState(lock);
@@ -290,10 +449,12 @@ fn Run(path:string,source:string,action:string)->Report{
     }
     const handle=Sys.FsLockExclusive(lock);
     if(!Success(handle)){return Fail("PSD link busy or unavailable");}
-    const report=Work(project,source,action);
+    const report=Work(project,source,action,allowRig,expected);
     if(!Success(Sys.FsUnlock(Json.AsI64(Json.Get(handle,"value"))))&&report.Error==""){return Fail("PSD lock release failed");}
     return report;
 }
-pub fn Link(path:string,source:string)->Report{return Run(path,source,"link");}
-pub fn Sync(path:string)->Report{return Run(path,"","sync");}
-pub fn Unlink(path:string)->Report{return Run(path,"","unlink");}
+pub fn Link(path:string,source:string)->Report{return Run(path,source,"link",false,"");}
+pub fn Sync(path:string)->Report{return SyncBound(path,true);}
+pub fn Unlink(path:string)->Report{return Run(path,"","unlink",false,"");}
+pub fn SyncBound(path:string,allowRig:bool)->Report{return Run(path,"","sync",allowRig,"");}
+pub fn SyncRevision(path:string,expected:string)->Report{return Run(path,"","sync",Digest(expected),expected);}

@@ -67,3 +67,51 @@ fn DraftWaitsForAValidLayerRevision(){
     Assert(Sys.FsReadByteBuf(png)!=before);AssertEq(Sys.FsReadByteBuf(path),rig);Assert(state.Dirty);
     Assert(ui.Close());FileSystem.grant("delete");FileSystem.remove_all(dir);FileSystem.revoke("delete");
 }
+
+fn ChangeSource(path:string,mode:string){
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufAtomic(path,Sample.Example("1234",mode)),"ok")));
+}
+@Test
+fn LinkedWindowFollowsStructureAndDefersDirtyRig(){
+    const dir=FileSystem.temp_dir("psd-follow");const src=dir+"/Art.psd";
+    const out=dir+"/Rig";const path=out+"/Project.spx";ChangeSource(src,"");
+    Tool("import_psd_linked",src,"",out);
+    const ui=Monitor.Open(path);const panel=UI.Create();const state=Editor.Create();state.Reload(path);
+    state.Bone=2;Assert(!ui.Step(panel,state,0));
+    ChangeSource(src,"extra");Assert(ui.Step(panel,state,1400));Assert(ui.RigChanged);
+    AssertEq(state.Model.Slots.Len(),1);AssertEq(state.Model.Meshes.Len(),2);
+    AssertEq(state.Bone,2);Assert(!state.Dirty);AssertEq(state.SavedSnapshot,Sys.FsReadByteBuf(path).AsString());
+    const before=Sys.FsReadByteBuf(path);
+    state.Model.Bones[1].Length=123.0;state.EditRevision+=1;state.Dirty=true;
+    ChangeSource(src,"moved");Assert(ui.Step(panel,state,3000));Assert(!ui.RigChanged);
+    Assert(state.Dirty);AssertEq(Sys.FsReadByteBuf(path),before);
+    const retry=ui.Source.Layers.Next;
+    Assert(retry>3200000);Assert(!ui.Step(panel,state,3200));AssertEq(ui.Source.Layers.Next,retry);
+    Assert(ui.Source.LastError!="");AssertEq(Sys.FsReadByteBuf(path),before);
+    state.Save(path);Assert(!state.Dirty);
+    Assert(ui.Step(panel,state,3500));Assert(ui.RigChanged);
+    AssertEq(state.Model.Bones[1].Length,123.0);
+    AssertEq(Sys.FsReadByteBuf(path).AsString(),state.SavedSnapshot);
+    Assert(ui.Close());FileSystem.grant("delete");FileSystem.remove_all(dir);FileSystem.revoke("delete");
+}
+
+@Test
+fn ExportNowPublishesCurrentRigAndRejectsAStaleWindow(){
+    const dir=FileSystem.temp_dir("psd-external");const src=dir+"/Art.psd";
+    const out=dir+"/Rig";const path=out+"/Project.spx";ChangeSource(src,"");
+    Tool("import_psd_linked",src,"",out);const first=Sys.FsReadByteBuf(path);
+    const panel=UI.Create();const ui=Monitor.Open(path);
+    const state=Editor.Create();state.Reload(path);
+    const other=Editor.Create();other.Reload(path);
+    other.Model.Bones[1].Length=67.0;other.Dirty=true;other.EditRevision+=1;
+    AssertEq(Hot.Configure(path,["skeleton","both","Skeleton"]).Error,"");
+    Assert(!ui.Step(panel,state,0));ChangeSource(src,"extra");
+    const r=Hot.Now(path);AssertEq(r.Error,"");
+    const disk=Sys.FsReadByteBuf(path);Assert(disk!=first);
+    AssertEq(Json.AsString(Json.Get(Json.Parse(r.Text),"sourceSha256")),Crypto.Sha256(disk.AsString()));
+    Assert(Sys.FsReadByteBuf(out+"/Skeleton.json").AsString().Contains("layer_33"));
+    Assert(ui.Step(panel,state,1500));Assert(ui.RigChanged);AssertEq(state.Model.Slots.Len(),1);
+    other.Save(path);Assert(other.Dirty&&other.Status.Contains("changed on disk"));
+    AssertEq(Sys.FsReadByteBuf(path),disk);
+    Assert(ui.Close());FileSystem.grant("delete");FileSystem.remove_all(dir);FileSystem.revoke("delete");
+}

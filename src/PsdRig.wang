@@ -1,0 +1,124 @@
+// Apply one PSD delta to the private model held by a link transaction.
+// The caller validates the entire SPX before committing any layer files.
+import "../runtime/src/Project.wang" as P;
+import "../runtime/src/Skinning.wang" as Skin;
+import Utf8;
+
+pub class Frame {
+    Id:string; Name:string; Left:int32; Top:int32; Width:int32; Height:int32;
+    Visible:bool; Opacity:int32;
+}
+fn Valid(frame:Frame,height:int32)->bool{
+    if(height<1||height>16384||frame.Width<1||frame.Height<1||
+       frame.Width>16384||frame.Height>16384||frame.Width*frame.Height>2090000||
+       frame.Left< -65536||frame.Top< -65536||frame.Left>65536-frame.Width||
+       frame.Top>65536-frame.Height||frame.Opacity<0||frame.Opacity>255){return false;}
+    const n=P.ParseEventInteger(frame.Id);const name=frame.Name.AsBytes();
+    if(!n.Ok||n.Value<0||ToString(n.Value)!=frame.Id||name.Len()<1||name.Len()>128||Utf8.first_error(name)>=0){return false;}
+    for i in 0..name.Len(){if(name[i]<32||name[i]==127){return false;}}
+    return true;
+}
+
+// New layers are ordinary regions, outside any managed skin group. Keep
+// all prior IDs in the same order, including held animation permutations.
+pub fn Add(m:P.Model,frame:Frame,canvasHeight:int32)->string{
+    const draft=new Draft{Model:m};return draft.Add(frame,canvasHeight);
+}
+class Draft {
+    Model:P.Model;
+    fn Add(frame:Frame,canvasHeight:int32)->string{
+        const m=self.Model;
+        if(!Valid(frame,canvasHeight)||m.Bones.Len()==0){return "invalid new PSD layer";}
+        const id="layer_"+frame.Id;const path=id+".png";
+        const count=P.AttachmentCount(m);
+        if(m.Slots.Len()>=256||count>=288||(count+1)*m.DrawKeys.Len()>16384){
+            return "PSD addition exceeds attachment or draw-key budget: "+id;
+        }
+        if(P.ClippingIndex(m,id)>=0||P.FindSlotGroup(m,id)>=0||
+           (!frame.Visible&&P.FindSlotGroup(m,"hidden_"+id)>=0)){return "PSD attachment ID already in use: "+id;}
+        for i in 0..m.Slots.Len(){
+            const s=m.Slots[i];
+            if(s.Id==id||s.AssetPath.ToLower()==path){return "PSD layer conflicts with existing region: "+id;}
+        }
+        for i in 0..m.Meshes.Len(){
+            const s=m.Meshes[i];
+            if(s.Id==id||s.AssetPath.ToLower()==path){return "PSD layer conflicts with existing mesh: "+id;}
+        }
+        const x=(frame.Left as float64)+(frame.Width as float64)*0.5;
+        const y=((canvasHeight-frame.Top) as float64)-(frame.Height as float64)*0.5;
+        const pose=P.Evaluate(m,-1,0.0);
+        if(pose.Len()!=m.Bones.Len()){return "invalid PSD root pose";}
+        const center=Skin.InversePoint(pose[0],x,y);
+        if(!center.Ok){return "cannot bind new PSD layer: "+center.Error;}
+        if(!m.BindAssetPath(id,path)){return "cannot register PSD layer asset: "+path;}
+        if(m.DrawOrder.Len()==0){
+            const setup=P.AttachmentOrder(m);
+            for i in 0..setup.Len(){m.DrawOrder.Push(setup[i].Id.AsBytes().AsString());}
+        }
+        m.Slots.Push(new P.RegionSlot{Id:id,Name:frame.Name.AsBytes().AsString(),BoneIndex:0,AssetPath:path,
+            X:center.Points[0].X,Y:center.Points[0].Y,Rotation:0.0,
+            Width:frame.Width as float64,Height:frame.Height as float64});
+        m.DrawOrder.Push(id);
+        for i in 0..m.DrawKeys.Len(){m.DrawKeys[i].Ids.Push(id);}
+        if(!frame.Visible){m.SlotGroups.Push(new P.SlotGroup{Id:"hidden_"+id,Setup:"",Members:[id]});}
+        if(frame.Opacity!=255){
+            m.Tints.Push(new P.TintRecord{Kind:2,TargetId:id,Value:new P.TintColor{R:1.0,G:1.0,B:1.0,A:(frame.Opacity as float64)/255.0}});
+        }
+        return "";
+    }
+    fn Move(old:Frame,next:Frame,canvasHeight:int32)->string{
+        const m=self.Model;
+        if(!Valid(old,canvasHeight)||!Valid(next,canvasHeight)||old.Id!=next.Id){return "invalid PSD movement";}
+        const id="layer_"+old.Id;const path=id+".png";
+        var bound=false;
+        for i in 0..m.Slots.Len(){if(m.Slots[i].Id==id&&m.Slots[i].AssetPath==path){bound=true;}}
+        for i in 0..m.Meshes.Len(){if(m.Meshes[i].Id==id&&m.Meshes[i].AssetPath==path){bound=true;}}
+        if(!bound){return "missing PSD attachment: "+id;}
+        const poses=P.Evaluate(m,-1,0.0);
+        if(poses.Len()!=m.Bones.Len()){return "invalid PSD setup pose";}
+        const dx=(next.Left-old.Left) as float64;const dy=(old.Top-next.Top) as float64;
+        const dw=(next.Width-old.Width) as float64;const dh=(next.Height-old.Height) as float64;
+        if(dx==0.0&&dy==0.0&&dw==0.0&&dh==0.0){return "";}
+        // Shared asset references include skin variants. A cut-out from a
+        // larger atlas has a different UV space and cannot follow this rule.
+        for i in 0..m.Slots.Len(){
+            const slot=m.Slots[i];if(slot.AssetPath!=path){continue;}
+            if(P.AtlasIndex(m,slot.Id)>=0){return "cropped PSD region: "+slot.Id;}
+            const pose=poses[slot.BoneIndex];
+            const delta=Skin.InversePoint(pose,pose.X+dx+dw*0.5,pose.Y+dy-dh*0.5);
+            if(!delta.Ok){return "cannot reposition PSD region: "+delta.Error;}
+            slot.X+=delta.Points[0].X;slot.Y+=delta.Points[0].Y;
+            if(dw!=0.0){slot.Width=slot.Width*(next.Width as float64)/(old.Width as float64);}
+            if(dh!=0.0){slot.Height=slot.Height*(next.Height as float64)/(old.Height as float64);}
+        }
+        for i in 0..m.Meshes.Len(){
+            const mesh=m.Meshes[i];if(mesh.AssetPath!=path){continue;}
+            if(P.AtlasIndex(m,mesh.Id)>=0){return "cropped PSD mesh: "+mesh.Id;}
+            // GenerateMesh.Layer emits hull + width + height (mask 13).
+            // Preserve an independently authored size or explicit edge list.
+            const meta=P.MeshMetadataIndex(m,mesh.Id);
+            if(meta>=0){
+                const row=m.MeshMetadata[meta];
+                if(row.Mask==13&&row.Width==(old.Width as float64)&&row.Height==(old.Height as float64)){
+                    row.Width=next.Width as float64;row.Height=next.Height as float64;
+                }
+            }
+            for j in 0..mesh.Vertices.Len(){
+                const v=mesh.Vertices[j];
+                // Move the original UV anchor. The difference between it
+                // and the hand-sculpted point survives in setup world space.
+                const x=dx+v.U*dw;const y=dy-v.V*dh;
+                for k in 0..v.Influences.Len(){
+                    const e=v.Influences[k];const pose=poses[e.BoneIndex];
+                    const delta=Skin.InversePoint(pose,pose.X+x,pose.Y+y);
+                    if(!delta.Ok){return "cannot reposition PSD mesh: "+delta.Error;}
+                    e.X+=delta.Points[0].X;e.Y+=delta.Points[0].Y;
+                }
+            }
+        }
+        return "";
+    }
+}
+pub fn Move(m:P.Model,old:Frame,next:Frame,canvasHeight:int32)->string{
+    const draft=new Draft{Model:m};return draft.Move(old,next,canvasHeight);
+}

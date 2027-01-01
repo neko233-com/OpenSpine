@@ -7,7 +7,7 @@ fixtures are original synthetic bounded data.
 
 ## Current source verification
 
-The root, Dev and isolated Media locks pin WangImage 1ad87a70. The
+The root, Dev and isolated Media locks pin WangImage 1fc3eee7. The
 [optional square probe](docs/AtlasPack.md) packed four synthetic source
 images into a complete 4096² page and a separate 8192² page. The pinned
 BlackEngine reader loaded both. Its decoded pixel budget is divided among
@@ -19,11 +19,17 @@ receipt](docs/HotPublish.md) binds the skeleton to its atlas and individual
 pages. The BlackEngine-Spine2D consumer keeps playback state when only the
 pixels change. The [incremental acceptance runs](docs/VerifyAssets.md)
 covered three subscriptions to two independent projects and a separate pair
-of macOS windows editing rigs that share one source PNG. [Linked PSD updates](docs/PsdSync.md) preserve the authored SPX. Opt into
+of macOS windows editing rigs that share one source PNG. [Linked PSD updates](docs/PsdSync.md)
+preserve SPX bytes for pixel edits. Stable layer IDs support reversible
+removal, new attachments and [bind-pose adjustments](docs/PsdRig.md)
+across skins. Clean editors follow committed revisions. Drafts defer
+structural updates. Opt into
 [packed pages](docs/AtlasPack.md) for separate images, including shared crops
 and two-pixel extrusion. The [PSD integration test](docs/VerifyPsd.md) checks
-two independent rigs and recovery after a truncated save. Older sidecars
-retain their original export mode.
+two independent rigs, eight generations of JSON and binary updates and
+recovery after a truncated save. The [square-page probe](tests/HotSquareProbe.wang)
+compares distinct and identical sources and verifies cache reuse on bone
+edits. Older export settings retain their original mode.
 
 [Agent modeling](docs/AgentModeling.md) adds alpha-based meshes, sampled
 vertex and triangle pages, rendered inspection, binding and brush edits,

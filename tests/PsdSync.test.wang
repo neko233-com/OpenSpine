@@ -16,7 +16,18 @@ fn Check(r:Sync.Report,changed:int32,extracted:int32){
     AssertEq(r.Error,"");const doc=Json.Parse(r.Text);AssertEq(Json.AsI64(Json.Get(doc,"changed")),changed);
     AssertEq(Json.AsI64(Json.Get(doc,"extracted")),extracted);
     AssertEq(Json.Len(Json.Get(doc,"files")),changed);
-    if(changed==1){AssertEq(Json.AsString(Json.Get(Json.Get(doc,"files"),"[0]")),"layer_22.png");}
+    AssertEq(Json.Len(Json.Get(doc,"pending")),0);
+}
+fn One(r:Sync.Report,key:string,id:string){
+    AssertEq(r.Error,"");const doc=Json.Parse(r.Text);const ids=Json.Get(doc,key);
+    Assert(Json.AsBool(Json.Get(doc,"structureChanged")));AssertEq(Json.Len(ids),1);
+    AssertEq(Json.AsString(Json.Get(ids,"[0]")),id);
+}
+fn Snapshot(r:Sync.Report,before:bytes,after:bytes){
+    AssertEq(r.Error,"");const doc=Json.Parse(r.Text);
+    AssertEq(Json.AsString(Json.Get(doc,"beforeSpxSha256")),Crypto.Sha256(before.AsString()));
+    AssertEq(Json.AsString(Json.Get(doc,"afterSpxSha256")),Crypto.Sha256(after.AsString()));
+    AssertEq(Json.AsBool(Json.Get(doc,"rigChanged")),before!=after);
 }
 @Test
 fn RefreshPixelsWithoutRigEdits(){
@@ -37,9 +48,9 @@ fn RefreshPixelsWithoutRigEdits(){
     AssertEq(P.Save(e.Value,path),"");const rig=Read(path);
     const back=Read(out+"/layer_11.png");const first=Read(mark);
     Check(Sync.Sync(path),0,0);AssertEq(Read(mark),first);
-    Write(source,Sample.Example("7711","extra"));const refreshed=Sync.Sync(path);Check(refreshed,1,2);
-    AssertEq(Json.AsString(Json.Get(Json.Get(Json.Parse(refreshed.Text),"pending"),"[0]")),"33");
-    Assert(!FileSystem.exists(out+"/layer_33.png"));
+    Write(source,Sample.Example("7711",""));const refreshed=Sync.SyncBound(path,false);Check(refreshed,1,1);
+    AssertEq(Json.AsString(Json.Get(Json.Get(Json.Parse(refreshed.Text),"files"),"[0]")),"layer_22.png");
+    Snapshot(refreshed,rig,rig);
     const png=Image.DecodePngRgba8(Read(out+"/layer_22.png"),2,1024,1000000);
     Assert(png.Ok);AssertEq(Crypto.HexEncode(png.Data),"774589ff1167ab80");
     Write(source,Sample.Example("7711","reverse"));Check(Sync.Sync(path),0,0);
@@ -73,7 +84,7 @@ fn ConflictsPreserveAuthorFiles(){
     Write(path,renamed.AsBytes());Assert(Sync.Sync(path).Error!="");AssertEq(Read(path).AsString(),renamed);
     Write(path,rig);
     for invalid in [Sample.Example("3704","removed"),Sample.Example("3704","moved"),changed.Slice(0,changed.Len()-1)]{
-        Write(source,invalid);Assert(Sync.Sync(path).Error!="");AssertEq(Read(a),arm);AssertEq(Read(b),tip);
+        Write(source,invalid);Assert(Sync.SyncBound(path,false).Error!="");AssertEq(Read(a),arm);AssertEq(Read(b),tip);
         AssertEq(Read(mark),manifest);AssertEq(Read(path),rig);
     }
     Write(source,changed);Check(Sync.Sync(path),1,1);Assert(Read(b)!=tip);AssertEq(Read(a),arm);
@@ -93,4 +104,125 @@ fn SlotIdentityWithoutLayerIds(){
     Write(source,Crypto.HexDecodeBytes(renamed));Assert(Sync.Sync(path).Error!="");AssertEq(Read(mark),prior);
     Write(source,Sample.Example("3004","fallback"));const r=Sync.Sync(path);AssertEq(r.Error,"");
     AssertEq(Json.AsI64(Json.Get(Json.Parse(r.Text),"changed")),1);Clean(dir);
+}
+
+@Test
+fn AppendAndReversibleDisable(){
+    const dir=FileSystem.temp_dir("sync-structure");const source=dir+"/Art.psd";const out=dir+"/Rig";
+    const path=out+"/Project.spx";const leaf=out+"/layer_33.png";const arm=out+"/layer_11.png";
+    const first=Sample.Example("2345","");const extra=Sample.Example("2345","extra");
+    Write(source,first);AssertEq(Layers.ImportMeshes(source,out,64),"");
+    Check(Sync.Link(path,source),0,2);
+    const initial=Read(path);const oldArm=Read(arm);const oldLink=Read(path+".psd.json");
+    Write(source,extra);
+    for stale in ["",Crypto.Sha256("unreviewed")]{Assert(Sync.SyncRevision(path,stale).Error!="");}
+    Assert(!FileSystem.exists(leaf));AssertEq(Read(path),initial);AssertEq(Read(path+".psd.json"),oldLink);
+    const session=path+".session";Write(session,b"owned");
+    Assert(Sync.Sync(path).Error!="");AssertEq(Read(session),b"owned");
+    FileSystem.grant("delete");Sys.FsRemove(session);FileSystem.revoke("delete");
+    const added=Sync.SyncRevision(path,Crypto.Sha256(initial.AsString()));
+    Check(added,1,1);One(added,"added","33");const rig=Read(path);Snapshot(added,initial,rig);
+    const hash=Crypto.Sha256(rig.AsString());
+    AssertEq(Json.AsString(Json.Get(Json.Parse(added.Text),"rigSha256")),hash);
+    const m=P.Load(path);Assert(m.Ok&&m.Value.Bones.Len()==3&&m.Value.Meshes.Len()==2);
+    AssertEq(m.Value.Slots.Len(),1);AssertEq(m.Value.Slots[0].Id,"layer_33");AssertEq(m.Value.DrawOrder[2],"layer_33");
+    const png=Read(leaf);const original=Image.DecodePngRgba8(png,2,1024,1000000);
+    Assert(original.Ok);AssertEq(Crypto.HexEncode(original.Data),"564589ff7867ab80");
+    Check(Sync.Sync(path),0,0);AssertEq(Read(path),rig);
+    Write(source,first);Assert(Sync.SyncBound(path,false).Error!="");AssertEq(Read(leaf),png);
+    const removed=Sync.Sync(path);Check(removed,1,0);One(removed,"removed","33");One(removed,"disabled","33");
+    Snapshot(removed,rig,rig);AssertEq(Read(path),rig);
+    const blank=Image.DecodePngRgba8(Read(leaf),2,1024,1000000);
+    Assert(blank.Ok&&blank.Width==2&&blank.Height==1&&blank.Data==Bytes.New(8));
+    Write(source,Sample.Example("2345","removed"));const hidden=Sync.Sync(path);One(hidden,"removed","11");
+    AssertEq(Image.DecodePngRgba8(Read(arm),2,1024,1000000).Data,Bytes.New(8));
+    AssertEq(Read(path),rig);Write(source,first);One(Sync.Sync(path),"restored","11");AssertEq(Read(arm),oldArm);
+    Write(source,extra);const restored=Sync.Sync(path);Check(restored,1,1);One(restored,"restored","33");
+    Snapshot(restored,rig,rig);AssertEq(Read(leaf),png);AssertEq(Read(path),rig);
+    AssertEq(Json.AsString(Json.Get(Json.Parse(Sync.Inspect(path).Text),"rigSha256")),hash);
+    Clean(dir);
+}
+
+@Test
+fn MoveResizeAndReturnToSetup(){
+    for mode in ["region","mesh"]{
+        const dir=FileSystem.temp_dir("sync-move");const source=dir+"/Art.psd";const out=dir+"/Rig";
+        const path=out+"/Project.spx";const mark=path+".psd.json";const leaf=out+"/layer_22.png";
+        const original=Sample.Example("457f","");const moved=Sample.Example("457f","moved");
+        // Same two pixels, moved 2x1 layer becomes 1x2.
+        const resized=Crypto.HexDecodeBytes(Crypto.HexEncode(moved).Replace(
+            "00000001000000020000000200000004","00000001000000020000000300000003"));
+        Write(source,original);
+        if(mode=="mesh"){
+            AssertEq(Layers.ImportMeshes(source,out,64),"");
+            var e=Edit.SetVertexWeights(P.Load(path).Value,"layer_22",0,[1,2],[400000,600000]);Assert(e.Ok);
+            e=Edit.AddClip(e.Value,"Wing",1.0);Assert(e.Ok);
+            e=Edit.SetKey(e.Value,0,2,0.5,2.0,1.5,27.0);Assert(e.Ok);
+            AssertEq(P.Save(e.Value,path),"");
+        }else{AssertEq(Layers.Import(source,out),"");}
+        Check(Sync.Link(path,source),0,2);
+        const first=Read(path);const png=Read(leaf);const link=Read(mark);
+        Write(source,moved);
+        Assert(Sync.SyncRevision(path,Crypto.Sha256("old")).Error!="");AssertEq(Read(mark),link);
+        const shift=Sync.Sync(path);Check(shift,0,0);One(shift,"moved","22");
+        const placed=Read(path);Assert(placed!=first);Snapshot(shift,first,placed);AssertEq(Read(leaf),png);
+        Write(source,resized);
+        Assert(Sync.SyncBound(path,false).Error!="");AssertEq(Read(path),placed);AssertEq(Read(leaf),png);
+        const size=Sync.Sync(path);Check(size,1,1);One(size,"resized","22");
+        const image=Image.DecodePngRgba8(Read(leaf),2,1024,1000000);
+        Assert(image.Ok&&image.Width==1&&image.Height==2);
+        AssertEq(Crypto.HexEncode(image.Data),"454589ff7f67ab80");
+        const scaled=Read(path);Assert(placed!=scaled);Snapshot(size,placed,scaled);
+        const after=P.Load(path);Assert(after.Ok);
+        if(mode=="mesh"){
+            const v=after.Value.Meshes[1].Vertices[0];AssertEq(v.Influences.Len(),2);
+            AssertEq(v.Influences[0].WeightUnits,400000);AssertEq(v.Influences[1].WeightUnits,600000);
+            AssertEq(after.Value.Clips[0].Keys[0].Rotation,27.0);
+        }else{
+            const slot=after.Value.Slots[1];
+            AssertEq(slot.X,2.5);AssertEq(slot.Y,1.0);AssertEq(slot.Width,1.0);AssertEq(slot.Height,2.0);
+        }
+        Write(source,original);const back=Sync.Sync(path);One(back,"moved","22");One(back,"resized","22");
+        AssertEq(Read(path),first);AssertEq(Read(leaf),png);
+        Clean(dir);
+    }
+}
+
+// Recreate the old canonical schema. Its source digest already includes
+// layer 33, but the SPX and linked PNG set still only own layers 11 and 22.
+fn LegacyPending(text:string)->bytes{
+    const doc=Json.Parse(text);const old=Json.Object();const rows=Json.Array();
+    Json.Set(old,"schema",Json.FromString("openspine-psd-link/v1"));
+    for key in ["project","source","sourceSha256","width","height"]{Json.Set(old,key,Json.Get(doc,key));}
+    const layers=Json.Get(doc,"layers");
+    for i in 0..Json.Len(layers){
+        const r=Json.Get(layers,"["+ToString(i)+"]");const entry=Json.Object();
+        for key in ["id","stable","name","left","top","width","height","visible","opacity","fingerprint","pngSha256"]{
+            Json.Set(entry,key,Json.Get(r,key));
+        }
+        if(Json.AsString(Json.Get(r,"id"))=="33"){Json.Set(entry,"pngSha256",Json.FromString(""));}
+        Json.Push(rows,entry);
+    }
+    Json.Set(old,"layers",rows);const checksum=Crypto.Sha256(Json.Stringify(old));
+    Json.Set(old,"checksum",Json.FromString(checksum));return (Json.Stringify(old)+"\n").AsBytes();
+}
+@Test
+fn LegacyPendingAndNewFileGuard(){
+    const dir=FileSystem.temp_dir("sync-legacy");const source=dir+"/Art.psd";const out=dir+"/Rig";
+    const path=out+"/Project.spx";const mark=path+".psd.json";const leaf=out+"/layer_33.png";
+    Write(source,Sample.Example("1030",""));AssertEq(Layers.Import(source,out),"");
+    Check(Sync.Link(path,source),0,2);const rig=Read(path);
+    Write(source,Sample.Example("1030","extra"));One(Sync.Sync(path),"added","33");
+    const expected=Read(path);const image=Read(leaf);
+    const legacy=LegacyPending(Read(mark).AsString());Write(path,rig);Write(mark,legacy);
+    const inspect=Sync.Inspect(path);AssertEq(inspect.Error,"");
+    AssertEq(Json.AsString(Json.Get(Json.Get(Json.Parse(inspect.Text),"pending"),"[0]")),"33");
+    Write(leaf,b"ours");Assert(Sync.Sync(path).Error!="");
+    AssertEq(Read(leaf),b"ours");AssertEq(Read(path),rig);AssertEq(Read(mark),legacy);
+    FileSystem.grant("delete");Sys.FsRemove(leaf);FileSystem.revoke("delete");
+    const upgrade=Sync.Sync(path);Check(upgrade,1,1);One(upgrade,"added","33");
+    AssertEq(Read(path),expected);AssertEq(Read(leaf),image);
+    AssertEq(Json.AsString(Json.Get(Json.Parse(Read(mark).AsString()),"schema")),"openspine-psd-link/v2");
+    const original=Read(mark);Check(Sync.Sync(path),0,0);AssertEq(Read(mark),original);
+    Clean(dir);
 }

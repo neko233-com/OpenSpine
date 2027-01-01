@@ -1,25 +1,50 @@
 // Cache path hints only. Audit even if size and time remain unchanged.
+import FileSystem;
 import "./PsdSync.wang" as Sync;
 import "./HotInputs.wang" as Art;
 import "./HotConfig.wang" as Paths;
 
+// A disk watcher respects the non-blocking lease on unsaved previews.
+fn Apply(path:string,revision:string)->Sync.Report{
+    if(revision=="leased"){return Sync.Sync(path);}
+    if(revision!="disk"){return Sync.SyncRevision(path,revision);}
+    const file=path+".preview.lock";
+    if(Paths.FileState(file)==0){return Sync.Sync(path);}
+    if(!Art.Stamp(file).StartsWith("0:")){return Sync.SyncBound(path,false);}
+    const handle=Sys.FsLockExclusive(file);
+    if(!Json.AsBool(Json.Get(handle,"ok"))){return Sync.SyncBound(path,false);}
+    const result=Sync.Sync(path);
+    if(!Json.AsBool(Json.Get(Sys.FsUnlock(Json.AsI64(Json.Get(handle,"value"))),"ok"))){
+        return new Sync.Report{Error:"preview lock release failed",Text:"",Source:"",PsdSha256:""};
+    }
+    return result;
+}
+
 pub fn Run(action:string,path:string,source:string)->Sync.Report{
     if(action=="link-psd"){return Sync.Link(path,source);}
-    if(action=="sync-psd"){return Sync.Sync(path);}
+    if(action=="sync-psd"){return Apply(path,"disk");}
     if(action=="unlink-psd"){return Sync.Unlink(path);}
     return Sync.Inspect(path);
 }
 
 pub class Monitor {
     Path:string; Source:string; Mark:string; Stamp:string; Next:int64;
-    Text:string; Files:[string];
-    pub fn Check(path:string,now:int64)->string{
-        self.Files=[];self.Text="";
+    Text:string; Files:[string]; Rig:string; Policy:string; Failure:string;
+    pub fn Invalidate(){self.Path="";self.Next=0;}
+    fn Remember(path:string,source:string,stamp:string,mark:string,revision:string,now:int64,error:string){
+        self.Policy=revision.AsBytes().AsString();
+        self.Path=path.AsBytes().AsString();self.Source=source.AsBytes().AsString();
+        self.Stamp=stamp.AsBytes().AsString();self.Mark=mark.AsBytes().AsString();
+        self.Next=now+1000000;self.Failure=error.AsBytes().AsString();
+    }
+    pub fn Check(path:string,now:int64)->string{return self.CheckBound(path,now,"disk");}
+    pub fn CheckBound(path:string,now:int64,revision:string)->string{
+        self.Files=[];self.Text="";self.Rig="";
         const side=path+".psd.json";const stamp=Art.Stamp(side);
         if(stamp=="-"&&Paths.FileState(side)==0){
             self.Path="";self.Source="";self.Next=0;return "";
         }
-        if(self.Path==path&&stamp==self.Mark&&now<self.Next&&Art.Stamp(self.Source)==self.Stamp){return "";}
+        if(self.Path==path&&self.Policy==revision&&stamp==self.Mark&&now<self.Next&&Art.Stamp(self.Source)==self.Stamp){return self.Failure.AsBytes().AsString();}
         self.Path="";
         const info=Sync.Inspect(path);if(info.Error!=""){return info.Error;}
         const before=Art.Stamp(info.Source);
@@ -28,24 +53,38 @@ pub class Monitor {
         if(!Json.AsBool(Json.Get(raw,"ok"))){return "PSD source unreadable or over 8 MiB";}
         const hash=Crypto.Sha256Hex(Json.AsString(Json.Get(raw,"value")));
         if(hash.Len()!=64||Art.Stamp(info.Source)!=before||Art.Stamp(side)!=stamp){return "unstable PSD source or link";}
-        if(hash!=info.PsdSha256){
-            const r=Sync.Sync(path);
-            if(r.Error!=""){return r.Error;}
+        const state=Json.Parse(info.Text);
+        var accepted=Json.AsString(Json.Get(state,"rigSha256"));
+        // Old links can have pending IDs at the same source digest.
+        if(hash!=info.PsdSha256||Json.Len(Json.Get(state,"pending"))>0){
+            const r=Apply(path,revision);
+            if(r.Error!=""){
+                // Keep the failure visible without re-extracting the same
+                // blocked PSD on every UI tick. Retry on a new stamp, new
+                // editing authority or the next one-second content audit.
+                self.Remember(path,info.Source,before,stamp,revision,now,r.Error);
+                return r.Error;
+            }
             self.Text=r.Text.AsBytes().AsString();
-            const files=Json.Get(Json.Parse(r.Text),"files");
+            const receipt=Json.Parse(r.Text);const files=Json.Get(receipt,"files");
+            accepted=Json.AsString(Json.Get(receipt,"rigSha256"));
             const dir=Paths.Parent(Paths.Normalize(path));
             for i in 0..Json.Len(files){
                 self.Files.Push(dir+Json.AsString(Json.Get(files,"["+ToString(i)+"]")));
             }
         }
-        self.Path=path.AsBytes().AsString();self.Source=info.Source.AsBytes().AsString();
-        self.Stamp=before;self.Mark=Art.Stamp(side);self.Next=now+1000000;
+        // A second watcher may have completed a structural sync first.
+        // Adopt only the exact SPX bytes last produced by that transaction.
+        if(revision.Len()==64&&accepted.Len()==64&&accepted!=revision){
+            const disk=FileSystem.read_byte_buf_limited(path,1048576);
+            if(disk.ok&&Crypto.Sha256Hex(Crypto.HexEncode(disk.data))==accepted){
+                self.Rig=accepted.AsBytes().AsString();
+            }
+        }
+        self.Remember(path,info.Source,before,Art.Stamp(side),revision,now,"");
         return "";
     }
 }
 pub fn Create()->Monitor{
-    return new Monitor{Path:"",Source:"",Mark:"",Stamp:"",Next:0,Text:"",Files:[]};
-}
-pub fn Refresh(path:string)->string{
-    const check=Create();return check.Check(path,Time.NowUs());
+    return new Monitor{Path:"",Source:"",Mark:"",Stamp:"",Next:0,Text:"",Files:[],Rig:"",Policy:"",Failure:""};
 }

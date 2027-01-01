@@ -64,13 +64,15 @@ engine() {
     await_event matching "$1" "$2" "$3" >/dev/null
     row="$1-$2.log"
     matching "$1" "$2" "$3" | head -n 1 >"$row"
-    for field in "\"texturesOnly\":$4" '"atlasPages":1,' '"regions":2,' '"surfaces":2,' \
-            '"triangles":36,' '"drawRuns":1,' '"textureSwitches":0,' \
+    regions=2 triangles=36
+    if [ "$1" = Hero ] && [ "$3" -ge 4 ]; then regions=3 triangles=38; fi
+    for field in "\"texturesOnly\":$4" '"atlasPages":1,' "\"regions\":$regions," "\"surfaces\":$regions," \
+            "\"triangles\":$triangles," '"drawRuns":1,' '"textureSwitches":0,' \
             "\"sourceSha256\":\"$(digest "$1/Project.spx")\"" \
             "\"atlasSha256\":\"$(digest "Game/$1.atlas")\"" \
             "\"assetSha256\":\"$(digest "Game/$1.$2")\"" \
             "\"pageSha256\":[\"$(digest "Game/$1.page-0.png")\"]"; do
-        grep -Fq "$field" "$row"
+        grep -Fq "$field" "$row" || { echo "Expected $field in $row" >&2; exit 1; }
     done
 }
 check() {
@@ -86,7 +88,28 @@ stable() {
         Game/Hero.atlas Game/Hero.json Game/Hero.bytes Game/Pet.atlas Game/Pet.bytes
 }
 snapshot() {
-    identity "$1/Project.spx.psd.json" "$1"/layer_*.png "Game/$1".*
+    identity "$1/Project.spx" "$1/Project.spx.psd.json" "$1"/layer_*.png "Game/$1".*
+}
+# $1 version, $2 generation, $3 event, $4 layer, $5 rigChanged, $6 PNG writes.
+# The structural operation may change only bind coordinates and the new slot.
+structure() {
+    stage=$3
+    old_spx=$(digest Hero/Project.spx)
+    replace "Hero-$1.psd" Hero.psd
+    textures=false
+    if [ "$5" = false ]; then textures=true; fi
+    check Hero "$2" "$1" "$textures"
+    [ "$pet" = "$(snapshot Pet)" ]
+    [ "$arm" = "$(identity Hero/layer_101.png)" ]
+    new_spx=$(digest Hero/Project.spx)
+    if [ "$5" = true ]; then [ "$old_spx" != "$new_spx" ]; else [ "$old_spx" = "$new_spx" ]; fi
+    grep -F '"project":"Hero/Project.spx"' watch.log | grep -F '"ok":true' |
+        grep -F "\"$3\":[\"$4\"]" | tail -n 1 >structure.log
+    for field in "\"rigChanged\":$5" '"structureChanged":true' "\"beforeSpxSha256\":\"$old_spx\"" \
+            "\"afterSpxSha256\":\"$new_spx\"" "\"pageWrites\":$6" \
+            "\"sourceSha256\":\"$(digest Hero.psd)\""; do
+        grep -Fq "$field" structure.log || { echo "Missing $3 receipt field $field" >&2; exit 1; }
+    done
 }
 mkdir Game
 sample seed
@@ -112,7 +135,7 @@ stage=initial
 PATH=/nonexistent "$cli" watch-exports 100 Hero/Project.spx Pet/Project.spx >watch.log 2>&1 &
 writer=$!
 for stem in Game/Hero Game/Pet; do await_event test -s "$stem.openspine-hot.json"; done
-PATH=/nonexistent "$relay" 100 Game/Hero json Wave Game/Hero bytes Wave Game/Pet bytes Wave >relay.log 2>&1 &
+PATH=/nonexistent "$relay" 140 Game/Hero json Wave Game/Hero bytes Wave Game/Pet bytes Wave >relay.log 2>&1 &
 reader=$!
 check Hero 1 A false
 check Pet 1 A false
@@ -147,11 +170,36 @@ replace Hero-C.psd Hero.psd
 check Hero 3 C true
 [ "$pet" = "$(snapshot Pet)" ]
 [ "$fixed" = "$(stable)" ]
+arm=$(identity Hero/layer_101.png)
+gem=$(identity Hero/layer_202.png)
+structure D 4 added 303 true 1
+[ "$gem" = "$(identity Hero/layer_202.png)" ]
+orb=$(identity Hero/layer_303.png)
+fixed=$(identity Hero/layer_202.png Game/Hero.atlas Game/Hero.page-0.png)
+structure E 5 moved 202 true 0
+grep -Fq '"extracted":0' structure.log
+grep -Fq '"packedSourceDecodes":0' structure.log
+grep -Fq '"packedPageEncodes":0' structure.log
+[ "$fixed" = "$(identity Hero/layer_202.png Game/Hero.atlas Game/Hero.page-0.png)" ]
+[ "$orb" = "$(identity Hero/layer_303.png)" ]
+structure F 6 resized 202 true 1
+echo 'Added region 303, moved Gem with zero PNG writes and resized its weighted mesh on both skins.'
+fixed=$(identity Hero/Project.spx Game/Hero.json Game/Hero.bytes Game/Hero.atlas Hero/layer_303.png)
+restored=$(shasum -a 256 Hero/layer_202.png Game/Hero.page-0.png)
+structure G 7 removed 202 false 1
+grep -Fq '"disabled":["202"]' structure.log
+[ "$fixed" = "$(identity Hero/Project.spx Game/Hero.json Game/Hero.bytes Game/Hero.atlas Hero/layer_303.png)" ]
+structure H 8 restored 202 false 1
+grep -Fq '"disabled":[]' structure.log
+[ "$fixed" = "$(identity Hero/Project.spx Game/Hero.json Game/Hero.bytes Game/Hero.atlas Hero/layer_303.png)" ]
+[ "$restored" = "$(shasum -a 256 Hero/layer_202.png Game/Hero.page-0.png)" ]
+[ "$orb" = "$(identity Hero/layer_303.png)" ]
+echo 'Deleted Gem became transparent. Restoring its ID restored both PNGs without rewriting the rig.'
 stage=shutdown
 wait "$reader" || { reader=''; exit 1; }
 reader=''
 for format in json bytes; do
-    grep -F '"stem":"Game/Hero"' relay.log | grep -F "\"format\":\"$format\"" | tail -n 1 | grep -Fq '"generation":3,'
+    grep -F '"stem":"Game/Hero"' relay.log | grep -F "\"format\":\"$format\"" | tail -n 1 | grep -Fq '"generation":8,'
 done
 grep -F '"stem":"Game/Pet"' relay.log | tail -n 1 | grep -Fq '"generation":2,'
-echo 'Recovered without restart. BlackEngine generations reached Hero 3/3 and Pet 2.'
+echo 'Recovered without restart. BlackEngine generations reached Hero 8/8 and Pet 2.'

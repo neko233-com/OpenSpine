@@ -51,7 +51,9 @@ fn TrimAndSharedCrop(){
     const migrated=Edit.EnableAssetCatalog(m);Assert(migrated.Ok);
     const doc=migrated.Value;const before=P.Encode(doc);
     const files=Atlas.PackedPaths(src,doc);AssertEq(files.Error,"");AssertEq(files.Files.Len(),2);
+    const decodes=Atlas.PackedSourceDecodes();
     const result=Atlas.BuildPacked(src,doc,512);AssertEq(result.Error,"");AssertEq(result.Pages.Len(),1);
+    AssertEq(Atlas.PackedSourceDecodes(),decodes+2);
     AssertEq(P.Encode(doc),before);AssertEq(Sys.FsReadByteBuf(d+"/"+image),red);
     AssertEq(result.Aliases.Len(),5);AssertEq(result.Aliases[0],image);AssertEq(result.Aliases[1],image);
     AssertEq(result.Aliases[2],reserved);AssertEq(result.Aliases[3],"openspine-frame-1.png");
@@ -103,12 +105,37 @@ fn LooseFilesAndInputLimit(){
         if(i>0){Save(d+"/"+path,art);}m.Slots.Push(Slot("Id"+ToString(i),path));
     }
     Assert(Atlas.Paths(src,m).Error!="");AssertEq(Atlas.PackedPaths(src,m).Files.Len(),33);
+    const decodes=Atlas.PackedSourceDecodes();
     const b=Atlas.BuildPacked(src,m,512);AssertEq(b.Error,"");AssertEq(b.Pages.Len(),1);
+    AssertEq(Atlas.PackedSourceDecodes(),decodes+1);
     AssertEq(Reader.Parse(Atlas.Text(b,"Rig")).Regions.Len(),33);
     for i in 33..256{m.Slots.Push(Slot("Id"+ToString(i),"Art"+ToString(i)+".png"));}
     AssertEq(Atlas.PackedPaths(src,m).Files.Len(),256);
     m.Slots.Push(Slot("Last","last.png"));Assert(Atlas.PackedPaths(src,m).Error!="");
     Clean(d);
+}
+@Test
+fn EqualImagesKeepIndependentRegions(){
+    const d=FileSystem.temp_dir("hot-pack-equal");const src=d+"/Equal.spx";
+    const original=Paint(d+"/a.png",4,3,77);Save(d+"/b.png",original);
+    const m=P.NewSample();m.Slots.Push(Slot("A","a.png"));m.Slots.Push(Slot("B","b.png"));
+    const before=Atlas.PackedSourceDecodes();
+    const first=Atlas.BuildPacked(src,m,512);AssertEq(first.Error,"");
+    AssertEq(Atlas.PackedSourceDecodes(),before+1);
+    const text=Atlas.Text(first,"Equal");const info=Reader.Parse(text);AssertEq(info.Error,"");
+    const a=Find(info,"a.png");const b=Find(info,"b.png");
+    Assert(a.X!=b.X||a.Y!=b.Y);
+    Paint(d+"/b.png",4,3,79);
+    const change=Atlas.BuildPacked(src,m,512);AssertEq(change.Error,"");
+    AssertEq(Atlas.PackedSourceDecodes(),before+3);AssertEq(Atlas.Text(change,"Equal"),text);
+    const page=change.Pages[0];
+    const decoded=Image.DecodePngRgba8(page.Data,page.Width*page.Height,65536,2000000);
+    Assert(decoded.Ok);Verify(decoded.Data,page.Width,a,0,4,77);Verify(decoded.Data,page.Width,b,0,4,79);
+    Save(d+"/b.png",original);
+    const restore=Atlas.BuildPacked(src,m,512);AssertEq(restore.Error,"");
+    AssertEq(Atlas.PackedSourceDecodes(),before+3);
+    AssertEq(restore.Pages[0].Hash,first.Pages[0].Hash);
+    AssertEq(restore.Pages[0].Data,first.Pages[0].Data);Clean(d);
 }
 @Test
 fn LargePagePlanningAndLimits(){

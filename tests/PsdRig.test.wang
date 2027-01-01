@@ -1,0 +1,123 @@
+import "../src/PsdRig.wang" as Rig;
+import "../src/Edit.wang" as Edit;
+import "../runtime/src/Project.wang" as P;
+import "../runtime/src/Skinning.wang" as Skin;
+
+fn Frame(id:string,left:int32,top:int32,w:int32,h:int32)->Rig.Frame{
+    return new Rig.Frame{Id:id,Name:"Wing/"+id,Left:left,Top:top,Width:w,Height:h,Visible:true,Opacity:255};
+}
+fn Near(a:float64,b:float64){Assert(Math.Abs(a-b)<0.000001);}
+fn Actor()->P.Model{
+    const model=P.NewSample();model.Bones[0].X=5.0;model.Bones[0].Y=9.5;model.Bones[0].Rotation=23.0;
+    var e=Edit.SetBoneScale(model,0,-1.3,0.8);Assert(e.Ok);
+    e=Edit.SetBoneShear(e.Value,2,5.0,10.0);Assert(e.Ok);
+    e=Edit.NewMeshTriangle(e.Value,"layer_12","Hand","layer_12.png",1,[4.0,6.0,25.0,6.0,4.0,17.0]);Assert(e.Ok);
+    e=Edit.SetVertexWeights(e.Value,"layer_12",0,[1,2],[275000,725000]);Assert(e.Ok);
+    const offsets=P.DeformNeutral(e.Value.Meshes[0],0);offsets[0]=1.125;offsets[3]= -0.5;
+    e=Edit.SetDeformKey(e.Value,0,"layer_12",0.25,0,false,offsets);Assert(e.Ok);
+    e=Edit.SetRegion(e.Value,"layer_6","Body",1,"layer_6.png",7.5,-1.25,13.0,12.0,10.0);Assert(e.Ok);
+    e=Edit.SetDrawKey(e.Value,0,0.25,["layer_12","layer_6"]);Assert(e.Ok);
+    e=Edit.EnableAssetCatalog(e.Value);Assert(e.Ok);
+    e=Edit.EnableNativeSkins(e.Value);Assert(e.Ok);
+    e=Edit.CloneSkin(e.Value,"default","Alt","Alternate");Assert(e.Ok);
+    return e.Value;
+}
+
+@Test
+fn AddRegionWithDrawKeysSkinsAndGuidCatalog(){
+    const m=Actor();const before=P.Decode(P.Encode(m)).Value;
+    const extra=Frame("42",-3,2,11,13);extra.Opacity=127;
+    AssertEq(Rig.Add(m,extra,60),"");
+    AssertEq(P.Validate(m),"");AssertEq(m.AssetRevision,before.AssetRevision+1);
+    Assert(P.AttachmentAssetGuid(m,"layer_42")!="");
+    AssertEq(P.AttachmentAssetGuid(m,"layer_12"),P.AttachmentAssetGuid(before,"layer_12"));
+    const slot=m.Slots[m.Slots.Len()-1];AssertEq(slot.Id,"layer_42");AssertEq(slot.BoneIndex,0);
+    const center=Skin.TransformAttachment(P.Evaluate(m,-1,0.0),0,slot.X,slot.Y);Assert(center.Ok);
+    Near(center.Points[0].X,2.5);Near(center.Points[0].Y,51.5);
+    Near(P.SetupTint(m,2,"layer_42").A,127.0/255.0);
+    const hidden=Frame("43",1,1,5,5);hidden.Visible=false;
+    AssertEq(Rig.Add(m,hidden,60),"");
+    const check=P.Decode(P.Encode(m));Assert(check.Ok);
+    for skin in ["default","Alt"]{
+        for time in [0.0,0.25]{
+            const old=P.VisibleAttachmentOrderAtSkin(before,skin,0,time);
+            const now=P.VisibleAttachmentOrderAtSkin(check.Value,skin,0,time);
+            AssertEq(now.Len(),old.Len()+1);
+            for i in 0..old.Len(){AssertEq(now[i].Id,old[i].Id);}
+            AssertEq(now[old.Len()].Id,"layer_42");
+        }
+    }
+}
+
+@Test
+fn UvBasedMovementPreservesSculptWeightsDeformAndSkins(){
+    const m=Actor();m.Meshes[1].Vertices[0].Influences[0].Y+=1.5;
+    m.MeshMetadata.Push(new P.MeshMetadata{Id:m.Meshes[0].Id,Mask:13,Hull:3,Width:20.0,Height:16.0,EdgeScale:0,Edges:[]});
+    m.MeshMetadata.Push(new P.MeshMetadata{Id:m.Meshes[1].Id,Mask:13,Hull:3,Width:30.0,Height:16.0,EdgeScale:0,Edges:[]});
+    const base=P.Decode(P.Encode(m)).Value;
+    const old=Frame("12",4,7,20,16);const next=Frame("12",-5,12,31,13);
+    AssertEq(Rig.Move(m,old,next,64),"");
+    const after=P.Decode(P.Encode(m));Assert(after.Ok);
+    const poses=P.Evaluate(base,-1,0.0);const moved=P.Evaluate(after.Value,-1,0.0);
+    AssertEq(after.Value.Meshes.Len(),2);
+    AssertEq(after.Value.MeshMetadata[0].Width,31.0);AssertEq(after.Value.MeshMetadata[0].Height,13.0);
+    AssertEq(after.Value.MeshMetadata[1].Width,30.0);AssertEq(after.Value.MeshMetadata[1].Height,16.0);
+    AssertEq(after.Value.Clips[0].Keys[1].Rotation,60.0);
+    AssertEq(after.Value.Bones[1].X,base.Bones[1].X);
+    for i in 0..2{
+        const a=base.Meshes[i];const b=after.Value.Meshes[i];
+        const original=Skin.TransformMesh(poses,a);const changed=Skin.TransformMesh(moved,b);
+        Assert(original.Ok&&changed.Ok);
+        for j in 0..a.Vertices.Len(){
+            const v=a.Vertices[j];const q=b.Vertices[j];
+            AssertEq(v.U,q.U);AssertEq(v.V,q.V);AssertEq(v.Influences.Len(),q.Influences.Len());
+            Near(changed.Points[j].X,original.Points[j].X-9.0+11.0*v.U);
+            Near(changed.Points[j].Y,original.Points[j].Y-5.0+3.0*v.V);
+            for k in 0..v.Influences.Len(){
+                AssertEq(v.Influences[k].WeightUnits,q.Influences[k].WeightUnits);
+                AssertEq(v.Influences[k].BoneIndex,q.Influences[k].BoneIndex);
+            }
+        }
+        for j in 0..a.Indices.Len(){AssertEq(a.Indices[j],b.Indices[j]);}
+        const key=after.Value.DeformKeys[i];
+        AssertEq(key.MeshId,b.Id);AssertEq(key.Values[0],1.125);AssertEq(key.Values[3],-0.5);
+        AssertEq(key.Time,0.25);AssertEq(key.Mode,0);
+    }
+    AssertEq(Rig.Move(m,next,old,64),"");
+    for i in 0..m.Meshes.Len(){for j in 0..m.Meshes[i].Vertices.Len(){
+        const a=m.Meshes[i].Vertices[j];const b=base.Meshes[i].Vertices[j];
+        for k in 0..a.Influences.Len(){
+            Near(a.Influences[k].X,b.Influences[k].X);Near(a.Influences[k].Y,b.Influences[k].Y);
+        }
+    }}
+}
+@Test
+fn RegionPreservesOffsetsScaleAndRotation(){
+    const m=Actor();const pose=P.Evaluate(m,-1,0.0);
+    const old=Frame("6",1,2,8,10);const next=Frame("6",5,0,16,5);
+    const center=Skin.TransformAttachment(pose,1,7.5,-1.25);Assert(center.Ok);
+    AssertEq(Rig.Move(m,old,next,80),"");
+    for i in 0..m.Slots.Len(){
+        const r=m.Slots[i];const now=Skin.TransformAttachment(pose,r.BoneIndex,r.X,r.Y);Assert(now.Ok);
+        Near(now.Points[0].X,center.Points[0].X+8.0);Near(now.Points[0].Y,center.Points[0].Y+4.5);
+        Near(r.Width,24.0);Near(r.Height,5.0);Near(r.Rotation,13.0);
+    }
+    AssertEq(Rig.Move(m,next,old,80),"");AssertEq(P.Validate(m),"");
+    Near(m.Slots[0].X,7.5);Near(m.Slots[0].Y,-1.25);
+    Near(m.Slots[0].Width,12.0);Near(m.Slots[0].Height,10.0);
+}
+
+@Test
+fn RejectUnknownCroppedConflictingAndSingular(){
+    const m=Actor();const before=P.Encode(m);const old=Frame("6",1,2,8,10);
+    const next=Frame("6",2,2,8,10);const missing=Frame("7",2,2,8,10);
+    Assert(Rig.Add(m,old,60)!="");Assert(Rig.Add(m,Frame("07",1,1,1,1),60)!="");
+    Assert(Rig.Move(m,old,missing,60)!="");Assert(Rig.Move(m,missing,missing,60)!="");
+    AssertEq(P.Encode(m),before);
+    const crop=Edit.SetAtlasRect(m,"layer_6",0,0,4,4);Assert(crop.Ok);
+    Assert(Rig.Move(crop.Value,old,next,60).Contains("cropped"));
+    const flat=Edit.SetBoneScale(m,0,0.0,1.0);Assert(flat.Ok);
+    Assert(Rig.Add(flat.Value,missing,60)!="");Assert(Rig.Move(flat.Value,old,next,60)!="");
+    const mesh=Frame("12",1,1,1,1);const changed=Frame("12",1,1,1,2);
+    Assert(Rig.Move(flat.Value,mesh,changed,60)!="");
+}

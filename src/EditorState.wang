@@ -1,5 +1,6 @@
 import "./Batch.wang" as Batch;
 import "./HotExport.wang" as AutoExport;
+import "./HotConfig.wang" as Paths;
 import "./Clipboard.wang" as Clipboard;
 import "../runtime/src/Project.wang" as Project;
 import "./Edit.wang" as Edit;
@@ -1545,9 +1546,29 @@ pub fn SetKey(property:int32,amount:float64)->bool {
     return true;
 }
 
+// A structural refresh came from this link, possibly in another process.
+// Preserve selection, timeline, playback and camera. Never replace a draft.
+pub fn CanFollowRig()->bool{
+    return !self.Dirty&&!self.CameraDragging&&!self.KeyDragging&&!self.BoneRotation.Active&&
+        !self.BoneMove.Active&&!self.MeshDrag.Active&&!self.Paint.Active&&!self.IkDrag.Active&&
+        !self.CurveDrag.Active&&!self.TrackDrag.Active&&self.AssetMode==0;
+}
+pub fn FollowRig(path:string,hash:string)->bool{
+    if(!self.CanFollowRig()||hash.Len()!=64){return false;}
+    const raw=FileSystem.read_byte_buf_limited(path,1048576);
+    if(!raw.ok||Utf8.first_error(raw.data)>=0||Crypto.Sha256(raw.data.AsString())!=hash){return false;}
+    const current=Project.Decode(raw.data.AsString());
+    if(!current.Ok){return false;}
+    const playing=self.Playing;
+    self.Model=current.Value;self.RestoreSelection();self.Playing=playing&&self.Clip>=0;
+    // Undoing to pre-sync topology would detach the new layer bindings.
+    self.ResetHistory();self.Status="Linked PSD geometry updated.";return true;
+}
 pub fn Save(path:string) {
     if(path==""){self.Status="Open editor with --new FILE.spx or FILE.spx to save.";return;}
-    var problem=Project.Save(self.Model,path);
+    var problem="";
+    if(Paths.FileState(path+".psd.json")==0){problem=Project.Save(self.Model,path);}
+    else{problem=SaveLinked(path,self.Model,self.SavedSnapshot);}
     if(problem!=""){self.Status=problem;return;}
     self.SavedSnapshot=Project.Encode(self.Model);self.LastSavedEdit=self.EditRevision;self.Dirty=false;self.Status="Saved .spx";
     const exportError=AutoExport.AfterSave(path,self.SavedSnapshot);
@@ -1563,6 +1584,27 @@ pub fn Reload(path:string) {
     self.ResetCamera();self.Time=0.0;self.TimelineStart=0;self.TimelineSpan=0;self.Playing=false;self.Animation=false;self.Stage=0;self.TreeTab=0;self.Scroll=0;self.InspectorScroll=0;self.ResetHistory();self.Status="Reloaded .spx";
 }
 }
+// A second watcher can complete a topology change while this editor has
+// unsaved work. Compare against the author's last saved SPX under the
+// same lease used by PSD transactions before replacing any file.
+fn SaveLinked(path:string,model:Project.Model,saved:string)->string{
+    const project=Paths.Normalize(path);const file=project+".psd.lock";
+    if(project==""||!Paths.ParentsSafe(project)||Paths.FileState(project)!=1||
+       Paths.FileState(project+".psd.json")!=1||Paths.FileState(file)<0||
+       Json.AsI64(Json.Get(Json.Get(Sys.FsStat(file,false),"value"),"size"))!=0){
+        return "Unsafe linked project or lock.";
+    }
+    const lock=Sys.FsLockExclusive(file);
+    if(!Json.AsBool(Json.Get(lock,"ok"))){return "PSD synchronization in progress. Retry save.";}
+    const disk=Project.Load(project);
+    var issue="Linked SPX changed on disk. Save your draft separately before reloading.";
+    if(disk.Ok&&saved!=""&&Project.Encode(disk.Value)==saved){issue=Project.Save(model,project);}
+    if(!Json.AsBool(Json.Get(Sys.FsUnlock(Json.AsI64(Json.Get(lock,"value"))),"ok"))){
+        return "Linked project lock release failed.";
+    }
+    return issue;
+}
+
 pub fn Create()->State {
     var model=Project.NewSample();
     var selected:int32=-1; if(model.Bones.Len()>0){selected=0;}

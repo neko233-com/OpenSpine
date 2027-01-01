@@ -9,7 +9,22 @@ import "../runtime/src/Project.wang" as Project;
 
 pub class Monitor {
     Source:Hot.Watch;Handle:int64;Due:int64;Revision:int64;Text:string;
-    Changed:[string];
+    Changed:[string];RigChanged:bool;SavedAt:int64;SavedHash:string;
+    fn Expected(path:string,state:Editor.State)->string{
+        if(!state.CanFollowRig()||!FileSystem.exists(path+".psd.json")){return "";}
+        if(self.SavedAt!=state.LastSavedEdit){
+            self.SavedAt=state.LastSavedEdit;self.SavedHash=Crypto.Sha256(state.SavedSnapshot);
+            // A legacy SPX can have a different encoding of the same model.
+            const raw=FileSystem.read_byte_buf_limited(path,1048576);
+            if(raw.ok&&raw.data!=state.SavedSnapshot.AsBytes()){
+                const prior=Project.Decode(raw.data.AsString());
+                if(prior.Ok&&Project.Encode(prior.Value)==state.SavedSnapshot){
+                    self.SavedHash=Crypto.Sha256(raw.data.AsString());
+                }
+            }
+        }
+        return self.SavedHash.AsBytes().AsString();
+    }
 
     pub fn Close()->bool{
         const ok=Hot.Release(self.Handle);
@@ -17,7 +32,7 @@ pub class Monitor {
         return ok;
     }
     pub fn Step(panel:UI.Panel,state:Editor.State,now:int64)->bool{
-        self.Changed=[];
+        self.Changed=[];self.RigChanged=false;
         const path=self.Source.Path;if(path==""){return false;}
         if(!panel.PreviewEdits&&self.Handle>=0){
             if(!self.Close()){state.ReportStatus("Preview lock release failed.");return true;}
@@ -35,7 +50,7 @@ pub class Monitor {
         // separately and does not poll project paths on every redraw.
         if(panel.PreviewEdits&&panel.Due!=0&&now>=panel.Due&&!panel.Active&&
            state.CanAgentBatch()&&panel.Seen==state.EditRevision&&!FileSystem.exists(path+".session")){
-            const issue=self.Source.Layers.Check(path,now*1000);
+            const issue=self.Source.Layers.CheckBound(path,now*1000,"");
             if(issue!=""){
                 panel.RetryPreview(now);state.ReportStatus("PSD refresh failed: "+issue);return true;
             }
@@ -48,7 +63,7 @@ pub class Monitor {
         if(submitted){self.Due=now+200;return true;}
         if(now<self.Due||panel.Active||(panel.PreviewEdits&&panel.Due!=0)){return false;}
         self.Due=now+200;
-        var line="";
+        var line="";const expected=self.Expected(path,state);
         if(panel.PreviewEdits){
             if(FileSystem.exists(path+".session")||Config.ReadBound(path,panel.PreviewSource).Error!=""||
                !FileSystem.exists(path+".export.json")){
@@ -57,23 +72,30 @@ pub class Monitor {
             }
             if(!panel.ReviewedAssets&&!FileSystem.exists(path+".psd.json")){return false;}
             if(self.Revision!=state.EditRevision||self.Text==""){
-                if(!state.CanAgentBatch()){return false;}
+                if(!state.CanAgentBatch()&&!state.CanFollowRig()){return false;}
                 self.Text=Project.Encode(state.Model);self.Revision=state.EditRevision;
             }
-            line=self.Source.Poll(now*1000,"preview",self.Text,panel.PreviewSource+":"+ToString(self.Revision));
+            line=self.Source.PollBound(now*1000,"preview",self.Text,panel.PreviewSource+":"+ToString(self.Revision),expected);
         }else{
-            line=self.Source.Poll(now*1000,"editor","","");
+            line=self.Source.PollBound(now*1000,"editor","","",expected);
         }
         for i in 0..self.Source.Layers.Files.Len(){
             self.Changed.Push(self.Source.Layers.Files[i].AsBytes().AsString());
         }
-        if(line==""){return self.Changed.Len()>0;}
+        if(self.Source.Layers.Rig!=""){
+            if(!state.FollowRig(path,self.Source.Layers.Rig)){
+                self.Source.Layers.Invalidate();state.ReportStatus("Linked SPX changed again. Waiting for a stable revision.");
+                return true;
+            }
+            self.RigChanged=true;self.Text="";self.Revision= -1;
+        }
+        if(line==""){return self.RigChanged||self.Changed.Len()>0;}
         if(self.Source.LastError!=""){
             state.ReportStatus("Asset export failed: "+self.Source.LastError);return true;
         }
         const result=Json.Get(Json.Parse(line),"result");
         if(Json.Has(result,"status")){
-            if(self.Changed.Len()>0){state.ReportStatus("Linked PSD updated.");return true;}
+            if(self.RigChanged||self.Changed.Len()>0){state.ReportStatus("Linked PSD updated.");return true;}
             return false;
         }
         for i in 0..self.Source.Inputs.Invalidated.Len(){
@@ -84,9 +106,9 @@ pub class Monitor {
         if(Json.AsI64(Json.Get(result,"changed"))>0){
             state.ReportStatus("Engine assets updated.");return true;
         }
-        return self.Changed.Len()>0;
+        return self.RigChanged||self.Changed.Len()>0;
     }
 }
 pub fn Open(path:string)->Monitor{
-    return new Monitor{Source:Hot.NewWatch(path),Handle: -1,Due:0,Revision: -1,Text:"",Changed:[]};
+    return new Monitor{Source:Hot.NewWatch(path),Handle: -1,Due:0,Revision: -1,Text:"",Changed:[],RigChanged:false,SavedAt: -1,SavedHash:""};
 }
