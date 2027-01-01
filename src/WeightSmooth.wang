@@ -1,0 +1,165 @@
+// Explicit bounded Jacobi smoothing of existing mesh influence weights.
+// Negative or unsupported cases leave the source model and files untouched.
+import FileSystem;
+import JsonWire;
+import Utf8;
+import "./JsonFields.wang" as F;
+import "./Edit.wang" as Edit;
+import "./HotConfig.wang" as Config;
+import "../runtime/src/Project.wang" as P;
+import "../runtime/src/Skinning.wang" as Skin;
+import "../storage/src/Manifest.wang" as Manifest;
+pub class Result{Error:string;Text:string;}
+class Neighbors{Vertices:[int32];}
+class Weights{Bones:[int32];Units:[int32];}
+fn Failure(error:string)->Result{return new Result{Error:error,Text:""};}
+fn Empty()->Weights{return new Weights{Bones:[],Units:[]};}
+fn Copy(row:Weights)->Weights{
+    const out=Empty();for i in 0..row.Bones.Len(){out.Bones.Push(row.Bones[i]);out.Units.Push(row.Units[i]);}return out;
+}
+fn Stored(vertex:P.MeshVertex)->Weights{
+    const out=Empty();for i in 0..vertex.Influences.Len(){out.Bones.Push(vertex.Influences[i].BoneIndex);out.Units.Push(vertex.Influences[i].WeightUnits);}return out;
+}
+fn Nat(scan:JsonWire.Scan,f:F.Fields,key:string)->int64{return Manifest.ParseNat(F.Raw(scan,F.FieldAt(f,key)));}
+// All scores are exact nonnegative int64. With at most 1024 vertices and
+// strength in 1..1000, any score is <=1023*1e6*1000, so score*1e6
+// stays below 1.023e18. Tie breaks are the ascending bone index.
+fn Smooth(current:[Weights],neighbors:[int32],vertex:int32,boneCount:int32,strength:int64,cap:int32)->Weights{
+    const degree=neighbors.Len() as int64;var scores:[int64]=[];for b in 0..boneCount{scores.Push(0);}
+    const row=current[vertex];for i in 0..row.Bones.Len(){scores[row.Bones[i]]=(row.Units[i] as int64)*degree*(1000-strength);}
+    for i in 0..neighbors.Len(){
+        const other=current[neighbors[i]];
+        for j in 0..other.Bones.Len(){const b=other.Bones[j];scores[b]+=(other.Units[j] as int64)*strength;}
+    }
+    var bones:[int32]=[];var selected:[int64]=[];var total:int64=0;
+    for k in 0..cap{
+        var best:int32=-1;
+        for b in 0..boneCount{if(scores[b]>0&&(best<0||scores[b]>scores[best])){best=b;}}
+        if(best<0){break;}
+        bones.Push(best);selected.Push(scores[best]);total+=scores[best];scores[best]=0;
+    }
+    if(total<=0){return Empty();}
+    var units:[int32]=[];var remainder:[int64]=[];var left:int32=1000000;
+    for i in 0..bones.Len(){
+        const numerator=selected[i]*1000000;const u=(numerator/total) as int32;
+        units.Push(u);remainder.Push(numerator%total);left-=u;
+    }
+    if(left<0||left>=bones.Len()){return Empty();}
+    for i in 0..left{
+        var best:int32=0;for j in 1..bones.Len(){
+            if(remainder[j]>remainder[best]||(remainder[j]==remainder[best]&&bones[j]<bones[best])){best=j;}
+        }
+        units[best]+=1;remainder[best]=-1;
+    }
+    const result=Empty();
+    for b in 0..boneCount{for i in 0..bones.Len(){
+        if(bones[i]==b&&units[i]>0){result.Bones.Push(b);result.Units.Push(units[i]);}
+    }}
+    return result;
+}
+fn Bind(row:Weights,poses:[P.Pose],point:Skin.Point2)->[P.MeshInfluence]{
+    var out:[P.MeshInfluence]=[];
+    for i in 0..row.Bones.Len(){
+        const b=row.Bones[i];const local=Skin.InversePoint(poses[b],point.X,point.Y);
+        if(!local.Ok){return [];}
+        out.Push(new P.MeshInfluence{BoneIndex:b,X:local.Points[0].X,Y:local.Points[0].Y,WeightUnits:row.Units[i]});
+    }
+    return out;
+}
+fn Same(a:Weights,b:Weights)->bool{
+    if(a.Bones.Len()!=b.Bones.Len()){return false;}
+    for i in 0..a.Bones.Len(){if(a.Bones[i]!=b.Bones[i]||a.Units[i]!=b.Units[i]){return false;}}
+    return true;
+}
+pub fn Plan(source:string,request:string)->Result{
+    const raw=request.AsBytes();if(raw.Len()<1||raw.Len()>65536||Utf8.first_error(raw)>=0){return Failure("invalid smoothing request");}
+    const scan=JsonWire.scan_window(raw,0,raw.Len(),65536,4,8192);if(!scan.ok){return Failure("invalid smoothing JSON");}
+    const f=F.Object(scan,0,"schema|expectedSourceSha256|mesh|vertices|iterations|strengthPermille|maxInfluences");
+    if(!f.Ok||f.Value.Len()!=7||F.Text(scan,F.FieldAt(f,"schema"))!="openspine-smooth-mesh-weights/v1"){return Failure("invalid smoothing schema or fields");}
+    const sha=F.Text(scan,F.FieldAt(f,"expectedSourceSha256"));
+    if(source.AsBytes().Len()>1048576||!Manifest.ValidHex64(sha)||Crypto.Sha256(source)!=sha){return Failure("stale smoothing source or size limit");}
+    const parsed=P.Decode(source);if(!parsed.Ok||P.Encode(parsed.Value)!=source){return Failure("expected canonical source SPX");}
+    var model=parsed.Value;const id=F.Text(scan,F.FieldAt(f,"mesh"));const mi=Edit.FindMesh(model,id);
+    if(mi<0){return Failure("unknown smoothing mesh");}
+    if(P.HasDeform(model,id)){return Failure("cannot smooth a mesh with deformation keys");}
+    const iterations=Nat(scan,f,"iterations");const strength=Nat(scan,f,"strengthPermille");const cap=Nat(scan,f,"maxInfluences");
+    if(iterations<1||iterations>8||strength<1||strength>1000||cap<1||cap>4){return Failure("invalid smoothing iterations, strength or influence limit");}
+    const mesh=model.Meshes[mi];const n=mesh.Vertices.Len();const boneCount=model.Bones.Len();
+    if(n<3||n>1024||mesh.Indices.Len()<3||mesh.Indices.Len()>6144||boneCount<1||boneCount>256){return Failure("invalid smoothing topology bounds");}
+    const at=F.FieldAt(f,"vertices");if(F.Kind(scan,at)!="array_start"){return Failure("expected unique vertex selection");}
+    const selected=Bytes.New(n);var i=at+1;var count:int32=0;
+    while(F.Kind(scan,i)!="array_end"){
+        const v=Manifest.ParseNat(F.Raw(scan,i));if(v<0||v>=n as int64){return Failure("invalid vertex selection");}
+        const index=v as int32;if(selected[index]!=0){return Failure("duplicate vertex selection");}selected[index]=1;count+=1;i+=1;
+        if(F.Kind(scan,i)=="comma"){i+=1;}else if(F.Kind(scan,i)!="array_end"){return Failure("invalid vertex selection");}
+    }
+    if(count<1){return Failure("empty vertex selection");}
+    var adjacency:[Neighbors]=[];for j in 0..n{adjacency.Push(new Neighbors{Vertices:[]});}
+    var edges:Map<int32,bool> = Map.New();
+    for t in 0..mesh.Indices.Len()/3{
+        for j in 0..3{
+            const a=mesh.Indices[t*3+j];const b=mesh.Indices[t*3+(j+1)%3];
+            var lo=a;var hi=b;if(a>b){lo=b;hi=a;}const key=lo*1024+hi;
+            if(!edges.Has(key)){edges.Set(key,true);adjacency[a].Vertices.Push(b);adjacency[b].Vertices.Push(a);}
+        }
+    }
+    for j in 0..n{if(selected[j]!=0&&adjacency[j].Vertices.Len()==0){return Failure("isolated selected vertex");}}
+    const setup=P.Evaluate(model,-1,0.0);const before=Skin.TransformMesh(setup,mesh);
+    if(!before.Ok||setup.Len()!=boneCount||before.Points.Len()!=n){return Failure("invalid setup pose");}
+    var current:[Weights]=[];const tested=Bytes.New(boneCount);
+    for j in 0..n{
+        const row=Stored(mesh.Vertices[j]);current.Push(row);
+        for k in 0..row.Bones.Len(){const b=row.Bones[k];if(tested[b]==0){
+            if(!Skin.InversePoint(setup[b],setup[b].X,setup[b].Y).Ok){return Failure("singular participating bone");}tested[b]=1;
+        }}
+    }
+    // Simultaneous neighbor snapshots: no selected vertex observes another
+    // changed in the same iteration. Unselected rows never change.
+    for pass in 0..(iterations as int32){
+        var next:[Weights]=[];
+        for j in 0..n{
+            if(selected[j]==0){next.Push(Copy(current[j]));}
+            else{
+                const row=Smooth(current,adjacency[j].Vertices,j,boneCount,strength,cap as int32);
+                if(row.Bones.Len()==0){return Failure("weight quantization refused");}next.Push(row);
+            }
+        }
+        current=next;
+    }
+    var changed:int32=0;
+    for j in 0..n{
+        if(selected[j]==0||Same(Stored(mesh.Vertices[j]),current[j])){continue;}
+        const weights=Bind(current[j],setup,before.Points[j]);if(weights.Len()==0){return Failure("inverse bind refused");}
+        model.Meshes[mi].Vertices[j].Influences=weights;changed+=1;
+    }
+    if(changed==0){return Failure("unchanged smoothing weights");}
+    const wire=P.Encode(model);if(wire==""||wire.AsBytes().Len()>1048576){return Failure("smoothing model or size limit");}
+    const checked=P.Decode(wire);if(!checked.Ok||P.Encode(checked.Value)!=wire){return Failure("invalid smoothing result");}
+    const after=Skin.TransformMesh(setup,checked.Value.Meshes[mi]);if(!after.Ok||after.Points.Len()!=n){return Failure("invalid smoothed setup pose");}
+    for j in 0..n{
+        if(Math.Abs(before.Points[j].X-after.Points[j].X)>0.000001||Math.Abs(before.Points[j].Y-after.Points[j].Y)>0.000001){return Failure("setup pose drift");}
+    }
+    return new Result{Error:"",Text:wire};
+}
+fn Canonical(raw:string)->string{
+    const path=Config.Resolve("",raw);if(path==""){return "";}
+    var root=FileSystem.root().Replace("\\","/");if(!root.EndsWith("/")){root+="/";}
+    if(raw!=path&&raw!=root+path){return "";}return path;
+}
+fn Read(path:string,cap:int64)->bytes{
+    if(!Config.ParentsPresent(path)||Config.FileState(path)!=1){return b"";}
+    const r=FileSystem.read_byte_buf_limited_large(path,cap);
+    if(!r.ok||r.data.Len()==0||!Config.ParentsPresent(path)||Config.FileState(path)!=1){return b"";}
+    return r.data;
+}
+pub fn Run(path:string,request:string,output:string)->string{
+    const src=Canonical(path);const spec=Canonical(request);const dst=Canonical(output);
+    if(src==""||spec==""||dst==""||Config.Normalize(src)!=src||Config.Normalize(dst)!=dst||!spec.EndsWith(".json")||
+       Config.Parent(src)!=Config.Parent(dst)||src==dst||Config.FileState(dst)!=0){return "expected same-directory new source.spx output";}
+    const source=Read(src,1048576);const req=Read(spec,65536);
+    if(source.Len()==0||req.Len()==0||Utf8.first_error(source)>=0||Utf8.first_error(req)>=0){return "invalid smoothing source or request";}
+    const plan=Plan(source.AsString(),req.AsString());if(plan.Error!=""){return plan.Error;}
+    if(Read(src,1048576)!=source||Read(spec,65536)!=req){return "source or request changed during review";}
+    if(!Config.ParentsPresent(dst)||!Json.AsBool(Json.Get(Sys.FsWriteTextNewAtomic(dst,plan.Text),"ok"))){return "new smoothing output refused";}
+    return "";
+}

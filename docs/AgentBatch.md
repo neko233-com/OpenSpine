@@ -764,3 +764,67 @@ geometry, and verified the resulting canonical SPX digest. Stale
 alternate skeleton/page, duplicate manifest field, traversal, hash-valid
 Nearest sampler, redirected source and new-only output refusals passed.
 No old full suite, other target, physical editor or installer claim.
+
+## Deterministic selected mesh weight smoothing
+
+Use this separate opt-in operation to soften sharp bone-weight
+transitions across a mesh's actual triangle neighborhood. It does not
+change the existing AutoWeight segment binder or weight-paint brush.
+
+```sh
+openspine smooth-mesh-weights Rig.spx Smooth.json Smoothed.spx
+```
+
+The request is a bounded strict JSON document, for example:
+
+```json
+{
+  "schema": "openspine-smooth-mesh-weights/v1",
+  "expectedSourceSha256": "<exact canonical SPX SHA-256>",
+  "mesh": "Wing",
+  "vertices": [1, 2, 3],
+  "iterations": 2,
+  "strengthPermille": 500,
+  "maxInfluences": 4
+}
+```
+
+Explicit, distinct zero-based vertex indices are required. Iterations
+are 1–8, strength 1–1000 permille, and influence limit 1–4. Existing
+project bounds apply: at most 1024 mesh vertices, 6144 triangle indices
+and 256 bones; canonical source/result SPX at most 1 MiB and request
+at most 64 KiB. A selected isolated vertex, existing mesh deformation
+keys, singular participating bones, stale source, duplicate/invalid
+fields or unchanged final weights refuse. Deformation tracks address
+the old influence layout; this API does not migrate those tracks.
+
+Deduplicate undirected triangle edges. Each iteration uses a complete
+previous snapshot: selected weights blend their own distribution and
+the arithmetic mean of their unique neighbors, while unselected
+weights remain fixed. Integer scores retain the strongest allowed
+influences with lower bone-index tie breaking, normalized by exact
+largest remainders to a million units, and stored in bone-index order.
+No new influence outside the neighborhood is synthesized. Each changed
+selected vertex is inverse-bound at its original setup-world point;
+the final canonical decode is checked for at most 0.000001 scene-unit
+coordinate drift. Unselected vertices, UVs, triangle order, other
+geometry and clip data remain unchanged. This preserves the setup
+pose, not every arbitrary animated pose (changed weights are deliberate).
+
+Read only regular non-symlink source/request paths below the existing
+Wang filesystem root and recheck their exact bytes before atomically
+creating a new same-directory SPX; do not overwrite or modify inputs.
+Serialize edits externally; no concurrent filesystem snapshot is
+claimed.
+
+Actual official Wang 1.1.0 macOS ARM64 `CWANG=0`: CLI ownership check
+201 modules, 6070 functions and 812 structs; two new selected tests
+passed both Source VM and native (4/4). Shared-edge Jacobi passes gave
+666667/333333 then 888889/111111, half-strength top-two 400000/600000,
+and five equal neighboring bones selected the lowest four with
+250000 each. Reversed selection order produced equal bytes, affine
+reflected setup positions remained invariant, and restoring the two
+changed weight rows restored the complete original canonical project.
+Isolated, stale, singular, deform, malformed and new-only file refusal
+controls passed. No full suite, physical editor brush, other target or
+installer claim.

@@ -1,0 +1,92 @@
+import FileSystem;
+import "../src/WeightSmooth.wang" as Smooth;
+import "../src/Edit.wang" as Edit;
+import "../runtime/src/Project.wang" as P;
+import "../runtime/src/Skinning.wang" as Skin;
+fn Good(r:Edit.EditResult)->P.Model{Assert(r.Ok);return r.Value;}
+fn Fixture()->P.Model{
+    var m=Good(Edit.NewMeshTriangle(P.NewSample(),"M","Mesh","Art.png",0,[0.0,0.0,4.0,0.0,0.0,3.0]));
+    m=Good(Edit.AppendMeshVertex(m,"M",4.0,3.0,1.0,1.0,0));
+    m=Good(Edit.SetMeshTriangle(m,"M",1,1,3,2));
+    m=Good(Edit.SetVertexWeights(m,"M",1,[1],[1000000]));
+    m=Good(Edit.SetVertexWeights(m,"M",2,[2],[1000000]));
+    return Good(Edit.SetBoneScale(m,1,-1.5,0.7));
+}
+fn Request(source:string,vertices:string,iterations:int32,strength:int32,cap:int32)->string{
+    return r#"{"schema":"openspine-smooth-mesh-weights/v1","expectedSourceSha256":""#+Crypto.Sha256(source)+r#"","mesh":"M","vertices":"#+vertices+
+        r#","iterations":"#+ToString(iterations)+r#","strengthPermille":"#+ToString(strength)+r#","maxInfluences":"#+ToString(cap)+"}";
+}
+fn CheckVertex(m:P.Model,index:int32,bones:[int32],units:[int32]){
+    const v=m.Meshes[0].Vertices[index];AssertEq(v.Influences.Len(),bones.Len());
+    var sum:int32=0;for i in 0..bones.Len(){AssertEq(v.Influences[i].BoneIndex,bones[i]);AssertEq(v.Influences[i].WeightUnits,units[i]);sum+=v.Influences[i].WeightUnits;}AssertEq(sum,1000000);
+}
+fn CheckRest(a:P.Model,b:P.Model){
+    const old=Skin.EvaluateMesh(a,0,-1,0.0);const newPose=Skin.EvaluateMesh(b,0,-1,0.0);Assert(old.Ok&&newPose.Ok);
+    AssertEq(old.Points.Len(),newPose.Points.Len());
+    for i in 0..old.Points.Len(){
+        Assert(Math.Abs(old.Points[i].X-newPose.Points[i].X)<0.000001);
+        Assert(Math.Abs(old.Points[i].Y-newPose.Points[i].Y)<0.000001);
+    }
+    AssertEq(a.Meshes[0].Indices,b.Meshes[0].Indices);
+    for i in 0..a.Meshes[0].Vertices.Len(){AssertEq(a.Meshes[0].Vertices[i].U,b.Meshes[0].Vertices[i].U);AssertEq(a.Meshes[0].Vertices[i].V,b.Meshes[0].Vertices[i].V);}
+}
+@Test
+fn JacobiSharedEdgeTwoIterationsAndRestInvariant(){
+    const m=Fixture();const source=P.Encode(m);
+    const one=Smooth.Plan(source,Request(source,"[1,2]",1,1000,4));AssertEq(one.Error,"");
+    const first=P.Decode(one.Text);Assert(first.Ok);
+    CheckVertex(first.Value,0,[0],[1000000]);CheckVertex(first.Value,1,[0,2],[666667,333333]);
+    CheckVertex(first.Value,2,[0,1],[666667,333333]);CheckVertex(first.Value,3,[0],[1000000]);
+    CheckRest(m,first.Value);
+    const twice=Smooth.Plan(source,Request(source,"[1,2]",2,1000,4));AssertEq(twice.Error,"");
+    const reversed=Smooth.Plan(source,Request(source,"[2,1]",2,1000,4));AssertEq(reversed.Text,twice.Text);
+    const second=P.Decode(twice.Text);Assert(second.Ok);CheckVertex(second.Value,1,[0,1],[888889,111111]);CheckVertex(second.Value,2,[0,2],[888889,111111]);
+    CheckRest(m,second.Value);
+    const half=Smooth.Plan(source,Request(source,"[1]",1,500,2));AssertEq(half.Error,"");const capped=P.Decode(half.Text);Assert(capped.Ok);
+    CheckVertex(capped.Value,1,[0,1],[400000,600000]);CheckRest(m,capped.Value);
+    const tie=Smooth.Plan(source,Request(source,"[0]",1,1000,1));AssertEq(tie.Error,"");const tied=P.Decode(tie.Text);Assert(tied.Ok);
+    CheckVertex(tied.Value,0,[1],[1000000]);CheckRest(m,tied.Value);
+    // Reverse only the actually selected weights on the private parsed
+    // result; complete canonical source bytes must then match.
+    second.Value.Meshes[0].Vertices[1].Influences=m.Meshes[0].Vertices[1].Influences;
+    second.Value.Meshes[0].Vertices[2].Influences=m.Meshes[0].Vertices[2].Influences;
+    AssertEq(P.Encode(second.Value),source);
+    // Five equally weighted neighbors: the deterministic top-four cap
+    // retains the lower four bone indices and renormalizes exactly.
+    var fan=Good(Edit.AddBone(P.NewSample(),"ExtraA",0,0.0,0.0,0.0,1.0));
+    fan=Good(Edit.AddBone(fan,"ExtraB",0,0.0,0.0,0.0,1.0));
+    fan=Good(Edit.NewMeshTriangle(fan,"M","Fan","Art.png",0,[0.0,0.0,1.0,0.0,0.0,1.0]));
+    fan=Good(Edit.SetVertexWeights(fan,"M",2,[1],[1000000]));
+    fan=Good(Edit.AppendMeshVertex(fan,"M",-1.0,1.0,0.0,0.0,2));
+    fan=Good(Edit.AppendMeshVertex(fan,"M",-1.0,-1.0,0.0,1.0,3));
+    fan=Good(Edit.AppendMeshVertex(fan,"M",1.0,-1.0,1.0,1.0,4));
+    fan=Good(Edit.SetMeshTriangle(fan,"M",1,0,2,3));fan=Good(Edit.SetMeshTriangle(fan,"M",2,0,3,4));fan=Good(Edit.SetMeshTriangle(fan,"M",3,0,4,5));
+    const fanWire=P.Encode(fan);const four=Smooth.Plan(fanWire,Request(fanWire,"[0]",1,1000,4));AssertEq(four.Error,"");
+    const result=P.Decode(four.Text);Assert(result.Ok);CheckVertex(result.Value,0,[0,1,2,3],[250000,250000,250000,250000]);CheckRest(fan,result.Value);
+}
+@Test
+fn SmoothWeightsRefusalAndNewOnlySavedOutput(){
+    const m=Fixture();const source=P.Encode(m);
+    for vertices in ["[]","[0,0]","[4]","[1.0]","[-1]"]{Assert(Smooth.Plan(source,Request(source,vertices,1,500,4)).Error!="");}
+    Assert(Smooth.Plan(source,Request(source,"[1]",0,500,4)).Error!="");
+    Assert(Smooth.Plan(source,Request(source,"[1]",9,500,4)).Error!="");
+    Assert(Smooth.Plan(source,Request(source,"[1]",1,1001,4)).Error!="");
+    Assert(Smooth.Plan(source,Request(source,"[1]",1,0,4)).Error!="");
+    Assert(Smooth.Plan(source,Request(source,"[1]",1,500,5)).Error!="");
+    Assert(Smooth.Plan(source,Request(source+" ","[1]",1,500,4)).Error.Contains("stale"));
+    const isolated=Good(Edit.AppendMeshVertex(m,"M",9.0,9.0,0.0,0.0,0));const iso=P.Encode(isolated);
+    Assert(Smooth.Plan(iso,Request(iso,"[4]",1,500,4)).Error.Contains("isolated"));
+    const deform=Good(Edit.SetDeformKey(m,0,"M",0.5,0,false,[0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0]));const anim=P.Encode(deform);
+    Assert(Smooth.Plan(anim,Request(anim,"[1]",1,500,4)).Error.Contains("deformation"));
+    const singular=Good(Edit.SetBoneScale(m,1,0.0,1.0));const zero=P.Encode(singular);
+    Assert(Smooth.Plan(zero,Request(zero,"[1]",1,500,4)).Error.Contains("singular"));
+    const dir=FileSystem.temp_dir("smooth-weights");const src=dir+"/Rig.spx";const spec=dir+"/Smooth.json";const dst=dir+"/Smoothed.spx";
+    AssertEq(P.Save(m,src),"");const req=Request(source,"[1,2]",2,1000,4);
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteTextNewAtomic(spec,req),"ok")));
+    AssertEq(Smooth.Run(src,spec,dst),"");const saved=Sys.FsReadByteBuf(dst).AsString();AssertEq(saved,Smooth.Plan(source,req).Text);
+    Assert(Smooth.Run(src,spec,dst)!="");Assert(Smooth.Run(src,spec,src)!="");
+    const link=FileSystem.symlink_result("Smooth.json",dir+"/Redirect.json");Assert(Json.AsBool(Json.Get(link,"ok")));
+    Assert(Smooth.Run(src,dir+"/Redirect.json",dir+"/Rejected.spx")!="");Assert(!FileSystem.exists(dir+"/Rejected.spx"));
+    AssertEq(Sys.FsReadByteBuf(src).AsString(),source);AssertEq(Sys.FsReadByteBuf(spec).AsString(),req);
+    AssertEq(Sys.FsReadByteBuf(dst).AsString(),saved);FileSystem.grant("delete");FileSystem.remove_all(dir);FileSystem.revoke("delete");
+}

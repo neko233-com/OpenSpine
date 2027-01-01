@@ -115,6 +115,14 @@ the bundle and refuses foreign sampler or stale/ambiguous data. Stock
 Mac Wang 1.1.0 CLI ownership passed (200 modules, 6058 functions,
 809 structs), selected new VM/native cases passed 4/4. See
 [verified bundle reopening](docs/AgentBatch.md#reopen-a-verified-portable-bundle).
+The explicit selected mesh weight smoothing workflow now uses bounded
+unique triangle adjacency, deterministic Jacobi snapshots and exact
+integer top-four normalization. It preserves setup-world positions,
+UVs, topology, unselected vertices and clip data; meshes with existing
+deformation keys refuse rather than silently invalidating tracks.
+Stock Mac Wang 1.1.0 CLI ownership passed (201 modules, 6070 functions,
+812 structs), both selected VM/native cases passed 4/4. See
+[weight smoothing scope](docs/AgentBatch.md#deterministic-selected-mesh-weight-smoothing).
 The indexed pilot now also reviews one existing setup bone row and one
 clip row together, bound to the generation/root and their exact token
 digests. Clip inspection is bounded canonical document read, not a new
