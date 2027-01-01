@@ -1,0 +1,40 @@
+// Native only. A host without a hardware provider must fail this qualification.
+import FileSystem;
+import Image;
+import "../../src/GpuObservation.wang" as GPU;
+import "../../runtime/src/Project.wang" as P;
+import "../../src/Edit.wang" as Edit;
+fn WritePixel(path:string,hex:string){
+    const png=Image.EncodePngRgba8(Crypto.HexDecodeBytes(hex),1,1,1,1024);Assert(png.Ok);
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufNewAtomic(path,png.Data),"ok")));
+}
+@Test
+fn SceneOverAndTransfer(){
+    const folder=FileSystem.temp_dir("openspine-metal");
+    const r=Edit.SetRegion(P.NewSample(),"A","Bottom",0,"A.png",0.0,0.0,0.0,4.0,4.0);Assert(r.Ok);
+    const s=Edit.SetRegion(r.Value,"B","Top",0,"B.png",0.0,0.0,0.0,4.0,4.0);Assert(s.Ok);
+    const m=Edit.ConvertRegionToMesh(s.Value,"B");Assert(m.Ok);
+    WritePixel(FileSystem.join(folder,"A.png"),"ff0000ff");
+    for i in 0..2{
+        m.Value.Linear=i==1;
+        const path=FileSystem.join(folder,"Rig"+ToString(i)+".spx");
+        const out=FileSystem.join(folder,"Render"+ToString(i)+".png");
+        const text=P.Encode(m.Value);const digest=Crypto.Sha256(text);
+        Assert(Json.AsBool(Json.Get(Sys.FsWriteTextNewAtomic(path,text),"ok")));
+        if(i==0){
+            Assert(GPU.Export(path,out,"stale","-",0.0,32,32).Error.Contains("Stale"));
+            Assert(GPU.Export(path,out,digest,"-",0.0,2048,2048).Error.Contains("dimensions"));
+            Assert(GPU.Export(path,out,digest,"-",0.0,32,32).Error.Contains("upload"));
+            Assert(!FileSystem.exists(out));WritePixel(FileSystem.join(folder,"B.png"),"0000ff80");
+        }
+        const result=GPU.Export(path,out,digest,"-",0.0,32,32);AssertEq(result.Error,"");
+        Assert(Json.AsI64(Json.Get(Json.Parse(result.Text),"triangles"))==4);
+        const check=Image.DecodePngRgba8(FileSystem.read_byte_buf_limited(out,8192).data,1024,8192,1000000);Assert(check.Ok);
+        const at=(16*32+16)*4;var red=127;var blue=128;if(i==1){red=187;blue=188;}
+        Assert(Math.Iabs(check.Data[at]-red)<=1);Assert(Math.Iabs(check.Data[at+2]-blue)<=1);
+        AssertEq(check.Data[at+1],0);AssertEq(check.Data[at+3],255);
+        AssertEq(Crypto.HexEncode(check.Data.Slice(0,4)),"000000ff");
+        Assert(GPU.Export(path,out,digest,"-",0.0,32,32).Error.Contains("exists"));
+    }
+    FileSystem.grant("delete");FileSystem.remove_all(folder);FileSystem.revoke("delete");
+}

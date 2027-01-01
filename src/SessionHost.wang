@@ -1,0 +1,92 @@
+// Single document, single writer. Only the launching user chooses a save path.
+import FileSystem;
+import JsonWire;
+import Utf8;
+import "./JsonFields.wang" as F;
+import "./SharedSession.wang" as Shared;
+import "./LocalSession.wang" as Local;
+import "./HotExport.wang" as Hot;
+fn Parent(path:string)->string{
+    const raw=path.AsBytes();var n=0;
+    for i in 0..raw.Len(){if(raw[i]==47||raw[i]==92){n=i+1;}}
+    return raw.Slice(0,n).AsString();
+}
+pub class Host {
+    Session:Shared.Session;Path:string;Output:string;Closed:bool;
+    pub fn Dispatch(request:string)->string{
+        if(self.Closed){return Local.Failure("session closed").Text;}
+        const raw=request.AsBytes();
+        if(raw.Len()>69632||Utf8.first_error(raw)>=0){return Local.Failure("invalid session request").Text;}
+        const s=JsonWire.scan_window(raw,0,raw.Len(),69632,9,8256);
+        if(!s.ok){return Local.Failure("invalid session JSON").Text;}
+        const f=F.Object(s,0,"op|client|version|sourceSha256");
+        if(!f.Ok||F.Text(s,F.FieldAt(f,"op"))!="finish"){return self.Session.Dispatch(request);}
+        const client=F.Text(s,F.FieldAt(f,"client"));
+        if(f.Value.Len()!=4||!self.Session.Attached(client)||self.Session.ClientCount()!=1){
+            return Local.Failure("finish requires the last attached client").Text;
+        }
+        if(F.Raw(s,F.FieldAt(f,"version"))!=ToString(self.Session.Version)||
+           F.Text(s,F.FieldAt(f,"sourceSha256"))!=self.Session.Hash){
+            return Local.Failure("stale finish version or digest").Text;
+        }
+        if(!Json.AsBool(Json.Get(Sys.FsWriteTextNewAtomic(self.Output,self.Session.Text()),"ok"))){
+            return Local.Failure("cannot publish new SPX; session retained").Text;
+        }
+        self.Closed=true;
+        const result=Json.Object();Json.Set(result,"ok",Json.FromBool(true));Json.Set(result,"saved",Json.FromBool(true));
+        Json.Set(result,"sourceSha256",Json.FromString(self.Session.Hash));Json.Set(result,"version",Json.FromI64(self.Session.Version));
+        return Json.Stringify(result);
+    }
+    fn ServeOne(socket:int64,token:string){
+        Net.TcpSetNonblocking(socket,true);
+        const until=Time.NowUs()+1000000;
+        const proof=Local.Receive(socket,36,until);
+        if(proof!=("OSL1"+token.Substr(0,32)).AsBytes()){return;}
+        if(!Local.Send(socket,token.Substr(32,32).AsBytes(),until)){return;}
+        const request=Local.ReceiveFrame(socket,69632,until);if(request==""){return;}
+        const before=self.Session.Version;
+        var reply=self.Dispatch(request);
+        if(self.Session.Version!=before&&FileSystem.exists(self.Path+".export.json")){
+            // The revision is committed even if an engine target is unavailable.
+            const out=Hot.Live(self.Path,self.Session.Text());
+            const receipt=Json.Parse(reply);
+            if(out.Error!=""){Json.Set(receipt,"exportError",Json.FromString(out.Error));}
+            else{Json.Set(receipt,"export",Json.Parse(out.Text));}
+            reply=Json.Stringify(receipt);
+            self.Session.RecordPublicationReply(reply);
+        }
+        Local.SendFrame(socket,reply.AsBytes(),Time.NowUs()+2000000);
+    }
+}
+pub fn Run(path:string,output:string)->string{
+    if(!path.EndsWith(".spx")||!output.EndsWith(".spx")||path.AsBytes().Len()>4088||
+       output.AsBytes().Len()>4096||Parent(output)!=Parent(path)||FileSystem.exists(output)){
+        return "expected a new SPX beside the input";
+    }
+    const source=FileSystem.read_byte_buf_limited(path,1048576);
+    if(!source.ok||Utf8.first_error(source.data)>=0){return "invalid SPX input";}
+    const session=Shared.Create(source.data.AsString());if(session.Error!=""){return session.Error;}
+    const host=new Host{Session:session,Path:path,Output:output,Closed:false};
+    const random=Crypto.SecureRandomBytes(32);
+    if(!Result.IsOk(random)){return "secure randomness unavailable";}
+    const token=Crypto.HexEncode(Result.UnwrapOr(random,Bytes.New(0)));
+    const listener=Net.TcpListen("127.0.0.1:0");if(listener<=0){return "loopback unavailable";}
+    const address=Net.LocalAddr(listener);
+    const file=path+".session";const descriptor="OpenSpine/1\n"+address+"\n"+token;
+    if(!Local.ValidAddress(address)||token.Len()!=64||!Json.AsBool(Json.Get(Sys.FsWriteTextNewAtomic(file,descriptor),"ok"))){
+        Net.Close(listener);return "cannot create new session descriptor";
+    }
+    Net.TcpSetNonblocking(listener,true);Io.Println("session ready");
+    while(!host.Closed){
+        const socket=Net.TcpAccept(listener);
+        if(socket<=0){Time.SleepMs(5);continue;}
+        host.ServeOne(socket,token);Net.Close(socket);
+    }
+    Net.Close(listener);
+    const saved=FileSystem.read_byte_buf_limited(file,128);
+    if(saved.ok&&saved.data==descriptor.AsBytes()){
+        FileSystem.grant("delete");const removed=Sys.FsRemove(file);FileSystem.revoke("delete");
+        if(!Json.AsBool(Json.Get(removed,"ok"))){return "SPX saved; descriptor cleanup failed";}
+    }
+    return "";
+}

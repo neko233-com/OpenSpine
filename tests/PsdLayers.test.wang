@@ -1,0 +1,130 @@
+import Binary;
+import FileSystem;
+import Image;
+import Deflate;
+import "../src/PsdLayers.wang" as Layers;
+import "../runtime/src/Project.wang" as Project;
+
+fn Sized(body:string)->string{
+    const len=Bytes.New(4);Binary.write_be(len,0,4,body.Len()/2);return Crypto.HexEncode(len)+body;
+}
+fn Count(n:int32)->string{
+    const len=Bytes.New(4);Binary.write_be(len,0,4,n);return Crypto.HexEncode(len);
+}
+fn Sample(alpha:string,red:string,mask:bool,group:bool)->bytes{
+    const head="38425053000100000000000000030000000300000004000800030000000000000000";
+    const back="00000000ffffffff000000010000000100030000000000040001000000040002000000043842494d6e6f726dff000200"+
+        Sized("0000000000000000034261633842494d6c796964000000040000000b");
+    var channels="0004ffff"+Count(alpha.Len()/2)+"0000"+Count(red.Len()/2)+"000100000004000200000004";
+    var maskData="00000000";var extra="";
+    if(mask){
+        channels="0005"+channels.Substr(4,channels.Len()-4)+"fffe00000003";
+        maskData=Sized("0000000100000002000000020000000300000000");
+        extra="000080";
+    }
+    const front="00000001000000010000000200000003"+channels+"3842494d6e6f726d80000000"+
+        Sized(maskData+"00000000034c65663842494d6c756e6900000008000000027ea253f63842494d6c7969640000000400000016");
+    const data="000011220000334400005566"+alpha+red+"00004567000089ab"+extra;
+    var info="0002"+back+front+data;
+    if(group){
+        const marker="000000000000000000000000000000000001ffff000000023842494d70617373ff000000";
+        const tags="0000000000000000035269673842494d6c73637400000004";
+        info="0004"+back+marker+Sized(tags+"00000003")+front+marker+Sized(tags+"00000001")+data.Substr(0,24)+"0000"+data.Substr(24,data.Len()-24)+"0000";
+    }
+    if(info.Len()%4!=0){info+="00";}
+    return Crypto.HexDecodeBytes(head+Sized(Sized(info)+"00000000")+Crypto.HexEncode(Bytes.New(38)));
+}
+pub fn Fixture()->bytes{return Sample("00010003010080","00010002ffde",false,false);}
+fn Write(path:string,raw:bytes){
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufNewAtomic(path,raw),"ok")));
+}
+fn Clean(dir:string){
+    FileSystem.grant("delete");FileSystem.remove_all(dir);FileSystem.revoke("delete");
+}
+fn Verify(dir:string,expected:string){
+    const png=Image.DecodePngRgba8(Sys.FsReadByteBuf(dir+"/layer_22.png"),2,1024,1000000);
+    Assert(png.Ok);AssertEq(png.Width,2);AssertEq(png.Height,1);AssertEq(Crypto.HexEncode(png.Data),expected);
+}
+@Test
+fn PreservesStraightColorUnicodeOrderVisibilityAndOpacity(){
+    const dir=FileSystem.temp_dir("psd-layers");const path=dir+"/Rig.psd";const output=dir+"/Rig";
+    const data=Fixture();Write(path,data);AssertEq(Layers.Import(path,output),"");
+    const project=Project.Load(output+"/Project.spx");Assert(project.Ok);const m=project.Value;
+    AssertEq(m.Slots.Len(),2);AssertEq(m.DrawOrder[0],"layer_11");AssertEq(m.DrawOrder[1],"layer_22");
+    AssertEq(m.Slots[0].X,0.0);AssertEq(m.Slots[1].X,2.0);AssertEq(m.Slots[1].Y,1.5);
+    AssertEq(m.Slots[1].Name,"红叶");AssertEq(m.Tints.Len(),1);AssertEq(m.Tints[0].Value.A,128.0/255.0);
+    const visible=Project.VisibleAttachmentOrderAt(m,-1,0.0);AssertEq(visible.Len(),1);AssertEq(visible[0].Id,"layer_22");
+    Verify(output,"de458900de67ab80");
+    const back=Image.DecodePngRgba8(Sys.FsReadByteBuf(output+"/layer_11.png"),2,1024,1000000);
+    Assert(back.Ok);AssertEq(Crypto.HexEncode(back.Data),"113355ff224466ff");
+    const old=Sys.FsReadByteBuf(output+"/Project.spx");Assert(Layers.Import(path,output)!="");
+    AssertEq(Sys.FsReadByteBuf(output+"/Project.spx"),old);AssertEq(Sys.FsReadByteBuf(path),data);
+    Clean(dir);
+}
+@Test
+fn LayerGroupMaskAndZlib(){
+    const dir=FileSystem.temp_dir("psd-group");const path=dir+"/Layers.psd";const out=dir+"/New";
+    const alpha=Deflate.PackZlib("4080");const red=Deflate.PackZlib("de02");Assert(alpha.Ok&&red.Ok);
+    Write(path,Sample("0002"+alpha.Hex,"0003"+red.Hex,true,true));AssertEq(Layers.Import(path,out),"");
+    const p=Project.Load(out+"/Project.spx");Assert(p.Ok);AssertEq(p.Value.Slots[1].Name,"Rig/红叶");
+    Verify(out,"de458900e067ab40");
+    Clean(dir);
+}
+@Test
+fn MalformedPixelsDoNotPublish(){
+    const dir=FileSystem.temp_dir("psd-invalid");const out=dir+"/New";const data=Fixture();
+    const bad=[data.Slice(0,data.Len()-1),Sample("00010003020080","00010002ffde",false,false),
+        Sample("00010002010080","00010002ffde",false,false),
+        Sample("000000","00010002ffde",false,false),
+        Crypto.HexDecodeBytes(Crypto.HexEncode(data).Replace("ffff00000007","000100000007")),
+        Crypto.HexDecodeBytes(Crypto.HexEncode(data).Replace("3842494d6e6f726d","3842494d6d756c20")),
+        Crypto.HexDecodeBytes(Crypto.HexEncode(data).Replace("0000000400000016","000000040000000b"))];
+    for i in 0..bad.Len(){
+        const path=dir+"/"+ToString(i)+".psd";Write(path,bad[i]);
+        Assert(Layers.Import(path,out)!="");Assert(!FileSystem.exists(out));
+    }
+    Clean(dir);
+}
+
+@Test
+fn CompositeRleAndAnnotationGuard(){
+    const dir=FileSystem.temp_dir("psd-global");const path=dir+"/Layers.psd";const out=dir+"/New";
+    const raw=Fixture();const end=raw.Len()-38;
+    const rle="0001000200020002000200020002000200020002fd11fd11fd11fd22fd22fd22fd33fd33fd33";
+    Write(path,Crypto.HexDecodeBytes(Crypto.HexEncode(raw.Slice(0,end))+rle));
+    AssertEq(Layers.Import(path,out),"");Verify(out,"de458900de67ab80");
+    const tail="3842494d416e6e6f00000000";
+    const bad=Crypto.HexEncode(raw.Slice(0,34))+Sized(Crypto.HexEncode(raw.Slice(38,end))+tail)+rle;
+    Write(dir+"/Bad.psd",Crypto.HexDecodeBytes(bad));
+    Assert(Layers.Import(dir+"/Bad.psd",dir+"/Bad").Contains("annotations"));
+    Assert(!FileSystem.exists(dir+"/Bad"));Clean(dir);
+}
+@Test
+fn CompositeGuardsRelativeMask(){
+    const dir=FileSystem.temp_dir("psd-relative");const out=dir+"/New";
+    const raw=Sample("00010003010080","00010002ffde",true,false);
+    const changed=Crypto.HexEncode(raw).Replace("000000140000000100000002000000020000000300000000","000000140000000000000001000000010000000200010000");
+    Write(dir+"/Relative.psd",Crypto.HexDecodeBytes(changed));
+    AssertEq(Layers.Import(dir+"/Relative.psd",out),"");Verify(out,"de458900de67ab40");Clean(dir);
+}
+@Test
+fn LayerMeshesPreservePivotsAndVisibility(){
+    const dir=FileSystem.temp_dir("mesh-layers");const source=dir+"/Layers.psd";const out=dir+"/Rig";
+    Write(source,Fixture());Assert(Layers.ImportMeshes(source,out,15)!="");Assert(!FileSystem.exists(out));
+    AssertEq(Layers.ImportMeshes(source,out,64),"");
+    const read=Project.Load(out+"/Project.spx");Assert(read.Ok);const m=read.Value;
+    AssertEq(m.Slots.Len(),0);AssertEq(m.Meshes.Len(),2);AssertEq(m.Bones.Len(),3);
+    AssertEq(m.Bones[1].X,0.0);AssertEq(m.Bones[1].Y,2.5);AssertEq(m.Bones[2].X,2.0);AssertEq(m.Bones[2].Y,1.5);
+    AssertEq(m.Meshes[1].Name,"红叶");AssertEq(m.MeshMetadata[1].Id,"layer_22");
+    AssertEq(m.Tints[0].TargetId,"layer_22");
+    const visible=Project.VisibleAttachmentOrderAt(m,-1,0.0);AssertEq(visible.Len(),1);AssertEq(visible[0].Id,"layer_22");
+    const v=m.Meshes[1].Vertices;
+    for j in 0..v.Len(){
+        const bind=v[j].Influences[0];AssertEq(bind.BoneIndex,2);
+        AssertEq(bind.X+2.0,1.0+v[j].U*2.0);AssertEq(bind.Y+1.5,2.0-v[j].V);
+    }
+    Verify(out,"de458900de67ab80");
+    const blank=dir+"/Blank.psd";Write(blank,Sample("00000000","00010002ffde",false,false));
+    Assert(Layers.ImportMeshes(blank,dir+"/Failed",64)!="");Assert(!FileSystem.exists(dir+"/Failed"));
+    Clean(dir);
+}

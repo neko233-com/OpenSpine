@@ -1,0 +1,77 @@
+// The stock compiler links CPU windows and offscreen surfaces separately.
+import OperatingSystem;
+import JsonWire;
+import Utf8;
+import "../../src/GpuObservation.wang" as GPU;
+import "../../src/JsonFields.wang" as F;
+import "../../runtime/src/Project.wang" as P;
+
+fn Error(message:string)->GPU.Report{return new GPU.Report{Error:message,Text:""};}
+fn Observe(path:string,output:string,digest:string,clip:string,time:string,width:string,height:string)->GPU.Report{
+    const w=P.ParseEventInteger(width);const h=P.ParseEventInteger(height);
+    const raw=time.AsBytes();const s=JsonWire.scan_window(raw,0,raw.Len(),24,1,4);
+    if(!s.ok||!w.Ok||!h.Ok){return Error("Expected decimal time and integer dimensions");}
+    const t=F.Numeric(s,0,-1.0);if(!t.Ok||t.Value<0.0){return Error("Invalid time");}
+    return GPU.Export(path,output,digest,clip,t.Value,w.Value,h.Value);
+}
+fn Reject(id:json,code:int64,message:string)->string{
+    const r=Json.Object();Json.Set(r,"jsonrpc",Json.FromString("2.0"));Json.Set(r,"id",id);
+    const e=Json.Object();Json.Set(e,"code",Json.FromI64(code));Json.Set(e,"message",Json.FromString(message));
+    Json.Set(r,"error",e);return Json.Stringify(r);
+}
+fn Success(id:json,value:json)->string{
+    const r=Json.Object();Json.Set(r,"jsonrpc",Json.FromString("2.0"));Json.Set(r,"id",id);Json.Set(r,"result",value);return Json.Stringify(r);
+}
+fn Dispatch(raw:bytes)->string{
+    if(Utf8.first_error(raw)>=0){return Reject(Json.Null(),-32700,"Invalid UTF-8");}
+    const s=JsonWire.scan_window(raw,0,raw.Len(),65536,16,2048);
+    if(!s.ok){return Reject(Json.Null(),-32700,"Invalid JSON");}
+    const root=F.Object(s,0,"jsonrpc|method|params|id");
+    if(!root.Ok||F.Text(s,F.FieldAt(root,"jsonrpc"))!="2.0"){return Reject(Json.Null(),-32600,"Invalid request");}
+    const idAt=F.FieldAt(root,"id");if(idAt<0){return "";}
+    const id=Json.Parse(F.Raw(s,idAt));
+    if(Json.Type(id)!="string"&&Json.Type(id)!="int"){return Reject(Json.Null(),-32600,"Invalid id");}
+    const method=F.Text(s,F.FieldAt(root,"method"));
+    if(method=="initialize"){
+        return Success(id,Json.Parse(r#"{"protocolVersion":"2024-11-05","capabilities":{"tools":{}},"serverInfo":{"name":"openspine-gpu","version":"1.0.0"}}"#));
+    }
+    if(method=="ping"){return Success(id,Json.Object());}
+    if(method=="tools/list"){
+        return Success(id,Json.Parse(r#"{"tools":[{"name":"openspine_observe_gpu","description":"Render a digest-bound SPX pose to a new opaque PNG on a hardware surface. Use - and 0 for setup.","inputSchema":{"type":"object","properties":{"path":{"type":"string"},"output":{"type":"string"},"sourceSha256":{"type":"string"},"clip":{"type":"string"},"time":{"type":"number"},"width":{"type":"integer"},"height":{"type":"integer"}},"required":["path","output","sourceSha256","clip","time","width","height"],"additionalProperties":false}}]}"#));
+    }
+    if(method!="tools/call"){return Reject(id,-32601,"Unknown method");}
+    const params=F.Object(s,F.FieldAt(root,"params"),"name|arguments|_meta");
+    if(!params.Ok||F.Text(s,F.FieldAt(params,"name"))!="openspine_observe_gpu"){return Reject(id,-32602,"Unknown tool");}
+    const a=F.Object(s,F.FieldAt(params,"arguments"),"path|output|sourceSha256|clip|time|width|height");
+    if(!a.Ok||a.Value.Len()!=7){return Reject(id,-32602,"Expected seven observation fields");}
+    const result=Observe(F.Text(s,F.FieldAt(a,"path")),F.Text(s,F.FieldAt(a,"output")),F.Text(s,F.FieldAt(a,"sourceSha256")),
+        F.Text(s,F.FieldAt(a,"clip")),F.Raw(s,F.FieldAt(a,"time")),F.Raw(s,F.FieldAt(a,"width")),F.Raw(s,F.FieldAt(a,"height")));
+    var value=result.Text;if(result.Error!=""){value=result.Error;}
+    const row=Json.Object();Json.Set(row,"type",Json.FromString("text"));Json.Set(row,"text",Json.FromString(value));
+    const content=Json.Array();Json.Push(content,row);const out=Json.Object();Json.Set(out,"content",content);Json.Set(out,"isError",Json.FromBool(result.Error!=""));
+    return Success(id,out);
+}
+fn Serve(){
+    const buffer=Bytes.New(65536);var n=0;var overflow=false;
+    while(true){
+        const chunk=Io.ReadChunk(16384);
+        for i in 0..chunk.Len()+1{
+            const done=i==chunk.Len();if(done&&i!=0){break;}
+            if(done||chunk[i]==10){
+                if(overflow){Io.Println(Reject(Json.Null(),-32600,"Request exceeds 64 KiB"));}
+                else if(n>0){const msg=Dispatch(buffer.Slice(0,n));if(msg!=""){Io.Println(msg);}}
+                n=0;overflow=false;
+            }else if(n==buffer.Len()){overflow=true;}
+            else{buffer[n]=chunk[i];n+=1;}
+        }
+        if(chunk.Len()==0){break;}
+    }
+}
+fn main(){
+    const args=OperatingSystem.args();
+    if(args.Len()==1&&args[0]=="mcp"){Serve();return;}
+    if(args.Len()!=8||args[0]!="observe-gpu"){Io.Println("observe-gpu INPUT.spx NEW.png SHA256 CLIP_OR_- SECONDS WIDTH HEIGHT | mcp");Sys.OsExit(2);return;}
+    const report=Observe(args[1],args[2],args[3],args[4],args[5],args[6],args[7]);
+    if(report.Error!=""){OperatingSystem.stdio_write("stderr",report.Error+"\n");Sys.OsExit(1);return;}
+    Io.Println(report.Text);
+}

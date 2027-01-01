@@ -1,0 +1,57 @@
+// Run only in Build.sh's private stage. Synthetic bird and atlas metadata.
+import FileSystem;
+import "./src/HotConfig.wang" as Config;
+import "./src/HotPublish.wang" as Publication;
+import "./Watcher.wang" as Watcher;
+
+fn Emit(stem:string,source:string,enableBinary:bool){
+    const target=new Config.Target{Stem:stem,RawStem:stem,JsonEnabled:true,BinaryEnabled:enableBinary};
+    const report=Publication.Publish(stem+".SPX",source,[target]);
+    AssertEq(report.Error,"");
+}
+fn Initial(w:Watcher.Watch)->float64{
+    const loaded=w.Poll();AssertEq(w.Error,"");Assert(loaded);AssertEq(w.Generation,1);
+    Assert(w.Tick(30));AssertEq(w.Current[0].triangles,1);Assert(!w.Poll());
+    return w.Current[0].surfaces.Get(0).xyuv.Get(4);
+}
+fn Overwrite(path:string,data:bytes){Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufAtomic(path,data),"ok")));}
+fn main(){
+    const bird=FileSystem.read_byte_buf_limited("ClockworkBirdMesh.spx",1048576);Assert(bird.ok);
+    const a=bird.data.AsString();
+    const b=a.Replace("404e000000000000","0000000000000000");Assert(a!=b);
+    const atlas="Sheet.png\nsize: 128,128\nArt/Triangle.png\nbounds: 0,0,128,128\n";
+    for file in ["First","Second"]{
+        Assert(Json.AsBool(Json.Get(Sys.FsWriteTextNewAtomic(file+".atlas",atlas),"ok")));
+        Emit(file,a,true);
+    }
+    const one=Watcher.Open("First","json","Flap");const twin=Watcher.Open("First","bytes","Flap");
+    const two=Watcher.Open("./Second","bytes","Flap");
+    const x=Initial(one);AssertEq(x,Initial(twin));AssertEq(x,Initial(two));
+    Emit("First",b,true);
+    // Incomplete new generation cannot displace the old animation.
+    const next=Sys.FsReadByteBuf("First.json");Overwrite("First.json",b"x");
+    Assert(!one.Poll());Assert(one.Error.Contains("match"));AssertEq(one.Generation,1);
+    AssertEq(x,one.Current[0].surfaces.Get(0).xyuv.Get(4));
+    Overwrite("First.json",next);
+    Assert(one.Poll()&&twin.Poll());Assert(!two.Poll()&&two.Error=="");
+    const y=one.Current[0].surfaces.Get(0).xyuv.Get(4);
+    AssertEq(y,twin.Current[0].surfaces.Get(0).xyuv.Get(4));Assert(Math.Abs(x-53.25)<0.00001&&Math.Abs(y-54.0)<0.00001);
+    Assert(Math.Abs(one.Current[0].time-0.5)<0.00001);AssertEq(two.Current[0].surfaces.Get(0).xyuv.Get(4),x);
+    AssertEq(two.Generation,1);
+    Emit("Second",b,false);
+    Assert(!two.Poll()&&two.Error=="format disabled");AssertEq(two.Generation,1);
+    Emit("Second",b,true);Assert(two.Poll());AssertEq(two.Generation,2);
+    AssertEq(two.Current[0].surfaces.Get(0).xyuv.Get(4),y);
+    Emit("First",a.Replace("Flap","Hover"),true);
+    Assert(!one.Poll()&&one.Error.Contains("clip"));AssertEq(one.Generation,2);
+    AssertEq(one.Current[0].surfaces.Get(0).xyuv.Get(4),y);Assert(one.Tick(1));
+    const marker=Sys.FsReadByteBuf("Second.openspine-hot.json").AsString();
+    Overwrite("Second.openspine-hot.json",marker.Replace("Second.SPX","Third.SPX").AsBytes());
+    Assert(!two.Poll()&&two.Error.Contains("source changed"));
+    Overwrite("Second.openspine-hot.json",b"x");
+    Assert(!two.Poll()&&two.Error.Contains("commit marker"));AssertEq(two.Generation,2);
+    Overwrite("Second.openspine-hot.json",marker.AsBytes());
+    Assert(!two.Poll()&&two.Error=="");
+    one.Close();two.Close();twin.Close();
+    Io.Println("BlackEngine-Spine2D JSON + bytes at 30 ticks, vertex 1 x "+ToString(x)+" -> "+ToString(y));
+}

@@ -1,0 +1,78 @@
+import FileSystem;
+import "../src/HotPublish.wang" as Pub;
+import "../src/HotConfig.wang" as Config;
+import "../runtime/src/Project.wang" as P;
+import "../src/SpineBinary.wang" as Bin;
+import "../src/Interchange.wang" as Exchange;
+fn Target(stem:string,j:bool,b:bool)->Config.Target{
+    return new Config.Target{RawStem:stem,Stem:stem,JsonEnabled:j,BinaryEnabled:b};
+}
+fn Temp(name:string)->string{
+    const p=Config.Normalize(FileSystem.temp_dir(name)+"/T.spx").AsBytes();
+    return p.Slice(0,p.Len()-6).AsString();
+}
+fn Clean(dir:string){
+    FileSystem.grant("delete");FileSystem.remove_all(dir);FileSystem.revoke("delete");
+}
+fn Read(path:string)->bytes{return FileSystem.read_byte_buf_limited(path,1048576).data;}
+fn Source(name:string)->string{
+    const m=P.NewSample();m.Bones[1].Name=name;return P.Encode(m);
+}
+@Test
+fn PortableOutputsAndToggle(){
+    const d=Temp("hot-pub");const owner=d+"/Bird.spx";const stem=d+"/Hero";
+    const mark=stem+".openspine-hot.json";const j=stem+".json";const b=stem+".bytes";
+    const both=Target(stem,true,true);const initial=Source("Wing");const next=Source("Tip");
+    const created=Pub.Publish(owner,initial,[both]);AssertEq(created.Error,"");
+    AssertEq(Json.AsI64(Json.Get(Json.Parse(created.Text),"changed")),1);
+    const model=P.Decode(initial);Assert(model.Ok);
+    AssertEq(Read(j).AsString(),Exchange.ExportSpineJson(model.Value));
+    const encoded=Bin.EncodeForPath(model.Value,"4.3.26","Hero.bytes");
+    Assert(encoded.Ok);AssertEq(Read(b),encoded.Data);
+    const meta=Json.Parse(Read(mark).AsString());
+    AssertEq(Json.AsString(Json.Get(meta,"binarySha256")),Crypto.Sha256Hex(Crypto.HexEncode(Read(b))));
+    const same=Pub.Publish(owner,initial,[both]);AssertEq(same.Error,"");
+    AssertEq(Json.AsI64(Json.Get(Json.Parse(same.Text),"changed")),0);
+    AssertEq(Pub.Publish(owner,next,[Target(stem,true,false)]).Error,"");
+    AssertEq(Read(b),encoded.Data);Assert(Read(j).AsString().Contains("Tip"));
+    Assert(!Json.AsBool(Json.Get(Json.Parse(Read(mark).AsString()),"binaryEnabled")));
+    AssertEq(Pub.Publish(owner,next,[both]).Error,"");
+    const back=Bin.Decode(Read(b),"Bird");Assert(back.Ok);AssertEq(back.Value.Bones[1].Name,"Tip");
+    AssertEq(Pub.Publish(owner,next,[Target(stem,false,false)]).Error,"");
+    Clean(d);
+}
+@Test
+fn GuardedMultipleTargets(){
+    const d=Temp("hot-two");const owner=d+"/Hero.spx";const source=Source("Wing");
+    const a=Target(d+"/First",true,false);const b=Target(d+"/Second",false,true);
+    AssertEq(Pub.Publish(owner,source,[a,b]).Error,"");
+    const first=Read(a.Stem+".json");Assert(first.Len()>0);
+    Assert(!FileSystem.exists(a.Stem+".bytes")&&!FileSystem.exists(b.Stem+".json"));
+    Assert(Pub.Publish(d+"/Other.spx",source,[a]).Error!="");
+    const lock=Sys.FsLockExclusive(a.Stem+".openspine-hot.lock");Assert(Json.AsBool(Json.Get(lock,"ok")));
+    Assert(Pub.Publish(owner,source,[a]).Error!="");Sys.FsUnlock(Json.AsI64(Json.Get(lock,"value")));
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteTextAtomic(b.Stem+".bytes","user edit"),"ok")));
+    Assert(Pub.Publish(owner,Source("Changed"),[a,b]).Error!="");AssertEq(Read(a.Stem+".json"),first);
+    AssertEq(Read(b.Stem+".bytes").AsString(),"user edit");
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteTextNewAtomic(d+"/Foreign.json","preserve me"),"ok")));
+    Assert(Pub.Publish(owner,source,[Target(d+"/Foreign",true,false)]).Error!="");
+    AssertEq(Read(d+"/Foreign.json").AsString(),"preserve me");
+    Assert(Pub.Publish(owner,source,[a,a]).Error!="");
+    Assert(Pub.Publish(owner,source,[Target("../Outside",true,false)]).Error!="");Clean(d);
+}
+@Test
+fn NoImplicitAdoptionAfterOwnershipLoss(){
+    const d=Temp("hot-owner");const owner=d+"/Hero.spx";const source=Source("Wing");
+    const t=Target(d+"/Rig",true,false);const path=t.Stem+".openspine-hot.json";
+    AssertEq(Pub.Publish(owner,source,[t]).Error,"");
+    const original=Read(t.Stem+".json");const existing=Read(path);
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteTextAtomic(path,r#"{"schema":"openspine-hot/v1"}"#),"ok")));
+    Assert(Pub.Publish(owner,Source("Edited"),[t]).Error!="");
+    FileSystem.grant("delete");FileSystem.remove(path);FileSystem.revoke("delete");
+    Assert(Pub.Publish(owner,source,[t]).Error!="");Assert(!FileSystem.exists(path));
+    AssertEq(Read(t.Stem+".json"),original);
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufNewAtomic(path,existing),"ok")));
+    AssertEq(Pub.Publish(owner,Source("Edited"),[t]).Error,"");
+    Assert(Read(t.Stem+".json").AsString().Contains("Edited"));
+    Clean(d);
+}

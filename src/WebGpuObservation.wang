@@ -1,0 +1,245 @@
+// Snapshot one unmasked mesh. The browser gets only GPU-ready buffers
+// and presentation data. Never pass project contents or paths to the host.
+import BaseEnc;
+import Binary;
+import FileSystem;
+import Image;
+import Utf8;
+import "../runtime/src/Project.wang" as P;
+import "../runtime/src/Skinning.wang" as Skin;
+import "../runtime/src/Geometry.wang" as Geometry;
+import "../runtime/src/ColorSpace.wang" as Space;
+import "./SceneTextures.wang" as Scene;
+import "./PngPreview.wang" as Preview;
+import "./ArtPng.wang" as Art;
+import "./VerifiedImage.wang" as Verified;
+import "./Edit.wang" as Edit;
+
+class Projection {
+    X:float64;Y:float64;Scale:float64;
+    fn Vertex(out:bytes,index:int32,x:float64,y:float64,u:float64,v:float64){
+        const off=index*16;
+        Binary.write_le(out,off,4,Math.Float32ToBits(((x-self.X)*self.Scale) as float32) as int64);
+        Binary.write_le(out,off+4,4,Math.Float32ToBits(((y-self.Y)*self.Scale) as float32) as int64);
+        Binary.write_le(out,off+8,4,Math.Float32ToBits(u as float32) as int64);
+        Binary.write_le(out,off+12,4,Math.Float32ToBits(v as float32) as int64);
+    }
+}
+
+fn View(points:[Skin.Point2])->Projection{
+    var x0=points[0].X;var x1=x0;var y0=points[0].Y;var y1=y0;
+    for i in 1..points.Len(){
+        const p=points[i];x0=Math.Min(x0,p.X);x1=Math.Max(x1,p.X);
+        y0=Math.Min(y0,p.Y);y1=Math.Max(y1,p.Y);
+    }
+    return new Projection{X:(x0+x1)/2.0,Y:(y0+y1)/2.0,Scale:1.84/Math.Max(0.000001,Math.Max(x1-x0,y1-y0))};
+}
+
+fn Header()->string{
+    return r#"<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OpenSpine · Mesh inspection</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#0d1119;color:#e7edf7;font:15px/1.5 system-ui,sans-serif}
+main{display:grid;grid-template-columns:minmax(0,1fr) minmax(275px,31%);gap:26px;max-width:1220px;margin:auto;padding:clamp(14px,3vw,42px)}
+header{grid-column:1/-1;border-bottom:1px solid #293449;padding-bottom:16px;display:flex;align-items:center;gap:14px}
+strong{font-size:19px;letter-spacing:-.4px} header span{border-left:1px solid #46516a;padding-left:14px;color:#a2b1cb}
+canvas{width:100%;display:block;aspect-ratio:1;border-radius:12px;cursor:crosshair;background:#171f2b}
+section{min-width:0} small{display:block;letter-spacing:.13em;font-size:11px;color:#67dfd2;font-weight:700}
+h1{font-size:24px;line-height:1.2;overflow-wrap:anywhere;margin:7px 0}
+p,summary{color:#a2b1cb;overflow-wrap:anywhere}
+label{display:flex;align-items:center;gap:10px;cursor:pointer;padding:14px 0;border-block:1px solid #293449}
+input{accent-color:#61e4d2;width:18px;height:18px;margin:0}
+output,pre{display:block;font:13px/1.55 ui-monospace,monospace;overflow-wrap:anywhere;white-space:pre-wrap}
+output{color:#e3eefa;margin:18px 0} #state{color:#67dfd2} #state.error{color:#ff937f}
+summary{cursor:pointer} pre{color:#b2c0d6}
+@media(max-width:720px){main{grid-template-columns:1fr;gap:16px}header span{font-size:12px}}
+</style></head><body>
+<main>
+<header><strong>OpenSpine</strong><span>Mesh inspection</span></header>
+<canvas id="view" width="768" height="768" aria-label="Selected mesh on a dark matte"></canvas>
+<section><small>ISOLATED MESH</small><h1 id="mesh"></h1>
+<p id="pose"></p><p id="stats"></p>
+<label><input id="wire" type="checkbox" checked disabled>Show wireframe</label>
+<p id="state" role="status">Waiting for WebGPU…</p>
+<output id="pixel">Move the pointer over the mesh to inspect a pixel.</output>
+<details><summary>Readback receipt</summary><pre id="receipt"></pre></details>
+</section></main>
+<script type="application/json" id="snapshot">"#;
+}
+
+fn Host()->string{
+    return r#"</script>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const data=JSON.parse($('snapshot').textContent);
+const {rgba,faces,lines,...meta}=data;
+const view=$('view'),wire=$('wire'),state=$('state'),size=view.width;
+const bytes=s=>Uint8Array.fromBase64?Uint8Array.fromBase64(s):Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+const format=meta.linear?'rgba8unorm-srgb':'rgba8unorm';
+$('mesh').textContent=meta.mesh;
+$('pose').textContent=(meta.clip==='-'?'Setup':meta.clip+' · '+meta.time+' s')+'  /  '+(meta.linear?'Linear':'Gamma');
+$('stats').textContent=meta.vertices+' vertices · '+meta.triangles+' triangles · '+meta.width+' × '+meta.height+' px';
+let pixels,failed=false;
+function fail(reason){
+  failed=true; wire.disabled=true; pixels=null;
+  state.className='error';state.textContent='WebGPU unavailable · '+String(reason);
+  $('receipt').textContent=JSON.stringify({ok:false,reason:String(reason),...meta},null,2);
+}
+view.onpointermove=e=>{
+  if(!pixels)return;
+  const box=view.getBoundingClientRect(),x=Math.floor((e.clientX-box.left)*size/box.width),y=Math.floor((e.clientY-box.top)*size/box.height);
+  if(x>=0&&y>=0&&x<size&&y<size)$('pixel').textContent=x+', '+y+'  RGBA '+pixels.slice((y*size+x)*4,(y*size+x)*4+4).join(' ');
+};
+async function launch(){
+  if(!navigator.gpu||!isSecureContext)throw Error('Requires a WebGPU browser and a secure origin such as localhost.');
+  const adapter=await navigator.gpu.requestAdapter();
+  if(!adapter)throw Error('No WebGPU adapter.');
+  const device=await adapter.requestDevice(),q=device.queue,ctx=view.getContext('webgpu');
+  if(!ctx)throw Error('No WebGPU canvas.');
+  device.lost.then(info=>fail(info.message||'Device lost'));
+  device.onuncapturederror=e=>fail(e.error.message);
+  device.pushErrorScope('validation');
+  ctx.configure({device,format:'rgba8unorm',viewFormats:meta.linear?[format]:[],usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.COPY_SRC,alphaMode:'opaque'});
+  const extent=[meta.width,meta.height];
+  const image=device.createTexture({format,size:extent,usage:GPUTextureUsage.COPY_DST|GPUTextureUsage.TEXTURE_BINDING});
+  q.writeTexture({texture:image},bytes(rgba),{bytesPerRow:meta.width*4},extent);
+  const shader=device.createShaderModule({code:`
+    struct Vertex { @builtin(position) p:vec4f, @location(0) uv:vec2f }
+    @vertex fn vertex(@location(0) pos:vec4f)->Vertex {
+      return Vertex(vec4f(pos.xy,0,1),pos.zw);
+    }
+    @group(0) @binding(0) var page:texture_2d<f32>;
+    @group(0) @binding(1) var filterSampler:sampler;
+    @fragment fn color(v:Vertex)->@location(0) vec4f {return textureSample(page,filterSampler,v.uv);}
+    @fragment fn edge(v:Vertex)->@location(0) vec4f {return vec4f(0.22,0.92,0.87,0.85);}
+  `});
+  const blend={color:{srcFactor:'src-alpha',dstFactor:'one-minus-src-alpha'},alpha:{srcFactor:'one',dstFactor:'one-minus-src-alpha'}};
+  function batch(encoded,topology,entryPoint){
+    const src=bytes(encoded);
+    const buffer=device.createBuffer({size:src.length,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.VERTEX});
+    q.writeBuffer(buffer,0,src);
+    const pipeline=device.createRenderPipeline({layout:'auto',primitive:{topology},
+      vertex:{module:shader,entryPoint:'vertex',buffers:[{arrayStride:16,attributes:[{shaderLocation:0,offset:0,format:'float32x4'}]}]},
+      fragment:{module:shader,entryPoint,targets:[{format,blend}]}});
+    return {pipeline,buffer,count:src.length/16};
+  }
+  const fill=batch(faces,'triangle-list','color'),edges=batch(lines,'line-list','edge');
+  const group=device.createBindGroup({layout:fill.pipeline.getBindGroupLayout(0),entries:[
+    {binding:0,resource:image.createView()},{binding:1,resource:device.createSampler({minFilter:'linear',magFilter:'linear'})}
+  ]});
+  const staging=device.createBuffer({size:size*size*4,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ});
+  const invalid=await device.popErrorScope();if(invalid)throw invalid.message;
+  async function draw(){
+    wire.disabled=true;pixels=null;state.textContent='Reading pixels…';$('receipt').textContent='';
+    device.pushErrorScope('validation');
+    const target=ctx.getCurrentTexture(),cmd=device.createCommandEncoder();
+    const pass=cmd.beginRenderPass({colorAttachments:[{view:target.createView({format}),loadOp:'clear',storeOp:'store',clearValue:meta.clear}]});
+    for(const item of wire.checked?[fill,edges]:[fill]){
+      pass.setPipeline(item.pipeline);pass.setVertexBuffer(0,item.buffer);
+      if(item===fill)pass.setBindGroup(0,group);
+      pass.draw(item.count);
+    }
+    pass.end();
+    cmd.copyTextureToBuffer({texture:target},{buffer:staging,bytesPerRow:size*4},[size,size]);
+    q.submit([cmd.finish()]);
+    const invalid=await device.popErrorScope();if(invalid)throw invalid.message;
+    await staging.mapAsync(GPUMapMode.READ);
+    const raw=new Uint8Array(staging.getMappedRange()).slice();staging.unmap();
+    if(raw.length!==size*size*4||raw[3]!==255||Math.abs(raw[0]-23)>1||Math.abs(raw[1]-31)>1||Math.abs(raw[2]-43)>1)
+      throw Error('GPU readback did not match the matte pixel.');
+    const hash=await crypto.subtle.digest('SHA-256',raw);
+    if(failed)return;
+    pixels=raw;
+    const rgbaSha256=Array.from(new Uint8Array(hash),n=>n.toString(16).padStart(2,'0')).join('');
+    const fallback=adapter.info?.isFallbackAdapter??adapter.isFallbackAdapter??null;
+    $('receipt').textContent=JSON.stringify({...meta,ok:true,backend:'webgpu',fallback,wire:wire.checked,
+      rgbaSha256,readbackBytes:raw.length,renderSize:size,drawTriangles:fill.count/3},null,2);
+    state.textContent='WebGPU · '+(fallback?'fallback adapter · ':'')+size+' × '+size+' read back';
+    wire.disabled=false;
+  }
+  wire.onchange=()=>draw().catch(fail);
+  await draw();
+}
+launch().catch(fail);
+</script></body></html>"#;
+}
+
+fn Matte(linear:bool)->json{
+    const clear=Json.Array();
+    for b in [23,31,43]{
+        var value=(b as float64)/255.0;if(linear){value=Space.Decode(value);}
+        Json.Push(clear,Json.FromF64(value));
+    }
+    Json.Push(clear,Json.FromF64(1.0));return clear;
+}
+
+pub fn Export(path:string,output:string,digest:string,mesh:string,clip:string,time:float64)->string{
+    if(!path.EndsWith(".spx")||path.AsBytes().Len()>4096||!output.EndsWith(".html")||output.AsBytes().Len()>4096||
+       digest.AsBytes().Len()!=64||mesh==""){return "Expected SPX, new HTML, source SHA-256 and mesh ID";}
+    if(FileSystem.exists(output)){return "Observation destination already exists";}
+    const source=FileSystem.read_byte_buf_limited(path,1048576);
+    if(!source.ok||Utf8.first_error(source.data)>=0){return "Invalid SPX source";}
+    const text=source.data.AsString();if(Crypto.Sha256(text)!=digest){return "Stale SPX SHA-256";}
+    const parsed=P.Decode(text);if(!parsed.Ok){return parsed.Error;}
+    const m=parsed.Value;const index=Edit.FindMesh(m,mesh);if(index<0){return "Unknown mesh ID";}
+    if((Math.Float64ToBits(time)/4503599627370496)%2048==2047||time<0.0){return "Invalid time";}
+    var c= -1;
+    if(clip=="-"){if(time!=0.0){return "Setup pose requires time 0";}}
+    else{c=Edit.FindClip(m,clip);if(c<0||time>m.Clips[c].Duration){return "Invalid clip or time";}}
+    const slot=m.Meshes[index];
+    const points=Skin.TransformMeshDeformed(P.Evaluate(m,c,time),slot,P.SampleDeform(m,mesh,c,time));
+    if(!points.Ok||points.Points.Len()<3){return "Invalid target geometry";}
+    const mapped=Geometry.AtlasFaces(m,mesh,Geometry.MeshFaces(slot,points));
+    if(mapped.Len()<3||mapped.Len()>30720||mapped.Len()%3!=0){return "Empty or over-budget target geometry";}
+    const view=View(points.Points);
+    // A small SPX may repeat overlapping triangles thousands of times.
+    // Bound projected fragment work before loading its texture.
+    const scale=view.Scale*384.0;var work=0.0;
+    for j in 0..mapped.Len()/3{
+        const a=mapped[3*j];const b=mapped[3*j+1];const d=mapped[3*j+2];
+        const width=Math.Max(a.X,Math.Max(b.X,d.X))-Math.Min(a.X,Math.Min(b.X,d.X));
+        const height=Math.Max(a.Y,Math.Max(b.Y,d.Y))-Math.Min(a.Y,Math.Min(b.Y,d.Y));
+        work+=Math.Ceil(width*scale+1.0)*Math.Ceil(height*scale+1.0);
+        if(work>16777216.0){return "WebGPU fragment work limit";}
+    }
+    const faces=Bytes.New(mapped.Len()*16);
+    for i in 0..mapped.Len(){const p=mapped[i];view.Vertex(faces,i,p.X,p.Y,p.U,p.V);}
+    const lines=Bytes.New(slot.Indices.Len()*32);
+    for i in 0..slot.Indices.Len(){
+        const a=points.Points[slot.Indices[i]];const b=points.Points[slot.Indices[i-i%3+(i+1)%3]];
+        view.Vertex(lines,i*2,a.X,a.Y,0.0,0.0);view.Vertex(lines,i*2+1,b.X,b.Y,0.0,0.0);
+    }
+    if(!Verified.ValidPath(slot.AssetPath)){return "Invalid texture path";}
+    const png=Preview.Read(path,slot.AssetPath);if(!png.Ok){return png.Error;}
+    const crop=Scene.TextureCrop(m,mesh,png.Width,png.Height);
+    if(!crop.Ok||png.Width*png.Height>4194304){return "Invalid atlas crop or PNG exceeds four megapixels";}
+    var input=Art.View(png.Data);if(input.Len()==0){input=png.Data;}
+    const page=Image.DecodePngRgba8(input,4194304,8388608,500000000);if(!page.Ok){return page.Error;}
+    // Cropping avoids sampling adjacent sprites or embedding unrelated pages.
+    var rgba=page.Data;
+    if(crop.Width!=page.Width||crop.Height!=page.Height){
+        const image=Image.CropRgba8(page.Data,page.Width,page.Height,crop.X as int32,crop.Y as int32,
+            crop.Width as int32,crop.Height as int32,4194304,16777216);
+        if(!image.Ok){return image.Error;}rgba=image.Data;
+    }
+    const doc=Json.Object();
+    Json.Set(doc,"schema",Json.FromString("openspine-webgpu/v1"));Json.Set(doc,"sourceSha256",Json.FromString(digest));
+    Json.Set(doc,"textureSha256",Json.FromString(Crypto.Sha256Hex(Crypto.HexEncode(png.Data))));
+    Json.Set(doc,"mesh",Json.FromString(mesh));Json.Set(doc,"clip",Json.FromString(clip));Json.Set(doc,"time",Json.FromF64(time));
+    Json.Set(doc,"vertices",Json.FromI64(points.Points.Len()));Json.Set(doc,"triangles",Json.FromI64(slot.Indices.Len()/3));
+    Json.Set(doc,"width",Json.FromI64(crop.Width));Json.Set(doc,"height",Json.FromI64(crop.Height));
+    Json.Set(doc,"linear",Json.FromBool(m.Linear));Json.Set(doc,"clear",Matte(m.Linear));
+    // Escape raw-text script termination before appending bounded Base64 data.
+    const meta=Json.Stringify(doc).Replace("<","\\u003c").AsBytes();
+    const codec=BaseEnc.base64(true);
+    const payload=meta.Slice(0,meta.Len()-1).AsString()+r#","lines":""#+codec.encode(lines)+
+        r#"","faces":""#+codec.encode(faces)+r#"","rgba":""#+codec.encode(rgba)+r#""}"#;
+    const html=Header()+payload+Host();
+    if(!Json.AsBool(Json.Get(Sys.FsWriteTextNewAtomic(output,html),"ok"))){return "Observation publication refused";}
+    return "";
+}

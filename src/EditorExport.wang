@@ -1,0 +1,149 @@
+// Desktop draft for a single SPX sidecar. Resolved stems are for publication
+// only. Editing and saving always use the original project-relative strings.
+import FileSystem;
+import "./EditorState.wang" as Editor;
+import "./HotPublish.wang" as Publish;
+import "../runtime/src/Project.wang" as Project;
+import "./HotConfig.wang" as Config;
+
+fn Snapshot(path:string)->string{
+    const file=path+".export.json";
+    if(!FileSystem.exists(file)){return "missing";}
+    const read=FileSystem.read_byte_buf_limited(file,65536);
+    if(!read.ok){return "";}
+    return Crypto.Sha256(read.data.AsString());
+}
+fn InitialStem(path:string)->string{
+    const data=path.AsBytes();var begin=0;
+    for i in 0..data.Len(){if(data[i]==47||data[i]==92){begin=i+1;}}
+    if(begin>=data.Len()-4){return "Rig.spine-data";}
+    return data.Slice(begin,data.Len()-4).AsString()+".spine-data";
+}
+pub class Panel {
+    Active:bool;Ready:bool;Enabled:bool;Editing:bool;
+    Path:string;Source:string;Message:string;Index:int32;
+    Rows:[Config.Target];
+    // Consent to publish unsaved work is per window and bound to the reviewed settings.
+    DraftPreview:bool;PreviewEdits:bool;PreviewSource:string;PreviewPath:string;
+    Seen:int64;Due:int64;Armed:bool;Reviewed:[Config.Target];
+
+    pub fn Step(path:string,state:Editor.State,now:int64)->bool{
+        if(!self.PreviewEdits){return false;}
+        if(!self.Armed||self.Seen!=state.EditRevision){
+            if(self.Armed||state.Dirty){self.Due=now+350;}
+            self.Seen=state.EditRevision;self.Armed=true;
+        }
+        if(state.LastSavedEdit==self.Seen){self.Due=0;}
+        if(self.Due==0||now<self.Due||self.Active||!state.CanAgentBatch()){return false;}
+        self.Due=0;
+        if(path!=self.PreviewPath||Snapshot(path)!=self.PreviewSource||FileSystem.exists(path+".session")){
+            self.PreviewEdits=false;
+            state.ReportStatus("Preview paused. Review export settings and live session.");
+            return true;
+        }
+        // Publish only the exact targets reviewed in this window.
+        const problem=Publish.Publish(Config.Normalize(path),Project.Encode(state.Model),self.Reviewed).Error;
+        if(problem!=""){state.ReportStatus("Preview export failed: "+problem);}
+        else if(state.Dirty){state.ReportStatus("Exported preview. SPX still has unsaved edits.");}
+        else{state.ReportStatus("Exported preview.");}
+        return true;
+    }
+
+    pub fn Open(path:string){
+        self.Active=true;self.Ready=false;self.Editing=false;self.Enabled=false;
+        self.Path=path.AsBytes().AsString();self.Rows=[];self.Index=0;self.Message="";
+        if(!path.EndsWith(".spx")||path.AsBytes().Len()>4084){
+            self.Message="Select a project with a .spx path first.";return;
+        }
+        self.Source=Snapshot(path);
+        self.DraftPreview=self.PreviewEdits&&path==self.PreviewPath&&self.PreviewSource==self.Source;
+        const config=Config.Read(path);
+        if(config.Error!=""){self.Message=config.Error.AsBytes().AsString();return;}
+        if(self.Source==""||Snapshot(path)!=self.Source){
+            self.Message="Settings changed while loading. Reload to check them.";return;
+        }
+        self.Enabled=config.Enabled;
+        for i in 0..config.Targets.Len(){
+            const row=config.Targets[i];
+            self.Rows.Push(new Config.Target{Stem:row.RawStem.AsBytes().AsString(),RawStem:"",
+                JsonEnabled:row.JsonEnabled,BinaryEnabled:row.BinaryEnabled});
+        }
+        if(!config.Present){
+            self.Rows.Push(new Config.Target{Stem:InitialStem(path),RawStem:"",JsonEnabled:true,BinaryEnabled:false});
+        }
+        if(self.Rows.Len()<1||self.Rows.Len()>8){
+            self.Message="Expected one to eight targets.";return;
+        }
+        self.Ready=true;
+    }
+    pub fn Close(){self.Active=false;self.Ready=false;self.Editing=false;self.Rows=[];}
+    pub fn BeginField()->bool{
+        if(!self.Ready){return false;}
+        if(self.Rows[self.Index].Stem.AsBytes().Len()>512){
+            self.Message="Edit paths over 512 bytes in the settings file.";return false;
+        }
+        self.Editing=true;return true;
+    }
+    pub fn EndField(){self.Editing=false;}
+    pub fn EditField(value:string){
+        if(!self.Editing||!self.Ready||value.AsBytes().Len()>512){return;}
+        self.Rows[self.Index].Stem=value.AsBytes().AsString();self.Message="";
+    }
+    pub fn Change(id:string){
+        if(!self.Active||!self.Ready){return;}
+        self.Message="";self.Editing=false;
+        const row=self.Rows[self.Index];
+        if(id=="exportEnabled"){self.Enabled=!self.Enabled;}
+        else if(id=="exportPreview"){self.DraftPreview=!self.DraftPreview;}
+        else if(id=="exportJson"){row.JsonEnabled=!row.JsonEnabled;}
+        else if(id=="exportBinary"){row.BinaryEnabled=!row.BinaryEnabled;}
+        else if(id=="exportPrevious"&&self.Index>0){self.Index-=1;}
+        else if(id=="exportNext"&&self.Index+1<self.Rows.Len()){self.Index+=1;}
+        else if(id=="exportAdd"&&self.Rows.Len()<8){
+            self.Rows.Push(new Config.Target{Stem:"",RawStem:"",JsonEnabled:true,BinaryEnabled:false});
+            self.Index=self.Rows.Len()-1;self.Editing=true;
+        }else if(id=="exportRemove"&&self.Rows.Len()>1){
+            var kept:[Config.Target]=[];
+            for i in 0..self.Rows.Len(){
+                if(i==self.Index){continue;}
+                const item=self.Rows[i];
+                kept.Push(new Config.Target{Stem:item.Stem.AsBytes().AsString(),RawStem:"",
+                    JsonEnabled:item.JsonEnabled,BinaryEnabled:item.BinaryEnabled});
+            }
+            self.Rows=kept;if(self.Index>=kept.Len()){self.Index-=1;}
+            self.Message="Target removed from draft. Existing files are kept.";
+        }
+    }
+    pub fn Apply(path:string)->bool{
+        if(!self.Active||!self.Ready){return false;}
+        self.Editing=false;
+        if(path!=self.Path||self.Source!=Snapshot(path)){
+            self.Message="Settings changed outside this window. Reload before applying.";return false;
+        }
+        for i in 0..self.Rows.Len(){
+            if(self.Rows[i].Stem.Trim()==""){self.Index=i;self.Message="Enter an output stem for this target.";return false;}
+        }
+        const error=Config.Write(path,self.Enabled,self.Rows);
+        if(error!=""){self.Message=error.AsBytes().AsString();return false;}
+        self.PreviewSource=Snapshot(path);self.PreviewPath=path.AsBytes().AsString();
+        self.PreviewEdits=self.Enabled&&self.DraftPreview&&self.PreviewSource!="";
+        self.Reviewed=[];var selected=false;
+        if(self.PreviewEdits){
+            for i in 0..self.Rows.Len(){
+                const item=self.Rows[i];
+                const dest=Config.ResolveStem(Config.Normalize(path),item.Stem);
+                if(dest==""){self.PreviewEdits=false;break;}
+                if(item.JsonEnabled||item.BinaryEnabled){selected=true;}
+                self.Reviewed.Push(new Config.Target{Stem:dest,RawStem:item.Stem.AsBytes().AsString(),
+                    JsonEnabled:item.JsonEnabled,BinaryEnabled:item.BinaryEnabled});
+            }
+        }
+        self.PreviewEdits=self.PreviewEdits&&selected;
+        self.Armed=false;self.Due=0;
+        self.Close();return true;
+    }
+}
+pub fn Create()->Panel{
+    return new Panel{Active:false,Ready:false,Enabled:false,Editing:false,Path:"",Source:"",Message:"",Index:0,Rows:[],
+        DraftPreview:false,PreviewEdits:false,PreviewSource:"",PreviewPath:"",Seen:0,Due:0,Armed:false,Reviewed:[]};
+}

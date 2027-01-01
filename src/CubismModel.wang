@@ -1,0 +1,312 @@
+// Cubism model3 manifest editing. Resolve only bounded visual references,
+// keep MOC3 opaque and leave untouched JSON tokens byte-for-byte intact.
+import "./Moc3.wang" as Geometry;
+import FileSystem;
+import JsonWire;
+import Utf8;
+import "./JsonFields.wang" as F;
+import "./ImageConvert.wang" as Still;
+import "./ArtPng.wang" as Art;
+
+pub class Result { Error:string; Text:string; }
+fn Bad(error:string)->Result{return new Result{Error:error,Text:""};}
+fn Parent(path:string)->string{
+    const b=path.AsBytes();var n=0;
+    for i in 0..b.Len(){if(b[i]==47||b[i]==92){n=i+1;}}
+    return b.Slice(0,n).AsString();
+}
+fn Label(name:string)->bool{
+    const raw=name.AsBytes();if(raw.Len()>256||name.Trim()==""){return false;}
+    for i in 0..raw.Len(){if(raw[i]<32||raw[i]==127){return false;}}
+    return true;
+}
+fn Safe(root:string,path:string)->bool{
+    if(!Label(path)||path.Contains(":")||path.Contains("\\")||path.Contains("%")){return false;}
+    const check=FileSystem.virtual_path(path);if(!check.ok||check.value!=path){return false;}
+    const parts=path.Split("/");if(parts.Len()>12){return false;}
+    var prefix=root;
+    for i in 0..parts.Len(){
+        const part=parts.Get(i);if(part==""||part.EndsWith(".")||part.EndsWith(" ")){return false;}
+        prefix+=part;const stat=Sys.FsStat(prefix,false);const v=Json.Get(stat,"value");
+        if(!Json.AsBool(Json.Get(stat,"ok"))||Json.AsBool(Json.Get(v,"is_symlink"))){return false;}
+        if(i==parts.Len()-1){return Json.AsBool(Json.Get(v,"is_file"));}
+        if(!Json.AsBool(Json.Get(v,"is_dir"))){return false;}
+        prefix+="/";
+    }
+    return false;
+}
+fn Check(s:JsonWire.Scan)->string{
+    if(!s.ok||F.Kind(s,0)!="object_start"){return "expected bounded JSON object";}
+    for i in 0..s.tokens.Len(){
+        if(F.Kind(s,i)=="key"){
+            const key=F.Text(s,i).ToLower();
+            if(key=="sound"||key=="audio"||key=="motionsync"||key=="soundfile"||key=="audiopath"){
+                return "audio references are not supported";
+            }
+        }
+    }
+    return "";
+}
+fn Named(s:JsonWire.Scan,pos:int32,groups:bool)->bool{
+    if(pos<0){return true;}
+    if(F.Kind(s,pos)!="array_start"){return false;}
+    var at=pos+1;var count=0;var names:Map<string,bool> = Map.New();
+    while(F.Kind(s,at)!="array_end"){
+        const row=F.Object(s,at,"*");const name=F.Text(s,F.FieldAt(row,"Name"));
+        if(!row.Ok||count>=256||!Label(name)||names.Has(name)){return false;}
+        names.Set(name,true);count+=1;
+        if(groups){
+            const ids=F.FieldAt(row,"Ids");
+            if(F.Text(s,F.FieldAt(row,"Target"))!="Parameter"||F.Kind(s,ids)!="array_start"){return false;}
+            var unique:Map<string,bool> = Map.New();var j=ids+1;
+            while(F.Kind(s,j)!="array_end"){
+                const id=F.Text(s,j);if(!Label(id)||unique.Has(id)){return false;}
+                unique.Set(id,true);j+=1;if(F.Kind(s,j)=="comma"){j+=1;}
+            }
+        }else if(!Label(F.Text(s,F.FieldAt(row,"Id")))){return false;}
+        at=F.Next(s,at);if(F.Kind(s,at)=="comma"){at+=1;}
+    }
+    return true;
+}
+fn Settings(s:JsonWire.Scan,root:F.Fields)->string{
+    if(!Named(s,F.FieldAt(root,"Groups"),true)){return "invalid parameter groups";}
+    if(!Named(s,F.FieldAt(root,"HitAreas"),false)){return "invalid hit areas";}
+    const at=F.FieldAt(root,"Layout");if(at<0){return "";}
+    const layout=F.Object(s,at,"width|height|x|y|center_x|center_y|top|bottom|left|right");
+    if(!layout.Ok){return "invalid Layout";}
+    for i in 0..layout.Value.Len(){
+        const field=layout.Value[i];const n=F.Numeric(s,field.Value,0.0);
+        if(!n.Ok||((field.Name=="width"||field.Name=="height")&&n.Value<=0.0)){return "invalid Layout dimensions";}
+    }
+    return "";
+}
+
+class Inventory{
+    Capture:bool;MocData:bytes;Pages:[string];
+    Root:string; Entries:json; Seen:Map<string,bool>; Total:int64; Pixels:int64; Textures:int32; Motions:int32;
+    fn Add(path:string,ext:string)->string{
+        if(!path.ToLower().EndsWith(ext)||!Safe(self.Root,path)){return "missing or unsafe "+ext+" reference";}
+        if(self.Seen.Has(path)){return "";}
+        if(Json.Len(self.Entries)>=128){return "asset count exceeded";}
+        var limit=1048576;if(ext==".moc3"){limit=8388608;}else if(ext==".png"){limit=8388608;}
+        const read=FileSystem.read_byte_buf_limited_large(self.Root+path,limit);
+        if(!read.ok||read.data.Len()==0){return "asset read failed "+ext+" "+read.kind;}
+        const raw=read.data;self.Total+=raw.Len();if(self.Total>67108864){return "asset byte budget exceeded";}
+        const row=Json.Object();Json.Set(row,"path",Json.FromString(path));Json.Set(row,"bytes",Json.FromI64(raw.Len()));
+        if(ext==".moc3"){
+            if(raw.Len()<64||raw.Slice(0,4)!=b"MOC3"||raw[4]==0||raw[5]>1){return "invalid MOC3 header";}
+            if(self.Capture){self.MocData=raw;}
+            Json.Set(row,"headerVersion",Json.FromI64(raw[4]));
+        }else if(ext==".png"){
+            var data=Art.View(raw);if(data.Len()==0){data=raw;}
+            const png=Still.DecodeStill(path,data,4194304);
+            if(!png.Ok){return "invalid texture "+png.Error;}
+            self.Pixels+=png.Width*png.Height;
+            if(self.Pixels>16777216){return "texture pixel budget exceeded";}
+            Json.Set(row,"width",Json.FromI64(png.Width));Json.Set(row,"height",Json.FromI64(png.Height));
+        }else{
+            if(Utf8.first_error(raw)>=0){return "invalid UTF-8 resource";}
+            const side=JsonWire.scan_window(raw,0,raw.Len(),1048576,24,65536);
+            const error=Check(side);if(error!=""){return error;}
+            const fields=F.Object(side,0,"*");if(!fields.Ok){return "invalid sidecar";}
+            if(ext==".motion3.json"&&(F.Raw(side,F.FieldAt(fields,"Version"))!="3"||F.Kind(side,F.FieldAt(fields,"Curves"))!="array_start")){
+                return "expected motion3 curves";
+            }
+        }
+        Json.Set(row,"sha256",Json.FromString(Crypto.Sha256Hex(Crypto.HexEncode(raw))));
+        self.Seen.Set(path,true);Json.Push(self.Entries,row);return "";
+    }
+    fn Array(s:JsonWire.Scan,pos:int32,ext:string)->string{
+        if(F.Kind(s,pos)!="array_start"){return "expected "+ext+" array";}
+        var at=pos+1;var names:Map<string,bool> = Map.New();
+        while(F.Kind(s,at)!="array_end"){
+            var path=F.Text(s,at);
+            if(ext==".png"){
+                if(self.Textures>=16){return "texture count exceeded";}self.Textures+=1;if(self.Capture){self.Pages.Push(path);}
+            }else{
+                const row=F.Object(s,at,"*");if(!row.Ok){return "invalid file reference";}
+                path=F.Text(s,F.FieldAt(row,"File"));
+                if(ext==".exp3.json"){
+                    const name=F.Text(s,F.FieldAt(row,"Name"));if(!Label(name)||names.Has(name)){return "invalid expression name";}
+                    names.Set(name,true);
+                }else{
+                    self.Motions+=1;if(self.Motions>256){return "motion count exceeded";}
+                    if(!Fades(s,row)){return "invalid motion fade";}
+                }
+            }
+            const error=self.Add(path,ext);if(error!=""){return error;}
+            at=F.Next(s,at);if(F.Kind(s,at)=="comma"){at+=1;}
+        }
+        return "";
+    }
+    fn Gather(s:JsonWire.Scan,refs:F.Fields)->string{
+        const moc=self.Add(F.Text(s,F.FieldAt(refs,"Moc")),".moc3");if(moc!=""){return moc;}
+        const textures=self.Array(s,F.FieldAt(refs,"Textures"),".png");if(textures!=""){return textures;}
+        if(self.Textures==0){return "empty texture array";}
+        const names=["Physics","Pose","UserData","DisplayInfo"];
+        const types=[".physics3.json",".pose3.json",".userdata3.json",".cdi3.json"];
+        for i in 0..names.Len(){
+            const at=F.FieldAt(refs,names[i]);
+            if(at>=0){const err=self.Add(F.Text(s,at),types[i]);if(err!=""){return err;}}
+        }
+        const ex=F.FieldAt(refs,"Expressions");
+        if(ex>=0){const err=self.Array(s,ex,".exp3.json");if(err!=""){return err;}}
+        const mo=F.FieldAt(refs,"Motions");
+        if(mo>=0){
+            const groups=F.Object(s,mo,"*");if(!groups.Ok){return "invalid motion groups";}
+            for i in 0..groups.Value.Len(){
+                if(!Label(groups.Value[i].Name)){return "empty motion name";}
+                const err=self.Array(s,groups.Value[i].Value,".motion3.json");if(err!=""){return err;}
+            }
+        }
+        return "";
+    }
+}
+fn Fades(s:JsonWire.Scan,row:F.Fields)->bool{
+    for name in ["FadeInTime","FadeOutTime"]{
+        const n=F.Numeric(s,F.FieldAt(row,name),0.0);if(!n.Ok||n.Value<0.0){return false;}
+    }
+    return true;
+}
+
+// Edit only the selected value window. Preserve unknown fields, float
+// spelling, UTF-8 and whitespace elsewhere, including the final newline.
+fn Put(text:string,key:string,value:string)->string{
+    const b=text.AsBytes();const s=JsonWire.scan_window(b,0,b.Len(),262144,24,32768);
+    if(!s.ok){return "";}
+    const obj=F.Object(s,0,"*");if(!obj.Ok){return "";}
+    const at=F.FieldAt(obj,key);
+    if(at>=0){
+        const start=s.tokens.Get(at).start;const stop=s.tokens.Get(F.Next(s,at)-1).end;
+        return b.Slice(0,start).AsString()+value+b.Slice(stop,b.Len()).AsString();
+    }
+    const stop=s.tokens.Get(F.Next(s,0)-1).start;
+    var add=Json.Stringify(Json.FromString(key))+":"+value;
+    if(obj.Value.Len()>0){add=","+add;}
+    return b.Slice(0,stop).AsString()+add+b.Slice(stop,b.Len()).AsString();
+}
+fn Patch(source:bytes,s:JsonWire.Scan,refs:F.Fields,request:string,hash:string,packageHash:string,replacement:Inventory)->Result{
+    const file=FileSystem.read_byte_buf_limited(request,65536);
+    if(!file.ok||Utf8.first_error(file.data)>=0){return Bad("expected UTF-8 Cubism edit request");}
+    const edit=JsonWire.scan_window(file.data,0,file.data.Len(),65536,12,8192);
+    const error=Check(edit);if(error!=""){return Bad(error);}
+    const r=F.Object(edit,0,"schema|expectedSourceSha256|expectedPackageSha256|Groups|HitAreas|Layout|motion|moc");
+    if(!r.Ok||F.Text(edit,F.FieldAt(r,"schema"))!="openspine-cubism-edit/v1"){return Bad("Cubism edit schema or fields");}
+    if(F.Text(edit,F.FieldAt(r,"expectedSourceSha256"))!=hash||F.Text(edit,F.FieldAt(r,"expectedPackageSha256"))!=packageHash){
+        return Bad("stale Cubism package or source");
+    }
+    const settings=Settings(edit,r);if(settings!=""){return Bad(settings);}
+    var text=source.AsString();const motion=F.FieldAt(r,"motion");
+    if(motion>=0){
+        const f=F.Object(edit,motion,"group|index|FadeInTime|FadeOutTime");
+        const index=F.Numeric(edit,F.FieldAt(f,"index"),-1.0);
+        const ordinal=index.Value as int32;
+        if(!f.Ok||!Fades(edit,f)||!index.Ok||index.Value!=(ordinal as float64)||ordinal<0||ordinal>=256||
+            (F.FieldAt(f,"FadeInTime")<0&&F.FieldAt(f,"FadeOutTime")<0)){return Bad("invalid motion edit");}
+        const groups=F.Object(s,F.FieldAt(refs,"Motions"),"*");
+        const group=F.FieldAt(groups,F.Text(edit,F.FieldAt(f,"group")));
+        if(group<0){return Bad("unknown motion group");}
+        var at=group+1;
+        for i in 0..ordinal{
+            if(F.Kind(s,at)!="object_start"){return Bad("unknown motion index");}
+            at=F.Next(s,at);if(F.Kind(s,at)=="comma"){at+=1;}
+        }
+        if(F.Kind(s,at)!="object_start"){return Bad("unknown motion index");}
+        var row=F.RawSubtree(s,at);
+        for key in ["FadeInTime","FadeOutTime"]{
+            const p=F.FieldAt(f,key);if(p>=0){row=Put(row,key,F.Raw(edit,p));}
+        }
+        const start=s.tokens.Get(at).start;const end=s.tokens.Get(F.Next(s,at)-1).end;
+        text=source.Slice(0,start).AsString()+row+source.Slice(end,source.Len()).AsString();
+    }
+    const bind=F.FieldAt(r,"moc");
+    if(bind>=0){
+        const fields=F.Object(edit,bind,"file|sha256");
+        const next=F.Text(edit,F.FieldAt(fields,"file"));
+        if(!fields.Ok||next==F.Text(s,F.FieldAt(refs,"Moc"))){return Bad("expected different MOC3 reference");}
+        const why=replacement.Add(next,".moc3");if(why!=""){return Bad(why);}
+        const first=Json.Get(replacement.Entries,"[0]");
+        const digest=F.Text(edit,F.FieldAt(fields,"sha256"));
+        if(digest.Len()!=64||digest!=Json.AsString(Json.Get(first,"sha256"))){return Bad("replacement MOC3 SHA-256 mismatch");}
+        // The previous fade edit can change offsets within FileReferences.
+        const current=text.AsBytes();const model=JsonWire.scan_window(current,0,current.Len(),262144,24,32768);
+        if(!model.ok){return Bad("edited model exceeds budget");}
+        const at=F.FieldAt(F.Object(model,0,"*"),"FileReferences");
+        const files=Put(F.RawSubtree(model,at),"Moc",Json.Stringify(Json.FromString(next)));
+        text=Put(text,"FileReferences",files);
+    }
+    for name in ["Groups","HitAreas","Layout"]{
+        const pos=F.FieldAt(r,name);
+        if(pos>=0){text=Put(text,name,F.RawSubtree(edit,pos));}
+    }
+    if(text==source.AsString()){return Bad("unchanged Cubism model");}
+    const bytesOut=text.AsBytes();
+    const check=JsonWire.scan_window(bytesOut,0,bytesOut.Len(),262144,24,32768);
+    if(!check.ok||bytesOut.Len()>262144){return Bad("edited model exceeds budget");}
+    return new Result{Error:"",Text:text};
+}
+fn Run(path:string,request:string,output:string,assemble:bool)->Result{
+    if(!path.EndsWith(".model3.json")||path.AsBytes().Len()>3800){return Bad("expected bounded .model3.json path");}
+    const folder=Parent(path);
+    const file=FileSystem.read_byte_buf_limited(path,262144);
+    if(!file.ok||Utf8.first_error(file.data)>=0){return Bad("expected UTF-8 Cubism manifest");}
+    const raw=file.data;const scan=JsonWire.scan_window(raw,0,raw.Len(),262144,24,32768);
+    const error=Check(scan);if(error!=""){return Bad(error);}
+    const root=F.Object(scan,0,"*");
+    if(!root.Ok||F.Raw(scan,F.FieldAt(root,"Version"))!="3"){return Bad("expected Cubism model3 version 3");}
+    const refs=F.Object(scan,F.FieldAt(root,"FileReferences"),"Moc|Textures|Physics|Pose|UserData|DisplayInfo|Expressions|Motions");
+    if(!refs.Ok){return Bad("unsupported or invalid FileReferences");}
+    const settings=Settings(scan,root);if(settings!=""){return Bad(settings);}
+    const inventory=new Inventory{Capture:assemble,MocData:b"",Pages:[],Root:folder,Total:0,Pixels:0,Textures:0,Motions:0,Seen:Map.New(),Entries:Json.Array()};
+    const assets=inventory.Gather(scan,refs);if(assets!=""){return Bad(assets);}
+    const hash=Crypto.Sha256(raw.AsString());
+    const entries=Json.Stringify(inventory.Entries);
+    const packageHash=Crypto.Sha256("openspine-cubism-package/v1\n"+hash+"\n"+entries);
+    if(assemble){
+        const spec=FileSystem.read_byte_buf_limited(request,65536);if(!spec.ok){return Bad("expected bounded mesh selection");}
+        const combined=Geometry.Compose(inventory.MocData,inventory.Pages,spec.data,packageHash);
+        if(combined.Error!=""){return Bad(combined.Error);}
+        if(!Json.AsBool(Json.Get(Sys.FsWriteTextNewAtomic(output,combined.Text),"ok"))){return Bad("new SPX publication failed");}
+        const receipt=Json.Object();Json.Set(receipt,"packageSha256",Json.FromString(packageHash));
+        Json.Set(receipt,"resultSha256",Json.FromString(Crypto.Sha256(combined.Text)));
+        return new Result{Text:Json.Stringify(receipt),Error:""};
+    }
+    var model=raw.AsString();var resultAssets=inventory.Entries;
+    if(request!=""){
+        const replacement=new Inventory{Capture:false,MocData:b"",Pages:[],Root:folder,Total:0,Pixels:0,Textures:0,Motions:0,Seen:Map.New(),Entries:Json.Array()};
+        const changed=Patch(raw,scan,refs,request,hash,packageHash,replacement);if(changed.Error!=""){return Bad(changed.Error);}
+        if(Json.Len(replacement.Entries)>0){
+            // The MOC3 is always the first item. Keep original texture/JSON order.
+            const old=Json.AsI64(Json.Get(Json.Get(inventory.Entries,"[0]"),"bytes"));
+            if(inventory.Total-old+replacement.Total>67108864){return Bad("replacement package byte budget exceeded");}
+            resultAssets=replacement.Entries;
+            for i in 1..Json.Len(inventory.Entries){Json.Push(resultAssets,Json.Get(inventory.Entries,"["+ToString(i)+"]"));}
+        }
+        model=changed.Text;
+        if(!Json.AsBool(Json.Get(Sys.FsWriteTextNewAtomic(output,model),"ok"))){return Bad("new Cubism model publication refused");}
+    }
+    const report=Json.Object();Json.Set(report,"schema",Json.FromString("openspine-cubism-model/v1"));
+    Json.Set(report,"sourceSha256",Json.FromString(hash));Json.Set(report,"packageSha256",Json.FromString(packageHash));
+    const resultHash=Crypto.Sha256(model);
+    Json.Set(report,"resultSha256",Json.FromString(resultHash));
+    Json.Set(report,"resultPackageSha256",Json.FromString(Crypto.Sha256("openspine-cubism-package/v1\n"+resultHash+"\n"+Json.Stringify(resultAssets))));
+    Json.Set(report,"textures",Json.FromI64(inventory.Textures));Json.Set(report,"motions",Json.FromI64(inventory.Motions));
+    Json.Set(report,"assets",resultAssets);Json.Set(report,"mocValidation",Json.FromString("header-only"));
+    const prefix=Json.Stringify(report).AsBytes();
+    return new Result{Error:"",Text:prefix.Slice(0,prefix.Len()-1).AsString()+r#","model":"#+model+"}"};
+}
+pub fn Inspect(path:string)->Result{return Run(path,"","",false);}
+pub fn Rewrite(path:string,request:string,output:string)->Result{
+    if(!request.EndsWith(".json")||request.AsBytes().Len()>4096||!output.EndsWith(".model3.json")||
+        output.AsBytes().Len()>3800||Parent(path)!=Parent(output)||FileSystem.exists(output)){
+        return Bad("expected edit JSON and new sibling .model3.json");
+    }
+    return Run(path,request,output,false);
+}
+pub fn Import(path:string,request:string,output:string)->Result{
+    if(!request.EndsWith(".json")||request.AsBytes().Len()>4096||!output.EndsWith(".spx")||
+        output.AsBytes().Len()>3800||Parent(path)!=Parent(output)||FileSystem.exists(output)){
+        return Bad("expected selection JSON and new sibling SPX");
+    }
+    return Run(path,request,output,true);
+}

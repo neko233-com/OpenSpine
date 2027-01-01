@@ -1,0 +1,84 @@
+import FileSystem;
+import BaseEnc;
+import Image;
+import "../runtime/src/Project.wang" as P;
+import "../src/Edit.wang" as Edit;
+import "../src/WebGpuObservation.wang" as Observe;
+
+fn Snapshot(output:string)->json{
+    const file=FileSystem.read_byte_buf_limited(output,65536);Assert(file.ok);
+    const html=file.data.AsString();Assert(!html.Contains("</script><script>bad"));
+    Assert(!html.Contains("Texture.png"));Assert(html.Contains("copyTextureToBuffer"));
+    const marker=r#"<script type="application/json" id="snapshot">"#;
+    const a=html.IndexOf(marker);const b=html.IndexOf("</script>");Assert(a>0&&b>a);
+    return Json.Parse(html.Substr(a+marker.Len(),b-a-marker.Len()));
+}
+fn Buffer(doc:json,key:string)->bytes{
+    const data=BaseEnc.base64(true).decode_limited(Json.AsString(Json.Get(doc,key)),4096);Assert(data.ok);
+    return data.data;
+}
+fn Write(path:string,data:bytes){
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufNewAtomic(path,data),"ok")));
+}
+fn Mesh()->P.Model{
+    const region=Edit.SetRegion(P.NewSample(),"wing","Wing art",1,"Texture.png",0.0,0.0,0.0,2.0,1.0);Assert(region.Ok);
+    const mesh=Edit.ConvertRegionToMesh(region.Value,"wing");Assert(mesh.Ok);
+    const cut=Edit.SetAtlasRect(mesh.Value,"wing",1,0,2,1);Assert(cut.Ok);
+    return cut.Value;
+}
+@Test
+fn CropAlphaGeometryAndEscaping(){
+    const root=FileSystem.temp_dir("gpu-page");
+    const path=FileSystem.join(root,"Test.spx");const output=FileSystem.join(root,"Mesh.html");
+    const image=Image.EncodePngRgba8(Crypto.HexDecodeBytes("112233ffaabbcc00eeffffff"),3,1,3,2048);Assert(image.Ok);
+    Write(FileSystem.join(root,"Texture.png"),image.Data);
+    const clip="</script><script>bad";
+    const edited=Edit.SetClip(Mesh(),0,clip,1.0);Assert(edited.Ok);
+    const text=P.Encode(edited.Value);const hash=Crypto.Sha256(text);Write(path,text.AsBytes());
+    AssertEq(Observe.Export(path,output,hash,"wing","-",0.0),"");
+    const page=Snapshot(output);Assert(!Json.AsBool(Json.Get(page,"linear")));
+    AssertEq(Json.AsString(Json.Get(page,"textureSha256")),Crypto.Sha256Hex(Crypto.HexEncode(image.Data)));
+    AssertEq(Crypto.HexEncode(Buffer(page,"rgba")),"aabbcc00eeffffff");
+    const faces=Buffer(page,"faces");AssertEq(faces.Len(),6*16);
+    AssertEq(Crypto.HexEncode(faces.Slice(8,16)),"0000000000000000");
+    AssertEq(Crypto.HexEncode(faces.Slice(24,32)),"0000803f00000000");
+    AssertEq(Buffer(page,"lines").Len(),12*16);
+    Assert(Observe.Export(path,output,hash,"wing",clip,0.5).Contains("exists"));
+    const second=FileSystem.join(root,"B.spx");const html=FileSystem.join(root,"B.html");
+    const linear=Edit.SetColorSpace(edited.Value,"linear");Assert(linear.Ok);
+    const raw=P.Encode(linear.Value);Write(second,raw.AsBytes());
+    AssertEq(Observe.Export(second,html,Crypto.Sha256(raw),"wing",clip,0.5),"");
+    const frame=Snapshot(html);AssertEq(Json.AsString(Json.Get(frame,"clip")),clip);
+    Assert(Json.AsBool(Json.Get(frame,"linear")));Assert(Buffer(frame,"faces")!=faces);
+    AssertEq(Buffer(frame,"rgba"),Buffer(page,"rgba"));
+    FileSystem.grant("delete");FileSystem.remove_all(root);FileSystem.revoke("delete");
+}
+@Test
+fn BoundRepeatedFacesBeforeReadingTextures(){
+    const root=FileSystem.temp_dir("gpu-budget");
+    const path=FileSystem.join(root,"Test.spx");const output=FileSystem.join(root,"Mesh.html");
+    const m=Mesh();
+    for i in 0..80{
+        m.Meshes[0].Indices.Push(0);m.Meshes[0].Indices.Push(1);m.Meshes[0].Indices.Push(2);
+    }
+    const text=P.Encode(m);Assert(text!="");Write(path,text.AsBytes());
+    Assert(Observe.Export(path,output,Crypto.Sha256(text),"wing","-",0.0).Contains("fragment work"));
+    Assert(!FileSystem.exists(output));
+    FileSystem.grant("delete");FileSystem.remove_all(root);FileSystem.revoke("delete");
+}
+@Test
+fn RefuseStaleOrInvalidSnapshots(){
+    const root=FileSystem.temp_dir("gpu-refusal");
+    const path=FileSystem.join(root,"Test.spx");const output=FileSystem.join(root,"Mesh.html");
+    const text=P.Encode(Mesh());const digest=Crypto.Sha256(text);Write(path,text.AsBytes());
+    Assert(Observe.Export(path,output,Crypto.Sha256("old"),"wing","-",0.0).Contains("Stale"));
+    Assert(Observe.Export(path,output,digest,"absent","-",0.0).Contains("mesh"));
+    Assert(Observe.Export(path,output,digest,"wing","-",0.1).Contains("Setup"));
+    Assert(Observe.Export(path,output,digest,"wing","Flap",1.5).Contains("clip"));
+    Assert(Observe.Export(path,output,digest,"wing","-",0.0).Contains("PNG"));
+    const image=Image.EncodePngRgba8(Crypto.HexDecodeBytes("ccaaddff"),1,1,1,2048);Assert(image.Ok);
+    Write(FileSystem.join(root,"Texture.png"),image.Data);
+    Assert(Observe.Export(path,output,digest,"wing","-",0.0).Contains("crop"));
+    Assert(!FileSystem.exists(output));
+    FileSystem.grant("delete");FileSystem.remove_all(root);FileSystem.revoke("delete");
+}

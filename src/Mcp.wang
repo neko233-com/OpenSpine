@@ -1,5 +1,11 @@
 // MCP stdio JSON-RPC 2.0 server (newline-delimited). Pure Wang.
 import "../runtime/src/Project.wang" as Project;
+import "./CubismModel.wang" as Model3;
+import "./Moc3.wang" as Moc3;
+import "./PsdLayers.wang" as Layers;
+import "./WebGpuObservation.wang" as WebGpu;
+import "./LocalSession.wang" as Local;
+import "./HotExport.wang" as Hot;
 import FileSystem;
 import "./Batch.wang" as Batch;
 import "./AgentMeshes.wang" as AgentMeshes;
@@ -28,6 +34,15 @@ fn Tool(name:string,description:string,properties:string)->json {
     const t=Json.Object();Json.Set(t,"name",Json.FromString(name));Json.Set(t,"description",Json.FromString(description));
     var required=r#"["path"]"#;
     if(name=="openspine_production_check"){required="[]";}
+    else if(name=="openspine_import_cubism"){required=r#"["path","request","output"]"#;}
+    else if(name=="openspine_edit_cubism"){required=r#"["path","request","output"]"#;}
+    else if(name=="openspine_import_moc3"){required=r#"["path","request","output"]"#;}
+    else if(name=="openspine_patch_moc3"){required=r#"["path","request","output"]"#;}
+    else if(name=="openspine_import_psd_layers"){required=r#"["path","output"]"#;}
+    else if(name=="openspine_observe_webgpu"){required=r#"["path","output","sourceSha256","mesh","clip","time"]"#;}
+    else if(name=="openspine_configure_export"){required=r#"["path","options"]"#;}
+    else if(name=="openspine_session_call"){required=r#"["path","request"]"#;}
+    else if(name=="openspine_session_wait"){required=r#"["path","client","cursor","waitMs"]"#;}
     else if(name=="openspine_query_triangles"){required=r#"["path","mesh"]"#;}
     else if(name=="openspine_mesh_worksheet"){required=r#"["path","output","sourceSha256"]"#;}
     else if(name=="openspine_observe_mesh"){required=r#"["path","output","sourceSha256","mesh","clip","time"]"#;}
@@ -50,6 +65,19 @@ fn Tool(name:string,description:string,properties:string)->json {
 }
 fn ToolsResult()->json {
     const list=Json.Array();
+    Json.Push(list,Tool("openspine_inspect_cubism","Inspect Cubism model3 references and package digests.",r#"{"path":{"type":"string"}}"#));
+    Json.Push(list,Tool("openspine_import_cubism","Bind selected model3 ArtMeshes, textures and keyforms in a sibling SPX.",r#"{"path":{"type":"string"},"request":{"type":"string"},"output":{"type":"string"}}"#));
+    Json.Push(list,Tool("openspine_edit_cubism","Rewrite an adjacent Cubism manifest with checked edits.",r#"{"path":{"type":"string"},"request":{"type":"string"},"output":{"type":"string"}}"#));
+    Json.Push(list,Tool("openspine_import_moc3","Read one MOC3 ArtMesh and optional keyforms into SPX.",r#"{"path":{"type":"string"},"request":{"type":"string"},"output":{"type":"string"}}"#));
+    Json.Push(list,Tool("openspine_patch_moc3","Patch selected MOC3 vertices into a new binary.",r#"{"path":{"type":"string"},"request":{"type":"string"},"output":{"type":"string"}}"#));
+    Json.Push(list,Tool("openspine_import_psd_layers","Create a new folder with Project.spx and layer PNGs. Optional budget creates a bone and mesh per layer.",r#"{"path":{"type":"string"},"output":{"type":"string"},"budget":{"type":"integer","minimum":16,"maximum":1024}}"#));
+    Json.Push(list,Tool("openspine_observe_webgpu","Export a sampled textured mesh to a new WebGPU page.",r#"{"path":{"type":"string"},"output":{"type":"string"},"sourceSha256":{"type":"string"},"mesh":{"type":"string"},"clip":{"type":"string"},"time":{"type":"number"}}"#));
+    Json.Push(list,Tool("openspine_inspect_moc3","Inspect MOC3 meshes, pin sourceSha256 for continuation.",r#"{"path":{"type":"string"},"offset":{"type":"integer"},"limit":{"type":"integer"},"sourceSha256":{"type":"string"}}"#));
+    Json.Push(list,Tool("openspine_export_settings","Inspect relative paths and per-target toggles for an SPX.",r#"{"path":{"type":"string"}}"#));
+    Json.Push(list,Tool("openspine_export_now","Publish enabled Spine JSON or binary targets in the project settings.",r#"{"path":{"type":"string"}}"#));
+    Json.Push(list,Tool("openspine_configure_export","Set SPX auto-export options. Supply on or off, or alternate modes (json, binary, both, off) and SPX-relative target stems.",r#"{"path":{"type":"string"},"options":{"type":"array","minItems":1,"maxItems":16,"items":{"type":"string"}}}"#));
+    Json.Push(list,Tool("openspine_session_call","Submit a JSON request file to a local .spx.session host.",r#"{"path":{"type":"string"},"request":{"type":"string"}}"#));
+    Json.Push(list,Tool("openspine_session_wait","Poll for changes after cursor for at most 30000 ms.",r#"{"path":{"type":"string"},"client":{"type":"string"},"cursor":{"type":"integer"},"waitMs":{"type":"integer"}}"#));
     Json.Push(list,Tool("openspine_query_triangles","Page triangle indices and inspect topology locks on an SPX mesh.",r#"{"path":{"type":"string"},"mesh":{"type":"string"},"offset":{"type":"integer"},"limit":{"type":"integer"},"sourceSha256":{"type":"string"}}"#));
     Json.Push(list,Tool("openspine_query_meshes","Page SPX mesh bounds, or specify a mesh ID for sampled vertices. Pass sourceSha256 for continuation.",r#"{"path":{"type":"string"},"mesh":{"type":"string"},"clip":{"type":"string"},"time":{"type":"number"},"offset":{"type":"integer"},"limit":{"type":"integer"},"sourceSha256":{"type":"string"}}"#));
     Json.Push(list,Tool("openspine_mesh_worksheet","Write a batch worksheet with blank mesh names for this SPX digest.",r#"{"path":{"type":"string"},"output":{"type":"string"},"sourceSha256":{"type":"string"}}"#));
@@ -113,7 +141,7 @@ fn ArgString(args:json,key:string)->string {
 }
 // Validate all supplied scalar carriers before opening or editing a document.
 fn CheckNumbers(args:json)->string {
-    for key in ["index","parent","axis","int","mask","offset","limit","budget","fps"] {
+    for key in ["index","parent","axis","int","mask","offset","limit","budget","fps","cursor","waitMs"] {
         if(Json.Has(args,key)){
             const value=Json.Get(args,key);
             if(Json.Type(value)!="int"){return "expected integer "+key;}
@@ -156,6 +184,69 @@ fn CallResult(name:string,args:json)->json {
     }
     const path=ArgString(args,"path");if(path==""){return TextResult("missing path",true);}
     const invalid=CheckNumbers(args);if(invalid!=""){return TextResult(invalid,true);}
+    if(name=="openspine_inspect_cubism"){
+        const result=Model3.Inspect(path);
+        if(result.Error!=""){return TextResult(result.Error,true);}return TextResult(result.Text,false);
+    }
+    if(name=="openspine_import_cubism"){
+        if(ArgString(args,"request")==""||ArgString(args,"output")==""){return TextResult("expected path request output",true);}
+        const result=Model3.Import(path,ArgString(args,"request"),ArgString(args,"output"));
+        if(result.Error!=""){return TextResult(result.Error,true);}return TextResult(result.Text,false);
+    }
+    if(name=="openspine_edit_cubism"){
+        if(ArgString(args,"request")==""||ArgString(args,"output")==""){return TextResult("expected path request output",true);}
+        const result=Model3.Rewrite(path,ArgString(args,"request"),ArgString(args,"output"));
+        if(result.Error!=""){return TextResult(result.Error,true);}return TextResult(result.Text,false);
+    }
+    if(name=="openspine_import_moc3"){
+        if(ArgString(args,"request")==""||ArgString(args,"output")==""){return TextResult("expected path request output",true);}
+        const result=Moc3.Import(path,ArgString(args,"request"),ArgString(args,"output"));
+        if(result.Error!=""){return TextResult(result.Error,true);}return TextResult(result.Text,false);
+    }
+    if(name=="openspine_patch_moc3"){
+        if(ArgString(args,"request")==""||ArgString(args,"output")==""){return TextResult("expected path request output",true);}
+        const result=Moc3.Patch(path,ArgString(args,"request"),ArgString(args,"output"));
+        if(result.Error!=""){return TextResult(result.Error,true);}return TextResult(result.Text,false);
+    }
+    if(name=="openspine_import_psd_layers"){
+        if(ArgString(args,"output")==""){return TextResult("expected path output",true);}
+        var result="";
+        if(Json.Has(args,"budget")){result=Layers.ImportMeshes(path,ArgString(args,"output"),ArgInt(args,"budget"));}
+        else{result=Layers.Import(path,ArgString(args,"output"));}
+        if(result!=""){return TextResult(result,true);}return TextResult("saved -> "+ArgString(args,"output"),false);
+    }
+    if(name=="openspine_observe_webgpu"){
+        if(ArgString(args,"output")==""||ArgString(args,"sourceSha256")==""||ArgString(args,"mesh")==""||ArgString(args,"clip")==""||!Json.Has(args,"time")){return TextResult("expected path output sourceSha256 mesh clip time",true);}
+        const result=WebGpu.Export(path,ArgString(args,"output"),ArgString(args,"sourceSha256"),ArgString(args,"mesh"),ArgString(args,"clip"),ArgFloat(args,"time"));
+        if(result!=""){return TextResult(result,true);}return TextResult("saved -> "+ArgString(args,"output"),false);
+    }
+    if(name=="openspine_inspect_moc3"){
+        var limit=32;if(Json.Has(args,"limit")){limit=ArgInt(args,"limit");}
+        const result=Moc3.Inspect(path,ArgInt(args,"offset"),limit,ArgString(args,"sourceSha256"));
+        if(result.Error!=""){return TextResult(result.Error,true);}return TextResult(result.Text,false);
+    }
+    if(name=="openspine_export_now"){
+        const r=Hot.Now(path);if(r.Error!=""){return TextResult(r.Error,true);}return TextResult(r.Text,false);
+    }
+    if(name=="openspine_export_settings"){
+        const r=Hot.Settings(path);if(r.Error!=""){return TextResult(r.Error,true);}return TextResult(r.Text,false);
+    }
+    if(name=="openspine_configure_export"){
+        const options=Json.Get(args,"options");
+        if(Json.Type(options)!="array"||Json.Len(options)<1||Json.Len(options)>16){return TextResult("expected 1..16 options",true);}
+        const r=Hot.Configure(path,ArgStrings(args,"options"));
+        if(r.Error!=""){return TextResult(r.Error,true);}return TextResult(r.Text,false);
+    }
+    if(name=="openspine_session_call"){
+        if(ArgString(args,"request")==""){return TextResult("expected path request",true);}
+        const result=Local.CallFile(path,ArgString(args,"request"));
+        return TextResult(result.Text,!result.Ok);
+    }
+    if(name=="openspine_session_wait"){
+        if(ArgString(args,"client")==""||!Json.Has(args,"cursor")||!Json.Has(args,"waitMs")){return TextResult("expected path client cursor waitMs",true);}
+        const result=Local.Wait(path,ArgString(args,"client"),ArgInt(args,"cursor"),ArgInt(args,"waitMs"));
+        return TextResult(result.Text,!result.Ok);
+    }
     if(name=="openspine_query_triangles"){
         var limit=32;if(Json.Has(args,"limit")){limit=ArgInt(args,"limit");}
         if(Json.Has(args,"sourceSha256")&&ArgString(args,"sourceSha256")==""){return TextResult("invalid sourceSha256",true);}

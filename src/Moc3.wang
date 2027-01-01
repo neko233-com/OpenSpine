@@ -1,0 +1,380 @@
+// MOC3 ArtMesh extraction uses the common little-endian section columns.
+// See docs/Moc3.md for offsets, coordinate conventions and patch limits.
+import Binary;
+import FileSystem;
+import Utf8;
+import JsonWire;
+import "./JsonFields.wang" as F;
+import "../runtime/src/Project.wang" as P;
+
+pub class Result {Error:string;Text:string;}
+fn Fail(message:string)->Result{return new Result{Error:message,Text:""};}
+fn Report(value:json)->Result{return new Result{Error:"",Text:Json.Stringify(value)};}
+fn Digest(data:bytes)->string{return Crypto.Sha256Hex(Crypto.HexEncode(data));}
+fn Word(data:bytes,at:int32)->int32{return Binary.read_le(data,at,4) as int32;}
+fn Scalar(data:bytes,at:int32)->float64{return Math.Float32FromBits(Binary.read_le(data,at,4) as uint32) as float64;}
+fn Span(begin:int32,n:int32,count:int32)->bool{return begin>=0&&n>=0&&begin<=count&&n<=count-begin;}
+fn Section(data:bytes,index:int32)->int32{return Word(data,64+4*index);}
+fn Count(data:bytes,index:int32)->int32{return Word(data,Section(data,0)+4*index);}
+fn Cell(data:bytes,col:int32,index:int32)->int32{return Word(data,Section(data,col)+4*index);}
+fn Fits(data:bytes,col:int32,n:int32,size:int32)->bool{
+    const base=Section(data,col);
+    return base>=704&&base%size==0&&n>=0&&n<=(Section(data,col+1)-base)/size;
+}
+fn Check(data:bytes)->string{
+    if(data.Len()<896||data.Len()>8388608||data.Slice(0,4)!=b"MOC3"||data[4]<1||data[4]>5||data[5]!=0){
+        return "expected little-endian MOC3 v1..5 up to 8 MiB";
+    }
+    var prev=1984;
+    for i in 0..101{
+        const at=Section(data,i);
+        if(at<prev||at>data.Len()){return "invalid MOC3 section order";}
+        prev=at;
+    }
+    if(!Fits(data,0,23,4)||!Fits(data,1,5,4)){return "invalid MOC3 count or canvas table";}
+    const n=Count(data,4);const keys=Count(data,9);
+    if(n<1||n>4096||keys<1||keys>65536||!Fits(data,33,n*16,4)){return "invalid ArtMesh counts";}
+    for i in [34,35,36,40,41,43,44,45,46,48]{
+        if(!Fits(data,i,n,4)){return "truncated ArtMesh fields";}
+    }
+    if(!Fits(data,70,keys,4)||!Fits(data,71,Count(data,10),4)||!Fits(data,78,Count(data,15),4)||
+       !Fits(data,79,Count(data,16),2)||Count(data,10)%2!=0||Count(data,15)%2!=0){
+        return "truncated ArtMesh geometry";
+    }
+    return "";
+}
+class Mesh {
+    Id:string; Texture:int32; Vertices:int32; Uv:int32; Indices:int32; First:int32;
+    Key:int32; Keys:int32; Parent:int32; Masks:int32;
+}
+fn InvalidMesh()->Mesh{
+    return new Mesh{Id:"",Texture:0,Vertices:0,Uv:0,Indices:0,First:0,Key:0,Keys:0,Parent:0,Masks:0};
+}
+fn MeshAt(data:bytes,index:int32)->Mesh{
+    const start=Section(data,33)+64*index;var end=start;
+    while(end<start+64&&data[end]!=0&&data[end]>=32&&data[end]!=127){end+=1;}
+    const name=data.Slice(start,end);
+    if(name.Len()==0||end>=start+64||data[end]!=0||Utf8.first_error(name)>=0){return InvalidMesh();}
+    const m=new Mesh{Id:name.AsString(),Texture:Cell(data,41,index),Vertices:Cell(data,43,index),Uv:Cell(data,44,index),
+        First:Cell(data,45,index),Indices:Cell(data,46,index),Key:Cell(data,35,index),Keys:Cell(data,36,index),
+        Parent:Cell(data,40,index),Masks:Cell(data,48,index)};
+    if(m.Texture<0||m.Texture>4095||m.Vertices<3||m.Vertices>32768||m.Indices<3||m.Indices%3!=0||m.Uv%2!=0||
+       !Span(m.Uv,m.Vertices*2,Count(data,15))||!Span(m.First,m.Indices,Count(data,16))||
+       m.Keys<1||!Span(m.Key,m.Keys,Count(data,9))){return InvalidMesh();}
+    return m;
+}
+// A single axis can select an exact authored default. Do not call an
+// arbitrary first key the default if interpolation or a tensor is needed.
+fn Default(data:bytes,index:int32,m:Mesh)->int32{
+    if(m.Keys==1){return 0;}
+    const band=Cell(data,34,index);const params=Count(data,5);
+    if(!Span(band,1,Count(data,12))||params<1||params>4096||!Fits(data,73,Count(data,12),4)||
+       !Fits(data,74,Count(data,12),4)||Cell(data,74,band)!=1||!Fits(data,72,Count(data,11),4)){return -1;}
+    const b=Cell(data,73,band);if(!Span(b,1,Count(data,11))){return -1;}
+    const axis=Cell(data,72,b);
+    if(!Span(axis,1,Count(data,13))||!Fits(data,75,Count(data,13),4)||!Fits(data,76,Count(data,13),4)||
+       !Fits(data,77,Count(data,14),4)||Cell(data,76,axis)!=m.Keys||!Fits(data,53,params,4)||
+       !Fits(data,56,params,4)||!Fits(data,57,params,4)){return -1;}
+    const begin=Cell(data,75,axis);if(!Span(begin,m.Keys,Count(data,14))){return -1;}
+    for p in 0..params{
+        const first=Cell(data,56,p);const size=Cell(data,57,p);
+        if(Span(first,size,Count(data,13))&&axis>=first&&axis<first+size){
+            const def=Scalar(data,Section(data,53)+p*4);
+            for j in 0..m.Keys{if(Scalar(data,Section(data,77)+(begin+j)*4)==def){return j;}}
+        }
+    }
+    return -1;
+}
+fn Summary(data:bytes,index:int32,m:Mesh)->json{
+    const v=Json.Object();
+    Json.Set(v,"mesh",Json.FromI64(index));Json.Set(v,"id",Json.FromString(m.Id));
+    Json.Set(v,"vertices",Json.FromI64(m.Vertices));Json.Set(v,"triangles",Json.FromI64(m.Indices/3));
+    Json.Set(v,"keyforms",Json.FromI64(m.Keys));Json.Set(v,"textureIndex",Json.FromI64(m.Texture));
+    Json.Set(v,"parentDeformer",Json.FromI64(m.Parent));Json.Set(v,"masks",Json.FromI64(m.Masks));
+    const key=Default(data,index,m);
+    if(key<0){Json.Set(v,"defaultKeyform",Json.Null());}else{Json.Set(v,"defaultKeyform",Json.FromI64(key));}
+    return v;
+}
+pub fn Inspect(path:string,offset:int32,limit:int32,digest:string)->Result{
+    if(!path.EndsWith(".moc3")||offset<0||limit<1||limit>32||(offset>0&&digest=="")){return Fail("expected .moc3, limit 1..32 and digest on continuation");}
+    const file=FileSystem.read_byte_buf_limited_large(path,8388608);if(!file.ok){return Fail("MOC3 read failed");}
+    const data=file.data;const error=Check(data);if(error!=""){return Fail(error);}
+    const hash=Digest(data);if(hash.Len()!=64||(digest!=""&&digest!=hash)){return Fail("MOC3 source SHA-256 mismatch");}
+    const n=Count(data,4);if(offset>n){return Fail("offset past ArtMesh count");}
+    const result=Json.Object();const list=Json.Array();var end=offset+limit;
+    Json.Set(result,"version",Json.FromI64(data[4]));Json.Set(result,"sourceSha256",Json.FromString(hash));
+    Json.Set(result,"total",Json.FromI64(n));Json.Set(result,"offset",Json.FromI64(offset));
+    if(end<n){Json.Set(result,"nextOffset",Json.FromI64(end));}else{end=n;Json.Set(result,"nextOffset",Json.Null());}
+    for i in offset..end{
+        const m=MeshAt(data,i);if(m.Id==""){return Fail("unsupported ArtMesh "+ToString(i));}
+        Json.Push(list,Summary(data,i,m));
+    }
+    Json.Set(result,"records",list);return Report(result);
+}
+
+fn Int(s:JsonWire.Scan,f:F.Fields,name:string)->int32{
+    const at=F.FieldAt(f,name);if(at<0){return -1;}
+    const n=F.Numeric(s,at,-1.0);if(!n.Ok||n.Value<0.0||n.Value!=(n.Value as int32) as float64){return -1;}
+    return n.Value as int32;
+}
+// Keyforms have no intrinsic timing. Only the caller's explicit sequence
+// creates an animation. All sampled keys remain editable SPX deforms.
+class TrackBuilder {
+    Model:P.Model;
+    fn KeyTrack(data:bytes,m:Mesh,scale:float64,s:JsonWire.Scan,at:int32)->string{
+        const spec=F.Object(s,at,"clip|frames");const clip=F.Text(s,F.FieldAt(spec,"clip"));
+        const start=F.FieldAt(spec,"frames");
+        if(!spec.Ok||clip==""||F.Kind(s,start)!="array_start"){return "expected track clip and frames";}
+        var pos=start+1;var last= -1.0;const mesh=self.Model.Meshes[0];
+        while(F.Kind(s,pos)!="array_end"){
+            const row=F.Object(s,pos,"time|keyform|step");
+            const key=Int(s,row,"keyform");const t=F.Numeric(s,F.FieldAt(row,"time"),-1.0);
+            const step=F.FieldAt(row,"step");
+            if(!row.Ok||key<0||key>=m.Keys||!t.Ok||t.Value<=last||(last<0.0&&t.Value!=0.0)||
+               (step>=0&&F.Raw(s,step)!="true"&&F.Raw(s,step)!="false")){return "invalid keyform frame";}
+            if(self.Model.DeformKeys.Len()>=256||(self.Model.DeformKeys.Len()+1)*m.Vertices*2>32768){return "keyform track limit";}
+            const xy=Cell(data,70,m.Key+key);
+            if(xy%2!=0||!Span(xy,m.Vertices*2,Count(data,10))){return "bad track position range";}
+            const base=Section(data,71)+4*xy;var values:[float64]=[];
+            for j in 0..m.Vertices{
+                const p=mesh.Vertices[j].Influences[0];
+                values.Push(Scalar(data,base+8*j)*scale-p.X);
+                values.Push(Scalar(data,base+8*j+4)*scale-p.Y);
+            }
+            last=t.Value;
+            self.Model.DeformKeys.Push(new P.DeformKey{ClipIndex:0,MeshId:mesh.Id,Time:last,Mode:0,Step:F.Raw(s,step)=="true",Values:values});
+            pos=F.Next(s,pos);if(F.Kind(s,pos)=="comma"){pos+=1;}
+        }
+        if(self.Model.DeformKeys.Len()<2){return "expected 2..256 keyform frames";}
+        self.Model.Clips.Push(new P.Clip{Name:clip,Duration:last,Keys:[]});
+        return "";
+    }
+}
+fn Decode(data:bytes,m:Mesh,base:int32,texture:string,scale:float64,s:JsonWire.Scan,track:int32)->Result{
+    if(m.Vertices>1024||m.Indices>6144){return Fail("ArtMesh exceeds SPX geometry limit");}
+    const model=P.NewEmpty("ArtMesh");
+    model.Bones.Push(new P.Bone{Name:"Root",Parent:-1,X:0.0,Y:0.0,Rotation:0.0,Length:16.0});
+    const mesh=new P.MeshSlot{Id:"mesh-01",Name:m.Id,AssetPath:texture,Vertices:[],Indices:[]};
+    const uv=Section(data,78)+4*m.Uv;const first=Section(data,79)+2*m.First;
+    for i in 0..m.Vertices{
+        const at=base+8*i;
+        const v=new P.MeshVertex{U:Scalar(data,uv+i*8),V:1.0-Scalar(data,uv+i*8+4),Influences:[]};
+        v.Influences.Push(new P.MeshInfluence{BoneIndex:0,X:Scalar(data,at)*scale,Y:Scalar(data,at+4)*scale,WeightUnits:1000000});
+        mesh.Vertices.Push(v);
+    }
+    for i in 0..m.Indices{mesh.Indices.Push(Binary.read_le(data,first+i*2,2) as int32);}
+    model.Meshes.Push(mesh);
+    if(track>=0){
+        const builder=new TrackBuilder{Model:model};
+        const bad=builder.KeyTrack(data,m,scale,s,track);if(bad!=""){return Fail(bad);}
+    }
+    const check=P.Validate(model);if(check!=""){return Fail(check);}
+    const text=P.Encode(model);if(text==""||!P.Decode(text).Ok){return Fail("invalid SPX ArtMesh");}
+    return new Result{Error:"",Text:text};
+}
+// The position column also stores warp grids. Before allowing any write,
+// prove the selected interval is owned by exactly one ArtMesh keyform.
+// Later blendshape versions have additional consumers and remain read-only.
+fn Exclusive(data:bytes,mesh:int32,key:int32,xy:int32,width:int32)->bool{
+    if(data[4]>3){return false;}
+    if(Section(data,101)!=0&&(Section(data,101)<Section(data,100)||Section(data,101)>data.Len())){return false;}
+    const warps=Count(data,2);const grids=Count(data,7);
+    if(warps<0||warps>4096||grids<0||grids>65536||!Fits(data,20,warps,4)||!Fits(data,21,warps,4)||
+       !Fits(data,22,warps,4)||!Fits(data,60,grids,4)){return false;}
+    const cols=[20,35];const sizes=[warps,Count(data,4)];const forms=[grids,Count(data,9)];
+    const counts=[22,43];const source=[60,70];const limit=Count(data,10);
+    for k in 0..2{
+        const owned=Bytes.New(forms[k]);var seen=0;
+        for i in 0..sizes[k]{
+            const first=Cell(data,cols[k],i);const n=Cell(data,cols[k]+1,i);const vertices=Cell(data,counts[k],i);
+            if(vertices<1||vertices>32768||n<1||!Span(first,n,forms[k])||seen+n>forms[k]){return false;}
+            seen+=n;
+            for j in first..first+n{
+                if(owned[j]!=0){return false;}
+                owned[j]=1;
+                const begin=Cell(data,source[k],j);
+                if(!Span(begin,vertices*2,limit)||begin%2!=0){return false;}
+                if(k==1&&i==mesh&&j==key){continue;}
+                if(begin<xy+width&&xy<begin+vertices*2){return false;}
+            }
+        }
+        if(seen!=forms[k]){return false;}
+    }
+    return true;
+}
+fn FloatWrite(data:bytes,at:int32,value:float64)->bool{
+    const bits=Math.Float32ToBits(value as float32) as int64;
+    Binary.write_le(data,at,4,bits);return Binary.read_le(data,at,4)==bits;
+}
+// UVs are per ArtMesh and affect ALL its keyforms. Require the
+// separate "allKeyforms" opt-in and reject shared texture coordinates.
+fn UniqueUv(data:bytes,index:int32,m:Mesh)->bool{
+    for i in 0..Count(data,4){
+        if(i==index){continue;}
+        const uv=Cell(data,44,i);const n=Cell(data,43,i);
+        if(n<3||n>32768||!Span(uv,n*2,Count(data,15))||uv%2!=0){return false;}
+        if(uv<m.Uv+2*m.Vertices&&m.Uv<uv+n*2){return false;}
+    }
+    return true;
+}
+fn PatchVertices(s:JsonWire.Scan,at:int32,data:bytes,base:int32,m:Mesh,uv:bool)->string{
+    if(F.Kind(s,at)!="array_start"){return "expected vertices array";}
+    const touched=Bytes.New(m.Vertices);var changes=0;var pos=at+1;
+    while(F.Kind(s,pos)!="array_end"){
+        var first="x";var second="y";
+        if(uv){first="u";second="v";}
+        const row=F.Object(s,pos,"index|"+first+"|"+second);
+        if(!row.Ok||row.Value.Len()!=3){return "expected vertex index and coordinate pair";}
+        const i=Int(s,row,"index");const x=F.Numeric(s,F.FieldAt(row,first),0.0);const y=F.Numeric(s,F.FieldAt(row,second),0.0);
+        if(!x.Ok||!y.Ok||i<0||i>=m.Vertices||touched[i]!=0){return "invalid or repeated vertex patch";}
+        if(uv&&(x.Value<0.0||x.Value>1.0||y.Value<0.0||y.Value>1.0)){return "UV outside unit range";}
+        touched[i]=1;const p=base+i*8;
+        if(Scalar(data,p)==((x.Value as float32) as float64)&&Scalar(data,p+4)==((y.Value as float32) as float64)){
+            return "unchanged vertex";
+        }
+        if(!FloatWrite(data,p,x.Value)||!FloatWrite(data,p+4,y.Value)){return "MOC3 vertex write failed";}
+        changes+=1;pos=F.Next(s,pos);
+        if(F.Kind(s,pos)=="comma"){pos+=1;}
+    }
+    if(changes==0){return "empty vertex patch";}
+    return "";
+}
+fn Process(path:string,request:string,output:string,patch:bool)->Result{
+    if(!path.EndsWith(".moc3")||!request.EndsWith(".json")||path.AsBytes().Len()>4096||
+       request.AsBytes().Len()>4096||output.AsBytes().Len()>4096||FileSystem.exists(output)||
+       (patch&&!output.EndsWith(".moc3"))||(!patch&&!output.EndsWith(".spx"))){return Fail("expected MOC3, JSON and fresh destination");}
+    const file=FileSystem.read_byte_buf_limited_large(path,8388608);if(!file.ok){return Fail("MOC3 read failed");}
+    const data=file.data;const error=Check(data);if(error!=""){return Fail(error);}
+    const req=FileSystem.read_byte_buf_limited(request,65536);
+    if(!req.ok||Utf8.first_error(req.data)>=0){return Fail("request read failed");}
+    const s=JsonWire.scan_window(req.data,0,req.data.Len(),65536,5,8192);
+    if(!s.ok){return Fail("invalid MOC3 request JSON");}
+    var names="sourceSha256|mesh|id|keyform|textureIndex|texture|scale|track";
+    if(patch){names="sourceSha256|mesh|id|keyform|vertices|allKeyforms|uv";}
+    const root=F.Object(s,0,names);if(!root.Ok){return Fail("invalid MOC3 request fields");}
+    const hash=Digest(data);
+    if(hash.Len()!=64||F.Text(s,F.FieldAt(root,"sourceSha256"))!=hash){return Fail("MOC3 source SHA-256 mismatch");}
+    const index=Int(s,root,"mesh");if(index<0||index>=Count(data,4)){return Fail("unknown ArtMesh");}
+    const m=MeshAt(data,index);
+    if(m.Id==""||F.Text(s,F.FieldAt(root,"id"))!=m.Id){return Fail("invalid or stale ArtMesh ID");}
+    var key=Int(s,root,"keyform");
+    if(!patch&&F.FieldAt(root,"keyform")<0){key=Default(data,index,m);}
+    if(key<0||key>=m.Keys){return Fail("expected valid local keyform index");}
+    const xy=Cell(data,70,m.Key+key);
+    if(xy%2!=0||!Span(xy,m.Vertices*2,Count(data,10))){return Fail("invalid keyform position range");}
+    const base=Section(data,71)+xy*4;
+    var texture="Geometry.png";var scale=1.0;
+    if(!patch){
+        texture=F.Text(s,F.FieldAt(root,"texture"));
+        const factor=F.Numeric(s,F.FieldAt(root,"scale"),1.0);
+        if(!texture.EndsWith(".png")||Int(s,root,"textureIndex")!=m.Texture||!factor.Ok||factor.Value<=0.0){return Fail("expected matching texture index, PNG path and positive scale");}
+        scale=factor.Value;
+    }
+    const decoded=Decode(data,m,base,texture,scale,s,F.FieldAt(root,"track"));if(decoded.Error!=""){return Fail(decoded.Error);}
+    const report=Summary(data,index,m);
+    Json.Set(report,"sourceSha256",Json.FromString(hash));Json.Set(report,"keyform",Json.FromI64(key));
+    if(!patch){
+        Json.Set(report,"resultSha256",Json.FromString(Crypto.Sha256(decoded.Text)));
+        if(!Json.AsBool(Json.Get(Sys.FsWriteTextNewAtomic(output,decoded.Text),"ok"))){return Fail("new SPX write failed");}
+        return Report(report);
+    }
+    if(!Exclusive(data,index,m.Key+key,xy,m.Vertices*2)){return Fail("patch requires v1..3 and exclusive position ownership");}
+    const next=data.Slice(0,data.Len());const vertices=F.FieldAt(root,"vertices");
+    const uv=F.FieldAt(root,"uv");const all=F.FieldAt(root,"allKeyforms");
+    if(vertices<0&&uv<0){return Fail("missing vertex or UV changes");}
+    if((uv>=0)!=(all>=0)){return Fail("UV changes require allKeyforms true");}
+    if(vertices>=0){
+        const why=PatchVertices(s,vertices,next,base,m,false);
+        if(why!=""){return Fail(why);}
+    }
+    if(uv>=0){
+        if(F.Raw(s,all)!="true"||!UniqueUv(data,index,m)){return Fail("expected allKeyforms true and exclusive UV range");}
+        const why=PatchVertices(s,uv,next,Section(data,78)+m.Uv*4,m,true);
+        if(why!=""){return Fail(why);}
+    }
+    const verify=Decode(next,m,base,texture,1.0,s,-1);
+    if(verify.Error!=""||verify.Text==decoded.Text){return Fail("MOC3 geometry round trip failed");}
+    const digest=Digest(next);if(digest.Len()!=64||digest==hash){return Fail("no geometry changes");}
+    Json.Set(report,"resultSha256",Json.FromString(digest));
+    if(!Json.AsBool(Json.Get(Sys.FsWriteByteBufNewAtomic(output,next),"ok"))){return Fail("new MOC3 write failed");}
+    return Report(report);
+}
+pub fn Import(path:string,request:string,output:string)->Result{return Process(path,request,output,false);}
+pub fn Patch(path:string,request:string,output:string)->Result{return Process(path,request,output,true);}
+
+// Compose selected ArtMeshes without guessing Cubism solver output. The
+// author chooses local-space placement and draw order. The enclosing
+// model3 reader validates the ordered texture references and package hash.
+class Assembly {
+    Model:P.Model;Vertices:int32;Scalars:int32;
+    fn Add(data:bytes,s:JsonWire.Scan,row:F.Fields,textures:[string])->string{
+        const index=Int(s,row,"mesh");
+        if(!row.Ok||index<0||index>=Count(data,4)){return "invalid ArtMesh selection";}
+        const m=MeshAt(data,index);
+        if(m.Id==""||m.Id!=F.Text(s,F.FieldAt(row,"id"))){return "incorrect ArtMesh identity";}
+        const target="art-"+ToString(index);
+        for i in 0..self.Model.Meshes.Len(){if(self.Model.Meshes[i].Id==target){return "duplicate ArtMesh";}}
+        if(m.Texture>=textures.Len()){return "texture index outside manifest";}
+        if((m.Parent!= -1||m.Masks!=0)&&F.Raw(s,F.FieldAt(row,"localOnly"))!="true"){
+            return "parent deformers or masks require explicit localOnly true";
+        }
+        const local=F.FieldAt(row,"localOnly");
+        if(local>=0&&F.Raw(s,local)!="true"&&F.Raw(s,local)!="false"){return "invalid localOnly flag";}
+        var key=Int(s,row,"keyform");if(F.FieldAt(row,"keyform")<0){key=Default(data,index,m);}
+        if(key<0||key>=m.Keys){return "select an exact local keyform";}
+        const xy=Cell(data,70,m.Key+key);
+        if(xy%2!=0||!Span(xy,m.Vertices*2,Count(data,10))){return "invalid selected geometry";}
+        const scale=F.Numeric(s,F.FieldAt(row,"scale"),1.0);
+        const x=F.Numeric(s,F.FieldAt(row,"x"),0.0);const y=F.Numeric(s,F.FieldAt(row,"y"),0.0);
+        if(!scale.Ok||scale.Value<=0.0||!x.Ok||!y.Ok){return "invalid ArtMesh placement";}
+        self.Vertices+=m.Vertices;if(self.Vertices>8192){return "combined vertex limit";}
+        const encoded=Decode(data,m,Section(data,71)+xy*4,textures[m.Texture],scale.Value,s,F.FieldAt(row,"track"));
+        if(encoded.Error!=""){return encoded.Error;}
+        const single=P.Decode(encoded.Text);if(!single.Ok){return single.Error;}
+        const doc=single.Value;const mesh=doc.Meshes[0];mesh.Id=target;
+        const bone=self.Model.Bones.Len();
+        self.Model.Bones.Push(new P.Bone{Name:target,Parent:0,X:x.Value,Y:y.Value,Rotation:0.0,Length:16.0});
+        for j in 0..mesh.Vertices.Len(){mesh.Vertices[j].Influences[0].BoneIndex=bone;}
+        self.Model.Meshes.Push(mesh);self.Model.DrawOrder.Push(target);
+        if(doc.Clips.Len()==0){return "";}
+        const clip=doc.Clips[0];var ci=self.Model.Clips.Len();
+        for i in 0..self.Model.Clips.Len(){
+            if(self.Model.Clips[i].Name==clip.Name){
+                if(self.Model.Clips[i].Duration!=clip.Duration){return "shared clip durations differ";}
+                ci=i;break;
+            }
+        }
+        if(ci==self.Model.Clips.Len()){self.Model.Clips.Push(clip);}
+        for i in 0..doc.DeformKeys.Len(){
+            const frame=doc.DeformKeys[i];frame.MeshId=target;frame.ClipIndex=ci;
+            self.Scalars+=frame.Values.Len();if(self.Scalars>32768){return "combined deform limit";}
+            self.Model.DeformKeys.Push(frame);
+        }
+        return "";
+    }
+}
+pub fn Compose(data:bytes,textures:[string],request:bytes,digest:string)->Result{
+    const error=Check(data);if(error!=""){return Fail(error);}
+    if(request.Len()>65536||Utf8.first_error(request)>=0){return Fail("invalid selection");}
+    const s=JsonWire.scan_window(request,0,request.Len(),65536,6,8192);
+    if(!s.ok){return Fail("invalid selection JSON");}
+    const f=F.Object(s,0,"schema|expectedPackageSha256|meshes");
+    if(!f.Ok||F.Text(s,F.FieldAt(f,"schema"))!="openspine-cubism-import/v1"||
+       digest.Len()!=64||F.Text(s,F.FieldAt(f,"expectedPackageSha256"))!=digest){
+        return Fail("invalid import schema or stale package");
+    }
+    const list=F.FieldAt(f,"meshes");if(F.Kind(s,list)!="array_start"){return Fail("expected meshes");}
+    const model=P.NewEmpty("Cubism");
+    model.Bones.Push(new P.Bone{Name:"Root",Parent:-1,X:0.0,Y:0.0,Rotation:0.0,Length:16.0});
+    const assembly=new Assembly{Model:model,Vertices:0,Scalars:0};
+    var i=list+1;
+    while(F.Kind(s,i)!="array_end"){
+        if(model.Meshes.Len()>=32){return Fail("selection exceeds 32 meshes");}
+        const row=F.Object(s,i,"mesh|id|keyform|scale|x|y|track|localOnly");
+        const problem=assembly.Add(data,s,row,textures);if(problem!=""){return Fail(problem);}
+        i=F.Next(s,i);if(F.Kind(s,i)=="comma"){i+=1;}
+    }
+    if(model.Meshes.Len()==0){return Fail("empty mesh selection");}
+    const output=P.Encode(model);if(output==""||!P.Decode(output).Ok){return Fail("invalid combined SPX or project budget exceeded");}
+    return new Result{Error:"",Text:output};
+}

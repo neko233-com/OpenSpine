@@ -17,6 +17,8 @@ import "../runtime/src/Skinning.wang" as Skin;
 import "./Edit.wang" as Edit;
 import "./EditorState.wang" as Editor;
 import "./EditorAgent.wang" as Agent;
+import "./EditorLive.wang" as Live;
+import "./EditorExport.wang" as ExportUI;
 @Version("1")
 
 // Shared semantic desktop palette supplied by the independent Apple-style library.
@@ -240,7 +242,7 @@ class MeshViewport{
     fn Reset(){self.Locked=false;}
 }
 fn NewMeshViewport()->MeshViewport{return new MeshViewport{Locked:false,MinX:0.0,MinY:0.0,MaxX:0.0,MaxY:0.0,Scale:1.0,CenterX:0,CenterY:0};}
-pub class PreviewSession { Review:Agent.Review; FitSample:bool; ImportTexture:Texture.Texture;Texture:Texture.Texture; SlotId:string; AssetPath:string; CropIdentity:string; CropX:int64; CropY:int64; CropWidth:int64; CropHeight:int64; Dock:DockLayout; Hierarchy:HierarchySession; Scene:Scene.Cache; MeshView:MeshViewport;
+pub class PreviewSession { Review:Agent.Review; Live:Live.Link; ExportPanel:ExportUI.Panel; FitSample:bool; ImportTexture:Texture.Texture;Texture:Texture.Texture; SlotId:string; AssetPath:string; CropIdentity:string; CropX:int64; CropY:int64; CropWidth:int64; CropHeight:int64; Dock:DockLayout; Hierarchy:HierarchySession; Scene:Scene.Cache; MeshView:MeshViewport;
 fn ClearSelected(view:Desktop.Ui)->bool{
     if(self.Texture.width>0&&!Texture.Release(view.canvas.owner,self.Texture)){return false;}
     self.Texture=Texture.Blank();self.SlotId="";self.AssetPath="";self.CropIdentity="";self.CropX=0;self.CropY=0;self.CropWidth=0;self.CropHeight=0;return true;
@@ -300,7 +302,7 @@ pub fn SetHierarchySearch(preview:PreviewSession,state:Editor.State,text:string)
     if(state.AssetMode!=0 || state.CameraDragging || state.KeyDragging || state.MeshDrag.Active || state.Paint.Active || state.BoneRotation.Active || state.BoneMove.Active || state.IkDrag.Active || state.CurveDrag.Active || state.TrackDrag.Active || preview.Dock.Active!=0){return false;}
     if(!preview.Hierarchy.Replace(text)){return false;}state.SetTreeScroll(0);return true;
 }
-pub fn NewPreview()->PreviewSession{return new PreviewSession{Review:Agent.Create(),FitSample:false,ImportTexture:Texture.Blank(),Texture:Texture.Blank(),SlotId:"",AssetPath:"",CropIdentity:"",CropX:0,CropY:0,CropWidth:0,CropHeight:0,Dock:NewDock(),Hierarchy:NewHierarchy(),Scene:Scene.Create(16,67108864),MeshView:NewMeshViewport()};}
+pub fn NewPreview()->PreviewSession{return new PreviewSession{Review:Agent.Create(),Live:Live.Create(),ExportPanel:ExportUI.Create(),FitSample:false,ImportTexture:Texture.Blank(),Texture:Texture.Blank(),SlotId:"",AssetPath:"",CropIdentity:"",CropX:0,CropY:0,CropWidth:0,CropHeight:0,Dock:NewDock(),Hierarchy:NewHierarchy(),Scene:Scene.Create(16,67108864),MeshView:NewMeshViewport()};}
 
 
 fn Format(value:float64)->string { var n=(value*10.0) as int64; var prefix=""; if(n<0){prefix="-";n=-n;} return prefix+ToString(n/10)+"."+ToString(n%10); }
@@ -311,7 +313,8 @@ fn CompactButton(view:Desktop.Ui,id:string,x:int64,y:int64,w:int64,text:string,f
 }
 fn HeaderBackplate(view:Desktop.Ui){Chrome.Toolbar(view,Style,0,0,view.width,32);Chrome.Toolbar(view,Style,0,32,view.width,38);}
 fn Header(view:Desktop.Ui,state:Editor.State,path:string,preview:PreviewSession) {
-    Desktop.DrawIcon(view,8,9,14,"bone",0xFF6230);CompactLabel(view,26,6,112,"OpenSpine",Ink,Frame);
+    var product="OpenSpine";if(view.width<960&&state.Dirty){product+=" *";}
+    Desktop.DrawIcon(view,8,9,14,"bone",0xFF6230);CompactLabel(view,26,6,112,product,Ink,Frame);
     Desktop.Line(view,140,6,140,26,Rule);
     CompactButton(view,"save",146,5,50,"Save",Ink,Surface);CompactButton(view,"load",199,5,72,"Reload",Ink,Surface);
     if(state.CanUndo()){CompactButton(view,"undo",277,5,54,"Undo",Ink,Surface);}else{CompactLabel(view,279,6,52,"Undo",Muted,Frame);}
@@ -319,7 +322,12 @@ fn Header(view:Desktop.Ui,state:Editor.State,path:string,preview:PreviewSession)
     var playLabel="Play";if(state.Playing){playLabel="Pause";}
     CompactButton(view,"play",395,5,64,playLabel,Ink,Surface);
     var title=state.Model.Name;if(state.Dirty){title=title+" *";}if(path==""){title=title+" / sample";}
-    CompactLabel(view,470,6,Math.Imax(22,view.width-786),title,Muted,Frame);
+    var titleStart:int64=470;
+    if(preview.Review.Enabled&&(path.EndsWith(".spx")||path.EndsWith(".SPX"))){
+        CompactButton(view,"exportPanel",464,5,65,"Export",Ink,Surface);
+        titleStart=537;
+    }
+    if(view.width>titleStart+314){CompactLabel(view,titleStart,6,view.width-308-titleStart,title,Muted,Frame);}
     var textureLabel="Textures";if(preview.Scene.Fault){textureLabel="PNG fault";}else if(preview.Scene.Enabled){textureLabel=ToString(preview.Scene.ReadyCount())+"/"+ToString(preview.Scene.TotalVisible)+" PNG";}
     CompactButton(view,"sceneTextures",view.width-302,5,82,textureLabel,Ink,Surface);
     if(preview.Scene.Enabled){CompactButton(view,"sceneTextureRefresh",view.width-217,5,64,"Refresh",Ink,Surface);}else{CompactLabel(view,view.width-215,6,62,"PNG off",Muted,Frame);}
@@ -327,7 +335,10 @@ fn Header(view:Desktop.Ui,state:Editor.State,path:string,preview:PreviewSession)
     var spaceLabel="Gamma";if(state.Model.Linear){spaceLabel="Linear";}
     CompactButton(view,"colorSpace",view.width-93,40,85,spaceLabel,Ink,Surface);
     if(preview.Review.Enabled&&path.EndsWith(".spx")&&state.CanAgentBatch()){
-        CompactButton(view,"agentReview",8,40,88,"Agent",Ink,Surface);
+        const available=(view.width-624)/2;
+        var agentWidth:int64=88;if(available<162){agentWidth=51;}
+        CompactButton(view,"agentReview",5,40,agentWidth,"Agent",Ink,Surface);
+        CompactButton(view,"liveSession",9+agentWidth,40,Math.Imin(60,available-agentWidth-12),"Live",Ink,Surface);
     }
     const labels:[string]=["Modeling","Mesh","Constraints","Animation","Graph","Preview"];
     const ids:[string]=["setup","meshStage","constraintsStage","animate","graphStage","previewStage"];
@@ -1255,7 +1266,89 @@ fn Timeline(view:Desktop.Ui,state:Editor.State) {
     }
     var status=state.Status;if(state.TrackDrag.Active&&state.TrackDrag.Moved&&state.TrackDrag.Multi){status="Translate "+ToString(state.MultiKeys.Len())+" selected keys: "+TimeLabel(TimeUnit(state.TrackDrag.Time))+" → "+TimeLabel(TimeUnit(state.TrackDrag.Candidate))+" s";}else if(state.TrackDrag.Active&&state.TrackDrag.Moved){status="Track key preview: "+TimeLabel(TimeUnit(state.TrackDrag.Time))+" → "+TimeLabel(TimeUnit(state.TrackDrag.Candidate))+" s";}if(state.KeyDragging && state.KeyDragMoved){status="Key preview: "+TimeLabel(TimeUnit(state.KeyDragFrom))+" → "+TimeLabel(TimeUnit(state.KeyDragCandidate))+" s";}CompactLabel(view,8,view.height-18,view.width-16,status,Muted,Frame);
 }
-fn AgentDialog(view:Desktop.Ui,review:Agent.Review){
+// Filename only: the title bar must not reveal local project directories.
+pub fn DocumentTitle(path:string)->string{
+    const raw=path.AsBytes();if(raw.Len()==0||Utf8.first_error(raw)>=0){return "OpenSpine";}
+    var start=0;
+    for i in 0..raw.Len(){if(raw[i]==47||raw[i]==92){start=i+1;}}
+    const count=raw.Len()-start;if(count==0){return "OpenSpine";}
+    for i in start..raw.Len(){
+        const b=raw[i];
+        if(b<32||b==127||(b==194&&i+1<raw.Len()&&raw[i+1]<160)){return "OpenSpine";}
+        if(b==226&&i+2<raw.Len()&&((raw[i+1]==128&&raw[i+2]>=168&&raw[i+2]<=174)||
+            (raw[i+1]==129&&raw[i+2]>=166&&raw[i+2]<=169))){return "OpenSpine";}
+    }
+    var end=raw.Len();
+    if(count>104){
+        end=start+100;
+        while(end>start&&raw[end]>=128&&raw[end]<192){end-=1;}
+        return "OpenSpine - "+raw.Slice(start,end).AsString()+"...";
+    }
+    return "OpenSpine - "+raw.Slice(start,end).AsString();
+}
+fn ExportSwitch(view:Desktop.Ui,id:string,x:int64,y:int64,w:int64,text:string,on:bool){
+    var label=text+"   Off";var style="normal";
+    if(on){label=text+"   On";style="selected";}
+    Chrome.Button(view,Style,id,x,y,w,30,label,style,false);
+}
+fn ExportDialog(view:Desktop.Ui,panel:ExportUI.Panel){
+    Desktop.Begin(view);
+    const x=(view.width-712)/2;const y=(view.height-350)/2;
+    Desktop.Box(view,x-1,y-1,714,352,Rule);
+    Chrome.Panel(view,Style,x,y,712,350,"panel");
+    Desktop.Label(view,x+22,y+18,258,"Spine 4.3   /   Auto-export",Accent,Panel);
+    if(panel.Ready){
+        ExportSwitch(view,"exportPreview",x+292,y+15,204,"Preview edits",panel.DraftPreview);
+        ExportSwitch(view,"exportEnabled",x+504,y+15,186,"Export on save",panel.Enabled);
+        const row=panel.Rows[panel.Index];
+        Desktop.Label(view,x+22,y+68,146,"Target   "+ToString(panel.Index+1)+" / "+ToString(panel.Rows.Len()),Ink,Panel);
+        if(panel.Index>0){Chrome.Button(view,Style,"exportPrevious",x+186,y+64,104,30,"Previous","normal",false);}
+        if(panel.Index+1<panel.Rows.Len()){Chrome.Button(view,Style,"exportNext",x+298,y+64,90,30,"Next","normal",false);}
+        if(panel.Rows.Len()<8){Chrome.Button(view,Style,"exportAdd",x+452,y+64,104,30,"Add target","normal",false);}
+        if(panel.Rows.Len()>1){Chrome.Button(view,Style,"exportRemove",x+564,y+64,126,30,"Remove","normal",false);}
+        Desktop.Label(view,x+22,y+108,666,"Output path relative to the SPX folder, without .json or .bytes",Muted,Panel);
+        Chrome.TextField(view,Style,"exportStem",x+22,y+138,668,32,row.Stem,"../Game/Assets/Hero",true,panel.Editing);
+        ExportSwitch(view,"exportJson",x+22,y+188,134,"JSON",row.JsonEnabled);
+        ExportSwitch(view,"exportBinary",x+164,y+188,180,"Binary (.bytes)",row.BinaryEnabled);
+        var note="This target is paused.";
+        if(row.JsonEnabled||row.BinaryEnabled){
+            note="All targets are paused.";if(panel.Enabled){note="Updates when you save the SPX.";if(panel.DraftPreview){note="Includes unsaved edits.";}}
+        }
+        Desktop.Label(view,x+362,y+192,328,note,Muted,Panel);
+        Chrome.Button(view,Style,"exportApply",x+516,y+298,174,30,"Apply settings","primary",false);
+    }
+    var message=panel.Message;
+    if(message==""){message="Apply saves this project's settings. Cancel discards the draft.";}
+    Desktop.Label(view,x+22,y+248,668,message,Accent,Panel);
+    Chrome.Button(view,Style,"exportReload",x+22,y+298,154,30,"Reload settings","normal",false);
+    Chrome.Button(view,Style,"exportCancel",x+400,y+298,106,30,"Cancel","normal",false);
+}
+fn LiveDialog(view:Desktop.Ui,link:Live.Link){
+    Desktop.Begin(view);
+    const x=(view.width-712)/2;const y=(view.height-344)/2;
+    Desktop.Box(view,x-1,y-1,714,346,Rule);
+    Chrome.Panel(view,Style,x,y,712,344,"panel");
+    Desktop.Label(view,x+22,y+18,660,"Live   /   Local shared project",Accent,Panel);
+    if(link.Client==""){
+        Desktop.Label(view,x+22,y+72,660,"Join the local host through the .spx.session file beside this project.",Ink,Panel);
+        Desktop.Label(view,x+22,y+110,660,"Join only a trusted session. Check the revision before pulling or publishing.",Muted,Panel);
+        Desktop.Label(view,x+22,y+148,660,"Your editor only contacts the host on request and when leaving.",Muted,Panel);
+        Chrome.Button(view,Style,"liveJoin",x+22,y+284,128,32,"Join","primary",false);
+    }else{
+        Desktop.Label(view,x+22,y+56,664,"Host version   "+ToString(link.Cursor)+"      "+link.Client,Ink,Panel);
+        Desktop.Label(view,x+22,y+91,664,"Remote SPX     "+link.Remote,Muted,Panel);
+        Desktop.Label(view,x+22,y+126,664,"Local model    "+link.LocalHash,Muted,Panel);
+        Desktop.Label(view,x+22,y+164,664,"Pull adds one local Undo step. Review batch opens the adjacent agent request.",Ink,Panel);
+        Desktop.Label(view,x+22,y+196,664,"Publish commits to the shared session. Undo here only affects this editor.",Muted,Panel);
+        Chrome.Button(view,Style,"liveCheck",x+22,y+284,96,32,"Check","normal",false);
+        Chrome.Button(view,Style,"livePull",x+128,y+284,96,32,"Pull","normal",false);
+        Chrome.Button(view,Style,"liveReview",x+234,y+284,164,32,"Review batch","primary",false);
+        Chrome.Button(view,Style,"liveLeave",x+408,y+284,96,32,"Leave","normal",false);
+    }
+    Desktop.Label(view,x+22,y+240,664,link.Message,Accent,Panel);
+    Chrome.Button(view,Style,"liveClose",x+572,y+284,116,32,"Close","normal",false);
+}
+fn AgentDialog(view:Desktop.Ui,review:Agent.Review,shared:bool){
     Desktop.Begin(view);
     const x=(view.width-712)/2;const y=(view.height-456)/2;
     Desktop.Box(view,x-1,y-1,714,458,Rule);
@@ -1277,9 +1370,12 @@ fn AgentDialog(view:Desktop.Ui,review:Agent.Review){
             const line=review.Lines[index];var color=Ink;if(line.StartsWith("#")){color=Accent;}
             Desktop.Label(view,x+30,y+85+i*26,650,line,color,Background);
         }
-        Desktop.Label(view,x+22,y+368,664,"Apply changes the open model in one Undo step. Save separately.",Muted,Panel);
+        var hint="Apply changes the open model in one Undo step. Save separately.";
+        if(shared){hint="Publish commits this batch to the host and updates the open model.";}
+        Desktop.Label(view,x+22,y+368,664,hint,Muted,Panel);
         if(review.Page>0){Chrome.Button(view,Style,"agentPrevious",x+174,y+404,100,30,"Previous","normal",false);}
-        if(review.Last()){Chrome.Button(view,Style,"agentApply",x+556,y+404,134,30,"Apply","primary",false);}
+        if(shared&&review.Last()){Chrome.Button(view,Style,"livePublish",x+556,y+404,134,30,"Publish","primary",false);}
+        else if(review.Last()){Chrome.Button(view,Style,"agentApply",x+556,y+404,134,30,"Apply","primary",false);}
         else{Chrome.Button(view,Style,"agentNext",x+282,y+404,100,30,"Next","normal",false);}
     }
     Chrome.Button(view,Style,"agentReview",x+22,y+404,142,30,"Review again","normal",false);
@@ -1309,7 +1405,9 @@ pub fn Draw(view:Desktop.Ui,state:Editor.State,path:string,preview:PreviewSessio
     Desktop.SplitterDraw(view,preview.Dock.Main,"dockMain",0,Top,height,Rule);
     if(state.Animation){Desktop.SplitterDraw(view,preview.Dock.AnimationTree,"dockTree",view.width-right,Top,right,Rule);Desktop.SplitterDraw(view,preview.Dock.Timeline,"dockTimeline",0,Top,view.width,Rule);}
     else{Desktop.SplitterDraw(view,preview.Dock.ModelTree,"dockTree",view.width-right,Top,right,Rule);}
-    if(preview.Review.Active){AgentDialog(view,preview.Review);return;}
+    if(preview.Review.Active){AgentDialog(view,preview.Review,preview.Live.Reviewing);return;}
+    if(preview.Live.Active){LiveDialog(view,preview.Live);return;}
+    if(preview.ExportPanel.Active){ExportDialog(view,preview.ExportPanel);return;}
     if(state.AssetMode==6){
         const x=(view.width-540)/2;const y=(view.height-340)/2;Chrome.Panel(view,Style,x,y,540,340,"panel");
         Desktop.Label(view,x+16,y+12,508,"VERIFIED LOCAL PNG / REGION ON "+state.Model.Bones[state.Bone].Name,Accent,Panel);
@@ -1346,12 +1444,57 @@ fn BeginRename(view:Desktop.Ui,state:Editor.State)->bool{
     view.edit.Bind("assetDraft",state.AssetDraft);view.edit.SelectAll();return true;
 }
 pub fn Action(view:Desktop.Ui,state:Editor.State,path:string,key:int64,target:string,preview:PreviewSession) {
+    if(preview.ExportPanel.Active){
+        const panel=preview.ExportPanel;
+        if(view.host.preedit!=""){return;}
+        if(key==27||(key==513&&target=="exportCancel")){panel.Close();view.edit.Bind("","");return;}
+        if(key==513&&target=="exportReload"){panel.Open(path);view.edit.Bind("","");return;}
+        if(!panel.Ready){return;}
+        const row=panel.Rows[panel.Index];
+        if(key==513){
+            if(target=="exportStem"){
+                if(panel.BeginField()){view.BeginSelection("exportStem",row.Stem);}return;
+            }
+            if(target=="exportApply"){
+                if(panel.Apply(path)){
+                    if(panel.PreviewEdits){state.ReportStatus("Preview edits enabled for this window, including unsaved edits.");}
+                    else{state.ReportStatus("Export settings updated. Save the SPX to publish enabled formats.");}
+                }
+            }else{panel.Change(target);}
+            view.edit.Bind("","");return;
+        }
+        if(key==13){panel.EndField();return;}
+        if(panel.Editing){
+            view.edit.Bind("exportStem",row.Stem);
+            if(view.edit.Apply(key,view.ctrl,view.host.shift,view.text,512)){
+                panel.EditField(view.edit.value);
+            }
+        }
+        return;
+    }
     if(preview.Review.Active){
-        if(key==27||(key==513&&target=="agentCancel")){preview.Review.Close();return;}
+        if(key==27||(key==513&&target=="agentCancel")){preview.Review.Close();preview.Live.EndReview();return;}
         if(key==37||(key==513&&target=="agentPrevious")){preview.Review.Move(-1);return;}
         if(key==39||(key==513&&target=="agentNext")){preview.Review.Move(1);return;}
+        if(preview.Live.Reviewing){
+            if(key==513&&target=="agentReview"){preview.Live.EndReview();preview.Live.Begin(state,path,preview.Review);}
+            if(key==513&&target=="livePublish"&&preview.Review.Last()){
+                preview.Live.Publish(state,path,preview.Review);preview.Review.Close();preview.Live.EndReview();
+            }
+            return;
+        }
         if(key==513&&target=="agentReview"){preview.Review.Open(state,path);return;}
         if(key==513&&target=="agentApply"){preview.Review.Accept(state,path);}
+        return;
+    }
+    if(preview.Live.Active){
+        if(key==27||(key==513&&target=="liveClose")){preview.Live.Close();return;}
+        if(key!=513){return;}
+        if(target=="liveJoin"){preview.Live.Join(path);}
+        else if(target=="liveLeave"){preview.Live.Leave();}
+        else if(target=="liveCheck"){preview.Live.Refresh();}
+        else if(target=="livePull"){preview.Live.Pull(state,path);}
+        else if(target=="liveReview"){preview.Live.Begin(state,path,preview.Review);}
         return;
     }
     if(state.AssetMode!=0){
@@ -1383,6 +1526,19 @@ pub fn Action(view:Desktop.Ui,state:Editor.State,path:string,key:int64,target:st
         }
         if(target=="treeSearch"){view.BeginSelection("treeSearch",preview.Hierarchy.Query);return;}
         preview.Hierarchy.Blur();
+    }
+    if(key==513&&target=="exportPanel"){
+        if(!preview.Review.Enabled||(!path.EndsWith(".spx")&&!path.EndsWith(".SPX"))){return;}
+        if(!state.CanAgentBatch()||preview.Dock.Active!=0||Desktop.HasCapture(view)||view.host.preedit!=""){
+            state.ReportStatus("Pause playback and finish editing to configure auto-export.");return;
+        }
+        if(!FileSystem.exists(path)){state.ReportStatus("Save the SPX before configuring auto-export.");return;}
+        preview.ExportPanel.Open(path);return;
+    }
+    if(key==513&&target=="liveSession"){
+        if(preview.Review.Enabled&&path.EndsWith(".spx")&&state.CanAgentBatch()&&preview.Dock.Active==0&&
+           !Desktop.HasCapture(view)&&view.host.preedit==""){preview.Live.Open(state);}
+        return;
     }
     if(key==513&&target=="agentReview"){
         if(preview.Review.Enabled&&preview.Dock.Active==0&&!Desktop.HasCapture(view)&&view.host.preedit==""){
@@ -1674,7 +1830,7 @@ fn BeginIkPointer(view:Desktop.Ui,state:Editor.State,preview:PreviewSession)->bo
     if(!Desktop.CapturePointer(view)){return false;}if(!state.BeginIkDrag(view.host.x,view.host.y,preview.MeshView.Scale)){Desktop.ReleasePointer(view);return false;}preview.MeshView.Freeze();return true;
 }
 pub fn HandleInput(view:Desktop.Ui,state:Editor.State,path:string,preview:PreviewSession)->int32{
-    if(!preview.Review.Active&&view.ctrl&&view.key>=49&&view.key<=52&&state.AssetMode==0&&!preview.Hierarchy.Searching&&view.host.preedit==""){
+    if(!preview.Review.Active&&!preview.Live.Active&&!preview.ExportPanel.Active&&view.ctrl&&view.key>=49&&view.key<=52&&state.AssetMode==0&&!preview.Hierarchy.Searching&&view.host.preedit==""){
         const widths:[int32]=[1280,1600,1920,2560];const heights:[int32]=[800,1000,1080,1440];
         const i=(view.key-49) as int32;
         if(!view.Resize(widths[i],heights[i])){state.ReportStatus("Window size unavailable at current DPI or window state");}
@@ -1685,7 +1841,7 @@ pub fn HandleInput(view:Desktop.Ui,state:Editor.State,path:string,preview:Previe
 // Shared by the visible window and the portable WGIE memory surface.
 // OS window commands are handled by HandleInput alone.
 pub fn DispatchInput(view:Desktop.Ui,state:Editor.State,path:string,preview:PreviewSession)->int32{
-    if(preview.Review.Active){
+    if(preview.Review.Active||preview.Live.Active){
         if(view.close){preview.Review.Close();return -1;}
         if(!Desktop.PointerFocused(view)||view.host.preedit!=""){return 0;}
         if(view.key==27||view.key==37||view.key==39||view.key==513){
@@ -1704,6 +1860,11 @@ pub fn DispatchInput(view:Desktop.Ui,state:Editor.State,path:string,preview:Prev
     // Composition commands stay local to the IME, including Escape and
     // Return. Only the committed WGIE text event can change the draft.
     if(!view.close&&view.host.preedit!=""&&view.key>0&&view.key<512){return 0;}
+    if(preview.ExportPanel.Active){
+        if(view.close){preview.ExportPanel.Close();return -1;}
+        if(!Desktop.PointerFocused(view)||view.host.preedit!=""||(view.key==0&&view.text=="")){return 0;}
+        Action(view,state,path,view.key,view.target,preview);return 1;
+    }
     if(preview.Dock.Active!=0){
         const cancel=view.close || view.key==27 || !Desktop.PointerFocused(view);
         preview.Dock.Update(view);
@@ -1809,7 +1970,7 @@ pub fn RunSized(initialPath:string,newFile:bool,startWidth:int64,startHeight:int
     }
     if(newFile && (initialPath=="" || Fs.Exists(initialPath))){Io.Println("New project requires a non-existing .spx path");OperatingSystem.exit(2);return;}
     var state=Editor.Create();state.Model=model;state.Bone=0;state.Clip=-1;if(state.Model.Clips.Len()>0){state.Clip=0;}state.ResetHistory();
-    var view=Desktop.Window("OpenSpine",startWidth,startHeight);
+    var view=Desktop.Window(DocumentTitle(initialPath),startWidth,startHeight);
     // Dev has an isolated staging area and its own consent controls.
     var preview=NewPreview();preview.Review.Enabled=true;
     const clock=Playback.Start(Time.NowUs());
@@ -1817,6 +1978,7 @@ pub fn RunSized(initialPath:string,newFile:bool,startWidth:int64,startHeight:int
         Desktop.Poll(view);
         const input=HandleInput(view,state,initialPath,preview);if(input<0){break;}if(input==1){view.dirty=true;}
         var now=OperatingSystem.monotonic_ms();
+        if(preview.ExportPanel.Step(initialPath,state,now)){view.dirty=true;}
         clock.Advance(Time.NowUs(),state.Playing);
         for step in 0..clock.Ticks{state.Tick(1.0/30.0);}
         if(clock.Due){view.dirty=true;}
@@ -1830,7 +1992,7 @@ pub fn RunSized(initialPath:string,newFile:bool,startWidth:int64,startHeight:int
         }
         if(!view.host.pending){if(state.Playing){clock.Wait();}else{Time.SleepMs(12);}}
     }
-    preview.Clear(view);Desktop.Shutdown(view);
+    preview.Live.Leave();preview.Clear(view);Desktop.Shutdown(view);
     if(view.host.error!=""){Io.Println("CPU window: "+view.host.error);OperatingSystem.exit(2);}
 }
 

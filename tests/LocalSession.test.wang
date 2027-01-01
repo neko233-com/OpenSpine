@@ -1,0 +1,39 @@
+import "../src/LocalSession.wang" as Client;
+import "../src/SessionHost.wang" as Server;
+import "../src/SharedSession.wang" as Shared;
+import FileSystem;
+import "../runtime/src/Project.wang" as P;
+import "../src/Mcp.wang" as Mcp;
+
+@Test
+fn RefuseForeignEndpointsAndInvalidLimits(){
+    Assert(Client.ValidAddress("127.0.0.1:65535"));
+    for addr in ["localhost:5123","127.0.0.1:80","127.0.0.1:00123","127.0.0.1:65536","127.0.0.1:1234/","0.0.0.0:8811","127.0.0.2:5555"]{
+        Assert(!Client.ValidAddress(addr));
+    }
+    Assert(!Client.Wait("Bad.spx.session","agent",0,30001).Ok);
+    Assert(!Client.Call("not-a-descriptor",r#"{}"#).Ok);
+    const request=r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"openspine_session_wait","arguments":{"path":"Rig.spx.session","cursor":1.5,"waitMs":0,"client":"a"}}}"#;
+    Assert(Mcp.Dispatch(request).Contains("expected integer cursor"));
+}
+@Test
+fn SoleClientFinishesExactVersionWithoutOverwrite(){
+    const dir=FileSystem.temp_dir("host-finish");const out=dir+"/Done.spx";
+    const raw=P.Encode(P.NewSample());const session=Shared.Create(raw);
+    const host=new Server.Host{Session:session,Path:dir+"/Input.spx",Output:out,Closed:false};
+    const request=r#"{"op":"finish","client":"a","version":0,"sourceSha256":""#+Crypto.Sha256(raw)+r#""}"#;
+    Assert(host.Dispatch(request).Contains("last attached"));
+    host.Dispatch(r#"{"op":"attach","client":"a"}"#);host.Dispatch(r#"{"op":"attach","client":"b"}"#);
+    Assert(host.Dispatch(request).Contains("last attached"));
+    host.Dispatch(r#"{"op":"detach","client":"b"}"#);
+    Assert(host.Dispatch(request.Replace(Crypto.Sha256(raw),"stale")).Contains("stale"));
+    Assert(!FileSystem.exists(out));Assert(!host.Closed);
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteTextNewAtomic(out,"other"),"ok")));
+    Assert(host.Dispatch(request).Contains("retained"));Assert(!host.Closed);
+    AssertEq(Sys.FsReadByteBuf(out).AsString(),"other");
+    FileSystem.grant("delete");FileSystem.remove(out);
+    Assert(host.Dispatch(request).Contains("saved"));Assert(host.Closed);
+    AssertEq(Sys.FsReadByteBuf(out).AsString(),raw);
+    Assert(host.Dispatch(request).Contains("closed"));
+    FileSystem.remove_all(dir);FileSystem.revoke("delete");
+}

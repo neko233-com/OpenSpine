@@ -39,6 +39,13 @@ description: Develop or automate the OpenSpine Wang-native 2D skeleton editor an
    copy. A local ad hoc seal supplies no publisher identity or notarization.
    Ship only the NTFS-tested Windows MSI. Cross-host PE digests may differ.
 
+## Multiple projects, live editing and inspection
+
+- Use [one window per SPX](../../../docs/EditorExport.md). From the common working root, review `export-settings` and [relative stems](../../../docs/HotConfig.md) before writing any engine files. Never target the same stem from different sources. Preview edits publishes unsaved work to disk with per-window consent. Keep it off for release assets. Check the [commit marker](../../../docs/HotPublish.md) and test [independent engine subscriptions](../../../docs/EngineReload.md).
+- For concurrent changes to one document use [session-host](../../../docs/SharedSession.md) and [review](../../../docs/EditorLive.md). Keep descriptors private. Verify version, plan hash and request ID. On conflict refresh the snapshot before planning again. Check exportError separately from a successful revision.
+- Import [PSD pixels](../../../docs/PsdLayers.md) into a new folder. For [Cubism](../../../docs/CubismModel.md) bind the package digest and verify the [MOC3](../../../docs/Moc3.md) selection. Require explicit localOnly when discarding a parent deformer or mask.
+- Distinguish [Metal readback](../../../docs/GpuObservation.md), [WebGPU mesh inspection](../../../docs/WebGpuObservation.md) and CPU desktop window output. Keep original art and test with synthetic fixtures.
+
 ## Agent mesh and parameter edits
 
 Read [Agent modeling](../../../docs/AgentModeling.md) and

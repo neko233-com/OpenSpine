@@ -1,0 +1,235 @@
+// Dispatch is serialized by the host. No file or network access here.
+import JsonWire;
+import Utf8;
+import "./JsonFields.wang" as F;
+import "./Batch.wang" as Batch;
+import "./Edit.wang" as Edit;
+import "../runtime/src/Project.wang" as P;
+
+class Change {
+    Version:int32; Operation:string; Client:string; Id:string;
+    Digest:string; Hash:string; Reply:string;
+}
+
+fn Identifier(value:string)->bool{
+    const data=value.AsBytes();
+    if(data.Len()==0||data.Len()>48){return false;}
+    for i in 0..data.Len(){
+        const c=data[i];
+        if(!((c>=48&&c<=57)||(c>=65&&c<=90)||(c>=97&&c<=122)||c==45||c==95)){return false;}
+    }
+    return true;
+}
+fn Number(s:JsonWire.Scan,f:F.Fields,key:string)->int32{
+    const at=F.FieldAt(f,key);if(F.Kind(s,at)!="number"){return -1;}
+    const v=P.ParseEventInteger(F.Raw(s,at));if(!v.Ok||v.Value<0){return -1;}
+    return v.Value;
+}
+fn Fields(op:string)->string{
+    if(op=="attach"||op=="detach"||op=="info"||op=="snapshot"){return "op|client";}
+    if(op=="snapshot-page"){return "op|client|version|offset|limit";}
+    if(op=="sample"){return "op|client|version|bone|clip|time";}
+    if(op=="events"){return "op|client|cursor";}
+    if(op=="preview"){return "op|client|version|batch";}
+    if(op=="publish"){return "op|client|version|batch|planSha256|requestId";}
+    if(op=="undo"||op=="redo"){return "op|client|version|requestId";}
+    return "";
+}
+fn Exact(f:F.Fields,keys:string)->bool{
+    if(keys==""){return false;}
+    const names=keys.Split("|");
+    if(f.Value.Len()!=names.Len()){return false;}
+    for i in 0..names.Len(){if(F.FieldAt(f,names[i])<0){return false;}}
+    return true;
+}
+
+pub class Session {
+    Error:string;
+    Version:int32;
+    Hash:string;
+    History:Edit.History;
+    Current:bytes;
+    Model:P.Model;
+    Clients:[string];
+    Changes:[Change];
+
+    pub fn Text()->string{return self.Current.AsString();}
+    pub fn ClientCount()->int32{return self.Clients.Len();}
+    pub fn Attached(client:string)->bool{
+        for i in 0..self.Clients.Len(){if(self.Clients[i]==client){return true;}}
+        return false;
+    }
+    fn Envelope(error:string)->json{
+        const out=Json.Object();
+        Json.Set(out,"ok",Json.FromBool(error==""));Json.Set(out,"error",Json.FromString(error));
+        Json.Set(out,"version",Json.FromI64(self.Version));
+        Json.Set(out,"sourceSha256",Json.FromString(self.Hash));
+        return out;
+    }
+    fn Fail(error:string)->string{return Json.Stringify(self.Envelope(error));}
+    fn Info()->string{
+        const out=self.Envelope("");const clients=Json.Array();
+        for i in 0..self.Clients.Len(){Json.Push(clients,Json.FromString(self.Clients[i]));}
+        Json.Set(out,"clients",clients);Json.Set(out,"sourceBytes",Json.FromI64(self.Current.Len()));
+        Json.Set(out,"canUndo",Json.FromBool(self.History.CanUndo()));
+        Json.Set(out,"canRedo",Json.FromBool(self.History.CanRedo()));
+        return Json.Stringify(out);
+    }
+    fn Events(cursor:int32)->string{
+        if(cursor<0||cursor>self.Version){return self.Fail("invalid cursor");}
+        const out=self.Envelope("");const rows=Json.Array();
+        const gap=cursor<self.Version-self.Changes.Len();
+        if(!gap){
+            for i in 0..self.Changes.Len(){
+                const change=self.Changes[(self.Version-self.Changes.Len()+i)%32];
+                if(change.Version<=cursor){continue;}
+                const row=Json.Object();
+                Json.Set(row,"version",Json.FromI64(change.Version));
+                Json.Set(row,"client",Json.FromString(change.Client));
+                Json.Set(row,"op",Json.FromString(change.Operation));
+                Json.Set(row,"requestId",Json.FromString(change.Id));
+                Json.Set(row,"sourceSha256",Json.FromString(change.Hash));Json.Push(rows,row);
+            }
+        }
+        Json.Set(out,"gap",Json.FromBool(gap));Json.Set(out,"events",rows);
+        return Json.Stringify(out);
+    }
+    fn Page(offset:int32,limit:int32)->string{
+        const total=self.Current.Len();
+        if(offset<0||offset>total||limit<4||limit>16384){return self.Fail("invalid snapshot page");}
+        if(offset<total&&self.Current[offset]>=128&&self.Current[offset]<192){return self.Fail("offset splits UTF-8");}
+        var end=offset+limit;
+        if(end>total){end=total;}
+        while(end<total&&self.Current[end]>=128&&self.Current[end]<192){end-=1;}
+        const out=self.Envelope("");
+        Json.Set(out,"source",Json.FromString(self.Current.Slice(offset,end).AsString()));
+        Json.Set(out,"sourceBytes",Json.FromI64(total));Json.Set(out,"offset",Json.FromI64(offset));
+        if(end==total){Json.Set(out,"nextOffset",Json.Null());}
+        else{Json.Set(out,"nextOffset",Json.FromI64(end));}
+        return Json.Stringify(out);
+    }
+    fn Sample(s:JsonWire.Scan,f:F.Fields)->string{
+        const bone=F.Text(s,F.FieldAt(f,"bone"));const clip=F.Text(s,F.FieldAt(f,"clip"));
+        const time=F.Numeric(s,F.FieldAt(f,"time"),0.0);
+        if(!time.Ok||time.Value<0.0){return self.Fail("invalid sample time");}
+        const index=Edit.FindBone(self.Model,bone);if(index<0){return self.Fail("unknown bone");}
+        var motion= -1;
+        if(clip=="-"){if(time.Value!=0.0){return self.Fail("setup requires time zero");}}
+        else{
+            motion=Edit.FindClip(self.Model,clip);
+            if(motion<0||time.Value>self.Model.Clips[motion].Duration){return self.Fail("unknown clip or time outside clip");}
+        }
+        const poses=P.Evaluate(self.Model,motion,time.Value);
+        if(index>=poses.Len()){return self.Fail("sample unavailable");}
+        const pose=poses[index];const out=self.Envelope("");
+        Json.Set(out,"bone",Json.FromString(bone));Json.Set(out,"clip",Json.FromString(clip));
+        Json.Set(out,"time",Json.FromF64(time.Value));Json.Set(out,"x",Json.FromF64(pose.X));
+        Json.Set(out,"y",Json.FromF64(pose.Y));Json.Set(out,"rotation",Json.FromF64(pose.Rotation));
+        return Json.Stringify(out);
+    }
+    fn Commit(client:string,id:string,op:string,digest:string)->string{
+        self.Version+=1;
+        const source=self.History.Snapshots[self.History.Cursor];
+        self.Current=source.AsBytes();self.Hash=Crypto.Sha256(source);
+        const out=self.Envelope("");
+        Json.Set(out,"requestId",Json.FromString(id));
+        const reply=Json.Stringify(out);
+        const change=new Change{Version:self.Version,Operation:op.AsBytes().AsString(),
+            Client:client.AsBytes().AsString(),Id:id.AsBytes().AsString(),
+            Digest:digest.AsBytes().AsString(),Hash:self.Hash.AsBytes().AsString(),Reply:reply.AsBytes().AsString()};
+        if(self.Changes.Len()==32){self.Changes[(self.Version-1)%32]=change;}
+        else{self.Changes.Push(change);}
+        return reply;
+    }
+    // Preserve the actual host receipt on an idempotent transport retry.
+    pub fn RecordPublicationReply(reply:string){
+        if(self.Version>0){self.Changes[(self.Version-1)%32].Reply=reply.AsBytes().AsString();}
+    }
+    pub fn Dispatch(request:string)->string{
+        if(self.Error!=""){return self.Fail(self.Error);}
+        const raw=request.AsBytes();
+        if(raw.Len()==0||raw.Len()>69632||Utf8.first_error(raw)>=0){return self.Fail("invalid request size or UTF-8");}
+        const scan=JsonWire.scan_window(raw,0,raw.Len(),69632,9,8256);
+        if(!scan.ok){return self.Fail("invalid session JSON");}
+        const f=F.Object(scan,0,"op|client|version|batch|planSha256|requestId|cursor|offset|limit|bone|clip|time");
+        if(!f.Ok){return self.Fail("invalid or duplicate session fields");}
+        const op=F.Text(scan,F.FieldAt(f,"op"));const client=F.Text(scan,F.FieldAt(f,"client"));
+        if(!Identifier(client)||!Exact(f,Fields(op))){return self.Fail("invalid client, operation or fields");}
+        const attached=self.Attached(client);
+        if(op=="attach"){
+            if(!attached){
+                if(self.Clients.Len()>=16){return self.Fail("client limit");}
+                self.Clients.Push(client.AsBytes().AsString());
+            }
+            return self.Info();
+        }
+        if(!attached){return self.Fail("client not attached");}
+        if(op=="detach"){
+            var rest:[string]=[];
+            for i in 0..self.Clients.Len(){if(self.Clients[i]!=client){rest.Push(self.Clients[i]);}}
+            self.Clients=rest;
+            return self.Info();
+        }
+        if(op=="info"){return self.Info();}
+        if(op=="snapshot"){
+            const out=self.Envelope("");Json.Set(out,"source",Json.FromString(self.Text()));
+            return Json.Stringify(out);
+        }
+        if(op=="events"){return self.Events(Number(scan,f,"cursor"));}
+        const version=Number(scan,f,"version");
+        const write=op=="publish"||op=="undo"||op=="redo";
+        var digest="";var id="";
+        if(write){
+            id=F.Text(scan,F.FieldAt(f,"requestId"));
+            if(!Identifier(id)){return self.Fail("invalid request ID");}
+            digest=Crypto.Sha256(request);
+            for i in 0..self.Changes.Len(){
+                const prior=self.Changes[i];
+                if(prior.Client==client&&prior.Id==id){
+                    if(prior.Digest!=digest){return self.Fail("request ID already used");}
+                    return prior.Reply.AsBytes().AsString();
+                }
+            }
+        }
+        if(version!=self.Version){return self.Fail("version conflict");}
+        if(op=="snapshot-page"){return self.Page(Number(scan,f,"offset"),Number(scan,f,"limit"));}
+        if(op=="sample"){return self.Sample(scan,f);}
+        if(write&&self.Version>=2147483646){return self.Fail("version limit");}
+        if(op=="preview"||op=="publish"){
+            const batch=F.FieldAt(f,"batch");
+            if(F.Kind(scan,batch)!="object_start"){return self.Fail("expected inline batch");}
+            const plan=Batch.Plan(self.Text(),F.RawSubtree(scan,batch));
+            if(!plan.Ok){
+                const failed=self.Envelope(plan.Error);
+                Json.Set(failed,"failedIndex",Json.FromI64(plan.FailedIndex));return Json.Stringify(failed);
+            }
+            if(op=="preview"){
+                const report=Batch.Report(plan);Json.Set(report,"version",Json.FromI64(self.Version));
+                return Json.Stringify(report);
+            }
+            if(F.Text(scan,F.FieldAt(f,"planSha256"))!=plan.PlanSha256){return self.Fail("plan SHA-256 mismatch");}
+            const candidate=P.Decode(plan.ModelText);if(!candidate.Ok){return self.Fail(candidate.Error);}
+            const error=self.History.Record(candidate.Value);if(error!=""){return self.Fail(error);}
+            self.Model=candidate.Value;
+        }else if(op=="undo"){
+            const moved=self.History.Undo();if(!moved.Ok){return self.Fail(moved.Error);}
+            self.Model=moved.Value;
+        }else if(op=="redo"){
+            const moved=self.History.Redo();if(!moved.Ok){return self.Fail(moved.Error);}
+            self.Model=moved.Value;
+        }else{return self.Fail("unknown mutation");}
+        return self.Commit(client,id,op,digest);
+    }
+}
+
+pub fn Create(source:string)->Session{
+    const decoded=P.Decode(source);
+    const h=new Edit.History{Snapshots:[],Cursor: -1};
+    const session=new Session{Error:"",Version:0,Hash:"",History:h,Current:b"",Model:decoded.Value,Clients:[],Changes:[]};
+    if(!decoded.Ok){session.Error=decoded.Error;return session;}
+    // Keep exact original bytes (including older SPX versions) on undo.
+    session.Current=source.AsBytes();
+    session.History.Snapshots.Push(session.Current.AsString());session.History.Cursor=0;
+    session.Hash=Crypto.Sha256(source);
+    return session;
+}

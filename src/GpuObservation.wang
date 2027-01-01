@@ -1,0 +1,171 @@
+// Offscreen hardware-only WGDL/v2, linked separately from desktop CPU windows.
+import Binary;
+import FileSystem;
+import Utf8;
+import OperatingSystem;
+import Image;
+import "../runtime/src/Runtime.wang" as Rig;
+import "../runtime/src/ColorSpace.wang" as Color;
+import "./ArtPng.wang" as Art;
+import "./PngPreview.wang" as Preview;
+import "./VerifiedImage.wang" as Verified;
+
+pub class Report { Error:string; Text:string; }
+fn Fail(reason:string)->Report{return new Report{Error:reason,Text:""};}
+fn Hash(data:bytes)->string{return Crypto.Sha256Hex(Crypto.HexEncode(data));}
+fn Transfer(source:bytes,toLinear:bool)->bytes{const rgba=source.Slice(0,source.Len());
+    const lut=Bytes.New(256);
+    for i in 0..256{
+        const x=(i as float64)/255.0;var v=0.0;
+        if(toLinear){v=Color.Decode(x);}else{v=Color.Encode(x);}
+        lut[i]=(v*255.0+0.5) as int32;
+    }
+    for i in 0..rgba.Len()/4{
+        const at=i*4;rgba[at]=lut[rgba[at]];rgba[at+1]=lut[rgba[at+1]];rgba[at+2]=lut[rgba[at+2]];
+    }return rgba;
+}
+fn Unit(v:float64)->bool{return v>= -0.000000001&&v<=1.000000001;}
+fn Q16(v:float64)->int64{return Math.Floor(Math.Min(1.0,Math.Max(0.0,v))*65536.0+0.5) as int64;}
+fn Crop(v:float64,left:int32,extent:int32,total:int32)->int64{
+    const a=left as int64;const b=a+(extent as int64);
+    const lo=a*65536/total+1;const hi=(b*65536+total-1)/total-1;
+    const q=Q16(((left as float64)+v*(extent as float64))/(total as float64));
+    return Math.Imax(lo,Math.Imin(hi,q));
+}
+class Page { Path:string; Handle:int64; W:int32; H:int32; Digest:string; }
+class Device {
+    Handle:int64; Pages:[Page]; Width:int32; Height:int32; Linear:bool;
+    Pixels:int64; Bytes:int64; Count:int32; Capacity:int32; Packet:bytes;
+    Left:float64;Right:float64;Top:float64;Bottom:float64;Scale:float64;
+    fn Release()->bool{
+        var ok=true;
+        for i in 0..self.Pages.Len(){
+            if(!Result.UnwrapOr(Sys.GuiTextureClose(self.Handle,self.Pages[i].Handle),false)){ok=false;}
+        }
+        if(!Result.UnwrapOr(Sys.GuiSurfaceClose(self.Handle),false)){ok=false;}
+        return ok;
+    }
+    fn Load(path:string,file:string)->int32{
+        for i in 0..self.Pages.Len(){if(self.Pages[i].Path==file){return i;}}
+        if(self.Pages.Len()>=16||!Verified.ValidPath(file)){return -1;}
+        const src=Preview.Read(path,file);if(!src.Ok){return -1;}
+        const pixels=src.Width*src.Height;
+        self.Pixels+=pixels;self.Bytes+=src.Data.Len();
+        if(pixels>2097152||self.Pixels>8388608||self.Bytes>33554432){return -1;}
+        var raw=Art.View(src.Data);if(raw.Len()==0){raw=src.Data;}
+        const tex=Image.DecodePngRgba8(raw,2097152,8388608,500000000);
+        if(!tex.Ok||tex.Width!=src.Width||tex.Height!=src.Height){return -1;}
+        var upload=tex.Data;if(self.Linear){upload=Transfer(tex.Data,true);}
+        const w=tex.Width as int32;const h=tex.Height as int32;
+        const id=Result.UnwrapOr(Sys.GuiTextureUpload(self.Handle,w,h,upload),0 as int64);
+        if(id<=0){return -1;}
+        self.Pages.Push(new Page{Path:file.AsBytes().AsString(),W:w,H:h,Handle:id,Digest:Hash(src.Data)});
+        return self.Pages.Len()-1;
+    }
+    fn Fit(f:Rig.Frame)->bool{
+        self.Left=1e30;self.Right= -1e30;self.Top= -1e30;self.Bottom=1e30;
+        for i in 0..f.Surfaces.Len(){
+            const s=f.Surfaces[i];if(s.Opacity==0){continue;}
+            self.Capacity+=s.Vertices.Len()/3;
+            if(self.Capacity>4096||s.Vertices.Len()%3!=0){return false;}
+            for j in 0..s.Vertices.Len(){
+                const v=s.Vertices[j];
+                if(!(Math.Abs(v.X)<=1e12&&Math.Abs(v.Y)<=1e12&&Unit(v.U)&&Unit(v.V))){return false;}
+                self.Left=Math.Min(self.Left,v.X);self.Right=Math.Max(self.Right,v.X);
+                self.Bottom=Math.Min(self.Bottom,v.Y);self.Top=Math.Max(self.Top,v.Y);
+            }
+        }
+        if(self.Capacity<1||self.Right-self.Left<1e-12||self.Top-self.Bottom<1e-12){return false;}
+        self.Scale=0.9*Math.Min((self.Width as float64)/(self.Right-self.Left),(self.Height as float64)/(self.Top-self.Bottom));
+        self.Packet=Bytes.New(32+96*self.Capacity);const p=self.Packet;
+        p[0]=87;p[1]=71;p[2]=68;p[3]=76;p[4]=2;p[6]=32;
+        Binary.write_le(p,8,4,self.Width);Binary.write_le(p,12,4,self.Height);
+        Binary.write_le(p,24,4,96);return true;
+    }
+    fn Emit(s:Rig.Surface,page:Page,rgb:int64){
+        const p=self.Packet;
+        for j in 0..s.Vertices.Len()/3{
+            const at=32+self.Count*96;
+            p[at]=3;p[at+1]=s.Opacity as int32;
+            p[at+2]=1;if(s.Crop){p[at+2]=0;}
+            Binary.write_le(p,at+4,4,rgb);
+            Binary.write_le(p,at+40,4,self.Width);Binary.write_le(p,at+44,4,self.Height);
+            Binary.write_le(p,at+48,8,page.Handle);
+            for k in 0..3{
+                const v=s.Vertices[j*3+k];
+                const x=(self.Width as float64)*0.5+((v.X-self.Left)-(self.Right-self.Left)*0.5)*self.Scale;
+                const y=(self.Height as float64)*0.5-((v.Y-self.Bottom)-(self.Top-self.Bottom)*0.5)*self.Scale;
+                Binary.write_le(p,at+8+k*8,4,Math.Floor(x*256.0+0.5) as int64);
+                Binary.write_le(p,at+12+k*8,4,Math.Floor(y*256.0+0.5) as int64);
+                var u=Q16(v.U);var t=Q16(v.V);
+                if(s.Crop){u=Crop(v.U,s.CropX,s.CropWidth,page.W);t=Crop(v.V,s.CropY,s.CropHeight,page.H);}
+                Binary.write_le(p,at+56+k*8,4,u);Binary.write_le(p,at+60+k*8,4,t);
+            }
+            const x0=Binary.read_le(p,at+8,4);const y0=Binary.read_le(p,at+12,4);
+            const x1=Binary.read_le(p,at+16,4);const y1=Binary.read_le(p,at+20,4);
+            const x2=Binary.read_le(p,at+24,4);const y2=Binary.read_le(p,at+28,4);
+            if((x1-x0)*(y2-y0)!=(x2-x0)*(y1-y0)){self.Count+=1;}
+        }
+    }
+    fn Draw(path:string,rig:Rig.Rig,f:Rig.Frame)->string{
+        if(!self.Fit(f)){return "Empty, invalid or over-budget GPU frame";}
+        for i in 0..f.Surfaces.Len(){
+            const s=f.Surfaces[i];if(s.Opacity==0){continue;}
+            const idx=self.Load(path,s.Path);if(idx<0){return "GPU PNG or texture upload refused for "+s.Id;}
+            const page=self.Pages[idx];
+            if(s.Crop&&(s.CropWidth<1||s.CropHeight<1||s.CropX<0||s.CropY<0||
+                s.CropX>page.W-s.CropWidth||s.CropY>page.H-s.CropHeight)){return "Invalid atlas crop";}
+            const tint=rig.WorkingTint(s);
+            const rgb=((tint[0]*255.0+0.5) as int64)*65536+((tint[1]*255.0+0.5) as int64)*256+((tint[2]*255.0+0.5) as int64);
+            self.Emit(s,page,rgb);
+        }
+        if(self.Count==0){return "No drawable triangles";}
+        Binary.write_le(self.Packet,16,4,self.Count);
+        const sent=Sys.GuiSubmitFrame(self.Handle,self.Packet.Slice(0,32+96*self.Count));
+        if(!Result.UnwrapOr(sent,false)){return "GPU submission refused: "+Result.ErrorOr(sent,"");}
+        return "";
+    }
+}
+
+pub fn Export(path:string,output:string,digest:string,clip:string,time:float64,width:int32,height:int32)->Report{
+    if(!path.EndsWith(".spx")||!output.EndsWith(".png")||path.AsBytes().Len()>4096||output.AsBytes().Len()>4096||clip==""){return Fail("Expected SPX, new PNG and clip or -");}
+    if(width<8||height<8||width>2048||height>2048||width*height>2097152){return Fail("GPU dimensions outside limit");}
+    if(FileSystem.exists(output)){return Fail("Output exists");}
+    const file=FileSystem.read_byte_buf_limited(path,1048576);
+    if(!file.ok||Utf8.first_error(file.data)>=0){return Fail("Expected bounded UTF-8 SPX");}
+    const source=file.data.AsString();if(Crypto.Sha256(source)!=digest){return Fail("Stale source SHA-256");}
+    const packed=Rig.PackProject(source);if(!packed.Ok){return Fail(packed.Error);}
+    const rig=Rig.Parse(packed.Data);if(!rig.Ok){return Fail(rig.Error);}
+    var name=clip;if(clip=="-"){name="";}
+    const frame=rig.Sample(name,time,"");if(!frame.Ok){return Fail(frame.Error);}
+    var backend=1;var label="Metal";
+    if(OperatingSystem.platform()=="windows"){backend=2;label="D3D12";}
+    else if(OperatingSystem.platform()!="macos"){return Fail("No hardware surface for this platform");}
+    const surface=Sys.GuiSurfaceOpen(width,height,backend,0);
+    if(!Result.IsOk(surface)){return Fail(label+" unavailable: "+Result.ErrorOr(surface,""));}
+    const d=new Device{Handle:Result.UnwrapOr(surface,0 as int64),Width:width,Height:height,Pages:[],Pixels:0,Bytes:0,Count:0,Capacity:0,Packet:b"",Left:0.0,Right:0.0,Top:0.0,Bottom:0.0,Scale:0.0,Linear:rig.WorkingSpace()=="linear"};
+    const error=d.Draw(path,rig,frame);var rgba=b"";
+    if(error==""){rgba=Result.UnwrapOr(Sys.GuiReadback(d.Handle,(width*height*4) as int64),b"");}
+    if(!d.Release()){return Fail("GPU release failed");}
+    if(error!=""){return Fail(error);}
+    if(rgba.Len()!=width*height*4){return Fail("GPU readback failed");}
+    const rawHash=Hash(rgba);if(d.Linear){rgba=Transfer(rgba,false);}
+    const png=Image.EncodePngRgba8(rgba,width,height,2097152,12582912);
+    if(!png.Ok){return Fail("Cannot encode observation");}
+    const check=Image.DecodePngRgba8(png.Data,2097152,12582912,500000000);
+    if(!check.Ok||check.Width!=width||check.Height!=height||check.Data!=rgba){return Fail("PNG readback mismatch");}
+    const report=Json.Parse(r#"{"schema":"openspine-gpu-observation/v1","cpu":"pose, clipping, WGDL/v2, color transfer, PNG","gpu":"offscreen textured triangles and RGBA8 readback","background":"black"}"#);
+    Json.Set(report,"backend",Json.FromString(label));Json.Set(report,"sourceSha256",Json.FromString(digest));
+    Json.Set(report,"clip",Json.FromString(clip));Json.Set(report,"time",Json.FromF64(time));
+    Json.Set(report,"width",Json.FromI64(width));Json.Set(report,"height",Json.FromI64(height));
+    Json.Set(report,"workingSpace",Json.FromString(rig.WorkingSpace()));Json.Set(report,"triangles",Json.FromI64(d.Count));
+    Json.Set(report,"readbackSha256",Json.FromString(rawHash));Json.Set(report,"pngSha256",Json.FromString(Hash(png.Data)));
+    const textures=Json.Array();
+    for i in 0..d.Pages.Len(){
+        const tex=d.Pages[i];const row=Json.Object();Json.Set(row,"path",Json.FromString(tex.Path));
+        Json.Set(row,"sha256",Json.FromString(tex.Digest));Json.Set(row,"width",Json.FromI64(tex.W));Json.Set(row,"height",Json.FromI64(tex.H));Json.Push(textures,row);
+    }
+    Json.Set(report,"textures",textures);
+    if(!Json.AsBool(Json.Get(Sys.FsWriteByteBufNewAtomic(output,png.Data),"ok"))){return Fail("GPU publication refused");}
+    return new Report{Error:"",Text:Json.Stringify(report)};
+}

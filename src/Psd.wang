@@ -2,6 +2,7 @@
 // Reads 8BPS v1 layer records (bounds, opacity, blend key, visibility, ids,
 // Unicode/Pascal names, folder sections) without decoding pixel channels.
 import Utf8;
+import Binary;
 import "../runtime/src/Project.wang" as Project;
 
 pub class PsdLayer {
@@ -17,6 +18,9 @@ pub class PsdLayer {
     Visible:bool;
     Blend:string;
     Channels:int32;
+    Table:int32;
+    Mask:int32;
+    MaskLength:int32;
 }
 pub class PsdDocument {
     Ok:bool;
@@ -27,9 +31,12 @@ pub class PsdDocument {
     Depth:int32;
     ColorMode:int32;
     Layers:[PsdLayer];
+    DataStart:int32;
+    DataEnd:int32;
+    Composite:int32;
 }
 
-fn Reject(reason:string)->PsdDocument { return new PsdDocument{Ok:false,Error:reason,Width:0,Height:0,Channels:0,Depth:0,ColorMode:0,Layers:[]}; }
+fn Reject(reason:string)->PsdDocument { return new PsdDocument{Ok:false,Error:reason,Width:0,Height:0,Channels:0,Depth:0,ColorMode:0,Layers:[],DataStart:0,DataEnd:0,Composite:0}; }
 fn U16(data:bytes,at:int32)->int32 { return (data[at] as int32)*256+(data[at+1] as int32); }
 fn I16(data:bytes,at:int32)->int32 { const v=U16(data,at);if(v>=32768){return v-65536;}return v; }
 fn U32(data:bytes,at:int32)->int32 {
@@ -48,34 +55,42 @@ fn PascalName(data:bytes,start:int32,limit:int32)->string {
 }
 fn UnicodeName(data:bytes,start:int32,length:int32)->string {
     if(length<4||start+4>start+length){return "";}
-    const count=U32(data,start);if(count<0||start+4+count*2>start+length){return "";}
+    const count=U32(data,start);if(count<0||count>(length-4)/2){return "";}
     const decoded=Utf8.from_utf16_be(data,start+4,count*2,4096);
     if(!decoded.ok){return "";}
     return CleanName(decoded.data.AsString());
 }
 fn SkipBytes(at:int32,count:int32,total:int32)->int32 {
-    if(at<0||count<0||at+count>total){return -1;}return at+count;
+    if(at<0||count<0||count>total-at){return -1;}return at+count;
 }
 
-pub fn Parse(data:bytes)->PsdDocument {
+pub fn Parse(data:bytes)->PsdDocument {return ParseLayout(data,false);}
+pub fn PixelLayout(data:bytes)->PsdDocument {return ParseLayout(data,true);}
+fn ParseLayout(data:bytes,strict:bool)->PsdDocument {
     if(data.Len()<26||data.Len()>16777216){return Reject("PSD size outside bounded limit");}
     if(FourCC(data,0)!="8BPS"){return Reject("Invalid PSD signature");}
     const version=U16(data,4);if(version!=1){return Reject("Only PSD version 1 is supported");}
     const channels=U16(data,12);const height=U32(data,14);const width=U32(data,18);const depth=U16(data,22);const mode=U16(data,24);
     if(width<=0||height<=0||width>32768||height>32768||channels<1||channels>56){return Reject("Invalid PSD header dimensions");}
     if(depth!=8&&depth!=16&&depth!=32){return Reject("Unsupported PSD depth");}
+    if(strict){
+        for i in 6..12{if(data[i]!=0){return Reject("PSD reserved bytes");}}
+        if(mode!=3||depth!=8||(channels!=3&&channels!=4)){return Reject("Expected RGB8 PSD with three or four composite channels");}
+    }
     // Color mode data, image resources.
     var at=26;
     if(at+4>data.Len()){return Reject("Truncated PSD color mode block");}
-    at=SkipBytes(at,4+U32(data,at),data.Len());
+    const colorBytes=U32(data,at);
+    if(strict&&colorBytes!=0){return Reject("Unexpected RGB color mode data");}
+    at=SkipBytes(at+4,colorBytes,data.Len());
     if(at<0||at+4>data.Len()){return Reject("Truncated PSD resource block");}
-    at=SkipBytes(at,4+U32(data,at),data.Len());
+    at=SkipBytes(at+4,U32(data,at),data.Len());
     if(at<0||at+4>data.Len()){return Reject("Truncated PSD layer mask block");}
     const layerMaskLen=U32(data,at);at+=4;
-    if(layerMaskLen<0||at+layerMaskLen>data.Len()){return Reject("Truncated PSD layer mask data");}
-    if(layerMaskLen<4){return new PsdDocument{Ok:true,Error:"",Width:width,Height:height,Channels:channels,Depth:depth,ColorMode:mode,Layers:[]};}
+    if(layerMaskLen<0||layerMaskLen>data.Len()-at){return Reject("Truncated PSD layer mask data");}
+    if(layerMaskLen<4){return new PsdDocument{Ok:true,Error:"",Width:width,Height:height,Channels:channels,Depth:depth,ColorMode:mode,Layers:[],DataStart:0,DataEnd:0,Composite:0};}
     const layerInfoLen=U32(data,at);
-    if(layerInfoLen<2||at+4+layerInfoLen>at+layerMaskLen){return Reject("Invalid PSD layer info length");}
+    if(layerInfoLen<2||layerInfoLen>layerMaskLen-4){return Reject("Invalid PSD layer info length");}
     const layerEnd=at+4+layerInfoLen;
     var pos=at+4;
     var layerCount=I16(data,pos);pos+=2;
@@ -85,22 +100,31 @@ pub fn Parse(data:bytes)->PsdDocument {
     var groupStack:[string]=[];
     for index in 0..layerCount {
         if(pos+16>layerEnd){return Reject("Truncated PSD layer record");}
-        const top=U32(data,pos);const left=U32(data,pos+4);const bottom=U32(data,pos+8);const right=U32(data,pos+12);pos+=16;
+        const top=Binary.read_signed_be(data,pos,4) as int32;const left=Binary.read_signed_be(data,pos+4,4) as int32;
+        const bottom=Binary.read_signed_be(data,pos+8,4) as int32;const right=Binary.read_signed_be(data,pos+12,4) as int32;pos+=16;
+        if(strict&&(top< -65536||left< -65536||bottom>65536||right>65536||right<left||bottom<top)){return Reject("Invalid PSD pixel bounds");}
         if(pos+2>layerEnd){return Reject("Truncated PSD channel count");}
         const layerChannels=U16(data,pos);pos+=2;
-        if(layerChannels<1||layerChannels>56||pos+layerChannels*6>layerEnd){return Reject("Invalid PSD layer channel table");}
-        pos+=layerChannels*6;
+        if((layerChannels<1&&!strict)||layerChannels>56||pos+layerChannels*6>layerEnd){return Reject("Invalid PSD layer channel table");}
+        const table=pos;pos+=layerChannels*6;
         if(pos+16>layerEnd){return Reject("Truncated PSD layer extras");}
+        if(strict&&FourCC(data,pos)!="8BIM"){return Reject("Invalid PSD blend signature");}
         const blend=FourCC(data,pos+4);pos+=8;
         const opacity=data[pos] as int32;const clipping=data[pos+1] as int32;const flags=data[pos+2] as int32;pos+=4;
+        if(strict&&clipping!=0){return Reject("Clipping groups require rasterization");}
         const extraLen=U32(data,pos);pos+=4;
-        if(extraLen<0||pos+extraLen>layerEnd||extraLen<12){return Reject("Invalid PSD extra block");}
+        if(extraLen<0||extraLen>layerEnd-pos||extraLen<12){return Reject("Invalid PSD extra block");}
         const extraEnd=pos+extraLen;
         const maskLen=U32(data,pos);pos+=4;
-        if(maskLen<0||pos+maskLen>extraEnd){return Reject("Invalid PSD mask block");}
+        const mask=pos;
+        if(maskLen<0||maskLen>extraEnd-pos-4){return Reject("Invalid PSD mask block");}
         pos+=maskLen;
         const rangesLen=U32(data,pos);pos+=4;
-        if(rangesLen<0||pos+rangesLen>extraEnd){return Reject("Invalid PSD blending ranges");}
+        if(rangesLen<0||rangesLen>extraEnd-pos){return Reject("Invalid PSD blending ranges");}
+        if(strict){
+            if(rangesLen%8!=0){return Reject("Invalid PSD blending ranges");}
+            for i in 0..rangesLen/4{if(U32(data,pos+4*i)!=65535){return Reject("Custom blend ranges require rasterization");}}
+        }
         pos+=rangesLen;
         if(pos>=extraEnd){return Reject("Missing PSD layer name");}
         const nameLen=data[pos] as int32;
@@ -108,27 +132,37 @@ pub fn Parse(data:bytes)->PsdDocument {
         var name=CleanName(data.Slice(pos+1,pos+1+nameLen).AsString());
         const nameBlock=(1+nameLen+3)/4*4;
         pos+=nameBlock;
-        if(pos>extraEnd){pos=extraEnd;}
+        if(pos>extraEnd){if(strict){return Reject("Truncated Pascal padding");}pos=extraEnd;}
         var layerId=index;var section=0;
-        while(pos+12<=extraEnd){
+        var tags=0;while(pos+12<=extraEnd){
+            tags+=1;if(tags>512){return Reject("Too many PSD layer tags");}
             const sig=FourCC(data,pos);
             if(sig!="8BIM"&&sig!="8B64"){break;}
             const key=FourCC(data,pos+4);const size=U32(data,pos+8);pos+=12;
-            if(size<0||pos+size>extraEnd){return Reject("Invalid PSD additional layer info");}
-            if(key=="luni"){const candidate=UnicodeName(data,pos,size);if(candidate!=""){name=candidate;}}
-            else if(key=="lsct"&&size>=4){section=U32(data,pos);}
-            else if(key=="lyid"&&size>=4){const id=U32(data,pos);if(id>=0){layerId=id;}}
+            if(size<0||size>extraEnd-pos){return Reject("Invalid PSD additional layer info");}
+            if(strict&&key=="Anno"){return Reject("PSD annotations and sound data are unsupported");}
+            if(key=="luni"){const candidate=UnicodeName(data,pos,size);if(candidate!=""){name=candidate;}else if(strict&&(size<4||U32(data,pos)!=0)){return Reject("Invalid Unicode layer name");}}
+            else if((key=="lsct"||key=="lsdk")&&size>=4){section=U32(data,pos);}
+            else if(key=="lyid"&&size>=4){const id=U32(data,pos);if(id>=0){layerId=id;}else if(strict){return Reject("Unsupported PSD layer ID");}}
+            else if(strict&&key=="iOpa"){if(size<1||data[pos]!=255){return Reject("Unsupported layer fill opacity");}}
+            else if(strict&&key!="lspf"&&key!="lclr"&&key!="fxrp"&&key!="shmd"&&key!="lyvr"&&key!="lnsr"&&key!="clbl"&&key!="infx"&&key!="knko"&&key!="lmgm"&&key!="vmgm"&&key!="brst"){
+                return Reject("Unsupported additional PSD layer information");
+            }
             pos+=size;if((size % 2)!=0){pos+=1;}
+        }
+        if(strict){
+            if(pos>extraEnd||extraEnd-pos>3){return Reject("Invalid layer tag padding");}
+            for i in pos..extraEnd{if(data[i]!=0){return Reject("Invalid layer tag padding");}}
         }
         pos=extraEnd;
         var group="";if(groupStack.Len()>0){group=groupStack[groupStack.Len()-1].AsBytes().AsString();}
-        const layer=new PsdLayer{Id:layerId,Name:name,Group:group,Section:section,Left:left,Top:top,Right:right,Bottom:bottom,Opacity:opacity,Visible:((flags/2)%2)==0,Blend:blend,Channels:layerChannels};
+        const layer=new PsdLayer{Id:layerId,Name:name,Group:group,Section:section,Left:left,Top:top,Right:right,Bottom:bottom,Opacity:opacity,Visible:((flags/2)%2)==0,Blend:blend,Channels:layerChannels,Table:table,Mask:mask,MaskLength:maskLen};
         layers.Push(layer);
         if(section==1||section==2){groupStack.Push(name.AsBytes().AsString());}
         else if(section==3&&groupStack.Len()>0){groupStack.Pop();}
         if(pos>layerEnd){return Reject("PSD layer record overrun");}
     }
-    return new PsdDocument{Ok:true,Error:"",Width:width,Height:height,Channels:channels,Depth:depth,ColorMode:mode,Layers:layers};
+    return new PsdDocument{Ok:true,Error:"",Width:width,Height:height,Channels:channels,Depth:depth,ColorMode:mode,Layers:layers,DataStart:pos,DataEnd:layerEnd,Composite:at+layerMaskLen};
 }
 pub fn Shape(layer:PsdLayer)->int32 { return (layer.Right-layer.Left)*(layer.Bottom-layer.Top); }
 

@@ -1,0 +1,47 @@
+// Only runs against a new synthetic project in a private temp directory.
+// Place the pinned fonts/NotoSansSC-Regular.ttf in the working directory.
+import FileSystem;
+import "../src/Desktop.wang" as Desktop;
+import "../src/Editor.wang" as App;
+import "../src/EditorState.wang" as State;
+import "../src/HotConfig.wang" as Config;
+
+class Probe{
+    Path:string;View:Desktop.Ui;Editor:State.State;Preview:App.PreviewSession;
+    fn Click(id:string){
+        const v=self.View;App.Draw(v,self.Editor,self.Path,self.Preview);
+        for i in 0..v.hits.Len(){
+            const hit=v.hits[i];if(hit.id!=id){continue;}
+            const target=v.At(hit.x+hit.w/2,hit.y+hit.h/2);AssertEq(target,id);
+            App.Action(v,self.Editor,self.Path,513,target,self.Preview);return;
+        }
+        Panic("Missing "+id);
+    }
+}
+fn main(){
+    AssertEq(App.DocumentTitle(""),"OpenSpine");
+    AssertEq(App.DocumentTitle("dir/雨.spx"),"OpenSpine - 雨.spx");
+    AssertEq(App.DocumentTitle("bad\n.spx"),"OpenSpine");
+    AssertEq(App.DocumentTitle("C:\\Studio\\B.spx"),"OpenSpine - B.spx");
+    const dir=FileSystem.temp_dir("editor-export-probe");
+    const view=Desktop.Memory(840,580);Assert(!view.close);
+    const preview=App.NewPreview();preview.Review.Enabled=true;
+    const state=State.Create();const path=dir+"/Wing.spx";state.Save(path);
+    const p=new Probe{Path:path,Editor:state,View:view,Preview:preview};
+    p.Click("exportPanel");p.Click("exportEnabled");p.Click("exportBinary");p.Click("exportPreview");
+    p.Click("exportAdd");Assert(preview.ExportPanel.Editing);
+    view.text="精灵";App.Action(view,state,path,0,"",preview);view.text="";
+    p.Click("exportPrevious");p.Click("exportNext");p.Click("exportApply");
+    Assert(!preview.ExportPanel.Active&&preview.ExportPanel.PreviewEdits);
+    const settings=Config.Read(path);AssertEq(settings.Error,"");AssertEq(settings.Targets.Len(),2);
+    AssertEq(settings.Targets[1].RawStem,"精灵");
+    Assert(!FileSystem.exists(dir+"/精灵.json"));p.Click("save");AssertEq(state.Status,"Saved .spx");
+    Assert(FileSystem.exists(dir+"/Wing.spine-data.bytes")&&FileSystem.exists(dir+"/Wing.spine-data.json"));
+    Assert(FileSystem.exists(dir+"/精灵.json")&&!FileSystem.exists(dir+"/精灵.bytes"));
+    p.Click("exportPanel");p.Click("exportEnabled");p.Click("exportCancel");
+    Assert(Config.Read(path).Enabled);p.Click("liveSession");p.Click("liveClose");
+    p.Click("agentReview");p.Click("agentCancel");
+    preview.Clear(view);view.CloseMemory();
+    FileSystem.grant("delete");FileSystem.remove_all(dir);FileSystem.revoke("delete");
+    Io.Println("Desktop export panel: two targets, Save, Cancel and adjacent controls passed");
+}

@@ -1,0 +1,162 @@
+import "../src/CubismModel.wang" as Cube;
+import Image;
+import Binary;
+import FileSystem;
+import "../src/Moc3.wang" as Moc;
+import "../runtime/src/Project.wang" as P;
+
+// Two ArtMeshes, four distinct position ranges. The second mesh is
+// driven by a single parameter whose default selects its middle key.
+fn At(column:int32)->int32{
+    if(column==0){return 1984;}
+    if(column==1){return 2112;}
+    return 2176+(column-2)*128;
+}
+fn Int(d:bytes,col:int32,i:int32,x:int32){Binary.write_le(d,At(col)+4*i,4,(x as uint32) as int64);}
+fn Real(d:bytes,col:int32,i:int32,x:float64){Binary.write_le(d,At(col)+4*i,4,Math.Float32ToBits(x as float32) as int64);}
+pub fn Fixture()->bytes{
+    const d=Bytes.New(At(102));
+    Assert(Binary.copy(d,0,b"MOC3",0,4));d[4]=3;
+    for c in 0..102{Binary.write_le(d,64+4*c,4,At(c));}
+    Int(d,0,4,2);Int(d,0,5,1);Int(d,0,9,4);Int(d,0,10,24);
+    Int(d,0,11,1);Int(d,0,12,2);Int(d,0,13,1);Int(d,0,14,3);Int(d,0,15,12);Int(d,0,16,6);
+    Real(d,1,0,100.0);Real(d,1,3,128.0);Real(d,1,4,128.0);
+    Assert(Binary.copy(d,At(33),b"Leaf",0,4));Assert(Binary.copy(d,At(33)+64,b"Stem",0,4));
+    Int(d,34,1,1);Int(d,35,1,1);Int(d,36,0,1);Int(d,36,1,3);
+    Int(d,44,1,6);Int(d,45,1,3);
+    for i in 0..2{
+        Int(d,37,i,1);Int(d,38,i,1);Int(d,39,i,-1);Int(d,40,i,-1);Int(d,43,i,3);Int(d,46,i,3);
+        Real(d,78,i*6+2,1.0);Real(d,78,i*6+5,1.0);
+        for j in 0..3{Binary.write_le(d,At(79)+i*6+j*2,2,j);}
+    }
+    for i in 0..4{
+        Real(d,68,i,1.0);Int(d,70,i,i*6);
+        Real(d,71,i*6+2,10.0+(i as float64));Real(d,71,i*6+5,6.0);
+    }
+    Int(d,57,0,1);Int(d,74,1,1);Int(d,76,0,3);Real(d,77,0,-1.0);Real(d,77,2,1.0);
+    return d;
+}
+fn Save(d:string,name:string,data:bytes)->string{
+    const p=FileSystem.join(d,name);
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufNewAtomic(p,data),"ok")));return p;
+}
+fn Hash(data:bytes)->string{return Crypto.Sha256Hex(Crypto.HexEncode(data));}
+fn Clean(dir:string){FileSystem.grant("delete");FileSystem.remove_all(dir);FileSystem.revoke("delete");}
+fn Begin(d:bytes)->string{return r#"{"sourceSha256":""#+Hash(d)+r#"","mesh":0,"id":"Leaf","keyform":0,"#;}
+@Test
+fn MeshPagesAndDefaultImport(){
+    const dir=FileSystem.temp_dir("moc-page");const d=Fixture();const input=Save(dir,"Tiny.moc3",d);
+    const a=Moc.Inspect(input,0,1,"");AssertEq(a.Error,"");Assert(a.Text.Contains("Leaf"));Assert(!a.Text.Contains("Stem"));
+    Assert(Moc.Inspect(input,1,1,"").Error!="");Assert(Moc.Inspect(input,1,1,"old").Error!="");
+    const b=Moc.Inspect(input,1,1,Hash(d));AssertEq(b.Error,"");Assert(b.Text.Contains("Stem"));Assert(b.Text.Contains(r#""defaultKeyform":1"#));
+    const spec=r#"{"sourceSha256":""#+Hash(d)+r#"","mesh":1,"id":"Stem","textureIndex":0,"texture":"Page.png","scale":2}"#;
+    const request=Save(dir,"import.json",spec.AsBytes());const output=FileSystem.join(dir,"Stem.spx");
+    const imp=Moc.Import(input,request,output);AssertEq(imp.Error,"");
+    const spx=P.Load(output);Assert(spx.Ok);const m=spx.Value.Meshes[0];
+    AssertEq(m.Name,"Stem");AssertEq(m.AssetPath,"Page.png");
+    AssertEq(m.Vertices[1].Influences[0].X,24.0);AssertEq(m.Vertices[0].V,1.0);AssertEq(m.Vertices[2].V,0.0);
+    AssertEq(m.Indices[2],2);AssertEq(m.Vertices[1].U,1.0);
+    Assert(Moc.Import(input,request,output).Error!="");Clean(dir);
+}
+@Test
+fn SparsePatchAndReopen(){
+    const dir=FileSystem.temp_dir("moc-patch");const d=Fixture();const path=Save(dir,"Tiny.moc3",d);
+    const edit=Begin(d)+r#""vertices":[{"index":1,"x":-12.25,"y":2}]}"#;
+    const request=Save(dir,"edit.json",edit.AsBytes());const output=FileSystem.join(dir,"Next.moc3");
+    const result=Moc.Patch(path,request,output);AssertEq(result.Error,"");
+    Assert(Moc.Patch(path,request,output).Error!="");
+    const read=FileSystem.read_byte_buf_limited(output,65536);Assert(read.ok);const updated=read.data;
+    AssertEq(updated.Len(),d.Len());const first=At(71)+8;
+    Assert(updated.Slice(0,first)==d.Slice(0,first));Assert(updated.Slice(first+8,d.Len())==d.Slice(first+8,d.Len()));
+    Assert(result.Text.Contains(Hash(updated)));Assert(FileSystem.read_byte_buf_limited(path,65536).data==d);
+    const spec=Begin(updated)+r#""textureIndex":0,"texture":"Page.png"}"#;
+    const imp=Save(dir,"import.json",spec.AsBytes());const spx=FileSystem.join(dir,"Next.spx");
+    AssertEq(Moc.Import(output,imp,spx).Error,"");const m=P.Load(spx);Assert(m.Ok);
+    AssertEq(m.Value.Meshes[0].Vertices[1].Influences[0].X,-12.25);AssertEq(m.Value.Meshes[0].Vertices[1].Influences[0].Y,2.0);
+    Clean(dir);
+}
+@Test
+fn RejectBadGeometryAndSharedPositions(){
+    const dir=FileSystem.temp_dir("moc-limit");const d=Fixture();const path=Save(dir,"Tiny.moc3",d);
+    const dst=FileSystem.join(dir,"NotWritten.moc3");const move=r#""vertices":[{"index":1,"x":9,"y":3}]}"#;
+    const bad=[r#""vertices":[{"index":3,"x":0,"y":1}]}"#,r#""vertices":[{"index":1,"x":0,"y":2},{"index":1,"x":2,"y":2}]}"#,r#""vertices":[]}"#,r#""vertices":[{"index":1,"x":10,"y":0}]}"#];
+    for i in 0..bad.Len(){
+        const req=Save(dir,ToString(i)+".json",(Begin(d)+bad[i]).AsBytes());Assert(Moc.Patch(path,req,dst).Error!="");
+    }
+    const patch=Save(dir,"stale.json",(Begin(d)+move).AsBytes());Int(d,70,2,0);
+    const shared=Save(dir,"Shared.moc3",d);const sharedReq=Save(dir,"shared.json",(Begin(d)+move).AsBytes());
+    Assert(Moc.Patch(shared,sharedReq,dst).Error.Contains("exclusive"));Assert(Moc.Patch(shared,patch,dst).Error.Contains("SHA-256"));
+    Assert(!FileSystem.exists(dst));
+    const spx=FileSystem.join(dir,"NotWritten.spx");
+    const req=Save(dir,"texture.json",(Begin(d)+r#""textureIndex":1,"texture":"Page.png"}"#).AsBytes());
+    Assert(Moc.Import(shared,req,spx).Error!="");
+    Binary.write_le(d,At(79),2,63);const broken=Save(dir,"Index.moc3",d);
+    const imp=Save(dir,"mesh.json",(Begin(d)+r#""textureIndex":0,"texture":"Page.png"}"#).AsBytes());
+    Assert(Moc.Import(broken,imp,spx).Error!="");Assert(!FileSystem.exists(spx));
+    Binary.write_le(d,64+4*71,4,32);Assert(Moc.Inspect(Save(dir,"Alias.moc3",d),0,1,"").Error!="");
+    Assert(Moc.Inspect(Save(dir,"Short.moc3",d.Slice(0,1600)),0,1,"").Error!="");Clean(dir);
+}
+@Test
+fn AuthoredDeformSequence(){
+    const dir=FileSystem.temp_dir("moc-track");const data=Fixture();const input=Save(dir,"Tiny.moc3",data);
+    const request=r#"{"sourceSha256":""#+Hash(data)+r#"","mesh":1,"id":"Stem","keyform":1,"textureIndex":0,"texture":"Page.png","track":{"clip":"Sway","frames":[{"time":0,"keyform":0},{"time":0.5,"keyform":2,"step":true},{"time":1,"keyform":1}]}}"#;
+    const path=FileSystem.join(dir,"Stem.spx");const spec=Save(dir,"track.json",request.AsBytes());
+    AssertEq(Moc.Import(input,spec,path).Error,"");
+    const result=P.Load(path);Assert(result.Ok);const model=result.Value;
+    AssertEq(model.DeformKeys.Len(),3);AssertEq(model.Clips[0].Name,"Sway");
+    AssertEq(P.SampleDeform(model,"mesh-01",0,0.0).Values[2],-1.0);
+    AssertEq(P.SampleDeform(model,"mesh-01",0,0.25).Values[2],0.0);
+    AssertEq(P.SampleDeform(model,"mesh-01",0,0.75).Values[2],1.0);
+    AssertEq(P.SampleDeform(model,"mesh-01",0,1.0).Values[2],0.0);
+    const bad=Save(dir,"unordered.json",request.Replace("0.5","1.5").AsBytes());
+    const stale=FileSystem.join(dir,"Refused.spx");Assert(Moc.Import(input,bad,stale).Error!="");Assert(!FileSystem.exists(stale));
+    Clean(dir);
+}
+@Test
+fn ExplicitUvScopeAndReadOnlyVersion(){
+    const dir=FileSystem.temp_dir("moc-uv");const data=Fixture();const path=Save(dir,"Tiny.moc3",data);
+    const fields=r#""allKeyforms":true,"uv":[{"index":2,"u":0.25,"v":0.75}]}"#;
+    const request=Begin(data)+fields;
+    const out=FileSystem.join(dir,"Uv.moc3");
+    Assert(Moc.Patch(path,Save(dir,"narrow.json",request.Replace("true","false").AsBytes()),out).Error!="");
+    const req=Save(dir,"wide.json",request.AsBytes());AssertEq(Moc.Patch(path,req,out).Error,"");
+    const updated=FileSystem.read_byte_buf_limited(out,65536).data;const at=At(78)+16;
+    Assert(updated.Slice(0,at)==data.Slice(0,at));Assert(updated.Slice(at+8,updated.Len())==data.Slice(at+8,data.Len()));
+    const spec=Begin(updated)+r#""textureIndex":0,"texture":"Page.png"}"#;
+    const spx=FileSystem.join(dir,"Uv.spx");AssertEq(Moc.Import(out,Save(dir,"load.json",spec.AsBytes()),spx).Error,"");
+    const m=P.Load(spx);Assert(m.Ok);AssertEq(m.Value.Meshes[0].Vertices[2].U,0.25);AssertEq(m.Value.Meshes[0].Vertices[2].V,0.25);
+    Int(data,44,1,0);
+    const shared=Save(dir,"shared.moc3",data);const dest=FileSystem.join(dir,"Denied.moc3");
+    Assert(Moc.Patch(shared,Save(dir,"shared.json",(Begin(data)+fields).AsBytes()),dest).Error.Contains("exclusive UV"));
+    data[4]=5;
+    const later=Save(dir,"later.moc3",data);
+    Assert(Moc.Patch(later,Save(dir,"later.json",(Begin(data)+fields).AsBytes()),dest).Error.Contains("v1..3"));
+    Assert(!FileSystem.exists(dest));Clean(dir);
+}
+@Test
+fn AssembleOrderedManifestAndSharedTimeline(){
+    const dir=FileSystem.temp_dir("cubism-mesh");const input=Save(dir,"Tiny.moc3",Fixture());
+    const pixels=Bytes.New(8);pixels[0]=12;pixels[3]=255;pixels[5]=230;pixels[7]=128;
+    const png=Image.EncodePngRgba8(pixels,2,1,128,4096);Assert(png.Ok);
+    Save(dir,"Art.png",png.Data);
+    const source=r#"{"Version":3,"FileReferences":{"Moc":"Tiny.moc3","Textures":["Art.png"]}}"#;
+    const path=Save(dir,"Rig.model3.json",source.AsBytes());const out=dir+"/Rig.spx";
+    const report=Cube.Inspect(path);AssertEq(report.Error,"");
+    const digest=Json.AsString(Json.Get(Json.Parse(report.Text),"packageSha256"));
+    const leaf=r#"{"mesh":0,"id":"Leaf","x":2,"track":{"clip":"Sway","frames":[{"time":0,"keyform":0},{"time":1,"keyform":0}]}}"#;
+    const stem=r#"{"mesh":1,"id":"Stem","track":{"clip":"Sway","frames":[{"time":0,"keyform":0},{"time":1,"keyform":2}]}}"#;
+    const spec=r#"{"schema":"openspine-cubism-import/v1","expectedPackageSha256":""#+digest+r#"","meshes":["#+stem+","+leaf+"]}";
+    const invalid=[spec.Replace(leaf,stem),spec.Replace("Leaf","Other"),spec.Replace(digest,"stale"),spec.Replace(leaf,leaf.Replace(r#""time":1"#,r#""time":2"#))];
+    for i in 0..invalid.Len(){
+        const bad=Save(dir,"Bad"+ToString(i)+".json",invalid[i].AsBytes());
+        Assert(Cube.Import(path,bad,out).Error!="");Assert(!FileSystem.exists(out));
+    }
+    const req=Save(dir,"Select.json",spec.AsBytes());
+    AssertEq(Cube.Import(path,req,out).Error,"");Assert(Cube.Import(path,req,out).Error!="");
+    const p=P.Load(out);Assert(p.Ok);const model=p.Value;
+    AssertEq(model.Meshes.Len(),2);AssertEq(model.Bones[2].X,2.0);AssertEq(model.Meshes[1].AssetPath,"Art.png");
+    AssertEq(model.DrawOrder[0],"art-1");AssertEq(model.DrawOrder[1],"art-0");
+    AssertEq(model.Clips.Len(),1);AssertEq(model.DeformKeys.Len(),4);
+    AssertEq(P.SampleDeform(model,"art-1",0,1.0).Values[2],1.0);
+    AssertEq(Sys.FsReadByteBuf(input),Fixture());Clean(dir);
+}

@@ -89,4 +89,4 @@ rig=examples/Parameters/Bird.rig.json
 
 ## 兼容范围
 
-本轮参考 [Zipzi 2D](https://github.com/getzipzi/zipzi-2d/) 的[公开能力说明](https://github.com/getzipzi/zipzi-2d/blob/main/crates/zipzi-python/CAPABILITIES.md)，用 Wang 独立实现。桌面显式审阅、文件事务和软件观察图已经可用。仍缺少多客户端实时挂接、事件订阅、GPU 观察、完整 PSD 图层像素导入和 Cubism 模型包读写。Spine 4.3 运行时 JSON、二进制和原生工程各有独立的[兼容范围](SpineProject.md)。当前无法从任意 SPX 新建 4.3.26 原生工程。
+本轮参考 [Zipzi 2D](https://github.com/getzipzi/zipzi-2d/) 的[公开能力说明](https://github.com/getzipzi/zipzi-2d/blob/main/crates/zipzi-python/CAPABILITIES.md)，用 Wang 独立实现。桌面显式审阅、文件事务和软件观察图已经可用。可进一步使用[本机会话与事件订阅](SharedSession.md)、[离屏 GPU](GpuObservation.md)、[WebGPU](WebGpuObservation.md)、[PSD 逐层像素](PsdLayers.md)和 [Cubism 包读写子集](CubismModel.md)。多个工程同时接入游戏时参见[自动导出](EditorExport.md)。Spine 4.3 运行时 JSON、二进制和原生工程各有独立的[兼容范围](SpineProject.md)。当前无法从任意 SPX 新建 4.3.26 原生工程。

@@ -1,0 +1,77 @@
+import FileSystem;
+import "../src/EditorExport.wang" as UI;
+import "../src/HotConfig.wang" as Config;
+import "../src/EditorState.wang" as State;
+import "../runtime/src/Project.wang" as P;
+
+fn Clean(dir:string){
+    FileSystem.grant("delete");FileSystem.remove_all(dir);FileSystem.revoke("delete");
+}
+@Test
+fn DraftCancelAndConcurrentSettings(){
+    const folder=FileSystem.temp_dir("auto-panel");
+    const path=folder+"/Rig.spx";AssertEq(P.Save(P.NewSample(),path),"");
+    const p=UI.Create();p.Open(path);
+    Assert(p.Ready&&!p.Enabled);AssertEq(p.Rows[0].Stem,"Rig.spine-data");
+    p.Change("exportEnabled");p.Close();Assert(!Config.Read(path).Present);
+    const stale=UI.Create();stale.Open(path);p.Open(path);
+    p.Change("exportEnabled");p.Change("exportBinary");
+    p.Change("exportAdd");AssertEq(p.Index,1);Assert(!p.Apply(path));
+    Assert(p.BeginField());p.EditField("Target");p.Change("exportPrevious");
+    AssertEq(p.Index,0);Assert(p.Rows[0].JsonEnabled&&p.Rows[0].BinaryEnabled);
+    Assert(p.Apply(path));Assert(!stale.Apply(path));
+    const config=Config.Read(path);
+    Assert(config.Enabled);AssertEq(config.Targets.Len(),2);
+    AssertEq(config.Targets[1].RawStem,"Target");
+    Assert(config.Targets[1].JsonEnabled&&!config.Targets[1].BinaryEnabled);
+    p.Open(path);p.Change("exportNext");p.Change("exportRemove");
+    p.Change("exportEnabled");Assert(p.Apply(path));
+    const disabled=Config.Read(path);Assert(!disabled.Enabled);AssertEq(disabled.Targets.Len(),1);
+    AssertEq(disabled.Targets[0].RawStem,"Rig.spine-data");
+    Clean(folder);
+}
+@Test
+fn SaveRefreshAndPublicationFailureStaySeparate(){
+    const folder=FileSystem.temp_dir("auto-save");
+    const path=folder+"/Hero.spx";const output=folder+"/Hero.spine-data";
+    const editor=State.Create();editor.Save(path);Assert(!editor.Dirty);
+    Assert(!FileSystem.exists(output+".json"));
+    const p=UI.Create();p.Open(path);p.Change("exportEnabled");p.Change("exportBinary");
+    Assert(p.Apply(path));editor.Save(path);AssertEq(editor.Status,"Saved .spx");
+    const jsonPath=output+".json";const bytesPath=output+".bytes";
+    Assert(FileSystem.exists(jsonPath)&&FileSystem.exists(bytesPath));
+    const previous=Sys.FsReadByteBuf(bytesPath);Assert(previous.Len()>0);
+    p.Open(path);p.Change("exportBinary");Assert(p.Apply(path));
+    const old=Sys.FsReadByteBuf(jsonPath);
+    editor.Model.Bones[0].X+=6.0;editor.Save(path);AssertEq(editor.Status,"Saved .spx");
+    AssertEq(Sys.FsReadByteBuf(bytesPath),previous);Assert(Sys.FsReadByteBuf(jsonPath)!=old);
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteTextAtomic(jsonPath,"external"),"ok")));
+    editor.Model.Bones[0].X+=3.0;editor.Dirty=true;editor.Save(path);
+    Assert(!editor.Dirty);Assert(editor.Status.StartsWith("Saved .spx. Export failed:"));
+    AssertEq(Sys.FsReadByteBuf(jsonPath).AsString(),"external");
+    AssertEq(Sys.FsReadByteBuf(path).AsString(),P.Encode(editor.Model));
+    Clean(folder);
+}
+@Test
+fn PreviewDebounceUndoAndConsent(){
+    const dir=FileSystem.temp_dir("editor-preview");
+    const path=dir+"/Rig.spx";const out=dir+"/Rig.spine-data.json";
+    const state=State.Create();state.Animation=true;state.Time=0.5;state.ResetHistory();state.Save(path);
+    const source=Sys.FsReadByteBuf(path);
+    const p=UI.Create();p.Open(path);p.Change("exportEnabled");p.Change("exportPreview");Assert(p.Apply(path));
+    Assert(!p.Step(path,state,0));
+    Assert(state.SetKey(2,5.0));Assert(!p.Step(path,state,10));
+    Assert(state.SetKey(2,1.0));Assert(!p.Step(path,state,300));
+    Assert(!p.Step(path,state,649));Assert(!FileSystem.exists(out));
+    state.Playing=true;Assert(!p.Step(path,state,650));state.Playing=false;
+    Assert(p.Step(path,state,660));Assert(state.Dirty);Assert(FileSystem.exists(out));
+    AssertEq(Sys.FsReadByteBuf(path),source);const draft=Sys.FsReadByteBuf(out);
+    Assert(!p.Step(path,state,1010));Assert(state.Undo());Assert(state.Undo());Assert(!state.Dirty);
+    Assert(!p.Step(path,state,1100));Assert(p.Step(path,state,1450));Assert(Sys.FsReadByteBuf(out)!=draft);
+    Assert(state.SetKey(2,2.0));Assert(!p.Step(path,state,1460));
+    state.Save(path);Assert(!p.Step(path,state,1810));AssertEq(state.Status,"Saved .spx");
+    const current=Sys.FsReadByteBuf(out);
+    const other=UI.Create();other.Open(path);Assert(!other.DraftPreview);other.Change("exportBinary");Assert(other.Apply(path));
+    Assert(state.SetKey(2,3.0));Assert(!p.Step(path,state,2000));Assert(p.Step(path,state,2350));
+    Assert(!p.PreviewEdits);AssertEq(Sys.FsReadByteBuf(out),current);Clean(dir);
+}

@@ -1,0 +1,48 @@
+import FileSystem;
+import "../src/HotExport.wang" as Hot;
+import "../runtime/src/Project.wang" as P;
+fn Save(path:string,text:string){
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteTextAtomic(path,text),"ok")));
+}
+fn Clear(dir:string){
+    FileSystem.grant("delete");FileSystem.remove_all(dir);FileSystem.revoke("delete");
+}
+fn Rig(value:float64)->string{
+    const m=P.NewSample();m.Bones[1].Length=value;return P.Encode(m);
+}
+@Test
+fn WatchTwoProjectsAndToggleEachFormat(){
+    const dir=FileSystem.temp_dir("export-watch");FileSystem.mkdir_all(dir+"/Art");FileSystem.mkdir_all(dir+"/Game");
+    const a=dir+"/Art/A.spx";const b=dir+"/Art/B.spx";
+    const out=dir+"/Game/A";const other=dir+"/Game/B";
+    const first=Rig(43.0);const next=Rig(44.0);Save(a,first);Save(b,first);
+    AssertEq(Hot.AfterSave(a,first),"");Assert(!FileSystem.exists(out+".json"));
+    AssertEq(Hot.Configure(a,["both","../Game/A","json","../Game/Preview"]).Error,"");
+    AssertEq(Hot.Configure(b,["binary","../Game/B"]).Error,"");
+    const left=Hot.NewWatch(a);const right=Hot.NewWatch(b);
+    Assert(left.Tick(0).Contains(r#""changed":2"#));Assert(right.Tick(0).Contains(r#""changed":1"#));
+    const original=Sys.FsReadByteBuf(out+".bytes");
+    AssertEq(original,Sys.FsReadByteBuf(other+".bytes"));
+    AssertEq(Sys.FsReadByteBuf(out+".json"),Sys.FsReadByteBuf(dir+"/Game/Preview.json"));
+    Assert(!FileSystem.exists(other+".json"));Assert(!FileSystem.exists(dir+"/Game/Preview.bytes"));
+    AssertEq(left.Tick(1200000),"");AssertEq(right.Tick(1200000),"");
+    AssertEq(Hot.Configure(a,["off"]).Error,"");Save(a,next);
+    Assert(left.Tick(2400000).Contains("disabled"));AssertEq(Sys.FsReadByteBuf(out+".bytes"),original);
+    AssertEq(Hot.Configure(a,["on"]).Error,"");
+    Assert(left.Tick(3600000).Contains(r#""changed":2"#));Assert(Sys.FsReadByteBuf(out+".bytes")!=original);
+    AssertEq(Sys.FsReadByteBuf(other+".bytes"),original);
+    Assert(Hot.Now(a).Text.Contains(r#""changed":0"#));Clear(dir);
+}
+@Test
+fn LiveRevisionWinsUntilNextDiskChange(){
+    const dir=FileSystem.temp_dir("export-live");const path=dir+"/Rig.spx";
+    Save(path,Rig(40.0));AssertEq(Hot.Configure(path,["json","Actor"]).Error,"");
+    const watch=Hot.NewWatch(path);Save(path+".session","reserved");
+    Assert(watch.Tick(0).Contains("live"));Assert(!FileSystem.exists(dir+"/Actor.json"));
+    AssertEq(Hot.Live(path,Rig(42.0)).Error,"");const published=Sys.FsReadByteBuf(dir+"/Actor.json");
+    FileSystem.grant("delete");FileSystem.remove(path+".session");FileSystem.revoke("delete");
+    AssertEq(watch.Tick(1100000),"");AssertEq(Sys.FsReadByteBuf(dir+"/Actor.json"),published);
+    Save(path,Rig(43.0));Assert(watch.Tick(2200000).Contains(r#""changed":1"#));
+    Assert(Sys.FsReadByteBuf(dir+"/Actor.json")!=published);
+    Assert(Hot.WatchAll([path,path],100)!="");Assert(Hot.WatchAll([path],0)!="");Clear(dir);
+}

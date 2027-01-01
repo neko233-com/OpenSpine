@@ -1,0 +1,49 @@
+import FileSystem;
+import "../src/Desktop.wang" as Desktop;
+import "../src/Editor.wang" as App;
+import "../src/EditorState.wang" as State;
+import "../src/LocalSession.wang" as Local;
+import "../src/EditorLive.wang" as Live;
+import "../runtime/src/Project.wang" as Project;
+fn Click(view:Desktop.Ui,state:State.State,preview:App.PreviewSession,id:string){
+    App.Draw(view,state,"Rig.spx",preview);
+    for i in 0..view.hits.Len(){
+        const h=view.hits[i];
+        if(h.id==id){
+            App.Action(view,state,"Rig.spx",513,view.At(h.x+h.w/2,h.y+h.h/2),preview);
+            Io.Println(id+" "+preview.Live.Message);
+            return;
+        }
+    }
+    Panic("missing "+id);
+}
+// Run only in an isolated directory with the synthetic fixture, its batch,
+// the locked font and a dedicated host. See docs/EditorLive.md.
+fn main(){
+    AssertEq(Crypto.Sha256(FileSystem.read_byte_buf_limited("Rig.spx",1048576).data.AsString()),"401159081058e2c995bbe62422f359a94113ef47d7c303dac2d3ee0d70802d60");
+    AssertEq(Crypto.Sha256(FileSystem.read_byte_buf_limited("Rig.spx.agent.json",65536).data.AsString()),"de02bbbeb4c7a707c69227ad04b92d48e8926258d2a414b05d59f9c68a8b58c7");
+    Assert(!FileSystem.exists("Published.spx"));
+    const state=State.Create();state.Reload("Rig.spx");
+    const remote=State.Create();remote.Reload("Rig.spx");
+    const follower=Live.Create();Assert(follower.Join("Rig.spx"));
+    const view=Desktop.Memory(840,580);Assert(!view.close);
+    const preview=App.NewPreview();preview.Review.Enabled=true;
+    Click(view,state,preview,"liveSession");
+    Click(view,state,preview,"liveJoin");Assert(preview.Live.Client!="");
+    Click(view,state,preview,"liveCheck");
+    Click(view,state,preview,"liveReview");
+    for i in 1..preview.Review.Pages(){Click(view,state,preview,"agentNext");}
+    Click(view,state,preview,"livePublish");
+    AssertEq(preview.Live.Cursor,1);AssertEq(preview.Live.LocalHash,preview.Live.Remote);
+    Assert(state.Dirty&&state.CanUndo());AssertEq(state.Model.Meshes[0].Vertices[0].Influences[1].WeightUnits,350000);
+    Assert(!follower.Pull(remote,"Rig.spx"));Assert(!remote.Dirty);
+    Assert(follower.Refresh());AssertEq(follower.Cursor,1);
+    Assert(follower.Pull(remote,"Rig.spx"));AssertEq(Project.Encode(remote.Model),Project.Encode(state.Model));
+    Assert(remote.Undo());Assert(!remote.Dirty);
+    const id=follower.Client;const hash=follower.Remote;
+    Click(view,state,preview,"liveLeave");Assert(preview.Live.Client=="");
+    const finish=r#"{"op":"finish","client":""#+id+r#"","version":1,"sourceSha256":""#+hash+r#""}"#;
+    Assert(Local.Call("Rig.spx.session",finish).Ok);
+    AssertEq(FileSystem.read_byte_buf_limited("Published.spx",1048576).data.AsString(),Project.Encode(state.Model));
+    preview.Clear(view);view.CloseMemory();
+}

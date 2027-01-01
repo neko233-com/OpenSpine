@@ -8,6 +8,28 @@ OpenSpine is a Wang-native 2D animation editor, runtime and CLI. Keep the editab
 
 [Agent guide](docs/AgentGuide.md) · [Batch and indexed edits](docs/AgentBatch.md)
 
+## Edit multiple rigs and preview them in the engine
+
+Run the [current source build](docs/AgentGuide.md) from the common parent of the art and game folders. With two existing SPX projects, this opens independent editor windows. Saving Hero updates both game formats and a separate JSON preview. Saving Pet updates only its binary.
+
+```sh
+export CWANG=0
+mkdir -p Game/Assets Preview
+openspine configure-export Art/Hero.spx both ../Game/Assets/Hero json ../Preview/Hero
+openspine configure-export Art/Pet.spx binary ../Game/Assets/Pet
+sh tools/OpenProjects.sh openspine Art/Hero.spx Art/Pet.spx
+```
+
+In **Export**, enable **Export on save** and choose JSON, binary or both per target. **Preview edits** also publishes unsaved changes after a 350 ms pause in this window. Save the SPX separately. Supply the matching atlas and PNGs, then open the [BlackEngine multi-view preview](docs/EngineReload.md) or subscribe to each [commit marker](docs/HotPublish.md) in your game.
+
+[Desktop and PowerShell](docs/EditorExport.md) · [Watch projects and MCP](docs/HotConfig.md) · [Local sessions](docs/SharedSession.md) · [Review changes](docs/EditorLive.md)
+
+## Import layers and inspect the result
+
+[PSD import](docs/PsdLayers.md) extracts transparent layer images and can generate a bone and mesh for each one. [Cubism package tools](docs/CubismModel.md) edit manifests and assemble selected ArtMeshes with local deformation tracks. [MOC3 tools](docs/Moc3.md) can patch positions and UVs in supported layouts. This frame comes from [Metal readback](docs/GpuObservation.md). Use [WebGPU](docs/WebGpuObservation.md) to inspect individual mesh edges.
+
+![Ember rendered offscreen with Metal](docs/MetalFox.png)
+
 ## From painted creatures to animated rigs
 
 | [Ember · nine layers](examples/Atelier/Fox.png) | [Astral · seven layers](examples/Atelier/Wyrm.png) |

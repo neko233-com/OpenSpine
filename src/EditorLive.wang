@@ -1,0 +1,150 @@
+// The user opens a private local session explicitly. No background reads,
+// model writes, session writes or automatic merges happen while rendering.
+import FileSystem;
+import Utf8;
+import "./LocalSession.wang" as Local;
+import "./Batch.wang" as Batch;
+import "./EditorState.wang" as State;
+import "./EditorAgent.wang" as Agent;
+import "../runtime/src/Project.wang" as P;
+
+fn Version(doc:json)->int32{
+    const n=Json.Get(doc,"version");if(Json.Type(n)!="int"){return -1;}
+    const i=Json.AsI64(n);if(i<0||i>2147483646){return -1;}return i as int32;
+}
+fn Token()->string{
+    const r=Crypto.SecureRandomBytes(16);
+    if(!Result.IsOk(r)){return "";}
+    return Crypto.HexEncode(Result.UnwrapOr(r,Bytes.New(0)));
+}
+fn Fingerprint(path:string)->string{
+    const file=FileSystem.read_byte_buf_limited(path,4096);
+    if(!file.ok||file.data.Len()==0||Utf8.first_error(file.data)>=0){return "";}
+    return Crypto.Sha256(file.data.AsString());
+}
+fn Saved(state:State.State,path:string)->bool{
+    const file=FileSystem.read_byte_buf_limited(path,1048576);
+    if(!file.ok||Utf8.first_error(file.data)>=0){return false;}
+    const raw=file.data.AsString();
+    if(raw==state.SavedSnapshot){return true;}
+    const decoded=P.Decode(raw);
+    return decoded.Ok&&P.Encode(decoded.Value)==state.SavedSnapshot;
+}
+pub class Link {
+    Active:bool; Reviewing:bool; Path:string; Client:string; Endpoint:string;
+    Cursor:int32; Remote:string; Synced:string; Message:string; LocalHash:string;
+    pub fn Open(state:State.State){self.Active=true;self.LocalHash=Crypto.Sha256(P.Encode(state.Model));}
+    pub fn Close(){self.Active=false;}
+    pub fn EndReview(){self.Reviewing=false;}
+    fn Fail(error:string)->bool{self.Message=error.AsBytes().AsString();return false;}
+    fn Ready()->bool{
+        return self.Client!=""&&self.Endpoint!=""&&Fingerprint(self.Path+".session")==self.Endpoint;
+    }
+    fn Request(op:string,fields:string)->json{
+        if(!self.Ready()){self.Message="Session changed. Leave and join again.";return Json.Null();}
+        const request=r#"{"op":""#+op+r#"","client":""#+self.Client+r#"""#+fields+"}";
+        const reply=Local.Call(self.Path+".session",request);
+        if(!reply.Ok){self.Message="Request failed. Check the session and its current version.";return Json.Null();}
+        const result=Json.Parse(reply.Text);
+        if(!Json.AsBool(Json.Get(result,"ok"))||Version(result)<0){
+            self.Message="Request rejected. Check the current version and review again.";return Json.Null();
+        }
+        return result;
+    }
+    pub fn Join(path:string)->bool{
+        if(self.Client!=""||!path.EndsWith(".spx")||path.AsBytes().Len()>4085){return false;}
+        self.Endpoint=Fingerprint(path+".session");
+        if(self.Endpoint==""){return self.Fail("Missing session. Start the host for this SPX first.");}
+        const token=Token();if(token==""){return self.Fail("A private client ID is unavailable.");}
+        self.Path=path.AsBytes().AsString();self.Client="editor-"+token;
+        const result=self.Request("attach","");
+        if(Version(result)<0){self.Client="";return false;}
+        self.Cursor=Version(result);self.Remote=Json.AsString(Json.Get(result,"sourceSha256"));
+        self.Message="Joined. Check the source digest before pulling a snapshot.";return true;
+    }
+    pub fn Leave(){
+        if(self.Client!=""){self.Request("detach","");}
+        self.Client="";self.Path="";self.Cursor=0;self.Remote="";self.Synced="";
+        self.Endpoint="";self.Reviewing=false;self.Active=false;self.Message="";
+    }
+    pub fn Refresh()->bool{
+        const result=self.Request("events",r#","cursor":"#+ToString(self.Cursor));
+        if(Version(result)<self.Cursor){return false;}
+        self.Cursor=Version(result);self.Remote=Json.AsString(Json.Get(result,"sourceSha256"));
+        if(Json.AsBool(Json.Get(result,"gap"))){self.Message="History gap. Check the digest and pull the full snapshot.";}
+        else{self.Message=ToString(Json.Len(Json.Get(result,"events")))+" new changes. Local model untouched.";}
+        return true;
+    }
+    // A previous pull is unsaved until the editor saves, but stays undoable.
+    // Any intervening local edits must be resolved by the user first.
+    pub fn Adopt(state:State.State,path:string,doc:json)->bool{
+        if(self.Client==""||self.Path!=path||!state.CanAgentBatch()){return self.Fail("Finish editing before pulling.");}
+        const current=P.Encode(state.Model);
+        if(current!=state.SavedSnapshot&&Crypto.Sha256(current)!=self.Synced){
+            return self.Fail("Local edits pending. Save or undo them before pulling.");
+        }
+        if(!Saved(state,path)){return self.Fail("Project changed on disk. Check the saved copy first.");}
+        const raw=Json.AsString(Json.Get(doc,"source"));
+        if(!Json.AsBool(Json.Get(doc,"ok"))||Version(doc)!=self.Cursor||raw.AsBytes().Len()>1048576||
+           Json.AsString(Json.Get(doc,"sourceSha256"))!=self.Remote||Crypto.Sha256(raw)!=self.Remote){
+            return self.Fail("Snapshot changed. Check the host revision and pull again.");
+        }
+        if(!state.CommitSessionSnapshot(raw)){return self.Fail(state.Status);}
+        self.Synced=Crypto.Sha256(P.Encode(state.Model));self.LocalHash=self.Synced.AsBytes().AsString();
+        self.Message="Snapshot synchronized. Save separately to write to disk.";
+        return true;
+    }
+    pub fn Pull(state:State.State,path:string)->bool{
+        const result=self.Request("snapshot","");if(Version(result)<0){return false;}
+        return self.Adopt(state,path,result);
+    }
+    pub fn Begin(state:State.State,path:string,review:Agent.Review)->bool{
+        if(path!=self.Path||!review.Open(state,path)){
+            if(review.Active){self.Message=review.Error.AsBytes().AsString();review.Close();}
+            return false;
+        }
+        if(review.SourceHash!=self.Remote){
+            review.Close();return self.Fail("Batch base differs from the host. Check and pull first.");
+        }
+        self.Reviewing=true;return true;
+    }
+    // Validate the exact sidecar shown to the user. Inline JSON strips
+    // exterior whitespace, so compare the remote result as well as its plan.
+    pub fn Publish(state:State.State,path:string,review:Agent.Review)->bool{
+        if(!self.Reviewing||!review.Last()||path!=review.Path||path!=self.Path||!state.CanAgentBatch()){
+            return self.Fail("Review the full request before publishing.");
+        }
+        const file=FileSystem.read_byte_buf_limited(path,1048576);
+        const batch=Batch.ReadRequest(path+".agent.json");
+        if(!file.ok||!batch.Ok||Crypto.Sha256(file.data.AsString())!=review.DiskHash||!Saved(state,path)){
+            return self.Fail("Project or batch changed on disk. Review again.");
+        }
+        var source=P.Encode(state.Model);
+        if(review.SourceHash==review.DiskHash&&source==state.SavedSnapshot){source=file.data.AsString();}
+        const plan=Batch.Plan(source,batch.Text);
+        if(!plan.Ok||plan.PlanSha256!=review.PlanHash||plan.SourceSha256!=self.Remote){
+            return self.Fail("Request, local model or session changed. Review again.");
+        }
+        const fields=r#","version":"#+ToString(self.Cursor)+r#","batch":"#+batch.Text.Trim();
+        const preview=self.Request("preview",fields);
+        const hash=Json.AsString(Json.Get(preview,"planSha256"));
+        if(Version(preview)!=self.Cursor||hash.Len()!=64||Json.AsString(Json.Get(preview,"resultSha256"))!=plan.ResultSha256||
+           hash!=Batch.Plan(source,batch.Text.Trim()).PlanSha256){return self.Fail("Host preview changed. Check for newer revisions.");}
+        const id=Token();if(id==""){return self.Fail("Request ID unavailable.");}
+        const result=self.Request("publish",fields+r#","planSha256":""#+hash+r#"","requestId":""#+id+r#"""#);
+        if(Version(result)!=self.Cursor+1||Json.AsString(Json.Get(result,"sourceSha256"))!=plan.ResultSha256){
+            return self.Fail("Publication unconfirmed. Check and pull before retrying.");
+        }
+        self.Cursor=Version(result);self.Remote=plan.ResultSha256;
+        if(!state.CommitAgentSource(source,batch.Text,review.PlanHash)){
+            return self.Fail("Published. Pull the new revision to update this editor.");
+        }
+        self.Synced=self.Remote.AsBytes().AsString();self.LocalHash=self.Synced.AsBytes().AsString();
+        self.Message="Published and applied locally. Save separately to write to disk.";
+        if(Json.Has(result,"exportError")){self.Message="Published. Engine export failed. Check the configured targets.";}
+        return true;
+    }
+}
+pub fn Create()->Link{
+    return new Link{Active:false,Reviewing:false,Path:"",Client:"",Endpoint:"",Cursor:0,Remote:"",Synced:"",Message:"",LocalHash:""};
+}

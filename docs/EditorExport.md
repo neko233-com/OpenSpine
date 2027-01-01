@@ -1,0 +1,61 @@
+# 在多个窗口中保存并自动导出
+
+每份 SPX 使用独立窗口和独立设置。按[桌面说明](StockDesktop.md)准备编辑器和字体，从美术目录与游戏目录共同的父目录启动。假设已有两个工程，在支持后台进程的终端中运行
+
+```sh
+openspine Art/Hero.spx &
+openspine Art/Monster.spx &
+```
+
+窗口标题显示工程文件名。给每个工程分配不同的输出名，例如 `../Game/Assets/Hero` 和 `../Game/Assets/Monster`。这些路径都从 `Art/` 起算。先创建好 `Game/Assets/`。接手他人项目时，先检查 SPX 旁的 `.spx.export.json` 是否指向预期位置。
+
+也可用启动器一次打开 1–32 份已存在的工程。先完成[源码构建](AgentGuide.md)，将下面的 `openspine` 换成新构建的编辑器路径。启动器等待本批窗口退出。
+
+```sh
+sh tools/OpenProjects.sh openspine Art/Hero.spx Art/Monster.spx
+```
+
+```powershell
+.\tools\OpenProjects.ps1 openspine.exe Art\Hero.spx Art\Monster.spx
+```
+
+每个进程使用自己的历史、播放位置、选择和导出设置。同一文件的多人修改请使用[本机协作](SharedSession.md)。
+
+## 配置一个工程
+
+1. 新工程先点 **Save**，暂停播放，结束当前编辑。点工具栏 **Play** 右侧的 **Export**。
+2. 打开 **Export on save**。新配置默认关闭总开关，首个目标预选 JSON，默认输出名为工程名加 `.spine-data`。
+3. 输入相对路径和文件名，省略输出扩展名。按需要分别开启 **JSON** 和 **Binary (.bytes)**。可以同时开启。两项都关闭会暂停该目标。
+4. 用 **Add target** 添加路径，用 **Previous** 和 **Next** 切换目标。最多八个目标。例如给游戏目录只写二进制，给 `../Preview/Hero` 只写 JSON。
+5. 点 **Apply settings** 写入当前工程的配置。再点 **Save** 保存 SPX，触发发布。默认只应用配置不会立即导出。
+
+**Cancel** 或 Esc 放弃草稿。若另一窗口已修改配置，应用时会提示冲突。点 **Reload settings** 放弃草稿并读取磁盘版本。编辑框最多接收 512 个 UTF-8 字节。更长路径和命令行批量配置见[多工程自动导出配置](HotConfig.md)。
+
+关闭总开关、暂停目标或用 **Remove** 移除目标都会保留现有输出。看到 `Saved .spx. Export failed` 时，源工程已保存。检查目标目录、文件归属和错误提示，修复后再次保存。
+
+## 预览尚未保存的修改
+
+打开 **Export on save** 和 **Preview edits**，至少选中一个目标格式，再点 **Apply settings**。预览授权仅在当前窗口有效，不写入共享配置。已有未保存改动也会进入预览。完成编辑、撤销或重做并停下 350 毫秒后，窗口将最新姿态所属的整份骨架发布到选中的目标。拖动未结束、设置面板打开或播放期间会推迟处理。手动保存会优先发布并取消待处理的同版预览。遇到外部配置变化或本机协作接管时，预览会暂停。
+
+**预览会更新游戏目录中的真实资源。** SPX 和撤销记录不受影响。关闭预览或退出窗口后，已发布的文件仍在。如果要让引擎恢复为已保存版本，退出预览后执行 `openspine export-now Art/Hero.spx`。建议开发预览目录和正式发布目录分开。
+
+## 游戏引擎预览
+
+这里输出 Spine 4.3 交换子集的骨架数据。保留原生 SPX 和配套资源，在游戏端单独配置图集和贴图。支持热重载的导入器可监视每个目标的 `.openspine-hot.json`，按[发布规则](HotPublish.md)核对摘要后再替换运行中的实例。保存触发导出，拖动关键帧期间不会持续写盘。
+
+[BlackEngine 多视口示例](EngineReload.md)展示如何绑定多个独立实例。支持相同工程的不同格式。第三方编辑器、脚本或 Agent 也可从同一工作根运行 `openspine watch-exports 200 Art/Hero.spx Art/Monster.spx`，每隔 200 毫秒检查一次外部保存。可选间隔为 50–60000 毫秒，一次接受 1–32 个工程。按 Ctrl+C 停止。桌面直接发布时无需另开文件监视器，尤其不要在未保存预览期间另起进程用磁盘旧版强制导出。[配置手册](HotConfig.md)列出命令行、MCP 和相对路径约定。
+
+## 双窗口增量验证
+
+[并行探针](../tests/ParallelProjectsProbe.wang)只用于隔离目录。用 `CWANG=0 wang build tests/ParallelProjectsProbe.wang -o build/parallel` 构建，在可执行文件旁放置锁定的 `fonts/NotoSansSC-Regular.ttf`。在新的工作根建立空标记文件 `parallel-probe-only` 和 `Art`、`Engine`、`Preview` 三个目录。把原始 LF 版 [ClockworkBirdMesh.spx](../examples/ClockworkBirdMesh.spx) 分别复制为 `Art/Hero.spx` 和 `Art/Pet.spx`。准备两个同内容的引擎图集 `Engine/Hero.atlas` 和 `Engine/Pet.atlas`，仅几何探针使用以下文本。
+
+```text
+Sheet.png
+size: 128,128
+Art/Triangle.png
+bounds: 0,0,128,128
+```
+
+用新构建的 CLI 配置 Hero 为 `both ../Engine/Hero json ../Preview/Hero`，Pet 为 `binary ../Engine/Pet`，各执行一次 `export-now`。启动 [relay](EngineReload.md) 并传入 `100 Engine/Hero json Flap Engine/Hero bytes Flap Engine/Pet bytes Flap`。确认三路载入后，从相同目录用 OpenProjects.sh 启动探针可执行文件和这两个 SPX。探针会修改两份合成副本，请勿指向日常工程。
+
+macOS ARM64 实测两个 AppKit 窗口各提交两次并核对每个分块。三路订阅先后收到初始、未保存改动和再次编辑后保存的版本。预览时磁盘 SPX 字节保持不变。最终两份 Hero JSON 逐字节相同，Pet 没有产生 JSON。该探针用 Wang 调用编辑动作，未采集真实用户输入。

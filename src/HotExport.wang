@@ -1,0 +1,156 @@
+// Save, live collaboration, MCP and the multi-project watcher use the same
+// registered targets. No process launch, engine plugin or implicit target.
+import FileSystem;
+import Utf8;
+import "./HotConfig.wang" as Config;
+import "./HotPublish.wang" as Publish;
+
+pub class Report { Error:string;Text:string; }
+fn Failed(reason:string)->Report{return new Report{Error:reason.AsBytes().AsString(),Text:""};}
+fn Idle(status:string)->Report{
+    const body=Json.Object();Json.Set(body,"status",Json.FromString(status));Json.Set(body,"changed",Json.FromI64(0));
+    return new Report{Error:"",Text:Json.Stringify(body)};
+}
+fn Enabled(c:Config.Config)->bool{
+    if(!c.Present||!c.Enabled){return false;}
+    for i in 0..c.Targets.Len(){if(c.Targets[i].JsonEnabled||c.Targets[i].BinaryEnabled){return true;}}
+    return false;
+}
+fn Deliver(path:string,source:string,c:Config.Config)->Report{
+    if(c.Error!=""){return Failed(c.Error);}
+    if(!Enabled(c)){return Idle("disabled");}
+    const normalized=Config.Normalize(path);
+    if(normalized==""){return Failed("invalid auto-export source path");}
+    const out=Publish.Publish(normalized,source,c.Targets);
+    return new Report{Error:out.Error.AsBytes().AsString(),Text:out.Text.AsBytes().AsString()};
+}
+pub fn AfterSave(path:string,source:string)->string{
+    if(!FileSystem.exists(path+".export.json")){return "";}
+    const c=Config.Read(path);
+    if(c.Error!=""){return c.Error;}
+    if(!Enabled(c)){return "";}
+    if(FileSystem.exists(path+".session")){return "an attached session owns auto-export; publish there";}
+    return Deliver(path,source,c).Error;
+}
+pub fn Live(path:string,source:string)->Report{
+    if(!FileSystem.exists(path+".export.json")){return Idle("disabled");}
+    return Deliver(path,source,Config.Read(path));
+}
+pub fn Now(path:string)->Report{
+    const c=Config.Read(path);
+    if(c.Error!=""){return Failed(c.Error);}
+    if(!c.Present||!c.Enabled){return Idle("disabled");}
+    if(FileSystem.exists(path+".session")){return Failed("live session controls this export");}
+    const input=FileSystem.read_byte_buf_limited(path,1048576);
+    if(!input.ok||Utf8.first_error(input.data)>=0){return Failed("unreadable SPX");}
+    return Deliver(path,input.data.AsString(),c);
+}
+
+pub fn Settings(path:string)->Report{
+    const c=Config.Read(path);if(c.Error!=""){return Failed(c.Error);}
+    const doc=Json.Object();const targets=Json.Array();
+    Json.Set(doc,"present",Json.FromBool(c.Present));Json.Set(doc,"enabled",Json.FromBool(c.Enabled));
+    for i in 0..c.Targets.Len(){
+        const t=c.Targets[i];const entry=Json.Object();
+        Json.Set(entry,"stem",Json.FromString(t.RawStem));Json.Set(entry,"resolved",Json.FromString(t.Stem));
+        Json.Set(entry,"json",Json.FromBool(t.JsonEnabled));Json.Set(entry,"binary",Json.FromBool(t.BinaryEnabled));
+        Json.Push(targets,entry);
+    }
+    Json.Set(doc,"targets",targets);return new Report{Error:"",Text:Json.Stringify(doc)};
+}
+pub fn Configure(path:string,options:[string])->Report{
+    if(options.Len()==0||options.Len()>16){return Failed("expected on, off, or up to eight MODE STEM pairs");}
+    const file=FileSystem.read_byte_buf_limited(path,1048576);
+    if(!file.ok||Utf8.first_error(file.data)>=0){return Failed("expected existing SPX source");}
+    var targets:[Config.Target]=[];var enabled=true;
+    if(options.Len()==1&&(options[0]=="off"||options[0]=="on")){
+        const prior=Config.Read(path);if(prior.Error!=""){return Failed(prior.Error);}
+        if(!prior.Present){return Failed("configure at least one target before toggling");}
+        enabled=options[0]=="on";
+        for i in 0..prior.Targets.Len(){
+            const t=prior.Targets[i];
+            targets.Push(new Config.Target{Stem:t.RawStem,RawStem:t.RawStem,JsonEnabled:t.JsonEnabled,BinaryEnabled:t.BinaryEnabled});
+        }
+    }else{
+        if(options.Len()%2!=0){return Failed("expected MODE STEM pairs");}
+        for i in 0..options.Len()/2{
+            const mode=options[i*2];const stem=options[i*2+1];
+            if(mode!="json"&&mode!="binary"&&mode!="both"&&mode!="off"){return Failed("mode must be json, binary, both or off");}
+            targets.Push(new Config.Target{Stem:stem,RawStem:stem,JsonEnabled:mode=="json"||mode=="both",BinaryEnabled:mode=="binary"||mode=="both"});
+        }
+    }
+    const error=Config.Write(path,enabled,targets);if(error!=""){return Failed(error);}
+    return Settings(path);
+}
+
+fn Stamp(path:string)->string{
+    const stat=Sys.FsStat(path,false);
+    if(!Json.AsBool(Json.Get(stat,"ok"))){return "-";}
+    const v=Json.Get(stat,"value");
+    if(!Json.AsBool(Json.Get(v,"is_file"))||Json.AsBool(Json.Get(v,"is_symlink"))){return "!";}
+    return ToString(Json.AsI64(Json.Get(v,"size")))+":"+ToString(Json.AsI64(Json.Get(v,"modified")));
+}
+// File notifications are only hints. A periodic content check catches
+// equal-size saves on filesystems with coarse modification timestamps.
+pub class Watch {
+    Path:string; LastStamp:string; LastInput:string; NextAudit:int64; LastError:string;
+    fn Notice(error:string,report:string)->string{
+        if(error!=""&&self.LastError==error){return "";}
+        self.LastError=error.AsBytes().AsString();
+        const obj=Json.Object();Json.Set(obj,"project",Json.FromString(self.Path));
+        Json.Set(obj,"ok",Json.FromBool(error==""));
+        if(error!=""){Json.Set(obj,"error",Json.FromString(error));}
+        else{Json.Set(obj,"result",Json.Parse(report));}
+        return Json.Stringify(obj);
+    }
+    pub fn Tick(now:int64)->string{
+        const path=self.Path;const cfg=path+".export.json";
+        const stamp=Stamp(path)+"/"+Stamp(cfg)+"/"+Stamp(path+".session");
+        if(stamp==self.LastStamp&&now<self.NextAudit){return "";}
+        self.LastStamp=stamp;self.NextAudit=now+1000000;
+        const c=Config.Read(path);
+        if(c.Error!=""){return self.Notice(c.Error,"");}
+        if(!c.Present||!c.Enabled){
+            if(self.LastInput=="disabled"&&self.LastError==""){return "";}
+            self.LastInput="disabled";return self.Notice("",Idle("disabled").Text);
+        }
+        const raw=FileSystem.read_byte_buf_limited(path,1048576);
+        if(!raw.ok||Utf8.first_error(raw.data)>=0){return self.Notice("unreadable SPX","");}
+        const text=raw.data.AsString();
+        const source=Crypto.Sha256(text);const settings=Json.Array();
+        for i in 0..c.Targets.Len(){
+            const t=c.Targets[i];Json.Push(settings,Json.FromString(t.Stem));
+            Json.Push(settings,Json.FromBool(t.JsonEnabled));Json.Push(settings,Json.FromBool(t.BinaryEnabled));
+        }
+        const key=source+Crypto.Sha256(Json.Stringify(settings));
+        // A live publication may be newer than the source on disk. Resume
+        // only on a new disk revision or an explicit configuration change.
+        if(FileSystem.exists(path+".session")){
+            if(self.LastInput==key&&self.LastError==""){return "";}
+            self.LastInput=key;return self.Notice("",Idle("live").Text);
+        }
+        if(self.LastInput==key&&self.LastError==""){return "";}
+        const result=Deliver(path,text,c);
+        if(result.Error==""){self.LastInput=key;}
+        return self.Notice(result.Error,result.Text);
+    }
+}
+pub fn NewWatch(path:string)->Watch{
+    return new Watch{Path:path.AsBytes().AsString(),LastStamp:"",LastInput:"",NextAudit:0,LastError:""};
+}
+pub fn WatchAll(paths:[string],interval:int32)->string{
+    if(interval<50||interval>60000||paths.Len()<1||paths.Len()>32){return "expected 50..60000 ms and 1..32 projects";}
+    var items:[Watch]=[];var used:Map<string,bool> = Map.New();
+    for i in 0..paths.Len(){
+        const path=Config.Normalize(paths[i]);
+        if(path==""||used.Has(path.ToLower())){return "invalid or duplicate project path";}
+        used.Set(path.ToLower(),true);items.Push(NewWatch(path));
+    }
+    while(true){
+        for i in 0..items.Len(){
+            const line=items[i].Tick(Time.NowUs());if(line!=""){Io.Println(line);}
+        }
+        Time.SleepMs(interval);
+    }
+    return "";
+}

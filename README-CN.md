@@ -4,6 +4,28 @@
 
 OpenSpine 用 Wang 实现二维动画编辑、运行和命令行工具。源工程用 [SPX](docs/SPX.md) 保存。[Spine 4.3 交换工具](docs/SpineProject.md) 可对部分已有 `.spine` 做等长动作改名，也能局部调整 4.3.00 工程中的网格权重和绑定坐标。新角色可导出 JSON 和 PNG，暂不能从 SPX 新建原生 `.spine`。
 
+## 同时编辑多个角色，直接在游戏中看改动
+
+从美术目录和游戏目录的共同父目录启动[当前源码构建](docs/AgentGuide.md)。假设 `Art/Hero.spx` 和 `Art/Pet.spx` 已存在，以下命令会打开两个独立窗口。Hero 保存时更新游戏用的 JSON、二进制和预览用的 JSON，Pet 只更新二进制。
+
+```sh
+export CWANG=0
+mkdir -p Game/Assets Preview
+openspine configure-export Art/Hero.spx both ../Game/Assets/Hero json ../Preview/Hero
+openspine configure-export Art/Pet.spx binary ../Game/Assets/Pet
+sh tools/OpenProjects.sh openspine Art/Hero.spx Art/Pet.spx
+```
+
+也可以直接打开工具栏 **Export**，在每个目标上单独开关 **JSON** 和 **Binary (.bytes)**。打开 **Export on save** 后，选中 **Preview edits** 可让当前窗口在编辑停下 350 毫秒后发布未保存改动。SPX 仍由你保存。引擎端用配套图集、PNG 和 [BlackEngine 多视口预览](docs/EngineReload.md)检查角色，或让游戏订阅[每个目标的提交文件](docs/HotPublish.md)。
+
+[窗口和 PowerShell 启动器](docs/EditorExport.md) · [批量监视与 MCP](docs/HotConfig.md) · [同机协作](docs/SharedSession.md) · [桌面审阅](docs/EditorLive.md)
+
+## 分层导入和 GPU 检查
+
+[PSD](docs/PsdLayers.md) 可导入逐层透明 PNG，按需自动生成骨骼和网格。[Cubism 模型包](docs/CubismModel.md)支持清单修改、选取多个 ArtMesh 和局部形变。可对受支持的 [MOC3](docs/Moc3.md) 版本局部调整坐标和 UV。下图是[原生 Metal 离屏回读](docs/GpuObservation.md)的月狐，单片网格还可以用 [WebGPU](docs/WebGpuObservation.md) 查看三角线框。
+
+![月狐的 Metal 离屏绘制结果](docs/MetalFox.png)
+
 ## 从一张原画到可编辑的角色
 
 | [月狐 · 九层原画](examples/Atelier/Fox.png) | [星龙 · 七层原画](examples/Atelier/Wyrm.png) |

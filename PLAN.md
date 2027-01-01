@@ -14,8 +14,18 @@ desktop Agent panel reviews adjacent requests as a single undoable change.
 Targeted Wang 1.1.0 CWANG=0 VM and macOS native checks included rejection of
 stale plans and invalid topology. The memory-surface probe covered controls.
 The synthetic four-operation batch survived a 4.3 runtime binary round trip
-with three bones, three clips and deformation keys. Live shared sessions,
-full Cubism models and GPU inspection remain open. No installer refresh.
+with three bones, three clips and deformation keys. New source work covers [PSD layer pixels and meshes](docs/PsdLayers.md),
+[model3 packages](docs/CubismModel.md), [MOC3 ArtMeshes](docs/Moc3.md),
+[local collaboration](docs/SharedSession.md), [Metal](docs/GpuObservation.md)
+and [WebGPU](docs/WebGpuObservation.md). Synthetic fixtures cover selected
+layouts. Full Cubism authoring, arbitrary PSD compositions and networked
+multi-user merging remain open.
+
+[Parallel editor windows](docs/EditorExport.md) can publish on save or preview
+unsaved edits. Each SPX has independent [targets](docs/HotConfig.md).
+The [BlackEngine consumer](docs/EngineReload.md) verified native macOS
+multi-view reload, including partial failure handling. This wave changes
+source only. No installer refresh or Windows hardware sign-off.
 
 [Spine 4.3 exchange](docs/SpineProject.md) runs in Wang without an editor.
 Equal-length animation renames preserve unrelated payload bytes in three

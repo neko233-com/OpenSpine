@@ -1,0 +1,74 @@
+import FileSystem;
+import "../src/HotConfig.wang" as C;
+
+fn Write(path:string,text:string){
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteTextNewAtomic(path,text),"ok")));
+}
+fn Clear(dir:string){
+    FileSystem.grant("delete");FileSystem.remove_all(dir);FileSystem.revoke("delete");
+}
+fn Target(stem:string,j:bool,b:bool)->C.Target{
+    return new C.Target{Stem:stem,RawStem:stem,JsonEnabled:j,BinaryEnabled:b};
+}
+@Test
+fn RelativeMultipleAndAbsoluteSource(){
+    const dir=FileSystem.temp_dir("hot-cfg");FileSystem.mkdir_all(dir+"/art");
+    const doc=dir+"/art/主角.spx";Write(doc,"project");
+    const absent=C.Read(doc);AssertEq(absent.Error,"");Assert(!absent.Present&&!absent.Enabled);
+    const rel=C.Normalize(doc);Assert(rel!="");AssertEq(C.Normalize("./"+rel),rel);
+    const stem=C.Normalize(dir+"/unused.spx").Replace("unused.spx","Engine/Assets/红叶");
+    const targets=[Target("../Engine/./Assets/红叶",true,false),Target("预览\\Actor A",false,true),Target(dir+"/Studio/Actor",false,false)];
+    AssertEq(C.Write(doc,true,targets),"");
+    const result=C.Read(rel);AssertEq(result.Error,"");Assert(result.Present&&result.Enabled);AssertEq(result.Targets.Len(),3);
+    AssertEq(result.Targets[0].RawStem,"../Engine/Assets/红叶");AssertEq(result.Targets[0].Stem,stem);
+    Assert(result.Targets[0].JsonEnabled&&!result.Targets[0].BinaryEnabled);
+    Assert(!result.Targets[1].JsonEnabled&&result.Targets[1].BinaryEnabled);
+    AssertEq(result.Targets[1].RawStem,"预览/Actor A");AssertEq(result.Targets[2].RawStem,"../Studio/Actor");
+    Assert(!result.Targets[2].JsonEnabled&&!result.Targets[2].BinaryEnabled);
+    const raw=Sys.FsReadByteBuf(doc+".export.json");Assert(!raw.AsString().Contains(FileSystem.root()));
+    AssertEq(C.Write(doc,true,targets),"");AssertEq(raw,Sys.FsReadByteBuf(doc+".export.json"));
+    AssertEq(C.Write(rel,false,[Target("Local",true,true)]),"");
+    const paused=C.Read(doc);AssertEq(paused.Error,"");Assert(paused.Present&&!paused.Enabled);AssertEq(paused.Targets.Len(),1);
+    AssertEq(paused.Targets[0].RawStem,"Local");AssertEq(Sys.FsReadByteBuf(doc).AsString(),"project");
+    Clear(dir);
+}
+@Test
+fn BadTargetsAndCollisionsLeaveSettingsIntact(){
+    const dir=FileSystem.temp_dir("hot-scope");const doc=dir+"/A.spx";Write(doc,"project");
+    const target=Target("Game/A",true,true);AssertEq(C.Write(doc,true,[target]),"");
+    const before=Sys.FsReadByteBuf(doc+".export.json");
+    for stem in ["","../../../../../../../../../../Other","https://sample/Actor","//server/Actor","../CON","a/..","a/.","A.spx.export","A.spx.agent","a.json","b.bytes","a.openspine-hot","bad/","../.git/hooks/actor","../NUL.data","A.spx/Other","a\nfile"]{
+        Assert(C.Write(doc,true,[Target(stem,true,false)])!="");
+    }
+    Assert(C.Write(doc,true,[target,Target("game/sub/../a",false,true)])!="");
+    Assert(C.Write(doc,true,[target,Target("Game/A.json/Other",true,true)])!="");
+    Assert(C.Write(doc,true,[])!="");
+    var many:[C.Target]=[];for i in 0..9{many.Push(Target("Name"+ToString(i),true,true));}
+    Assert(C.Write(doc,true,many)!="");
+    AssertEq(Sys.FsReadByteBuf(doc+".export.json"),before);Clear(dir);
+}
+@Test
+fn StrictSidecarsDoNotReplaceUnownedContent(){
+    const dir=FileSystem.temp_dir("hot-strict");
+    const base=r#"{"schema":"openspine-auto-export/v1","enabled":true,"targets":[{"stem":"Hero","json":true,"binary":false}]}"#;
+    const invalid=[base.Replace("v1","v2"),base.Replace(r#""json":true"#,r#""json":false,"json":true"#),base.Replace(r#""enabled":true"#,r#""enabled":1"#),
+        base.Replace(r#""stem":"Hero""#,r#""stem":"Hero","file":"lost""#),base.Replace(r#","binary":false"#,""),base.Replace("Hero","../.git/Actor"),"unrelated text"];
+    for i in 0..invalid.Len(){
+        const doc=dir+"/Owner"+ToString(i)+".spx";Write(doc,"project");Write(doc+".export.json",invalid[i]);
+        const out=C.Read(doc);Assert(out.Present&&!out.Enabled&&out.Error!=""&&out.Targets.Len()==0);
+        Assert(C.Write(doc,true,[Target("Actor",true,true)])!="");AssertEq(Sys.FsReadByteBuf(doc+".export.json").AsString(),invalid[i]);
+    }
+    Clear(dir);
+}
+@Test
+fn EightIndependentTargetsAndPortableNames(){
+    const dir=FileSystem.temp_dir("hot-limit");const doc=dir+"/人物 A.SPX";Write(doc,"project");
+    var targets:[C.Target]=[];
+    for i in 0..8{targets.Push(Target("角色 #"+ToString(i),i%2==0,i>3));}
+    AssertEq(C.Write(doc,true,targets),"");
+    const loaded=C.Read(doc);AssertEq(loaded.Error,"");AssertEq(loaded.Targets.Len(),8);
+    AssertEq(loaded.Targets[7].RawStem,"角色 #7");Assert(loaded.Targets[7].BinaryEnabled);
+    AssertEq(C.Normalize(dir+"/.SPX"),"");AssertEq(C.Normalize("../../outside.spx"),"");
+    const other=dir+"/Other.spx";Write(other,"project");Assert(!C.Read(other).Present);
+    Clear(dir);
+}

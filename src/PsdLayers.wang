@@ -1,0 +1,242 @@
+// PSD 1 RGB8 layer planes in record order. Keep colors straight, opacity
+// editable and setup visibility independent of the stored PNG alpha.
+import Binary;
+import FileSystem;
+import Image;
+import Deflate;
+import "./Psd.wang" as Psd;
+import "./GenerateMesh.wang" as Mesh;
+import "../runtime/src/Project.wang" as P;
+
+fn Word(data:bytes,at:int32)->int32{return Binary.read_be(data,at,2) as int32;}
+fn Signed(data:bytes,at:int32)->int32{return Binary.read_signed_be(data,at,4) as int32;}
+
+// A layer RLE channel has exactly the row table and packets of a single
+// grayscale merged plane. Delegate packet validation and expansion to Image.
+fn Rle(data:bytes,table:int32,body:int32,length:int32,w:int32,h:int32)->bytes{
+    const page=Bytes.New(40+2*h+length);
+    Binary.copy(page,0,b"8BPS",0,4);page[5]=1;page[13]=1;
+    Binary.write_be(page,14,4,h);Binary.write_be(page,18,4,w);
+    page[23]=8;page[25]=1;page[39]=1;
+    if(!Binary.copy(page,40,data,table,2*h)||!Binary.copy(page,40+2*h,data,body,length)){return b"";}
+    const gray=Image.DecodePsdCompositeRgba8(page,4194304,16777216);
+    if(!gray.Ok){return b"";}
+    const channel=Bytes.New(w*h);
+    for i in 0..channel.Len(){channel[i]=gray.Data[i*4];}
+    return channel;
+}
+fn Plane(data:bytes,at:int32,size:int32,w:int32,h:int32)->bytes{
+    const codec=Word(data,at);const pixels=w*h;
+    if(codec==0&&size==2+pixels){return data.Slice(at+2,at+size);}
+    if(codec==1&&size>2+h*2){return Rle(data,at+2,at+2+h*2,size-2-h*2,w,h);}
+    if((codec==2||codec==3)&&size>2){
+        const decoded=Deflate.InflateZlibLimited(Crypto.HexEncode(data.Slice(at+2,at+size)),pixels);
+        if(!decoded.Ok||decoded.OutputBytes!=pixels){return b"";}
+        const row=Crypto.HexDecodeBytes(decoded.Hex);
+        if(codec==3){
+            for y in 0..h{for x in 1..w{const i=y*w+x;row[i]=((row[i] as int32)+(row[i-1] as int32))%256;}}
+        }
+        return row;
+    }
+    return b"";
+}
+// A zero global mask is followed, in some writers, by 4-byte padded
+// document-level tags. Do not discard unsupported annotation media.
+fn Global(data:bytes,d:Psd.PsdDocument)->string{
+    var pos=d.DataEnd;const end=d.Composite;
+    if(pos==end){return "";}
+    if(end-pos<4||Signed(data,pos)!=0){return "Unsupported PSD global mask";}
+    pos+=4;var count=0;
+    while(end-pos>=12){
+        count+=1;
+        if(count>512||data.Slice(pos,pos+4)!=b"8BIM"){return "Unsupported PSD global block";}
+        const key=data.Slice(pos+4,pos+8).AsString();const size=Signed(data,pos+8);pos+=12;
+        if(key=="Anno"){return "PSD annotations and sound data are unsupported";}
+        if(key!="Patt"&&key!="Pat2"&&key!="Pat3"&&key!="Txt2"&&key!="Mtrn"&&key!="FMsk"&&key!="cinf"&&key!="lnkD"&&key!="lnk2"&&key!="lnk3"){return "Unsupported PSD document extension";}
+        if(size<0||size>end-pos){return "Invalid PSD global block extent";}
+        pos+=(size+3)/4*4;
+    }
+    if(pos>end||end-pos>3){return "Invalid PSD global padding";}
+    for i in pos..end{if(data[i]!=0){return "Unexpected PSD global padding";}}
+    return "";
+}
+fn Composite(data:bytes,d:Psd.PsdDocument)->bool{
+    const p=d.Composite;const w=d.Width;const h=d.Height;
+    if(p<1||p>data.Len()-2||w>16384||h>16384||w*h>4194304){return false;}
+    const codec=Word(data,p);const size=w*h*d.Channels;
+    if(codec==0){return data.Len()-p-2==size;}
+    if(codec==2||codec==3){
+        if(size>8388608){return false;}
+        const dec=Deflate.InflateZlibLimited(Crypto.HexEncode(data.Slice(p+2,data.Len())),size);
+        return dec.Ok&&dec.OutputBytes==size;
+    }
+    if(codec!=1){return false;}
+    var table=p+2;var body=table+d.Channels*h*2;
+    if(body>data.Len()){return false;}
+    for c in 0..d.Channels{
+        const start=body;
+        for y in 0..h{body+=Word(data,table+y*2);if(body>data.Len()){return false;}}
+        if(Rle(data,table,start,body-start,w,h).Len()!=w*h){return false;}
+        table+=h*2;
+    }
+    return body==data.Len();
+}
+
+class Export {
+    Budget:int32;VertexCount:int32;Dir:string;Files:[string];Pos:int32;Pixels:int32;Doc:Psd.PsdDocument;Model:P.Model;
+    // Group dividers precede children on disk. Resolve the parent path from
+    // the far end, then emit attachments in bottom-to-top record order.
+    fn Groups()->string{
+        const d=self.Doc;
+        var path:[string]=[];var visible:[bool]=[];
+        for j in 0..d.Layers.Len(){
+            const i=d.Layers.Len()-1-j;const layer=d.Layers[i];
+            var parent="";var shown=layer.Visible;
+            if(path.Len()>0){parent=path[path.Len()-1];shown=shown&&visible[visible.Len()-1];}
+            if(layer.Section==1||layer.Section==2){
+                if(path.Len()>=32||layer.Opacity!=255||(layer.Blend!="pass"&&layer.Blend!="norm")){return "Unsupported PSD group depth, opacity or blend";}
+                const next=parent+layer.Name+"/";if(next.AsBytes().Len()>128){return "PSD group path too long";}
+                path.Push(next);visible.Push(shown);
+            }else if(layer.Section==3){
+                if(path.Len()==0){return "Unmatched PSD group divider";}
+                path.Pop();visible.Pop();
+            }else if(layer.Section==0){
+                if(layer.Blend!="norm"){return "Rasterize non-normal PSD blends first";}
+                d.Layers[i].Visible=shown;d.Layers[i].Group=parent.AsBytes().AsString();
+            }else{return "Unknown PSD group section";}
+        }
+        if(path.Len()!=0){return "Unclosed PSD group";}
+        return "";
+    }
+    fn AddLayer(l:Psd.PsdLayer,rgba:bytes)->string{
+        const m=self.Model;const d=self.Doc;
+        const id="layer_"+ToString(l.Id);var name=l.Name;if(name==""){name=id;}
+        const x=((l.Left+l.Right) as float64)*0.5;
+        const y=(d.Height as float64)-((l.Top+l.Bottom) as float64)*0.5;
+        if(self.Budget==0){
+            m.Slots.Push(new P.RegionSlot{Id:id,Name:l.Group+name,BoneIndex:0,AssetPath:id+".png",X:x,Y:y,Rotation:0.0,Width:(l.Right-l.Left) as float64,Height:(l.Bottom-l.Top) as float64});
+        }else{
+            if(m.Meshes.Len()>=32){return "PSD mesh mode supports up to 32 layers";}
+            const built=Mesh.Layer(id+".png",rgba,l.Right-l.Left,l.Bottom-l.Top,self.Budget);
+            if(!built.Ok){return built.Error;}
+            const mesh=built.Value.Meshes[0];const meta=built.Value.MeshMetadata[0];
+            self.VertexCount+=mesh.Vertices.Len();
+            if(self.VertexCount>8192){return "PSD project vertex budget exceeded";}
+            // Lattice coordinates are relative to the original layer center.
+            // Keep that pivot on a separate bone, including off-canvas crops.
+            const bone=m.Bones.Len();
+            m.Bones.Push(new P.Bone{Name:id,Parent:0,X:x,Y:y,Rotation:0.0,Length:16.0});
+            mesh.Id=id;mesh.Name=l.Group+name;meta.Id=id;
+            for j in 0..mesh.Vertices.Len(){mesh.Vertices[j].Influences[0].BoneIndex=bone;}
+            m.Meshes.Push(mesh);m.MeshMetadata.Push(meta);
+        }
+        m.DrawOrder.Push(id);
+        if(!l.Visible){m.SlotGroups.Push(new P.SlotGroup{Id:"hidden_"+id,Setup:"",Members:[id]});}
+        if(l.Opacity!=255){m.Tints.Push(new P.TintRecord{Kind:2,TargetId:id,Value:new P.TintColor{R:1.0,G:1.0,B:1.0,A:(l.Opacity as float64)/255.0}});}
+        return "";
+    }
+
+    fn Layer(data:bytes,l:Psd.PsdLayer)->string{
+        const d=self.Doc;const m=self.Model;
+        const w=l.Right-l.Left;const h=l.Bottom-l.Top;
+        const empty=l.Section!=0||w==0||h==0;
+        if(w>16384||h>16384||w*h>2090000||(!empty&&m.Slots.Len()>=256)){return "PSD layer geometry or count limit";}
+        self.Pixels+=w*h;if(self.Pixels>8388608){return "PSD pixel budget exceeded";}
+        const rgba=Bytes.New(w*h*4);var mask=b"";var mx=0;var my=0;var mw=0;var mh=0;
+        if(l.MaskLength!=0){
+            if(empty||l.MaskLength!=20||data[l.Mask+17]>3){return "Unsupported PSD mask layout";}
+            const top=Signed(data,l.Mask);const left=Signed(data,l.Mask+4);
+            const bottom=Signed(data,l.Mask+8);const right=Signed(data,l.Mask+12);
+            if(left< -65536||top< -65536||right>65536||bottom>65536||bottom<=top||right<=left){return "Invalid mask bounds";}
+            mx=left;my=top;mw=right-left;mh=bottom-top;
+            if(data[l.Mask+16]!=0&&data[l.Mask+16]!=255){return "Invalid PSD mask default";}
+            if(data[l.Mask+17]%2==1){mx+=l.Left;my+=l.Top;}
+            if(mw>16384||mh>16384||mw*mh>2090000){return "PSD mask geometry limit";}
+            self.Pixels+=mw*mh;if(self.Pixels>8388608){return "PSD mask budget exceeded";}
+        }
+        const seen=Bytes.New(5);
+        for j in 0..l.Channels{
+            const table=l.Table+j*6;var c=Binary.read_signed_be(data,table,2) as int32;
+            const size=Signed(data,table+2);
+            if(size<2||size>d.DataEnd-self.Pos){return "Invalid PSD channel extent";}
+            const p=self.Pos;self.Pos+=size;
+            if(empty){if(size!=2||Word(data,p)!=0){return "Unexpected data in empty PSD layer";}continue;}
+            if(c< -2||c>2){return "Unsupported PSD channel";}
+            if(c<0){c=2-c;}
+            if(seen[c]!=0){return "Repeated PSD channel";}seen[c]=1;
+            if(c==4){
+                if(mw==0){return "Missing PSD mask record";}
+                mask=Plane(data,p,size,mw,mh);if(mask.Len()!=mw*mh){return "Invalid PSD mask";}
+            }else{
+                const plane=Plane(data,p,size,w,h);
+                if(plane.Len()!=w*h){return "Invalid or unsupported PSD channel encoding";}
+                for k in 0..plane.Len(){rgba[k*4+c]=plane[k];}
+            }
+        }
+        if(empty){return "";}
+        if(seen[0]==0||seen[1]==0||seen[2]==0||(mw!=0&&seen[4]==0)){return "Missing PSD pixel channels";}
+        if(seen[3]==0){for k in 0..w*h{rgba[k*4+3]=255;}}
+        if(mw!=0&&data[l.Mask+17]<2){
+            for y in 0..h{for x in 0..w{
+                const offset=(y*w+x)*4+3;const u=x+l.Left-mx;const v=y+l.Top-my;
+                var coverage=data[l.Mask+16] as int32;
+                if(u>=0&&u<mw&&v>=0&&v<mh){coverage=mask[v*mw+u] as int32;}
+                rgba[offset]=((rgba[offset] as int32)*coverage+127)/255;
+            }}
+        }
+        const error=self.AddLayer(l,rgba);if(error!=""){return error;}
+        const name="layer_"+ToString(l.Id)+".png";
+        const png=Image.EncodePngRgba8(rgba,w,h,2090000,8388608);
+        if(!png.Ok){return "PSD layer PNG failed: "+png.Error;}
+        const check=Image.DecodePngRgba8(png.Data,2090000,8388608,500000000);
+        if(!check.Ok||check.Width!=w||check.Height!=h||check.Data!=rgba){return "PSD layer PNG pixel verification failed";}
+        const path=FileSystem.join(self.Dir,name);
+        if(!Json.AsBool(Json.Get(Sys.FsWriteByteBufNewAtomic(path,png.Data),"ok"))){return "PSD duplicate ID or layer write failed";}
+        self.Files.Push(path);return "";
+    }
+    fn Write(data:bytes)->string{
+        const d=self.Doc;const m=self.Model;
+        m.Bones.Push(new P.Bone{Name:"Root",Parent:-1,X:0.0,Y:0.0,Rotation:0.0,Length:32.0});
+        for i in 0..d.Layers.Len(){
+            const error=self.Layer(data,d.Layers[i]);
+            if(error!=""){return "Layer "+ToString(i)+" - "+error;}
+        }
+        if(m.DrawOrder.Len()==0){return "PSD has no drawable layers";}
+        if(self.Pos>d.DataEnd||d.DataEnd-self.Pos>3){return "Unexpected PSD layer data";}
+        for i in self.Pos..d.DataEnd{if(data[i]!=0){return "Invalid PSD layer padding";}}
+        const encoded=P.Encode(m);if(encoded==""||!P.Decode(encoded).Ok){return "PSD model failed validation: "+P.Validate(m);}
+        if(!Json.AsBool(Json.Get(Sys.FsWriteTextNewAtomic(FileSystem.join(self.Dir,"Project.spx"),encoded),"ok"))){return "PSD project publication failed";}
+        return "";
+    }
+    fn Cleanup()->bool{
+        const caps=FileSystem.caps();var had=false;
+        for i in 0..caps.Len(){if(caps.Get(i)=="delete"){had=true;}}
+        if(!had){FileSystem.grant("delete");}
+        for i in 0..self.Files.Len(){Sys.FsRemove(self.Files[i]);}
+        const removed=Sys.FsRemove(self.Dir);
+        if(!had){FileSystem.revoke("delete");}
+        return Json.AsBool(Json.Get(removed,"ok"));
+    }
+}
+
+// Reserve the directory exclusively and publish Project.spx last. Never
+// recursively remove a destination that may contain a concurrent file.
+pub fn Import(path:string,output:string)->string{return Publish(path,output,0);}
+pub fn ImportMeshes(path:string,output:string,budget:int32)->string{
+    if(budget<16||budget>1024){return "expected 16..1024 vertices per layer";}
+    return Publish(path,output,budget);
+}
+fn Publish(path:string,output:string,budget:int32)->string{
+    if(!path.ToLower().EndsWith(".psd")||path.AsBytes().Len()>4096||output==""||output.AsBytes().Len()>4000){return "Expected PSD path and new directory";}
+    const src=FileSystem.read_byte_buf_limited_large(path,8388608);
+    if(!src.ok){return "PSD read failed: "+src.kind;}
+    const doc=Psd.PixelLayout(src.data);if(!doc.Ok){return doc.Error;}
+    const globalError=Global(src.data,doc);if(globalError!=""){return globalError;}
+    if(doc.Layers.Len()==0||!Composite(src.data,doc)){return "Missing layers or invalid PSD composite";}
+    const job=new Export{Budget:budget,VertexCount:0,Dir:output,Files:[],Pos:doc.DataStart,Pixels:0,Doc:doc,Model:P.NewEmpty("PSD")};
+    const error=job.Groups();if(error!=""){return error;}
+    if(!Json.AsBool(Json.Get(Sys.FsMkdir(output),"ok"))){return "Expected new PSD output directory";}
+    const reason=job.Write(src.data);
+    if(reason!=""&&!job.Cleanup()){return reason+" (check output directory for incomplete files)";}
+    return reason;
+}

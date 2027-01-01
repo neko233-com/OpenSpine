@@ -1,0 +1,111 @@
+// The descriptor is a local capability. Never log it.
+import FileSystem;
+import Binary;
+import JsonWire;
+import Utf8;
+import "./JsonFields.wang" as Fields;
+pub class Reply { Ok:bool; Text:string; }
+pub fn Failure(message:string)->Reply{
+    const body=Json.Object();Json.Set(body,"ok",Json.FromBool(false));Json.Set(body,"error",Json.FromString(message));
+    return new Reply{Ok:false,Text:Json.Stringify(body)};
+}
+fn IsHex(raw:bytes)->bool{
+    if(raw.Len()!=64){return false;}
+    for i in 0..64{
+        const c=raw[i];if((c<48||c>57)&&(c<97||c>102)){return false;}
+    }
+    return true;
+}
+pub fn ValidAddress(address:string)->bool{
+    const data=address.AsBytes();
+    if(data.Len()<11||data.Len()>15||!address.StartsWith("127.0.0.1:")||data[10]==48){return false;}
+    var port=0;for i in 10..data.Len(){
+        if(data[i]<48||data[i]>57){return false;}
+        port=port*10+data[i]-48;
+    }
+    return port>=1024&&port<=65535;
+}
+pub fn Send(socket:int64,data:bytes,until:int64)->bool{
+    var at=0;
+    while(at<data.Len()&&Time.NowUs()<until){
+        const n=Net.TryTcpSendWindow(socket,data,at,data.Len()-at);
+        if(n== -1){Time.SleepMs(1);continue;}
+        if(n<=0){return false;}at+=n as int32;
+    }
+    return at==data.Len();
+}
+pub fn Receive(socket:int64,size:int32,until:int64)->bytes{
+    if(size<1||size>6356992){return b"";}
+    const data=Bytes.New(size);var at=0;
+    while(at<size&&Time.NowUs()<until){
+        const n=Net.TryTcpRecvInto(socket,data,at,size-at);
+        if(n== -1){Time.SleepMs(1);continue;}
+        if(n<=0){return b"";}at+=n as int32;
+    }
+    if(at!=size){return b"";}
+    return data;
+}
+pub fn SendFrame(socket:int64,data:bytes,until:int64)->bool{
+    const header=Bytes.New(4);Binary.write_be(header,0,4,data.Len());
+    return Send(socket,header,until)&&Send(socket,data,until);
+}
+pub fn ReceiveFrame(socket:int64,limit:int32,until:int64)->string{
+    const header=Receive(socket,4,until);if(header.Len()!=4){return "";}
+    const size=Binary.read_be(header,0,4);
+    if(size<=0||size>limit){return "";}
+    const data=Receive(socket,size as int32,until);
+    if(data.Len()==0||Utf8.first_error(data)>=0){return "";}
+    return data.AsString();
+}
+fn Exchange(socket:int64,token:string,data:bytes)->Reply{
+    // Confirm the host half before disclosing a request to a reused port.
+    const until=Time.NowUs()+1500000;
+    if(!Send(socket,("OSL1"+token.Substr(0,32)).AsBytes(),until)||
+       Receive(socket,32,until).AsString()!=token.Substr(32,32)){
+        return Failure("session unavailable or descriptor expired");
+    }
+    if(!SendFrame(socket,data,until)){return Failure("session send interrupted");}
+    const reply=ReceiveFrame(socket,6356992,Time.NowUs()+10000000);
+    if(reply==""){return Failure("session reply interrupted; query version or replay the same requestId");}
+    const raw=reply.AsBytes();
+    const scan=JsonWire.scan_window(raw,0,raw.Len(),6356992,16,16384);
+    if(!scan.ok){return Failure("invalid session reply");}
+    const root=Fields.Object(scan,0,"*");
+    if(!root.Ok){return Failure("invalid session envelope");}
+    return new Reply{Ok:Fields.Raw(scan,Fields.FieldAt(root,"ok"))=="true",Text:reply};
+}
+pub fn Call(path:string,request:string)->Reply{
+    const data=request.AsBytes();
+    if(data.Len()<2||data.Len()>69632||Utf8.first_error(data)>=0){return Failure("invalid request size or UTF-8");}
+    if(!path.EndsWith(".spx.session")||path.AsBytes().Len()>4096){return Failure("expected a .spx.session descriptor");}
+    const file=FileSystem.read_byte_buf_limited(path,128);
+    if(!file.ok||Utf8.first_error(file.data)>=0){return Failure("session descriptor unavailable");}
+    const parts=file.data.AsString().Split("\n");
+    if(parts.Len()!=3||parts[0]!="OpenSpine/1"||!ValidAddress(parts[1])||!IsHex(parts[2].AsBytes())){
+        return Failure("invalid session descriptor");
+    }
+    const socket=Net.TryTcpOpen(parts[1],750);if(socket<=0){return Failure("session host unavailable");}
+    Net.TcpSetNonblocking(socket,true);
+    const result=Exchange(socket,parts[2],data);Net.Close(socket);return result;
+}
+pub fn CallFile(path:string,request:string)->Reply{
+    if(!request.EndsWith(".json")){return Failure("expected JSON request file");}
+    const raw=FileSystem.read_byte_buf_limited(request,69632);
+    if(!raw.ok||Utf8.first_error(raw.data)>=0){return Failure("cannot read session request");}
+    return Call(path,raw.data.AsString());
+}
+// Independent event cursors. Waiting never holds the single writer's socket.
+pub fn Wait(path:string,client:string,cursor:int32,waitMs:int32)->Reply{
+    if(cursor<0||waitMs<0||waitMs>30000){return Failure("invalid cursor or wait (0..30000 ms)");}
+    const req=Json.Object();Json.Set(req,"op",Json.FromString("events"));Json.Set(req,"client",Json.FromString(client));
+    Json.Set(req,"cursor",Json.FromI64(cursor));const request=Json.Stringify(req);
+    const end=Time.NowUs()+(waitMs as int64)*1000;
+    while(true){
+        const result=Call(path,request);
+        if(!result.Ok||Time.NowUs()>=end){return result;}
+        const reply=Json.Parse(result.Text);
+        if(Json.AsF64(Json.Get(reply,"version"))!=(cursor as float64)||Json.AsBool(Json.Get(reply,"gap"))){return result;}
+        Time.SleepMs(100);
+    }
+    return Failure("wait interrupted");
+}

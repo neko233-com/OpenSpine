@@ -1,0 +1,58 @@
+import FileSystem;
+import "../src/EditorLive.wang" as Live;
+import "../src/EditorState.wang" as Editor;
+import "../src/EditorAgent.wang" as Agent;
+import "../runtime/src/Project.wang" as P;
+
+fn Snapshot(text:string)->json{
+    const doc=Json.Object();
+    Json.Set(doc,"source",Json.FromString(text));Json.Set(doc,"version",Json.FromI64(3));
+    Json.Set(doc,"ok",Json.FromBool(true));Json.Set(doc,"sourceSha256",Json.FromString(Crypto.Sha256(text)));
+    return doc;
+}
+fn Write(path:string,text:string){
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteTextNewAtomic(path,text),"ok")));
+}
+fn Cleanup(dir:string){
+    FileSystem.grant("delete");FileSystem.remove_all(dir);FileSystem.revoke("delete");
+}
+@Test
+fn RevisionBoundPullAndUserEdits(){
+    const dir=FileSystem.temp_dir("live-desktop");const path=FileSystem.join(dir,"Rig.spx");
+    const state=Editor.Create();const original=P.Encode(state.Model);Write(path,original);
+    const link=Live.Create();link.Path=path;link.Client="editor";link.Cursor=3;
+    const incoming=original.Replace("Wing","Wing2");link.Remote=Crypto.Sha256(incoming);
+    Assert(!link.Adopt(state,path,Snapshot(original)));
+    const newer=Snapshot(incoming);Json.Set(newer,"version",Json.FromI64(4));
+    Assert(!link.Adopt(state,path,newer));Assert(!state.CanUndo()&&!state.Dirty);
+    Assert(state.AdjustSetup(0,1.0));
+    const edited=P.Encode(state.Model);Assert(!link.Adopt(state,path,Snapshot(incoming)));
+    AssertEq(P.Encode(state.Model),edited);Assert(state.Undo());
+    Assert(link.Adopt(state,path,Snapshot(incoming)));Assert(state.Dirty);
+    AssertEq(P.Encode(state.Model),incoming);Assert(state.Undo());
+    AssertEq(P.Encode(state.Model),original);Assert(!state.Dirty);
+    Assert(state.Redo());AssertEq(P.Encode(state.Model),incoming);
+    const next=incoming.Replace("Wing2","Wing3");link.Remote=Crypto.Sha256(next);
+    Assert(link.Adopt(state,path,Snapshot(next)));Assert(state.Undo());
+    AssertEq(P.Encode(state.Model),incoming);Assert(!link.Adopt(state,path,Snapshot(next)));
+    AssertEq(FileSystem.read_byte_buf_limited(path,1048576).data.AsString(),original);
+    Cleanup(dir);
+}
+@Test
+fn RejectMissingHostChangedDiskAndBatch(){
+    const dir=FileSystem.temp_dir("live-reject");const path=FileSystem.join(dir,"Rig.spx");
+    const state=Editor.Create();const source=P.Encode(state.Model);Write(path,source);
+    const link=Live.Create();Assert(!link.Join(path));AssertEq(link.Client,"");
+    link.Path=path;link.Client="local";link.Cursor=3;link.Remote=Crypto.Sha256(source);
+    const text=r#"{"schema":"openspine-agent-batch/v1","expectedSourceSha256":""#+link.Remote+r#"","operations":[{"op":"rename-bone","bone":"Wing","name":"Feather2"}]}"#;
+    Write(path+".agent.json",text);
+    const review=Agent.Create();review.Enabled=true;Assert(link.Begin(state,path,review));
+    Assert(review.Last());
+    FileSystem.grant("delete");FileSystem.remove(path+".agent.json");FileSystem.revoke("delete");
+    Write(path+".agent.json",text.Replace("Feather2","Feather3"));
+    Assert(!link.Publish(state,path,review));Assert(link.Message.Contains("changed"));
+    FileSystem.grant("delete");FileSystem.remove(path);FileSystem.revoke("delete");
+    Write(path,source.Replace("Wing","Other"));Assert(!link.Adopt(state,path,Snapshot(source)));
+    Assert(!state.CanUndo()&&!state.Dirty);link.Leave();AssertEq(link.Client,"");
+    Cleanup(dir);
+}

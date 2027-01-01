@@ -1,0 +1,152 @@
+import OperatingSystem;
+import "./Args.wang" as Args;
+import "./Watcher.wang" as Watcher;
+import "./src/NativeWindow.wang" as Window;
+import "./src/Raster.wang" as Raster;
+import "./src/CanvasTexture.wang" as Texture;
+import Binary;
+
+// Texture pages are opt-in via the adjacent atlas. Only sibling PNGs,
+// straight alpha and normal blending are sampled in this inspection view.
+fn Page(path:string,width:int32,height:int32)->Texture.Texture{
+    const raw=Watcher.Read(path,8388608);
+    if(raw.Len()<57||Binary.read_be(raw,16,4)!=width||Binary.read_be(raw,20,4)!=height){
+        return Texture.Blank();
+    }
+    return Texture.Decode(1,raw);
+}
+class Pane{
+    Watch:Watcher.Watch;Pages:[Texture.Texture];Budget:int64;
+    X:float64;Y:float64;W:float64;H:float64;
+    fn Clear(){
+        for i in 0..self.Pages.Len(){Texture.Release(1,self.Pages[i]);}
+        self.Pages=[];self.W=0.0;
+    }
+    fn Load(){
+        self.Clear();
+        const w=self.Watch;const pages=w.Current[0].sheet.pages;
+        const name=w.Stem.AsBytes();var start:int32=0;
+        for i in 0..name.Len(){if(name[i]==47){start=i+1;}}
+        const dir=name.Slice(0,start).AsString();
+        var left=self.Budget;var ready=0;
+        for i in 0..pages.Len(){
+            const p=pages.Get(i);var texture=Texture.Blank();
+            const pixels=(p.w as int64)*p.h;
+            if(!p.pma&&!p.name.Contains("/")&&pixels<=left){
+                texture=Page(dir+p.name,p.w,p.h);
+                if(texture.width>0){left-=pixels;ready+=1;}
+            }
+            self.Pages.Push(texture);
+        }
+        Io.Println(w.Stem+"."+w.Format+" generation="+ToString(w.Generation)+" textures="+ToString(ready)+"/"+ToString(pages.Len()));
+    }
+    // Keep a stable framing so locomotion and secondary motion remain visible.
+    fn Frame()->bool{
+        const actor=self.Watch.Current[0];
+        var x0=1e9;var x1= -1e9;var y0=1e9;var y1= -1e9;
+        for i in 0..actor.count{
+            const v=actor.surfaces.Get(i).xyuv;
+            for k in 0..v.Len()/4{
+                const x=v.Get(4*k);const y=v.Get(4*k+1);
+                if(!(Math.Abs(x)<1e9&&Math.Abs(y)<1e9)){return false;}
+                x0=Math.Min(x0,x);x1=Math.Max(x1,x);
+                y0=Math.Min(y0,y);y1=Math.Max(y1,y);
+            }
+        }
+        if(x1<x0){return false;}
+        if(self.W==0.0){
+            self.X=(x0+x1)*0.5;self.Y=(y0+y1)*0.5;
+            self.W=Math.Max(0.001,x1-x0);self.H=Math.Max(0.001,y1-y0);
+        }
+        return true;
+    }
+    fn Draw(r:Raster.Canvas,x:int64,y:int64,width:int64,height:int64)->int32{
+        if(width<16||height<16){return 0;}
+        r.Clip(x,y,width,height);r.Box(x,y,width,height,0x141b27);
+        const w=self.Watch;
+        if(w.Error!=""){r.Box(x,y,width,3,0xf48066);}
+        if(w.Current.Len()==0){return 0;}
+        const actor=w.Current[0];
+        if(actor.triangles>8192||!self.Frame()){r.Box(x,y,width,3,0xf48066);return 0;}
+        const zoom=0.68*Math.Min((width as float64)/self.W,(height as float64)/self.H);
+        const ox=(x+width/2) as float64;const oy=(y+height/2) as float64;
+        var sampled=0;var budget=width*height*8;
+        for i in 0..actor.count{
+            const s=actor.surfaces.Get(i);const v=s.xyuv;const indices=s.indices;
+            if(s.page<0||s.page>=self.Pages.Len()){continue;}
+            const t=self.Pages[s.page];
+            for k in 0..indices.Len()/3{
+                const a=indices.Get(3*k)*4;const b=indices.Get(3*k+1)*4;const c=indices.Get(3*k+2)*4;
+                if(a<0||b<0||c<0||a+3>=v.Len()||b+3>=v.Len()||c+3>=v.Len()){continue;}
+                const ax=ox+zoom*(v.Get(a)-self.X);const ay=oy-zoom*(v.Get(a+1)-self.Y);
+                const bx=ox+zoom*(v.Get(b)-self.X);const by=oy-zoom*(v.Get(b+1)-self.Y);
+                const cx=ox+zoom*(v.Get(c)-self.X);const cy=oy-zoom*(v.Get(c+1)-self.Y);
+                if(Math.Abs(ax)>32768.0||Math.Abs(ay)>32768.0||Math.Abs(bx)>32768.0||
+                    Math.Abs(by)>32768.0||Math.Abs(cx)>32768.0||Math.Abs(cy)>32768.0){continue;}
+                const dx=Math.Max(ax,Math.Max(bx,cx))-Math.Min(ax,Math.Min(bx,cx));
+                const dy=Math.Max(ay,Math.Max(by,cy))-Math.Min(ay,Math.Min(by,cy));
+                const area=(Math.Ceil(dx+1.0)*Math.Ceil(dy+1.0)) as int64;
+                if(t.width>0&&s.blend==0&&area<=budget&&Texture.Triangle(r,t,0,0,t.width,t.height,
+                    ax,ay,1.0,v.Get(a+2),v.Get(a+3),bx,by,1.0,v.Get(b+2),v.Get(b+3),
+                    cx,cy,1.0,v.Get(c+2),v.Get(c+3),s.rgb,(255.0*s.opacity+0.5) as int64)){
+                    budget-=area;sampled+=1;continue;
+                }
+                r.Line(ax as int64,ay as int64,bx as int64,by as int64,0x50cddc);
+                r.Line(bx as int64,by as int64,cx as int64,cy as int64,0x50cddc);
+                r.Line(cx as int64,cy as int64,ax as int64,ay as int64,0x50cddc);
+            }
+        }
+        return sampled;
+    }
+}
+fn main(){
+    const request=Args.Parse();const n=request.Watches.Len();
+    var panes:[Pane]=[];var cols=1;
+    while(cols*cols<n){cols+=1;}
+    const rows=(n+cols-1)/cols;
+    for i in 0..n{
+        panes.Push(new Pane{Watch:request.Watches[i],Budget:16777216/n,Pages:[],X:0.0,Y:0.0,W:0.0,H:0.0});
+    }
+    const host=Window.Open("OpenSpine   /   BlackEngine Live",864,480,OperatingSystem.env("OPENSPINE_RELAY_CHECK")!="1");
+    if(host.closed){Io.Println(host.error);Sys.OsExit(1);return;}
+    var r=Raster.Create(host.width,host.height,host.extent,1);
+    var frames=0;var dirty=0;var sampled:int64=0;var ok=true;
+    const start=Time.NowUs();var step:int64=0;
+    while(!host.closed&&frames<request.Rounds*3){
+        host.Poll();if(host.closed||host.code==27){break;}
+        const before=Time.NowUs();
+        if(r.width!=host.width||r.height!=host.height||r.extent!=host.extent){
+            r=Raster.Create(host.width,host.height,host.extent,1);
+        }
+        r.Clip(0,0,0,0);r.Box(0,0,r.width,r.height,0x090f18);
+        const width=r.width/cols;const height=r.height/rows;
+        const target=(before-start)*60/1000000;
+        ok=true;
+        for i in 0..n{
+            const p=panes[i];const w=p.Watch;
+            if(frames%3==0){
+                const prev=w.Error;
+                if(w.Poll()){p.Load();}
+                if(prev!=w.Error&&w.Error!=""){Io.Println(w.Stem+" "+w.Error);}
+            }
+            if(w.Current.Len()>0&&target>step&&!w.Tick(Math.Imin(30,target-step))){w.Error="pose failed";}
+            if(w.Error!=""){ok=false;}
+            sampled+=p.Draw(r,(i%cols)*width+3,(i/cols)*height+3,width-6,height-6);
+        }
+        step=target;
+        if(!host.Present(r.tiles)){ok=false;break;}
+        if(host.dirtyTiles>0){dirty+=1;}
+        frames+=1;
+        if(frames==1||frames==request.Rounds*3){
+            var matched=true;
+            for k in 0..r.tiles.Len(){if(host.Readback(k)!=r.tiles[k]){matched=false;break;}}
+            if(!matched||host.error!=""){ok=false;break;}
+        }
+        const delay=33333-(Time.NowUs()-before);
+        if(delay>=1000){Time.SleepMs((delay/1000) as int32);}
+    }
+    host.Close();
+    for i in 0..n{panes[i].Clear();panes[i].Watch.Close();}
+    Io.Println("frames="+ToString(frames)+" changed="+ToString(dirty)+" texturedTriangles="+ToString(sampled));
+    if(!ok||host.error!=""){Io.Println(host.error);Sys.OsExit(1);}
+}

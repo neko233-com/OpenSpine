@@ -8,6 +8,10 @@
 
 | 任务 | 入口和约束 | 首选验证 |
 | --- | --- | --- |
+| 多窗口和引擎联调 | [桌面开关](EditorExport.md)、[相对路径和 MCP](HotConfig.md)、[提交标志](HotPublish.md)、[BlackEngine 实例](EngineReload.md) | HotConfig、HotPublish、HotExport、EditorExport、ParallelProjectsProbe。检查未保存预览、冲突保护和不同订阅 |
+| PSD 与 Cubism 输入 | [逐层 PNG 和网格](PsdLayers.md)、[清单和组合导入](CubismModel.md)、[MOC3 局部修改](Moc3.md) | PsdLayers、CubismModel、Moc3。核对透明通道、引用摘要、顶点与局部形变 |
+| 同机协作 | [会话协议](SharedSession.md)、[桌面审阅](EditorLive.md)。连接文件含密钥 | SharedSession、LocalSession、EditorLive。分开验证版本冲突、事件和完成保存 |
+| GPU 观察 | [离屏 Metal](GpuObservation.md) 或 [WebGPU 单网格](WebGpuObservation.md) | 独立 GPU 入口、WebGpuObservation、回读和绘制边界 |
 | 生成网格、顶点修权、参数动画和桌面审阅 | [Agent 建模手册](AgentModeling.md)，先固定 SPX 摘要，改权后再烘焙形变 | 按改动选择 AgentMeshes、AgentGeometry、AgentModelBatch 或 EditorAgent |
 | 已有 .spine 改名与网格修改、4.3 导入数据、矢量绑定和粒子换帧 | [工程手册](SpineProject.md)，禁止调用官方编辑器，按产物类型单独验收 | SpineProject.test.wang、SpineProjectMesh.test.wang、Vector.test.wang、VerifySpine43.sh |
 | Atelier 发布到普通 Spine 播放器 | [Spine43.sh 与 BlackEngine 验证](SpineDelivery.md)，仅导出受支持的单页网格，按需烘焙粒子 | verify-atelier.sh、VerifyBlackEngine.sh、CanvasTexture、Atelier |
@@ -63,7 +67,7 @@ OpenSpine 不提供音频。游戏事件只用 int、float、string 及覆盖掩
 
 | 入口 | 输入和输出 | 已验证范围 |
 | --- | --- | --- |
-| `convert-image` | 静态 RGBA8 PNG、基线 JPEG、无损 WebP、QOI 或 PSD 合成图，输出 PNG、QOI 或无损 WebP | 输入输出各至多 8 MiB，单边不超过 4096，总计不超过 1,048,576 像素。拒绝把 APNG 当成静图。PSD 图层导入另走 `import-psd` |
+| `convert-image` | 静态 RGBA8 PNG、基线 JPEG、无损 WebP、QOI 或 PSD 合成图，输出 PNG、QOI 或无损 WebP | 输入输出各至多 8 MiB，单边不超过 4096，总计不超过 1,048,576 像素。拒绝把 APNG 当成静图。逐层像素用 `import-psd-layers`，仅元数据用 `import-psd` |
 | `export-media` 静帧 | PNG、QOI、WebP VP8L、JPEG、RGB PSD | 仅第一帧。JPEG 有损。RGB PSD 不保留图层和透明度 |
 | `export-media` 动图 | APNG、GIF | 每帧 7/100 秒。GIF 使用 3-3-2 索引调色板，不能承诺 RGBA 无损 |
 | `export-media` 视频 | AVI RGB24、MOV JPEG、WebM VP8 帧内编码 | 单视频轨。前两者 30 fps，WebM 25 fps。对齐 16 的 VP8 路径使用 WangAV 的 BT.601 有限范围 I420。非对齐边缘仍用已有 Wang 实现，不能外推回读覆盖 |

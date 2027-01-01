@@ -1,0 +1,105 @@
+import "../src/CubismModel.wang" as C;
+import FileSystem;
+import Image;
+import Binary;
+
+fn Write(path:string,text:string){
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteTextNewAtomic(path,text),"ok")));
+}
+fn Read(path:string)->string{
+    const f=FileSystem.read_byte_buf_limited(path,262144);Assert(f.ok);return f.data.AsString();
+}
+fn Clear(dir:string){
+    FileSystem.grant("delete");FileSystem.remove_all(dir);FileSystem.revoke("delete");
+}
+// A synthetic MOC3 header exercises manifest reference checks only.
+pub fn Fixture(dir:string){
+    const moc=Bytes.New(64);Assert(Binary.copy(moc,0,b"MOC3",0,4));moc[4]=3;
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufNewAtomic(dir+"/Demo.moc3",moc),"ok")));
+    const pixels=Bytes.New(8);pixels[1]=19;pixels[3]=211;pixels[4]=237;
+    const png=Image.EncodePngRgba8(pixels,2,1,128,4096);Assert(png.Ok);
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufNewAtomic(dir+"/Art.png",png.Data),"ok")));
+    Write(dir+"/A.motion3.json",r#"{"Version":3,"Curves":[]}"#);
+    const path=dir+"/Demo.model3.json";
+    Write(path,r#"{"Version":3,"Extra": {"x":1.23456789012},"FileReferences":{"Moc":"Demo.moc3","Textures":["Art.png"],"Motions":{"Idle":[{"File":"A.motion3.json","FadeInTime":1}]}},"Layout":{"width":2}}"#+"\n");
+    const inspected=C.Inspect(path);AssertEq(inspected.Error,"");
+    const report=Json.Parse(inspected.Text);
+    const hash=Json.AsString(Json.Get(report,"sourceSha256"));
+    const packageHash=Json.AsString(Json.Get(report,"packageSha256"));
+    AssertEq(hash,Crypto.Sha256(Read(path)));AssertEq(packageHash.Len(),64);
+    const patch=r#"{"schema":"openspine-cubism-edit/v1","expectedSourceSha256":""#+hash+r#"","expectedPackageSha256":""#+packageHash+
+        r#"","Layout":{"width":3},"Groups":[{"Target":"Parameter","Name":"EyeBlink","Ids":["EyeL","EyeR"]}],"HitAreas":[{"Name":"翼","Id":"Wing"}],"motion":{"group":"Idle","index":0,"FadeInTime":0.25,"FadeOutTime":0.75}}"#;
+    Write(dir+"/Edit.json",patch);
+}
+@Test
+fn ManifestRoundTrip(){
+    const dir=FileSystem.temp_dir("cubism-model");Fixture(dir);
+    const path=dir+"/Demo.model3.json";const request=dir+"/Edit.json";const output=dir+"/Revised.model3.json";
+    const original=Read(path);const result=C.Rewrite(path,request,output);
+    AssertEq(result.Error,"");const after=Read(output);
+    Assert(after.Contains(r#""Extra": {"x":1.23456789012}"#));Assert(after.EndsWith("\n"));
+    Assert(after.Contains("翼")&&after.Contains("EyeBlink")&&after.Contains(r#""width":3"#));
+    Assert(after.Contains(r#""FadeInTime":0.25,"FadeOutTime":0.75"#));
+    const check=C.Inspect(output);AssertEq(check.Error,"");
+    AssertEq(Json.AsString(Json.Get(Json.Parse(result.Text),"resultSha256")),Crypto.Sha256(after));
+    Assert(C.Rewrite(path,request,output).Error!="");
+    AssertEq(original,Read(path));AssertEq(after,Read(output));
+    Clear(dir);
+}
+@Test
+fn MissingReferencesAndUnsupportedFields(){
+    const dir=FileSystem.temp_dir("cubism-invalid");Fixture(dir);
+    const original=Read(dir+"/Demo.model3.json");
+    Write(dir+"/Truncated.png","truncated");
+    Write(dir+"/Short.moc3","MOC3");
+    Write(dir+"/Fail.motion3.json",r#"{"Version":3,"Curves":[],"Sound":"x"}"#);
+    const invalid=[
+        original.Replace("Art.png","../Art.png"),original.Replace("Art.png","/Art.png"),
+        original.Replace("Art.png","Truncated.png"),original.Replace("Demo.moc3","Short.moc3"),
+        original.Replace("Demo.moc3","Absent.moc3"),original.Replace("A.motion3.json","Fail.motion3.json"),
+        original.Replace(r#""FadeInTime":1"#,r#""S\u006fund":"x""#),
+        original.Replace(r#""Version":3"#,r#""Version":3,"Version":3"#),
+        original.Replace(r#""width":2"#,r#""width":0"#)
+    ];
+    for i in 0..invalid.Len(){
+        const path=dir+"/Invalid"+ToString(i)+".model3.json";Write(path,invalid[i]);Assert(C.Inspect(path).Error!="");
+    }
+    Clear(dir);
+}
+@Test
+fn DigestGuardsAndBadPatch(){
+    const dir=FileSystem.temp_dir("cubism-guard");Fixture(dir);
+    const path=dir+"/Demo.model3.json";const output=dir+"/Edited.model3.json";const patch=Read(dir+"/Edit.json");
+    const changes=[
+        patch.Replace("EyeR","EyeL"),patch.Replace(r#""index":0"#,r#""index":1"#),
+        patch.Replace("0.25","-1"),patch.Replace("Idle","Unknown"),
+        patch.Replace(r#""expectedSourceSha256":""#,r#""expectedSourceSha256":"0"#),
+        patch.Replace(r#""expectedPackageSha256":""#,r#""expectedPackageSha256":"0"#)
+    ];
+    for i in 0..changes.Len(){
+        const request=dir+"/Invalid"+ToString(i)+".json";Write(request,changes[i]);
+        Assert(C.Rewrite(path,request,output).Error!="");Assert(!FileSystem.exists(output));
+    }
+    const alt=dir+"/Alt.model3.json";Write(alt,Read(path)+" ");
+    Assert(C.Rewrite(alt,dir+"/Edit.json",output).Error.Contains("stale"));
+    Assert(!FileSystem.exists(output));
+    Clear(dir);
+}
+@Test
+fn BindEditedMoc(){
+    const dir=FileSystem.temp_dir("cubism-rebind");Fixture(dir);
+    const path=dir+"/Demo.model3.json";const output=dir+"/Result.model3.json";
+    const moc=FileSystem.read_byte_buf_limited(dir+"/Demo.moc3",64).data;
+    const patched=moc.Slice(0,moc.Len());patched[4]=4;
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufNewAtomic(dir+"/Next.moc3",patched),"ok")));
+    const digest=Crypto.Sha256Hex(Crypto.HexEncode(patched));
+    const req=Read(dir+"/Edit.json").Replace(r#""Layout":"#,r#""moc":{"file":"Next.moc3","sha256":""#+digest+r#""},"Layout":"#);
+    Write(dir+"/Switch.json",req);
+    Write(dir+"/Stale.json",req.Replace(digest,Crypto.Sha256("unrelated")));
+    Assert(C.Rewrite(path,dir+"/Stale.json",output).Error.Contains("mismatch"));Assert(!FileSystem.exists(output));
+    const result=C.Rewrite(path,dir+"/Switch.json",output);AssertEq(result.Error,"");
+    const model=Read(output);Assert(model.Contains("Next.moc3")&&model.Contains("FadeOutTime")&&model.Contains("翼"));
+    const after=C.Inspect(output);AssertEq(after.Error,"");
+    AssertEq(Json.AsString(Json.Get(Json.Parse(result.Text),"resultPackageSha256")),Json.AsString(Json.Get(Json.Parse(after.Text),"packageSha256")));
+    Assert(Read(path).Contains("Demo.moc3"));Clear(dir);
+}

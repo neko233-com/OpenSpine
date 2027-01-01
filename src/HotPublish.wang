@@ -1,0 +1,209 @@
+// Single-writer per stem. Publish the marker only after every changed
+// payload has been written and read back, so readers can reject torn pairs.
+import FileSystem;
+import JsonWire;
+import "./JsonFields.wang" as F;
+import Utf8;
+import "./HotConfig.wang" as Config;
+import "./Interchange.wang" as Interchange;
+import "./SpineBinary.wang" as Spine;
+import "../runtime/src/Project.wang" as P;
+pub class Result { Error:string; Text:string; }
+fn Failed(reason:string)->Result{return new Result{Error:reason,Text:""};}
+fn Success(value:json)->bool{return Json.AsBool(Json.Get(value,"ok"));}
+fn Digest(data:bytes)->string{return Crypto.Sha256Hex(Crypto.HexEncode(data));}
+fn IsHash(text:string)->bool{
+    const raw=text.AsBytes();if(raw.Len()!=64){return false;}
+    for i in 0..64{const c=raw[i];if((c<48||c>57)&&(c<97||c>102)){return false;}}
+    return true;
+}
+fn Directory(stem:string)->bool{
+    const lexical=FileSystem.virtual_path(stem);
+    if(!lexical.ok||lexical.value!=stem||stem.AsBytes().Len()>4000){return false;}
+    const parts=stem.Split("/");var prefix="";
+    for i in 0..parts.Len()-1{
+        prefix+=parts[i];const info=Sys.FsStat(prefix,false);const v=Json.Get(info,"value");
+        if(!Success(info)||Json.AsBool(Json.Get(v,"is_symlink"))||!Json.AsBool(Json.Get(v,"is_dir"))){return false;}
+        prefix+="/";
+    }
+    return true;
+}
+class Snapshot { Error:string; Hash:string; Data:bytes; }
+fn Read(path:string,limit:int64)->Snapshot{
+    const stat=Sys.FsStat(path,false);
+    if(!Success(stat)&&Json.AsString(Json.Get(stat,"kind"))=="NotFound"){
+        return new Snapshot{Error:"",Hash:"",Data:b""};
+    }
+    const v=Json.Get(stat,"value");
+    if(Success(stat)&&Json.AsBool(Json.Get(v,"is_file"))&&!Json.AsBool(Json.Get(v,"is_symlink"))){
+        const raw=FileSystem.read_byte_buf_limited_large(path,limit);
+        if(raw.ok&&raw.data.Len()>0){
+            const hash=Digest(raw.data);
+            if(hash.Len()==64){return new Snapshot{Error:"",Hash:hash,Data:raw.data};}
+        }
+    }
+    return new Snapshot{Error:"invalid or unreadable destination: "+path,Hash:"",Data:b""};
+}
+fn Marker(owner:string,sourceHash:string,stem:string,j:bool,b:bool,jsonHash:string,binHash:string)->bytes{
+    const data=Json.Object();Json.Set(data,"schema",Json.FromString("openspine-hot/v1"));
+    Json.Set(data,"sourcePath",Json.FromString(owner));Json.Set(data,"sourceSha256",Json.FromString(sourceHash));
+    Json.Set(data,"stem",Json.FromString(stem));
+    Json.Set(data,"jsonEnabled",Json.FromBool(j));Json.Set(data,"binaryEnabled",Json.FromBool(b));
+    Json.Set(data,"jsonSha256",Json.FromString(jsonHash));Json.Set(data,"binarySha256",Json.FromString(binHash));
+    return Json.Stringify(data).AsBytes();
+}
+class Record { Error:string; J:string; B:string; }
+fn Parse(old:Snapshot,owner:string,stem:string)->Record{
+    if(old.Hash==""){return new Record{Error:"",J:"",B:""};}
+    const bad=new Record{Error:"unmanaged or changed export marker: "+stem,J:"",B:""};
+    const scan=JsonWire.scan_window(old.Data,0,old.Data.Len(),32768,2,128);
+    if(!scan.ok||Utf8.first_error(old.Data)>=0){return bad;}
+    const data=F.Object(scan,0,"schema|sourcePath|sourceSha256|stem|jsonEnabled|binaryEnabled|jsonSha256|binarySha256");
+    if(!data.Ok||data.Value.Len()!=8){return bad;}
+    const source=F.Text(scan,F.FieldAt(data,"sourceSha256"));
+    const j=F.Text(scan,F.FieldAt(data,"jsonSha256"));const b=F.Text(scan,F.FieldAt(data,"binarySha256"));
+    const je=F.Raw(scan,F.FieldAt(data,"jsonEnabled"))=="true";
+    const be=F.Raw(scan,F.FieldAt(data,"binaryEnabled"))=="true";
+    if(!IsHash(source)||(!be&&!je)||((j!=""||je)&&!IsHash(j))||((b!=""||be)&&!IsHash(b))){return bad;}
+    if(Marker(owner,source,stem,je,be,j,b)!=old.Data){return bad;}
+    return new Record{Error:"",J:j,B:b};
+}
+class Write {
+    Path:string; Before:Snapshot; Next:bytes; NextHash:string;
+    fn Commit(data:bytes)->bool{
+        const current=Read(self.Path,4194304);
+        if(current.Error!=""||current.Hash!=self.Before.Hash){return false;}
+        if(self.Before.Hash==""){return Success(Sys.FsWriteByteBufNewAtomic(self.Path,data));}
+        return Success(Sys.FsWriteByteBufAtomic(self.Path,data));
+    }
+    fn Verify()->bool{
+        const current=Read(self.Path,4194304);return current.Error==""&&current.Hash==self.NextHash;
+    }
+    fn Restore()->bool{
+        if(!self.Verify()){return false;}
+        if(self.Before.Hash==""){return Success(Sys.FsRemove(self.Path));}
+        return Success(Sys.FsWriteByteBufAtomic(self.Path,self.Before.Data));
+    }
+}
+class Job {
+    Owner:string;SourceHash:string;JsonData:bytes;BinData:bytes;JsonHash:string;BinHash:string;
+    Locks:[int64];Files:[Write];Markers:[Write];Changed:int32;RollbackBytes:int64;
+    fn Lock(stem:string)->string{
+        if(!Directory(stem)){return "missing or unsafe export directory: "+stem;}
+        const path=stem+".openspine-hot.lock";
+        const info=Sys.FsStat(path,false);
+        if(Success(info)){
+            const v=Json.Get(info,"value");
+            if(!Json.AsBool(Json.Get(v,"is_file"))||Json.AsBool(Json.Get(v,"is_symlink"))||Json.AsI64(Json.Get(v,"size"))!=0){
+                return "unmanaged lock: "+path;
+            }
+        }else if(Json.AsString(Json.Get(info,"kind"))!="NotFound"){return "cannot inspect lock: "+path;}
+        const lock=Sys.FsLockExclusive(path);if(!Success(lock)){return "export target busy or unavailable: "+stem;}
+        self.Locks.Push(Json.AsI64(Json.Get(lock,"value")));return "";
+    }
+    fn Payload(path:string,was:string,next:string)->string{
+        const current=Read(path,4194304);if(current.Error!=""){return current.Error;}
+        if(current.Hash!=""&&current.Hash!=was){return "unmanaged or externally edited output: "+path;}
+        if(current.Hash==next){return "";}
+        self.RollbackBytes+=current.Data.Len();
+        if(self.RollbackBytes>33554432){return "rollback memory budget exceeded";}
+        self.Files.Push(new Write{Path:path.AsBytes().AsString(),Before:current,Next:b"",NextHash:next.AsBytes().AsString()});return "";
+    }
+    fn Prepare(target:Config.Target)->string{
+        const stem=target.Stem;const path=stem+".openspine-hot.json";
+        const old=Read(path,32768);if(old.Error!=""){return old.Error;}
+        const record=Parse(old,self.Owner,stem);if(record.Error!=""){return record.Error;}
+        const n=self.Files.Len();var j=record.J;var b=record.B;
+        if(target.JsonEnabled){
+            const error=self.Payload(stem+".json",j,self.JsonHash);if(error!=""){return error;}
+            j=self.JsonHash;
+        }
+        if(target.BinaryEnabled){
+            const error=self.Payload(stem+".bytes",b,self.BinHash);if(error!=""){return error;}
+            b=self.BinHash;
+        }
+        const next=Marker(self.Owner,self.SourceHash,stem,target.JsonEnabled,target.BinaryEnabled,j,b);
+        if(next!=old.Data||self.Files.Len()!=n){
+            self.Markers.Push(new Write{Path:path,Before:old,Next:next,NextHash:Digest(next)});
+            self.Changed+=1;
+        }
+        return "";
+    }
+    fn Rollback(count:int32)->bool{
+        if(count==0){return true;}
+        const caps=FileSystem.caps();var had=false;
+        for i in 0..caps.Len(){if(caps.Get(i)=="delete"){had=true;}}
+        if(!had){FileSystem.grant("delete");}
+        var ok=true;
+        for i in 0..count{
+            const n=count-i-1;
+            if(n>=self.Files.Len()){if(!self.Markers[n-self.Files.Len()].Restore()){ok=false;}}
+            else if(!self.Files[n].Restore()){ok=false;}
+        }
+        if(!had){FileSystem.revoke("delete");}
+        return ok;
+    }
+    fn Apply(change:Write,data:bytes,index:int32)->string{
+        const done=change.Commit(data);var written=index;
+        if(done){written+=1;if(change.Verify()){return "";}}
+        if(!self.Rollback(written)){return "rollback incomplete, inspect files: "+change.Path;}
+        return "publication failed: "+change.Path;
+    }
+    fn Commit()->string{
+        for i in 0..self.Files.Len(){
+            const change=self.Files[i];var data=self.JsonData;
+            if(change.Path.EndsWith(".bytes")){data=self.BinData;}
+            const error=self.Apply(change,data,i);if(error!=""){return error;}
+        }
+        for i in 0..self.Markers.Len(){
+            const change=self.Markers[i];
+            const error=self.Apply(change,change.Next,self.Files.Len()+i);if(error!=""){return error;}
+        }
+        return "";
+    }
+}
+pub fn Publish(sourcePath:string,source:string,targets:[Config.Target])->Result{
+    const owner=Config.Normalize(sourcePath);
+    if(owner==""||targets.Len()>8||source.AsBytes().Len()>1048576){return Failed("invalid auto-export source or target limit");}
+    var wantJ=false;var wantB=false;var active=0;
+    for i in 0..targets.Len(){
+        const t=targets[i];if(!t.JsonEnabled&&!t.BinaryEnabled){continue;}
+        for k in 0..i{
+            const prev=targets[k];
+            if((prev.JsonEnabled||prev.BinaryEnabled)&&prev.Stem.ToLower()==t.Stem.ToLower()){return Failed("duplicate export target");}
+        }
+        active+=1;wantJ=wantJ||t.JsonEnabled;wantB=wantB||t.BinaryEnabled;
+    }
+    const sourceHash=Crypto.Sha256(source);
+    const job=new Job{Owner:owner,SourceHash:sourceHash,JsonData:b"",BinData:b"",JsonHash:"",BinHash:"",
+        Locks:[],Files:[],Markers:[],Changed:0,RollbackBytes:0};
+    if(active>0){
+        const model=P.Decode(source);if(!model.Ok){return Failed(model.Error);}
+        if(wantJ){
+            const text=Interchange.ExportSpineJson(model.Value);const raw=text.AsBytes();
+            if(raw.Len()==0||raw.Len()>4194304||Utf8.first_error(raw)>=0||
+               !JsonWire.scan_window(raw,0,raw.Len(),4194304,64,524288).ok){return Failed("invalid Spine JSON or export budget exceeded");}
+            job.JsonData=raw;job.JsonHash=Crypto.Sha256(text);
+        }
+        if(wantB){
+            const blob=Spine.EncodeForPath(model.Value,"4.3.26","asset.bytes");
+            if(!blob.Ok){return Failed(blob.Error);}
+            if(blob.Data.Len()==0||blob.Data.Len()>4194304){return Failed("portable binary budget exceeded");}
+            job.BinData=blob.Data;job.BinHash=Digest(blob.Data);
+        }
+    }
+    var error="";
+    for i in 0..targets.Len(){
+        const t=targets[i];if(!t.JsonEnabled&&!t.BinaryEnabled){continue;}
+        error=job.Lock(t.Stem);if(error!=""){break;}
+        error=job.Prepare(t);if(error!=""){break;}
+    }
+    if(error==""){error=job.Commit();}
+    for i in 0..job.Locks.Len(){
+        if(!Success(Sys.FsUnlock(job.Locks[i]))&&error==""){error="export lock release failed";}
+    }
+    if(error!=""){return Failed(error);}
+    const report=Json.Object();Json.Set(report,"sourceSha256",Json.FromString(sourceHash));
+    Json.Set(report,"targets",Json.FromI64(active));Json.Set(report,"changed",Json.FromI64(job.Changed));
+    return new Result{Error:"",Text:Json.Stringify(report)};
+}

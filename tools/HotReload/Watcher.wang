@@ -1,0 +1,101 @@
+// Build.sh stages this adapter next to the pinned BlackEngine-Spine2D reader.
+// Only caller-supplied paths are opened. Receipt fields never select files.
+import FileSystem;
+import Utf8;
+import JsonWire;
+import "./engine/Spine.wang" as Spine;
+import "./src/SpineBinaryCore.wang" as BinaryCore;
+import "./src/SpineJson.wang" as Skeleton;
+
+pub fn Read(path:string,budget:int64)->bytes{
+    const stat=Sys.FsStat(path,false);
+    const info=Json.Get(stat,"value");
+    if(!Json.AsBool(Json.Get(stat,"ok"))||!Json.AsBool(Json.Get(info,"is_file"))||
+       Json.AsBool(Json.Get(info,"is_symlink"))){return b"";}
+    const result=FileSystem.read_byte_buf_limited_large(path,budget);
+    if(!result.ok){return b"";}
+    return result.data;
+}
+fn Digest(b:bytes)->string{return Crypto.Sha256Hex(Crypto.HexEncode(b));}
+fn Hex(value:string)->bool{
+    const raw=value.AsBytes();if(raw.Len()!=64){return false;}
+    for i in 0..64{
+        const c=raw[i];if((c<48||c>57)&&(c<97||c>102)){return false;}
+    }
+    return true;
+}
+fn Validate(raw:bytes,stem:string)->bool{
+    if(raw.Len()==0||Utf8.first_error(raw)>=0||!JsonWire.scan_window(raw,0,raw.Len(),32768,2,64).ok){return false;}
+    const doc=Json.Parse(raw.AsString());
+    if(Json.Type(doc)!="object"||Json.Len(doc)!=8||Json.Stringify(doc).AsBytes()!=raw||
+        Json.AsString(Json.Get(doc,"schema"))!="openspine-hot/v1"||
+        Json.AsString(Json.Get(doc,"stem"))!=stem||
+        !Json.AsString(Json.Get(doc,"sourcePath")).ToLower().EndsWith(".spx")||
+        !Hex(Json.AsString(Json.Get(doc,"sourceSha256")))){return false;}
+    for name in ["json","binary"]{
+        const enabled=Json.Get(doc,name+"Enabled");const sha=Json.Get(doc,name+"Sha256");
+        if(Json.Type(enabled)!="bool"||Json.Type(sha)!="string"){return false;}
+        if((Json.AsBool(enabled)||Json.AsString(sha)!="")&&!Hex(Json.AsString(sha))){return false;}
+    }
+    return true;
+}
+pub class Watch {
+    Stem:string;Format:string;Clip:string;Owner:string;Last:bytes;
+    Current:[Spine.Rig];Generation:int32;Error:string;SourceHash:string;AssetHash:string;
+    pub fn Close(){
+        if(self.Current.Len()>0){self.Current[0].Close();}
+        self.Current=[];self.Last=b"";self.Owner="";self.SourceHash="";self.AssetHash="";
+    }
+    fn Reject(reason:string)->bool{self.Error=reason.AsBytes().AsString();return false;}
+    // Call between frames. A failed candidate never replaces a playing rig.
+    pub fn Poll()->bool{
+        self.Error="";
+        if(self.Stem==""){return self.Reject("invalid asset stem");}
+        if(self.Format!="json"&&self.Format!="bytes"){return self.Reject("expected json or bytes");}
+        const path=self.Stem+".openspine-hot.json";
+        const marker=Read(path,32768);
+        if(marker.Len()>0&&marker==self.Last){return false;}
+        if(!Validate(marker,self.Stem)){return self.Reject("missing or invalid commit marker");}
+        const doc=Json.Parse(marker.AsString());const owner=Json.AsString(Json.Get(doc,"sourcePath"));
+        if(self.Owner!=""&&self.Owner!=owner){return self.Reject("source changed, reopen this subscription");}
+        var kind="json";if(self.Format=="bytes"){kind="binary";}
+        if(!Json.AsBool(Json.Get(doc,kind+"Enabled"))){return self.Reject("format disabled");}
+        const hash=Json.AsString(Json.Get(doc,kind+"Sha256"));
+        const bytesIn=Read(self.Stem+"."+self.Format,4194304);
+        if(bytesIn.Len()==0||Digest(bytesIn)!=hash){return self.Reject("payload does not match commit");}
+        // Gate unsupported data (including sound metadata) before engine parsing.
+        if(kind=="json"){
+            if(Utf8.first_error(bytesIn)>=0||!Skeleton.Import(bytesIn.AsString(),"Live").Ok){
+                return self.Reject("unsupported visual JSON");
+            }
+        }else{
+            if(!BinaryCore.DecodeFull(bytesIn,"Live").Ok){return self.Reject("unsupported visual binary");}
+            kind="skel";
+        }
+        const atlas=Read(self.Stem+".atlas",1048576);
+        if(atlas.Len()==0||Utf8.first_error(atlas)>=0){return self.Reject("expected adjacent UTF-8 atlas");}
+        const next=Spine.Parse(bytesIn,kind,atlas.AsString());
+        if(!next.ok){const reason=next.error.AsBytes().AsString();next.Close();return self.Reject("engine rejected: "+reason);}
+        var t=0.0;if(self.Current.Len()>0){t=self.Current[0].time;}
+        if((self.Clip!="-"&&!next.Play(self.Clip,true))||!next.Seek(t)||!next.Update(0)){
+            next.Close();return self.Reject("clip or first pose unavailable");
+        }
+        if(Read(path,32768)!=marker){next.Close();return self.Reject("commit advanced during load");}
+        if(self.Current.Len()>0){self.Current[0].Close();}
+        self.Current=[next];self.Last=marker;self.Owner=owner;self.Generation+=1;
+        self.AssetHash=hash;self.SourceHash=Json.AsString(Json.Get(doc,"sourceSha256"));return true;
+    }
+    pub fn Tick(steps:int64)->bool{
+        if(self.Current.Len()==0){return false;}
+        return self.Current[0].Update(steps);
+    }
+}
+pub fn Open(stem:string,format:string,clip:string)->Watch{
+    const normalized=FileSystem.virtual_path(stem);
+    var path="";
+    if(normalized.ok&&normalized.value!="."&&normalized.value.AsBytes().Len()<=4000){
+        path=normalized.value.AsBytes().AsString();
+    }
+    return new Watch{Stem:path,Format:format.AsBytes().AsString(),Clip:clip.AsBytes().AsString(),
+        Owner:"",Last:b"",Current:[],Generation:0,Error:"",SourceHash:"",AssetHash:""};
+}
