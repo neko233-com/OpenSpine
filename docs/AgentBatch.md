@@ -623,3 +623,49 @@ in both modes (8/8). Tiny same/cross-page documents, exact old generation
 and export, stable other bone IDs/pages, selected change and stale or
 third-row refusal were observed. No full old suite, other-target,
 physical GUI or installer qualification is claimed.
+
+## Reviewed atlas attachment batch
+
+The ordinary single `bind-atlas-region` command is unchanged. To bind
+multiple imported attachments together, explicitly select 2–16 distinct
+existing region/mesh IDs, exact atlas region names and independently
+reviewed SHA-256 digests of their PNG pages. The SPX must have an enrolled
+asset catalog, exact source SHA and revision. Example:
+
+```sh
+openspine plan-atlas-batch Rig.spx "$SOURCE_SHA" "$REV" Art/Rig.atlas "$ATLAS_SHA" Arm UpperArm "$PAGE_A_SHA" Hand HandTrimmed "$PAGE_B_SHA"
+openspine apply-atlas-batch Rig.spx "$SOURCE_SHA" "$REV" Art/Rig.atlas "$ATLAS_SHA" Bound.spx "$PLAN_SHA" Arm UpperArm "$PAGE_A_SHA" Hand HandTrimmed "$PAGE_B_SHA"
+```
+
+The review returns `openspine-atlas-batch/v1` with ordered selections,
+source and atlas identities, page digests, page/encoded-byte/pixel counts,
+result asset revision and canonical SPX SHA, and the outer plan digest.
+It uses the existing atlas parser and frame binding geometry (including
+trim/rotation) and strict RGBA8 PNG inspection. Ambiguous names, duplicate
+attachment IDs, conflicting shared-page identities, unsupported metadata
+(including PMA), unsafe descendant paths, stale observations and invalid
+geometry refuse. At most four unique selected pages, 8 MiB encoded per
+page, 32 MiB aggregate encoded, 16,777,216 aggregate decoded pixels and
+1 MiB source/result SPX are admitted. The atlas text is at most 256 KiB.
+A selected page is decoded once per review; exact bounded source, atlas
+and page contents are rechecked before return/publication.
+
+New selected page catalog records are explicitly enrolled using the
+existing deterministic verified-image GUID derivation before binding.
+Existing page GUIDs are preserved; collisions refuse. Ordinary binding
+revision semantics apply, not a fabricated single catalog revision.
+Review writes nothing; apply reviews again and checks the same plan
+digest before atomic new-only publication of a sibling SPX. It never
+writes atlas or PNG files, overwrites the input or an existing sibling,
+or claims all imported attachments are automatically matched. Externally
+serialize edits in the caller-selected project directory: non-symlink
+descendant and byte rechecks are observations, not a concurrent snapshot
+or descriptor-relative security sandbox.
+
+Actual stock Apple ARM64 Wang 1.1.0 with `CWANG=0` checked the CLI
+(199 modules, 6042 functions, 807 structs; single-owner ownership).
+Two selected tests passed Source VM and native (4/4): three regions on
+two 4×4 PNG pages, deterministic repeated plan and rotated/trimmed frame,
+new-only publication, late invalid/duplicate selection, conflicting page
+identity, stale atlas/page/revision and symlink refusal. No broad suite,
+physical editor, other-target, or installer qualification.

@@ -1,0 +1,134 @@
+// Reviewed explicit atlas attachment batch. Existing single-binding route unchanged.
+import FileSystem;
+import Utf8;
+import "./AtlasImport.wang" as Atlas;
+import "./VerifiedImage.wang" as Verified;
+import "./Edit.wang" as Edit;
+import "../runtime/src/Project.wang" as Project;
+import "../storage/src/Manifest.wang" as Manifest;
+pub class Selection{Id:string;Region:string;PageSha256:string;}
+pub class Report{Ok:bool;Error:string;Text:string;}
+class Candidate{Ok:bool;Error:string;Text:string;Wire:string;Sha:string;}
+fn Bad(error:string)->Candidate{return new Candidate{Ok:false,Error:error,Text:"",Wire:"",Sha:""};}
+fn Rejected(error:string)->Report{return new Report{Ok:false,Error:error,Text:""};}
+fn Digest(data:bytes)->string{return Crypto.Sha256Hex(Crypto.HexEncode(data));}
+fn Relative(path:string,suffix:string)->bool{
+    const b=path.AsBytes();if(b.Len()<suffix.AsBytes().Len()+1||b.Len()>256||!path.EndsWith(suffix)||Utf8.first_error(b)>=0){return false;}
+    for i in 0..b.Len(){if(b[i]<32||b[i]==127||b[i]==92||b[i]==58){return false;}}
+    const p=FileSystem.virtual_path(path);return p.ok&&p.value==path;
+}
+fn Regular(path:string)->json{
+    const f=Sys.FsStat(path,false);
+    if(!Json.AsBool(Json.Get(f,"ok"))||Json.AsBool(Json.Get(f,"value.is_symlink"))||!Json.AsBool(Json.Get(f,"value.is_file"))){return Json.Null();}
+    return f;
+}
+// Explicit caller project directory is the trust boundary. Descendants must
+// be observed not redirected before each read; not a concurrent snapshot.
+fn ReadRelative(root:string,path:string,suffix:string,limit:int64)->bytes{
+    if(!Relative(path,suffix)){return b"";}
+    const parts=path.Split("/");var dir=root;
+    for i in 0..parts.Len()-1{
+        dir+=parts[i];const d=Sys.FsStat(dir,false);
+        if(!Json.AsBool(Json.Get(d,"ok"))||Json.AsBool(Json.Get(d,"value.is_symlink"))||!Json.AsBool(Json.Get(d,"value.is_dir"))){return b"";}
+        dir+="/";
+    }
+    const full=root+path;const before=Regular(full);if(Json.Type(before)=="null"){return b"";}
+    const size=Json.AsI64(Json.Get(before,"value.size"));if(size<1||size>limit){return b"";}
+    const r=FileSystem.read_byte_buf_limited_large(full,limit);if(!r.ok||r.data.Len() as int64!=size){return b"";}
+    const after=Regular(full);
+    if(Json.Type(after)=="null"||Json.AsI64(Json.Get(after,"value.size"))!=size||
+        Json.AsI64(Json.Get(before,"value.modified"))!=Json.AsI64(Json.Get(after,"value.modified"))||
+        Json.AsI64(Json.Get(before,"value.permissions"))!=Json.AsI64(Json.Get(after,"value.permissions"))){return b"";}
+    return r.data;
+}
+fn Leaf(path:string)->string{const raw=path.AsBytes();return raw.Slice(Verified.RootPrefix(path).AsBytes().Len(),raw.Len()).AsString();}
+class PagePin{Path:string;Sha:string;Width:int64;Height:int64;Size:int64;}
+class Row{Id:string;Region:Atlas.Region;Page:int32;}
+fn Bind(m:Project.Model,id:string,path:string,r:Atlas.Region,w:int32,h:int32)->Edit.EditResult{
+    if(r.Rotation==0&&r.OffsetX==0&&r.OffsetY==0&&r.OriginalWidth==r.Width&&r.OriginalHeight==r.Height){
+        return Edit.BindAtlasRect(m,id,path,r.X,r.Y,r.Width,r.Height);
+    }
+    return Edit.BindAtlasFrame(m,id,path,r.X,r.Y,w,h,r.OriginalWidth,r.OriginalHeight,r.OffsetX,r.OffsetY,r.Rotation);
+}
+fn Review(path:string,sourceSha:string,revision:int64,atlasPath:string,atlasSha:string,selected:[Selection])->Candidate{
+    if(!Relative(Leaf(path),".spx")||path.AsBytes().Len()>4096||!Manifest.ValidHex64(sourceSha)||!Manifest.ValidHex64(atlasSha)||
+       revision<1||revision>2147483614||selected.Len()<2||selected.Len()>16||!Relative(atlasPath,".atlas")){return Bad("invalid atlas batch identity or bounds");}
+    const root=Verified.RootPrefix(path);
+    const source=ReadRelative(root,Leaf(path),".spx",1048576);
+    if(source.Len()==0||Digest(source)!=sourceSha||Utf8.first_error(source)>=0){return Bad("invalid or stale source SPX");}
+    const text=source.AsString();const decoded=Project.Decode(text);
+    if(!decoded.Ok||Project.Encode(decoded.Value)!=text||decoded.Value.AssetRevision!=revision){return Bad("invalid canonical SPX or stale revision");}
+    const atlasBytes=ReadRelative(root,atlasPath,".atlas",262144);
+    if(atlasBytes.Len()==0||Digest(atlasBytes)!=atlasSha||Utf8.first_error(atlasBytes)>=0){return Bad("invalid or stale atlas");}
+    const catalog=Atlas.Parse(atlasBytes.AsString());if(!catalog.Ok){return Bad(catalog.Error);}
+    var rows:[Row]=[];var pages:[PagePin]=[];var charged:int64=0;var pixels:int64=0;
+    var ids:Map<string,bool> = Map.New();
+    for i in 0..selected.Len(){
+        const item=selected[i];const model=decoded.Value;
+        if(item.Id==""||item.Id.AsBytes().Len()>256||item.Region==""||item.Region.AsBytes().Len()>512||ids.Has(item.Id)||
+           !Manifest.ValidHex64(item.PageSha256)||(Edit.FindSlot(model,item.Id)<0&&Edit.FindMesh(model,item.Id)<0)){return Bad("invalid, duplicate or unknown attachment selection");}
+        ids.Set(item.Id,true);
+        var found:int32=-1;
+        for j in 0..catalog.Regions.Len(){if(catalog.Regions[j].Name==item.Region){if(found>=0){return Bad("ambiguous atlas region");}found=j;}}
+        if(found<0){return Bad("unknown atlas region");}
+        const region=catalog.Regions[found];const page=catalog.Pages[region.PageIndex];if(region.Reason!=""||page.Reason!=""){return Bad("unsupported atlas page or region metadata");}
+        const asset=Verified.RootPrefix(atlasPath)+page.Name;
+        if(!Verified.ValidPath(asset)){return Bad("invalid atlas page path");}
+        var k:int32=-1;for j in 0..pages.Len(){if(pages[j].Path==asset){k=j;}}
+        if(k>=0){if(pages[k].Sha!=item.PageSha256||pages[k].Width!=page.Width as int64||pages[k].Height!=page.Height as int64){return Bad("conflicting shared page identity");}}
+        else{
+            const count=(page.Width as int64)*(page.Height as int64);
+            if(pages.Len()>=4||count>16777216-pixels){return Bad("atlas batch page or pixel budget");}
+            const bytes=ReadRelative(root,asset,".png",Math.Imin(8388608,33554432-charged));
+            if(bytes.Len()==0||Digest(bytes)!=item.PageSha256){return Bad("invalid or stale atlas PNG");}
+            const image=Verified.Inspect(bytes);
+            if(!image.Ok||image.Width!=page.Width as int64||image.Height!=page.Height as int64){return Bad("atlas PNG invalid or dimensions mismatch");}
+            k=pages.Len();charged+=bytes.Len() as int64;pixels+=count;
+            pages.Push(new PagePin{Path:asset,Sha:item.PageSha256,Width:image.Width,Height:image.Height,Size:bytes.Len() as int64});
+        }
+        rows.Push(new Row{Id:item.Id,Region:region,Page:k});
+    }
+    var m=decoded.Value;
+    // Register each new page explicitly with a deterministic GUID before
+    // binding. The legacy single binding's random UUID must not enter a plan hash.
+    for i in 0..pages.Len(){
+        const page=pages[i];var existing=false;for j in 0..m.Assets.Len(){if(m.Assets[j].Path==page.Path){existing=true;}}
+        if(!existing){
+            const guid=Verified.GuidFor(m,page.Path,page.Sha);const r=Edit.RegisterAsset(m,guid,page.Path,m.AssetRevision);
+            if(!r.Ok){return Bad(r.Error);}m=r.Value;
+        }
+    }
+    const receiptRows=Json.Array();
+    for i in 0..rows.Len(){
+        const row=rows[i];const r=row.Region;const p=pages[row.Page];
+        var w=r.Width;var h=r.Height;if(r.Rotation==90||r.Rotation==270){w=r.Height;h=r.Width;}
+        const edited=Bind(m,row.Id,p.Path,r,w,h);
+        if(!edited.Ok){return Bad(edited.Error);}m=edited.Value;
+        const item=Json.Object();Json.Set(item,"id",Json.FromString(row.Id));Json.Set(item,"region",Json.FromString(r.Name));
+        Json.Set(item,"page",Json.FromString(p.Path));Json.Set(item,"pageSha256",Json.FromString(p.Sha));Json.Push(receiptRows,item);
+    }
+    const wire=Project.Encode(m);if(wire.AsBytes().Len()>1048576){return Bad("atlas batch candidate exceeds review limit");}
+    if(ReadRelative(root,Leaf(path),".spx",1048576)!=source||ReadRelative(root,atlasPath,".atlas",262144)!=atlasBytes){return Bad("source or atlas changed during review");}
+    for i in 0..pages.Len(){const p=pages[i];const b=ReadRelative(root,p.Path,".png",p.Size);if(b.Len() as int64!=p.Size||Digest(b)!=p.Sha){return Bad("atlas page changed during review");}}
+    const out=Json.Object();Json.Set(out,"schema",Json.FromString("openspine-atlas-batch/v1"));Json.Set(out,"sourceSha256",Json.FromString(sourceSha));
+    Json.Set(out,"revision",Json.FromI64(revision));Json.Set(out,"resultRevision",Json.FromI64(m.AssetRevision));Json.Set(out,"atlasPath",Json.FromString(atlasPath));
+    Json.Set(out,"atlasSha256",Json.FromString(atlasSha));Json.Set(out,"rows",receiptRows);Json.Set(out,"pages",Json.FromI64(pages.Len()));
+    Json.Set(out,"encodedPageBytes",Json.FromI64(charged));Json.Set(out,"decodedPixels",Json.FromI64(pixels));Json.Set(out,"resultSha256",Json.FromString(Crypto.Sha256(wire)));
+    const sha=Crypto.Sha256(Json.Stringify(out));Json.Set(out,"planSha256",Json.FromString(sha));
+    return new Candidate{Ok:true,Error:"",Text:Json.Stringify(out),Wire:wire,Sha:sha};
+}
+pub fn Plan(path:string,sourceSha:string,revision:int64,atlasPath:string,atlasSha:string,selected:[Selection])->Report{
+    const r=Review(path,sourceSha,revision,atlasPath,atlasSha,selected);
+    if(!r.Ok){return Rejected(r.Error);}return new Report{Ok:true,Error:"",Text:r.Text};
+}
+pub fn Apply(path:string,sourceSha:string,revision:int64,atlasPath:string,atlasSha:string,selected:[Selection],output:string,planSha:string)->Report{
+    if(!Manifest.ValidHex64(planSha)||!Relative(Leaf(output),".spx")||output.AsBytes().Len()>4096||path==output||Verified.RootPrefix(path)!=Verified.RootPrefix(output)){
+        return Rejected("expected new sibling SPX and reviewed plan SHA-256");
+    }
+    const r=Review(path,sourceSha,revision,atlasPath,atlasSha,selected);if(!r.Ok){return Rejected(r.Error);}
+    if(r.Sha!=planSha){return Rejected("plan SHA-256 mismatch");}
+    const saved=Sys.FsWriteTextNewAtomic(output,r.Wire);
+    if(!Json.AsBool(Json.Get(saved,"ok"))){return Rejected("new sibling SPX publication refused");}
+    return new Report{Ok:true,Error:"",Text:r.Text};
+}
+pub fn Revision(text:string)->int64{return Manifest.ParseNat(text);}

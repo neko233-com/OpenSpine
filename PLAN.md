@@ -92,6 +92,13 @@ Stock Wang 1.1.0 macOS CLI ownership passed (198 modules, 6023 functions,
 801 structs); three new MissingAssetRelink tests passed VM and native
 (6/6). This is not a filesystem transaction or an automatic repair of
 arbitrary assets. See [the reviewed relink workflow](docs/AgentBatch.md#reviewed-missing-asset-relink).
+The explicit reviewed atlas batch now binds 2–16 existing attachments
+across up to four exact reviewed PNG pages, reusing existing trim/rotation
+geometry and deterministic new page enrollment. The read-only review and
+one new-only sibling application preserve original files and refuse late
+invalid/stale selections. Stock Mac Wang 1.1.0 CLI ownership passed
+(199 modules, 6042 functions, 807 structs), and both selected cases
+passed VM and native (4/4). See [atlas batch scope](docs/AgentBatch.md#reviewed-atlas-attachment-batch).
 The indexed pilot now also reviews one existing setup bone row and one
 clip row together, bound to the generation/root and their exact token
 digests. Clip inspection is bounded canonical document read, not a new

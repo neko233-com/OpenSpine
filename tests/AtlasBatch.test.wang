@@ -1,0 +1,67 @@
+import FileSystem;
+import Image;
+import "../runtime/src/Project.wang" as Project;
+import "../src/Edit.wang" as Edit;
+import "../src/AtlasBatch.wang" as Batch;
+fn Good(r:Edit.EditResult)->Project.Model{Assert(r.Ok);return r.Value;}
+fn Clean(dir:string){FileSystem.grant("delete");FileSystem.remove_all(dir);FileSystem.revoke("delete");}
+fn Write(path:string,data:bytes){Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufAtomic(path,data),"ok")));}
+fn Paint(path:string,red:int32)->bytes{
+    const pixels=Bytes.New(64);for i in 0..16{pixels[i*4]=red;pixels[i*4+3]=255;}
+    const image=Image.EncodePngRgba8(pixels,4,4,16,4096);Assert(image.Ok);Write(path,image.Data);return image.Data;
+}
+fn Digest(data:bytes)->string{return Crypto.Sha256Hex(Crypto.HexEncode(data));}
+fn Model()->Project.Model{
+    var m=Good(Edit.SetRegion(Project.NewSample(),"A","A",0,"A.png",1.0,2.0,3.0,4.0,3.0));
+    m=Good(Edit.SetRegion(m,"B","B",0,"B.png",5.0,6.0,7.0,4.0,3.0));
+    m=Good(Edit.SetRegion(m,"C","C",0,"C.png",8.0,9.0,0.0,4.0,3.0));
+    m=Good(Edit.SetRegion(m,"D","D",0,"D.png",9.0,8.0,7.0,4.0,3.0));return Good(Edit.EnableAssetCatalog(m));
+}
+fn AtlasText()->string{return "PageA.png\nsize: 4,4\npma: false\nLeft\nbounds: 0,0,2,2\nRight\nbounds: 2,0,2,2\n\nPageB.png\nsize: 4,4\npma: false\nTurn\nbounds: 0,0,3,2\nrotate: 90\noffsets: 1,1,5,4\n";}
+fn Picks(a:string,b:string)->[Batch.Selection]{
+    return [new Batch.Selection{Id:"A",Region:"Left",PageSha256:a},new Batch.Selection{Id:"B",Region:"Right",PageSha256:a},new Batch.Selection{Id:"C",Region:"Turn",PageSha256:b}];
+}
+@Test
+fn TwoPageThreeRegionAtomicDeterministicBatch(){
+    const dir=FileSystem.temp_dir("atlas-batch");const root=dir+"/";const path=root+"Rig.spx";const output=root+"Bound.spx";
+    FileSystem.mkdir_all(root+"Art");const a=Paint(root+"Art/PageA.png",11);const b=Paint(root+"Art/PageB.png",22);
+    const atlas=AtlasText();Write(root+"Art/Rig.atlas",atlas.AsBytes());const m=Model();const source=Project.Encode(m);AssertEq(Project.Save(m,path),"");
+    const hash=Crypto.Sha256(source);const atlasSha=Crypto.Sha256(atlas);const rows=Picks(Digest(a),Digest(b));
+    const plan=Batch.Plan(path,hash,m.AssetRevision,"Art/Rig.atlas",atlasSha,rows);Assert(plan.Ok);const receipt=Json.Parse(plan.Text);
+    AssertEq(Json.AsI64(Json.Get(receipt,"pages")),2);AssertEq(Json.AsI64(Json.Get(receipt,"decodedPixels")),32);
+    AssertEq(Json.Len(Json.Get(receipt,"rows")),3);AssertEq(Json.AsI64(Json.Get(receipt,"resultRevision")),m.AssetRevision+5);
+    AssertEq(Batch.Plan(path,hash,m.AssetRevision,"Art/Rig.atlas",atlasSha,rows).Text,plan.Text);
+    Assert(!FileSystem.exists(output));const pin=Json.AsString(Json.Get(receipt,"planSha256"));
+    const applied=Batch.Apply(path,hash,m.AssetRevision,"Art/Rig.atlas",atlasSha,rows,output,pin);Assert(applied.Ok);AssertEq(applied.Text,plan.Text);
+    const raw=FileSystem.read_byte_buf_limited(output,1048576).data.AsString();AssertEq(Crypto.Sha256(raw),Json.AsString(Json.Get(receipt,"resultSha256")));
+    const d=Project.Decode(raw);Assert(d.Ok);const bound=d.Value;AssertEq(bound.Slots[Edit.FindSlot(bound,"A")].AssetPath,"Art/PageA.png");
+    AssertEq(bound.Slots[Edit.FindSlot(bound,"B")].AssetPath,"Art/PageA.png");AssertEq(bound.Slots[Edit.FindSlot(bound,"C")].AssetPath,"Art/PageB.png");
+    AssertEq(bound.Slots[Edit.FindSlot(bound,"D")].AssetPath,"D.png");AssertEq(Project.AtlasIndex(bound,"D"),-1);
+    const rot=bound.Atlas[Project.AtlasIndex(bound,"C")];AssertEq(rot.Width,2);AssertEq(rot.Height,3);AssertEq(rot.Rotation,90);
+    AssertEq(rot.OffsetX,1);AssertEq(rot.OffsetY,1);AssertEq(rot.OriginalWidth,5);AssertEq(rot.OriginalHeight,4);
+    Assert(!Batch.Apply(path,hash,m.AssetRevision,"Art/Rig.atlas",atlasSha,rows,output,pin).Ok);
+    AssertEq(FileSystem.read_byte_buf_limited(path,1048576).data.AsString(),source);
+    AssertEq(Sys.FsReadByteBuf(root+"Art/PageA.png"),a);AssertEq(Sys.FsReadByteBuf(root+"Art/PageB.png"),b);
+    AssertEq(Sys.FsReadByteBuf(root+"Art/Rig.atlas"),atlas.AsBytes());Clean(dir);
+}
+@Test
+fn LateBadSelectionStalePageAndUnsafePathLeaveNoOutput(){
+    const dir=FileSystem.temp_dir("atlas-batch-red");const root=dir+"/";const path=root+"Rig.spx";const output=root+"Bound.spx";
+    const a=Paint(root+"PageA.png",14);const b=Paint(root+"PageB.png",24);const atlas=AtlasText();Write(root+"Rig.atlas",atlas.AsBytes());
+    const m=Model();const wire=Project.Encode(m);AssertEq(Project.Save(m,path),"");const sha=Crypto.Sha256(wire);const atlasSha=Crypto.Sha256(atlas);
+    var rows=Picks(Digest(a),Digest(b));const plan=Batch.Plan(path,sha,m.AssetRevision,"Rig.atlas",atlasSha,rows);Assert(plan.Ok);const pin=Json.AsString(Json.Get(Json.Parse(plan.Text),"planSha256"));
+    rows[2].Region="Absent";Assert(!Batch.Apply(path,sha,m.AssetRevision,"Rig.atlas",atlasSha,rows,output,pin).Ok);
+    rows=Picks(Digest(a),Digest(b));rows[2].Id="A";Assert(!Batch.Plan(path,sha,m.AssetRevision,"Rig.atlas",atlasSha,rows).Ok);
+    rows=Picks(Digest(a),Digest(b));rows[1].PageSha256=Digest(b);Assert(!Batch.Plan(path,sha,m.AssetRevision,"Rig.atlas",atlasSha,rows).Ok);
+    rows=Picks(Digest(a),Digest(b));Assert(!Batch.Apply(path,sha,m.AssetRevision,"Rig.atlas",atlasSha,rows,path,pin).Ok);
+    Assert(!Batch.Apply(path,sha,m.AssetRevision,"Rig.atlas",atlasSha,rows,output,sha).Ok);
+    Assert(!Batch.Plan(path,sha,m.AssetRevision,"../Rig.atlas",atlasSha,rows).Ok);
+    Paint(root+"PageB.png",25);Assert(!Batch.Apply(path,sha,m.AssetRevision,"Rig.atlas",atlasSha,rows,output,pin).Ok);
+    Write(root+"PageB.png",b);Write(root+"Rig.atlas",atlas.Replace("pma: false","pma: true").AsBytes());
+    Assert(!Batch.Apply(path,sha,m.AssetRevision,"Rig.atlas",atlasSha,rows,output,pin).Ok);
+    Assert(!Batch.Plan(path,sha,m.AssetRevision,"Rig.atlas",Crypto.Sha256(atlas.Replace("pma: false","pma: true")),rows).Ok);
+    Write(root+"Rig.atlas",atlas.AsBytes());Assert(!Batch.Plan(path,sha,m.AssetRevision+1,"Rig.atlas",atlasSha,rows).Ok);
+    const link=FileSystem.symlink_result("Rig.atlas",root+"Alias.atlas");Assert(Json.AsBool(Json.Get(link,"ok")));
+    Assert(!Batch.Plan(path,sha,m.AssetRevision,"Alias.atlas",atlasSha,rows).Ok);
+    Assert(!FileSystem.exists(output));AssertEq(FileSystem.read_byte_buf_limited(path,1048576).data.AsString(),wire);Clean(dir);
+}
