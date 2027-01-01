@@ -7,7 +7,7 @@ fixtures are original synthetic bounded data.
 
 ## Current source verification
 
-The root, Dev and isolated Media locks pin WangImage 59bf5977. The
+The root, Dev and isolated Media locks pin WangImage b4a34153. The
 [optional square probe](docs/AtlasPack.md) packed four synthetic source
 images into a complete 4096² page and a separate 8192² page. The pinned
 BlackEngine reader loaded both. Its decoded pixel budget is divided among
@@ -20,13 +20,15 @@ row reuse on both sides and recovery after invalid artwork. The
 [continuous replacement checks](docs/VerifySoak.md) cover alternating and
 distinct revisions. Both watch launchers keep a fixed publisher PID.
 Rebuild all participants with the [reviewed native compiler](docs/AgentGuide.md#工具链和锁)
-to activate the byte-buffer lifetime fixes. Verify the rolling RSS trend
-as well as post-warmup increases. Unbounded native sessions still need work.
+to activate the buffer, sum and temporary text lifetime fixes. On macOS,
+set `OPENSPINE_SOAK_HEAP=1` for per-process live allocation deltas.
+The latest 128 distinct rapid replacements retained 80.29 KiB per round
+in the publisher. Unbounded native sessions still need work.
 The synchronous packing lane and each background worker retain their own
 inactive PNG storage per large output page, with the active revision reserved
 for rollback. Keep a single canonical SPX decode and ordered layout while
 painting. Export-only aliases invalidate that model before remapping.
-The [batch editor](docs/AgentBatch.md) applies mixed setup and key edits to
+The [batch editor](docs/AgentBatch.md) applies mixed world, setup and key edits to
 one private candidate. Check the plan digest before publication.
 
 [Automatic atlas publication](docs/HotAtlas.md) now follows PNG references

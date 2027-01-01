@@ -136,7 +136,8 @@ fn RoomForDraft(snapshot:string,count:int32)->bool{
     return true;
 }
 fn SetupEdit(op:string)->bool{
-    return op=="add-bone"||op=="set-bone"||op=="rename-bone"||op=="rename-bone-guid"||
+    return op=="move-bone-world"||op=="rotate-bone-world"||
+        op=="add-bone"||op=="set-bone"||op=="rename-bone"||op=="rename-bone-guid"||
         op=="add-clip"||op=="set-clip"||op=="set-curve"||op=="remove-curve";
 }
 class KeyTarget { Clip:int32;Bone:int32;Time:float64;Label:string;Error:string; }
@@ -190,10 +191,17 @@ class KeyDraft {
             for i in 0..self.Model.Clips.Len(){total+=self.Model.Clips[i].Keys.Len();}
             if(total>4096||at.Time<0.0||at.Time>track.Duration){return Project.Validate(self.Model);}
         }
-        // These features can depend on adjacency, mask bits, sampled
-        // endpoints, rigid child translations or the world-space budget.
-        if(self.Curved(at)||(mask<0&&(self.Model.Ik.Len()>0||Project.HasAffine(self.Model)))){
+        if(mask<0&&(self.Model.Ik.Len()>0||Project.HasAffine(self.Model))){
             return Project.Validate(self.Model);
+        }
+        // An inserted key can split a segment. An overwritten transform
+        // can invalidate sampled endpoints. Step masks only bind at starts.
+        for i in 0..self.Model.Curves.Len(){
+            const c=self.Model.Curves[i];
+            if(c.ClipIndex!=at.Clip||c.BoneIndex!=at.Bone){continue;}
+            if((!found&&c.Start<at.Time&&at.Time<c.End)||
+               (mask<0&&c.Source.Len()>0&&(at.Time==c.Start||at.Time==c.End))||
+               (mask>0&&at.Time==c.Start)){return Project.Validate(self.Model);}
         }
         return "";
     }
@@ -218,6 +226,18 @@ class SetupResult { Error:string;Operation:string; }
 fn BadSetup(error:string)->SetupResult{return new SetupResult{Error:error.AsBytes().AsString(),Operation:""};}
 fn Setup(candidate:Edit.EditCandidate,scan:JsonWire.Scan,f:Strictjson.Fields,op:string)->SetupResult{
     const m=candidate.Model;
+    if(op=="rotate-bone-world"){
+        if(!Exact(f,"op|guid|parentGuid|rotationHex")){return BadSetup("rotate-bone-world exact fields");}
+        const guid=Str(scan,f,"guid");const parent=Str(scan,f,"parentGuid");const raw=Str(scan,f,"rotationHex");const rotation=Project.ParseFloatHex(raw);
+        if(raw.AsBytes().Len()!=16||Project.FloatHex(rotation)!=raw){return BadSetup("invalid exact world rotation");}
+        return new SetupResult{Error:candidate.RotateBoneWorld(guid,parent,rotation),Operation:"rotate world boneGuid:"+guid};
+    }
+    if(op=="move-bone-world"){
+        if(!Exact(f,"op|guid|parentGuid|xHex|yHex")){return BadSetup("move-bone-world exact fields");}
+        const guid=Str(scan,f,"guid");const parent=Str(scan,f,"parentGuid");const rawX=Str(scan,f,"xHex");const rawY=Str(scan,f,"yHex");const x=Project.ParseFloatHex(rawX);const y=Project.ParseFloatHex(rawY);
+        if(rawX.AsBytes().Len()!=16||rawY.AsBytes().Len()!=16||Project.FloatHex(x)!=rawX||Project.FloatHex(y)!=rawY){return BadSetup("invalid exact world coordinates");}
+        return new SetupResult{Error:candidate.MoveBoneWorld(guid,parent,x,y),Operation:"move world boneGuid:"+guid};
+    }
     if(op=="rename-bone-guid"){
         if(!Exact(f,"op|guid|oldName|name")){return BadSetup("rename-bone-guid fields");}const guid=Str(scan,f,"guid");const old=Str(scan,f,"oldName");const name=Str(scan,f,"name");
         return new SetupResult{Error:candidate.RenameBoneGuid(guid,old,name),Operation:"boneGuid:"+guid+" "+old+" -> "+name};
@@ -267,18 +287,6 @@ fn Operation(m:Project.Model,scan:JsonWire.Scan,f:Strictjson.Fields,op:string)->
         return MeshEdit(m,scan,f,op);
     }
     if(op=="enable-bone-guids"){if(!Exact(f,"op")){return Bad("enable bone GUID fields");}return new Attempt{Edit:Edit.EnableBoneGuids(m),Operation:"enable bone GUID catalog"};}
-    if(op=="rotate-bone-world"){
-        if(!Exact(f,"op|guid|parentGuid|rotationHex")){return Bad("rotate-bone-world exact fields");}
-        const guid=Str(scan,f,"guid");const parent=Str(scan,f,"parentGuid");const raw=Str(scan,f,"rotationHex");const rotation=Project.ParseFloatHex(raw);
-        if(raw.AsBytes().Len()!=16||Project.FloatHex(rotation)!=raw){return Bad("invalid exact world rotation");}
-        return new Attempt{Edit:Edit.RotateBoneWorld(m,guid,parent,rotation),Operation:"rotate world boneGuid:"+guid};
-    }
-    if(op=="move-bone-world"){
-        if(!Exact(f,"op|guid|parentGuid|xHex|yHex")){return Bad("move-bone-world exact fields");}
-        const guid=Str(scan,f,"guid");const parent=Str(scan,f,"parentGuid");const rawX=Str(scan,f,"xHex");const rawY=Str(scan,f,"yHex");const x=Project.ParseFloatHex(rawX);const y=Project.ParseFloatHex(rawY);
-        if(rawX.AsBytes().Len()!=16||rawY.AsBytes().Len()!=16||Project.FloatHex(x)!=rawX||Project.FloatHex(y)!=rawY){return Bad("invalid exact world coordinates");}
-        return new Attempt{Edit:Edit.MoveBoneWorld(m,guid,parent,x,y),Operation:"move world boneGuid:"+guid};
-    }
     if(op=="reparent-bone-world"){
         if(!Exact(f,"op|guid|oldParentGuid|newParentGuid")){return Bad("reparent-bone-world fields");}
         const guid=Str(scan,f,"guid");const old=Str(scan,f,"oldParentGuid");const next=Str(scan,f,"newParentGuid");
@@ -400,7 +408,11 @@ pub fn Plan(source:string,request:string)->PlanResult{
             const candidate=new Edit.EditCandidate{Model:m,PrivateBatch:privateBatch};
             const change=Setup(candidate,scan,f,op);
             if(change.Error!=""){return Failure(change.Error,n);}
-            const checked=candidate.FinishBatch();if(checked!=""){return Failure(checked,n);}
+            // Private setup edits validated the changed data in place.
+            // Near wire limits also enforce the per-step encoded form.
+            if(!privateBatch){
+                const checked=candidate.FinishBatch();if(checked!=""){return Failure(checked,n);}
+            }
             m=candidate.Model;operations.Push(change.Operation.AsBytes().AsString());
         }else if(op=="auto-weight"||op=="bake-shapes"||op=="apply-parameters"){
             // Embed the requests so a reviewed edit cannot follow a changed file.

@@ -4,6 +4,29 @@ import OperatingSystem;
 fn main(){
     const request=Args.Parse();const rounds=request.Rounds;const watches=request.Watches;
     const trace=OperatingSystem.env("OPENSPINE_PACK_TRACE")=="1";
+    // A fixed entry per subscription. The configured stem, format and
+    // trace mode are immutable. Dynamic keys are refreshed on each report.
+    var reports:[json]=[];
+    for i in 0..watches.Len(){
+        const report=Json.Object();
+        Json.Put(report,"stem",Json.FromString(watches[i].Stem));
+        Json.Put(report,"format",Json.FromString(watches[i].Format));
+        reports.Push(report);
+    }
+    // Keep one immutable key set for the full relay lifetime. Reuse
+    // the existing page array until the committed page count changes.
+    var counts:[int32]=[];var pagePaths:[string]=[];
+    for i in 0..watches.Len(){counts.Push(-1);}
+    for i in 0..32{pagePaths.Push("pageSha256["+ToString(i)+"]");}
+    const kTimeUs="timeUs";const kDecodedRows="decodedRows";const kReusedRows="reusedRows";
+    const kPollUs="pollUs";const kMarkerAgeMs="markerAgeMs";const kGeneration="generation";
+    const kSourceSha256="sourceSha256";const kError="error";const kTriangles="triangles";const kTime="time";
+    const kAssetSha256="assetSha256";const kAtlasSha256="atlasSha256";const kAtlasPages="atlasPages";
+    const kRegions="regions";const kDecodedBytes="decodedBytes";const kSurfaces="surfaces";
+    const kTextureSwitches="textureSwitches";const kDrawRuns="drawRuns";const kPageDecodes="pageDecodes";
+    const kReusedDecodes="reusedDecodes";const kCachedDecodes="cachedDecodes";const kPageSha256="pageSha256";
+    const kTexturesOnly="texturesOnly";const kFirstU="firstU";const kFirstV="firstV";const kVertex1X="vertex1X";
+    const kVertex1Y="vertex1Y";
     var ok=true;
     for poll in 0..rounds{
         ok=true;
@@ -14,54 +37,54 @@ fn main(){
             if(w.Current.Len()>0&&!w.Tick(6)){w.Error="pose failed";}
             if(w.Error!=""){ok=false;}
             if(changed||prev!=w.Error||poll==rounds-1){
-                const report=Json.Object();Json.Set(report,"stem",Json.FromString(w.Stem));
+                const report=reports[i];
                 // Time.NowUs has a per-process origin. Keep the read and
                 // first pose interval separate from the producer's clock.
                 if(trace){
                     const sampled=Time.NowUs();
-                    Json.Set(report,"timeUs",Json.FromI64(sampled));
-                    Json.Set(report,"decodedRows",Json.FromI64(w.DecodedRows));
-                    Json.Set(report,"reusedRows",Json.FromI64(w.ReusedRows));
-                    Json.Set(report,"pollUs",Json.FromI64(sampled-started));
-                    // Approximate age includes time waiting for the next
-                    // poll. Ignore a clock jump or an intervening commit.
-                    if(changed&&w.Error==""){
-                        const marker=w.Stem+".openspine-hot.json";
-                        const now=Time.NowMs();
-                        const info=Json.Get(Sys.FsStat(marker,false),"value");
-                        const stamp=Json.AsI64(Json.Get(info,"modified"));
-                        if(stamp>0&&stamp<=now&&Watcher.Read(marker,32768)==w.Last){
-                            Json.Set(report,"markerAgeMs",Json.FromI64(now-stamp));
-                        }
-                    }
+                    Json.Put(report,kTimeUs,Json.FromI64(sampled));
+                    Json.Put(report,kDecodedRows,Json.FromI64(w.DecodedRows));
+                    Json.Put(report,kReusedRows,Json.FromI64(w.ReusedRows));
+                    Json.Put(report,kPollUs,Json.FromI64(sampled-started));
+                    var age:int64= -1;
+                    if(changed&&w.Error==""){age=w.MarkerAgeMs();}
+                    if(age>=0){Json.Put(report,kMarkerAgeMs,Json.FromI64(age));}
+                    else{Json.Remove(report,kMarkerAgeMs);}
                 }
-                Json.Set(report,"format",Json.FromString(w.Format));Json.Set(report,"generation",Json.FromI64(w.Generation));
-                Json.Set(report,"sourceSha256",Json.FromString(w.SourceHash));Json.Set(report,"error",Json.FromString(w.Error));
+                Json.Put(report,kGeneration,Json.FromI64(w.Generation));
+                Json.Put(report,kSourceSha256,Json.FromString(w.SourceHash));Json.Put(report,kError,Json.FromString(w.Error));
                 if(w.Current.Len()>0){
-                    const actor=w.Current[0];Json.Set(report,"triangles",Json.FromI64(actor.triangles));
-                    Json.Set(report,"time",Json.FromF64(actor.time));
-                    Json.Set(report,"assetSha256",Json.FromString(w.AssetHash));
-                    Json.Set(report,"atlasSha256",Json.FromString(w.AtlasHash));
+                    const actor=w.Current[0];Json.Put(report,kTriangles,Json.FromI64(actor.triangles));
+                    Json.Put(report,kTime,Json.FromF64(actor.time));
+                    Json.Put(report,kAssetSha256,Json.FromString(w.AssetHash));
+                    Json.Put(report,kAtlasSha256,Json.FromString(w.AtlasHash));
                     const stats=w.Metrics();
-                    Json.Set(report,"atlasPages",Json.FromI64(stats.AtlasPages));
-                    Json.Set(report,"regions",Json.FromI64(stats.Regions));
-                    Json.Set(report,"decodedBytes",Json.FromI64(stats.DecodedBytes));
-                    Json.Set(report,"surfaces",Json.FromI64(stats.Surfaces));
-                    Json.Set(report,"textureSwitches",Json.FromI64(stats.TextureSwitches));
-                    Json.Set(report,"drawRuns",Json.FromI64(stats.DrawRuns));
-                    Json.Set(report,"pageDecodes",Json.FromI64(w.PageDecodes));
-                    Json.Set(report,"reusedDecodes",Json.FromI64(w.ReusedDecodes));
-                    Json.Set(report,"cachedDecodes",Json.FromI64(w.CachedDecodes));
-                    const digestList=Json.Array();
-                    for j in 0..w.Pages.Len(){Json.Push(digestList,Json.FromString(w.Pages[j].Hash));}
-                    Json.Set(report,"pageSha256",digestList);
-                    Json.Set(report,"texturesOnly",Json.FromBool(w.TexturesOnly));
+                    Json.Put(report,kAtlasPages,Json.FromI64(stats.AtlasPages));
+                    Json.Put(report,kRegions,Json.FromI64(stats.Regions));
+                    Json.Put(report,kDecodedBytes,Json.FromI64(stats.DecodedBytes));
+                    Json.Put(report,kSurfaces,Json.FromI64(stats.Surfaces));
+                    Json.Put(report,kTextureSwitches,Json.FromI64(stats.TextureSwitches));
+                    Json.Put(report,kDrawRuns,Json.FromI64(stats.DrawRuns));
+                    Json.Put(report,kPageDecodes,Json.FromI64(w.PageDecodes));
+                    Json.Put(report,kReusedDecodes,Json.FromI64(w.ReusedDecodes));
+                    Json.Put(report,kCachedDecodes,Json.FromI64(w.CachedDecodes));
+                    if(counts[i]!=w.Pages.Len()){
+                        const digestList=Json.Array();
+                        for j in 0..w.Pages.Len(){Json.Push(digestList,Json.FromString(w.Pages[j].Hash));}
+                        Json.Put(report,kPageSha256,digestList);counts[i]=w.Pages.Len();
+                    }else{
+                        for j in 0..w.Pages.Len(){Json.Set(report,pagePaths[j],Json.FromString(w.Pages[j].Hash));}
+                    }
+                    Json.Put(report,kTexturesOnly,Json.FromBool(w.TexturesOnly));
                     if(actor.count>0&&actor.surfaces.Get(0).xyuv.Len()>=6){
                         const xyuv=actor.surfaces.Get(0).xyuv;
-                        Json.Set(report,"firstU",Json.FromF64(xyuv.Get(2)));
-                        Json.Set(report,"firstV",Json.FromF64(xyuv.Get(3)));
-                        Json.Set(report,"vertex1X",Json.FromF64(xyuv.Get(4)));
-                        Json.Set(report,"vertex1Y",Json.FromF64(xyuv.Get(5)));
+                        Json.Put(report,kFirstU,Json.FromF64(xyuv.Get(2)));
+                        Json.Put(report,kFirstV,Json.FromF64(xyuv.Get(3)));
+                        Json.Put(report,kVertex1X,Json.FromF64(xyuv.Get(4)));
+                        Json.Put(report,kVertex1Y,Json.FromF64(xyuv.Get(5)));
+                    }else{
+                        Json.Remove(report,kFirstU);Json.Remove(report,kFirstV);
+                        Json.Remove(report,kVertex1X);Json.Remove(report,kVertex1Y);
                     }
                 }
                 Io.Println(Json.Stringify(report));

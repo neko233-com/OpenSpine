@@ -180,3 +180,60 @@ fn InvalidSetupCannotBeRepairedLater(){
     Assert(!Edit.SetCurve(m,0,1,0.0,0,0.75,1.0,0.25,1.0).Ok);
     AssertEq(Project.Encode(m),source);
 }
+@Test
+fn WorldEditsReadEachNewParentPoseAndAncestry(){
+    const add=Edit.AddBone(Project.NewSample(),"Hat",0,1.0,2.0,3.0,4.0);Assert(add.Ok);
+    const ids=Edit.EnableBoneGuids(add.Value);Assert(ids.Ok);
+    const m=ids.Value;const source=Project.Encode(m);
+    const root=Project.BoneGuid(m,0);const hat=Project.BoneGuid(m,3);
+    const turn=r#"{"op":"rotate-bone-world","guid":""#+root+r#"","parentGuid":"-","rotationHex":""#+Project.FloatHex(45.0)+r#""}"#;
+    const target=r#"","guid":""#+hat+r#"","parentGuid":""#+root+r#"","#;
+    const move=r#"{"op":"move-bone-world"#+target+r#""xHex":""#+Project.FloatHex(12.0)+r#"","yHex":""#+Project.FloatHex(-7.0)+r#""}"#;
+    const twist=r#"{"op":"rotate-bone-world"#+target+r#""rotationHex":""#+Project.FloatHex(-15.0)+r#""}"#;
+    const ops=turn+","+move+","+twist;
+    const p=Batch.Plan(source,Request(source,ops));Assert(p.Ok);
+    const a=Edit.RotateBoneWorld(m,root,"-",45.0);Assert(a.Ok);
+    const b=Edit.MoveBoneWorld(a.Value,hat,root,12.0,-7.0);Assert(b.Ok);
+    const c=Edit.RotateBoneWorld(b.Value,hat,root,-15.0);Assert(c.Ok);
+    AssertEq(p.ModelText,Project.Encode(c.Value));AssertEq(p.Operations[1],"move world boneGuid:"+hat);
+    const animate=r#"{"op":"set-key","clip":"Flap","bone":"Body","time":0,"x":0,"y":0,"rotation":0}"#;
+    const bad=Batch.Plan(source,Request(source,ops+","+animate+","+move));
+    Assert(!bad.Ok);AssertEq(bad.FailedIndex,4);AssertEq(bad.ModelText,"");
+    AssertEq(bad.Error,"world move refuses animated moved bone or ancestor");
+    const detach=r#"{"op":"set-bone","bone":"Hat","name":"Hat","parent":"-","x":1,"y":2,"rotation":3,"length":4}"#;
+    const stale=Batch.Plan(source,Request(source,turn+","+detach+","+twist));
+    Assert(!stale.Ok);AssertEq(stale.FailedIndex,2);AssertEq(stale.Error,"stale expected parent GUID");
+    AssertEq(Project.Encode(m),source);
+}
+@Test
+fn InvalidPrivateSetupRefusesFirstStepAndDiscardsLaterRepairs(){
+    const m=Project.NewSample();const source=Project.Encode(m);
+    const extra=r#"{"op":"add-clip","name":"Extra","duration":2}"#;
+    const dup=r#"{"op":"set-clip","clip":"Flap","name":"Extra","duration":3}"#;
+    const fix=r#"{"op":"set-clip","clip":"Extra","name":"Other","duration":3}"#;
+    const collision=Batch.Plan(source,Request(source,extra+","+dup+","+fix));
+    Assert(!collision.Ok);AssertEq(collision.FailedIndex,1);AssertEq(collision.Error,"duplicate clip name");
+    const clash=r#"{"op":"rename-bone","bone":"Body","name":"Feather"}"#;
+    const renamed=Batch.Plan(source,Request(source,extra+","+clash));
+    Assert(!renamed.Ok);AssertEq(renamed.FailedIndex,1);AssertEq(renamed.Error,"duplicate bone name");
+    const inverted=r#"{"op":"set-curve","clip":"Flap","bone":"Wing","time":0,"channel":"x","x1":0.8,"x2":0.2,"y1":0,"y2":0}"#;
+    const drop=r#"{"op":"remove-curve","clip":"Flap","bone":"Wing","time":0,"channel":"x"}"#;
+    const denied=Batch.Plan(source,Request(source,extra+","+inverted+","+drop));
+    Assert(!denied.Ok);AssertEq(denied.FailedIndex,1);AssertEq(denied.Error,"invalid cubic curve");
+    AssertEq(denied.ModelText,"");AssertEq(denied.Operations.Len(),0);
+}
+@Test
+fn SampledEndpointsAndCurveReplacementStayOrdered(){
+    const m=Project.NewSample();
+    m.Curves.Push(Project.SourceCurve(0,1,0.0,0.5,2,[-30.0,60.0,0.125,-5.0,0.375,25.0,0.0,0.0,0.5]));
+    const source=Project.Encode(m);Assert(source!="");
+    const put=r#"{"op":"set-key","clip":"Flap","bone":"Wing","time":0.5,"x":35,"y":0,"rotation":1}"#;
+    const replace=r#"{"op":"set-curve","clip":"Flap","bone":"Wing","time":0,"channel":"rotation","x1":0.25,"x2":0.75,"y1":0,"y2":0}"#;
+    const refused=Batch.Plan(source,Request(source,put+","+replace));
+    Assert(!refused.Ok);AssertEq(refused.FailedIndex,0);
+    AssertEq(refused.Error,Edit.SetKey(m,0,1,0.5,35.0,0.0,1.0).Error);
+    const accepted=Batch.Plan(source,Request(source,replace+","+put));Assert(accepted.Ok);
+    const curve=Edit.SetCurve(m,0,1,0.0,2,0.25,0.0,0.75,0.0);Assert(curve.Ok);
+    const altered=Edit.SetKey(curve.Value,0,1,0.5,35.0,0.0,1.0);Assert(altered.Ok);
+    AssertEq(accepted.ModelText,Project.Encode(altered.Value));AssertEq(Project.Encode(m),source);
+}

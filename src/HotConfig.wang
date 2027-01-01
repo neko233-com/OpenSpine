@@ -50,24 +50,34 @@ pub fn Normalize(path:string)->string{
 }
 // Check ancestors without following symlinks. A missing output directory is
 // allowed while editing settings. Publication validates the actual destination.
-pub fn ParentsSafe(path:string)->bool{
+fn DirectoryState(path:string)->int32{
+    const info=Sys.FsStat(path,false);
+    if(!Json.AsBool(Json.Get(info,"ok"))){
+        if(Json.AsString(Json.Get(info,"kind"))=="NotFound"){return 0;}return -1;
+    }
+    if(!Json.AsBool(Json.Get(info,"value.is_dir"))||Json.AsBool(Json.Get(info,"value.is_symlink"))){return -1;}
+    return 1;
+}
+fn Parents(path:string,missing:bool)->bool{
     const parts=path.Split("/");var name="";
     for i in 0..parts.Len()-1{
-        name+=parts[i];const info=Sys.FsStat(name,false);
-        if(!Json.AsBool(Json.Get(info,"ok"))){return Json.AsString(Json.Get(info,"kind"))=="NotFound";}
-        const v=Json.Get(info,"value");
-        if(!Json.AsBool(Json.Get(v,"is_dir"))||Json.AsBool(Json.Get(v,"is_symlink"))){return false;}
+        name+=parts[i];
+        const state=DirectoryState(name);
+        if(state!=1){return missing&&state==0;}
         name+="/";
     }
     return true;
 }
+pub fn ParentsSafe(path:string)->bool{return Parents(path,true);}
+pub fn ParentsPresent(path:string)->bool{return Parents(path,false);}
+// Keep only scalars outside the metadata lookup. Missing, unsafe and
+// inspection errors have distinct meanings for publication and rollback.
 pub fn FileState(path:string)->int32{
     const info=Sys.FsStat(path,false);
     if(!Json.AsBool(Json.Get(info,"ok"))){
         if(Json.AsString(Json.Get(info,"kind"))=="NotFound"){return 0;}return -1;
     }
-    const value=Json.Get(info,"value");
-    if(!Json.AsBool(Json.Get(value,"is_file"))||Json.AsBool(Json.Get(value,"is_symlink"))){return -1;}
+    if(!Json.AsBool(Json.Get(info,"value.is_file"))||Json.AsBool(Json.Get(info,"value.is_symlink"))){return -1;}
     return 1;
 }
 pub fn ResolveStem(project:string,raw:string)->string{

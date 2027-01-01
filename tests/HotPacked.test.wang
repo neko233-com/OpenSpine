@@ -83,3 +83,38 @@ fn ExportAliasesNeverReplaceCanonicalSourceOnRepaint(){
     }
     FileSystem.grant("delete");FileSystem.remove_all(d);FileSystem.revoke("delete");
 }
+
+@Test
+fn RepaintRebindsAfterDuplicateSourcesDivergeAndResize(){
+    const d=FileSystem.temp_dir("packed-source-switch");const path=d+"/Rig.spx";
+    const model=P.NewSample();const first=d+"/A.png";const second=d+"/B.png";
+    for id in ["A","B"]{
+        model.Slots.Push(new P.RegionSlot{Id:id,Name:id,BoneIndex:0,AssetPath:id+".png",
+            X:0.0,Y:0.0,Rotation:0.0,Width:1.0,Height:1.0});
+    }
+    AssertEq(P.Save(model,path),"");
+    AssertEq(Hot.Configure(path,["packed-512","both","Frame"]).Error,"");
+    Paint(first,"ef0800ff");Paint(second,"ef0800ff");
+    const w=Hot.NewWatch(path);w.Background=true;
+    const image=d+"/Frame.page-0.png";
+    AssertEq(Count(w.Tick(0),"packedSourceDecodes"),1);
+    const same=Sys.FsReadByteBuf(image);
+    Paint(second,"ae0102ff");
+    const split=w.Tick(1200000);AssertEq(Count(split,"pageWrites"),1);
+    AssertEq(Count(split,"atlasWrites"),0);
+    const distinct=Sys.FsReadByteBuf(image);Assert(same!=distinct);
+    const pixels=Image.DecodePngRgba8(distinct,50,4096,1000000);Assert(pixels.Ok);
+    AssertEq(pixels.Data[0],239);AssertEq(pixels.Data[pixels.Data.Len()-4],174);
+    const wider=Image.EncodePngRgba8(b"12345678",2,1,2,4096);Assert(wider.Ok);
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufAtomic(first,wider.Data),"ok")));
+    const resize=w.Tick(2400000);AssertEq(Count(resize,"rgbaBytes"),220);
+    AssertEq(Count(resize,"atlasWrites"),1);AssertEq(Count(resize,"skeletonWrites"),0);
+    const last=Sys.FsReadByteBuf(image);
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufAtomic(second,b"broken"),"ok")));
+    Assert(!Json.AsBool(Json.Get(Json.Parse(w.Tick(3600000)),"ok")));
+    AssertEq(Sys.FsReadByteBuf(image),last);
+    Paint(first,"ef0800ff");Paint(second,"ef0800ff");
+    AssertEq(Count(w.Tick(4800000),"pageWrites"),1);
+    AssertEq(Sys.FsReadByteBuf(image),same);
+    FileSystem.grant("delete");FileSystem.remove_all(d);FileSystem.revoke("delete");
+}

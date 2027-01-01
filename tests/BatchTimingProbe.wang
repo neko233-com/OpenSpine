@@ -1,11 +1,12 @@
 // One bounded plan on the same 259-key base. Time only the plan itself.
 import "../src/Batch.wang" as Batch;
+import "../src/Edit.wang" as Edit;
 import "../runtime/src/Project.wang" as Project;
 import OperatingSystem;
 fn main(){
     const args=OperatingSystem.args();
     var mode="keys";if(args.Len()==1){mode=args[0];}
-    Assert(args.Len()<=1&&(mode=="keys"||mode=="dense"||mode=="retime"||mode=="setup"||mode=="author"));
+    Assert(args.Len()<=1&&(mode=="keys"||mode=="dense"||mode=="retime"||mode=="setup"||mode=="author"||mode=="world"));
     var clips=8;var perClip=32;
     if(mode=="dense"){clips=1;perClip=256;}
     const m=Project.NewSample();
@@ -16,13 +17,27 @@ fn main(){
         }
         m.Clips.Push(clip);
     }
-    const source=Project.Encode(m);
+    var source=Project.Encode(m);var root="";
+    if(mode=="world"){
+        const rig=Edit.EnableBoneGuids(m);Assert(rig.Ok);
+        source=Project.Encode(rig.Value);root=Project.BoneGuid(rig.Value,0);
+    }
     var ops="";
     var rounds=32;var perRound=2;
-    if(mode=="setup"||mode=="author"){rounds=16;perRound=4;}
+    if(mode=="setup"||mode=="author"||mode=="world"){rounds=16;perRound=4;}
     if(mode=="retime"){rounds=16;}
     for i in 0..rounds{
         if(i>0){ops+=",";}
+        if(mode=="world"){
+            const target=r#"","guid":""#+root+r#"","parentGuid":"-","#;
+            const value=Project.FloatHex((i+1) as float64);
+            ops+=r#"{"op":"move-bone-world"#+target+r#""xHex":""#+value+r#"","yHex":"0000000000000000"},"#;
+            ops+=r#"{"op":"rotate-bone-world"#+target+r#""rotationHex":""#+value+r#""},"#;
+            const key=r#"","clip":"Extra0","bone":"Wing","time":"#+ToString(i);
+            ops+=r#"{"op":"set-key"#+key+r#","x":12,"y":5,"rotation":4},"#;
+            ops+=r#"{"op":"set-step"#+key+r#","mask":2}"#;
+            continue;
+        }
         if(mode=="setup"){
             const target=r#"","clip":"Extra0","bone":"Wing","time":"#+ToString(i);
             ops+=r#"{"op":"set-bone","bone":"Wing","name":"Wing","parent":"Body","x":35,"y":"#+ToString(i)+r#","rotation":30,"length":65},"#;
@@ -61,6 +76,7 @@ fn main(){
     Assert(plan.Ok);AssertEq(plan.Operations.Len(),rounds*perRound);
     if(mode=="setup"){AssertEq(plan.PlanSha256,"003519ab17535e88084385a348c2af77ab524b4b28d2b28b12a65c94c2b9d8ab");}
     if(mode=="author"){AssertEq(plan.PlanSha256,"d3e034af8a368ac19e70be32f550377eb340efafd9ff079a847a0fa5b0d49cd8");}
+    if(mode=="world"){AssertEq(plan.PlanSha256,"a83a74b2557e0a28ce7beab4cc46a136a8527a7ee6724b18fe2fa294e63a6e39");}
     if(mode=="keys"){AssertEq(plan.PlanSha256,"827311a2287d0e166fe1252f19210965c4f4160566db6368500441c50dc8df6b");}
     if(mode=="dense"){AssertEq(plan.PlanSha256,"99aeead536e92874da75e7fc4db1ca13cd7e5c105a6a8cad4265923103f608ee");}
     if(mode=="retime"){AssertEq(plan.PlanSha256,"ccfcd9f789447ee9202b3be0ef395c7ecf008b9045eda180ed294b9996e98a5c");}

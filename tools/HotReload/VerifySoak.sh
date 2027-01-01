@@ -23,6 +23,21 @@ pause=${OPENSPINE_SOAK_PAUSE-0.2}
 number "$rounds" 6 1200
 number "$cap" 8 4096
 case "$pause" in 0|0.2|0.5|1|2) ;; *) usage;; esac
+measure=${OPENSPINE_SOAK_HEAP-0}
+case "$measure" in
+    0) ;;
+    1) [ "$(uname -s)" = Darwin ] && [ -x /usr/bin/heap ] && [ "$rounds" -ge 16 ] || {
+        echo 'Heap sampling requires macOS heap and at least 16 rounds' >&2; exit 2; } ;;
+    *) usage ;;
+esac
+# A heap budget is opt-in. A zero limit checks for any retained bytes.
+heap_limit=${OPENSPINE_SOAK_HEAP_MAX_KIB-}
+if [ "${OPENSPINE_SOAK_HEAP_MAX_KIB+x}" = x ]; then
+    [ "$measure" = 1 ] || usage
+    case "$heap_limit" in 0) ;; *) number "$heap_limit" 1 9999 ;; esac
+fi
+early=$((rounds/8))
+late=$((rounds-early-2))
 edge=0 probe='' unique=0
 if [ "$#" = 6 ]; then
     [ "$6" = unique ] || usage
@@ -97,6 +112,19 @@ sample() {
             if(r>=0 && n==3) printf "%d %d %d %d\n",r,rss[p[2]],rss[p[1]],rss[p[3]]
         }
     ' >>rss.log
+}
+# Sample settled generations. heap pauses a process briefly. Only use
+# our three child PIDs and keep raw reports in the private scratch root.
+sample_heap() {
+    /usr/bin/heap "$2" >"heap-$1.$round"
+    awk -v label="$1" -v round="$round" '
+        /^All zones: [0-9]+ nodes \([0-9]+ bytes\)$/ {
+            sub(/^\(/,"",$5)
+            print label,round,$3,$5
+            hits++
+        }
+        END {if(hits!=1) exit 1}
+    ' "heap-$1.$round" >>heap.log
 }
 await() {
     tries=0
@@ -205,6 +233,12 @@ while [ "$round" -lt "$rounds" ]; do
     fi
     cmp Pet/Art/Triangle.png Game/Pet.page-0.png
     sample "$round"
+    if [ "$measure" = 1 ] && { [ "$round" = "$early" ] || [ "$round" = "$late" ]; }; then
+        sample_heap writer "$writer"
+        sample_heap Pet "$pet"
+        sample_heap Big "$big"
+        sample -1
+    fi
     if [ $((round%10)) = 0 ] || [ "$round" = "$rounds" ]; then
         echo "Elapsed $(($(date +%s)-start)) s. Round and RSS KiB (writer, Pet, Big) $(tail -n 1 rss.log)"
     fi
@@ -275,6 +309,23 @@ awk -v unique="$unique" -v rounds="$rounds" '
     }' writer.log
 if [ -n "$probe" ]; then art verify; fi
 
+stage=heap
+heap_status=0
+if [ "$measure" = 1 ]; then
+    awk -v first="$early" -v last="$late" -v limit="$heap_limit" '
+        $2==first {objects[$1]=$3; bytes[$1]=$4; next}
+        $2==last && ($1 in bytes) {
+            printf "%s heap rounds %d..%d, %.0f -> %.0f bytes, %+.0f allocations, %+.2f KiB/round.\n",$1,first,last,bytes[$1],$4,$3-objects[$1],($4-bytes[$1])/(last-first)/1024
+            if(length(limit) && $4-bytes[$1] > (last-first)*1024*limit) {
+                printf "%s exceeds live heap budget of %d KiB/round.\n",$1,limit >"/dev/stderr"
+                bad=1
+            }
+            delete bytes[$1]
+            count++
+        }
+        END {if(count!=3 || bad) exit 1}
+    ' heap.log || heap_status=1
+fi
 stage=rss
 awk -v rounds="$rounds" '
     BEGIN {w=int(rounds/3); name[2]="writer"; name[3]="Pet"; name[4]="Big"}
@@ -301,3 +352,7 @@ awk -v rounds="$rounds" '
         if(NR!=rounds+1 || bad) exit 1
     }' rss.log
 echo "All streams passed the sampled RSS gate (16 MiB per stream)."
+if [ "$heap_status" != 0 ]; then
+    stage=heap
+    exit 1
+fi

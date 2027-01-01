@@ -32,7 +32,7 @@ OPENSPINE_SOAK_PAUSE=1 sh tools/HotReload/VerifySoak.sh "$cli" "$reader" 300
 ```sh
 "$OPENSPINE_WANG" build tests/HotArtProbe.wang -o "$bin/art"
 sh tools/HotReload/VerifySoak.sh "$cli" "$reader" 30 "$bin/art/openspine" 4096
-OPENSPINE_SOAK_PAUSE=1 sh tools/HotReload/VerifySoak.sh "$cli" "$reader" 128 "$bin/art/openspine" 8192 unique
+OPENSPINE_SOAK_HEAP=1 OPENSPINE_SOAK_PAUSE=0 sh tools/HotReload/VerifySoak.sh "$cli" "$reader" 128 "$bin/art/openspine" 8192 unique
 ```
 
 | 参数 | 默认值 | 范围 |
@@ -42,8 +42,21 @@ OPENSPINE_SOAK_PAUSE=1 sh tools/HotReload/VerifySoak.sh "$cli" "$reader" 128 "$b
 | 第六个位置参数 | 省略 | `unique` 每轮大页对应不同内容，须指定原画探针与边长，轮数为 16、64、96 或 128 |
 | `OPENSPINE_SOAK_PAUSE`，换图间隔秒数 | 0.2 | 0、0.2、0.5、1、2 |
 | `OPENSPINE_SOAK_RSS_MIB`，每个进程采样上限 | 2048 | 8 至 4096 MiB |
+| `OPENSPINE_SOAK_HEAP`，采集存活堆 | 0 | 1 需要 macOS 的 `/usr/bin/heap`，至少 16 轮 |
+| `OPENSPINE_SOAK_HEAP_MAX_KIB`，每进程每轮平均堆净增上限 | 未设置 | 设为 0 至 9999 的整数时必须开启堆采样 |
 
 脚本在 `build` 下独立建目录，运行 Wang 原生程序时使用 `PATH=/nonexistent`。图像制作、编解码、合图和引擎采样都由 Wang 执行。脚本只调度进程、原子替换测试输入、对比原始字节与摘要、检查日志和采样 RSS。单次等待最多轮询 1200 次，每次休眠 50 毫秒。成功、错误或手动中断都只停止此次启动的进程并清理本次工作目录。
+
+### 区分堆增长与 RSS
+
+开启堆采样后，脚本在三份订阅确认该代数据后短暂停顿，分别检查自己创建的三个 PID。首次取整为总轮数除以 8，末次为总轮数减首次轮号再减 2。读取 macOS `heap` 的 `All zones` 总字节数，两次差值除以轮数差和 1024 得到 KiB/轮。另行报告存活分配数的净变化。采样可能影响计时，进程本身也可能保留合法的缓存。不能把所有增加都归因于不可达对象，也不能从 RSS 下降推断已释放全部临时值。
+
+默认启用采样只报告结果。指定上限时，任一进程超限会让脚本返回失败。以下是用于复现残余增长的严格检查。本轮小图 16 次换图在零增长要求下按预期失败。省略上限或使用非零上限都不代表已实现零增长。
+
+```sh
+OPENSPINE_SOAK_HEAP=1 OPENSPINE_SOAK_HEAP_MAX_KIB=0 OPENSPINE_SOAK_PAUSE=0 \
+  sh tools/HotReload/VerifySoak.sh "$cli" "$reader" 16
+```
 
 ## 如何判定
 
@@ -73,6 +86,26 @@ sh tools/HotReload/VerifyWindow.sh "$cli" "$reader" "$bin/art/openspine" 8192 12
 - 两个进程的 PID 全程不变。任一进程在这 N+1 代的采样峰值比首次高出 128 MiB 以上即失败。另列预热后正向差值和相邻两段均值差。双工程长测另有 16 MiB 的均值差上限。
 
 ## 当前锁定版本实测
+
+macOS ARM64，显式 `CWANG=0`，使用 [Wang cb2f14a7](AgentGuide.md#工具链和锁)、WangImage `b4a34153` 和 BlackEngine-Spine2D `c7a61577`。运行时 `PATH=/nonexistent`。两组都将四张实绘原画与 252×252 贴片合成 8192 方页，按下列间隔更新 128 次。每组固定三个进程。1 秒间隔组期间并行执行了另一个隔离目录中的故障恢复测试。Big 核验 129 份不同的大页，126 次复用非活动 PNG 缓冲。Pet 的 JSON 和二进制各核验 130 代，在大图首发前已收到第一次换图。每代比较摘要，最后逐像素复核五个区域和两圈挤出边。以下计时不包含 GPU 上传和屏幕呈现。连续替换三张完整原画的测试另见[整图探针](HotArtProbe.md#完整原画轮换)。
+
+| 间隔 | 128 轮耗时 | 大页发布均值 / 最慢 | Big 读取与姿势采样均值 | Pet JSON / 二进制均值 |
+| --- | ---: | ---: | ---: | ---: |
+| 0 秒 | 45 秒 | 90.97 / 106.48 ms | 55.85 ms | 0.30 / 0.19 ms |
+| 1 秒 | 177 秒 | 98.07 / 108.87 ms | 57.04 ms | 0.30 / 0.19 ms |
+
+| 间隔、进程 | 16 至 110 轮堆净增 KiB/轮 | 存活分配数变化 | 首次 / 峰值 / 末次 RSS MiB | 后两个 42 轮窗口均值差 MiB |
+| --- | ---: | ---: | ---: | ---: |
+| 0 秒，发布器 | +80.29 | +159964 | 339.27 / 439.95 / 439.95 | +4.45 |
+| 0 秒，Pet | +4.19 | +9396 | 5.75 / 6.44 / 6.44 | +0.18 |
+| 0 秒，Big | +11.62 | +12528 | 686.06 / 729.81 / 729.81 | +1.02 |
+| 1 秒，发布器 | +105.71 | +236292 | 338.94 / 443.88 / 443.88 | −4.97 |
+| 1 秒，Pet | +5.14 | +12276 | 5.73 / 6.91 / 6.91 | +0.43 |
+| 1 秒，Big | +12.10 | +13966 | 686.05 / 730.92 / 730.92 | +1.63 |
+
+快速组发布器堆从 383,776,208 增至 391,504,480 字节。与下方旧版同口径的约 247 KiB/轮相比，净增量减少约 67.5%。仍有 159,964 个净新增分配，平均每个约 48 字节。两组均低于 16 MiB 的 RSS 窗口差门限，均有持续的堆增长。发布器、引擎采样和原生临时对象还须继续分开追踪。只比较前后两次堆大小无法证明进程可以无限运行。
+
+## 前一版双工程记录
 
 macOS ARM64，显式 `CWANG=0`，[Wang 73eba6d0](AgentGuide.md#工具链和锁)，WangImage `59bf5977`，BlackEngine-Spine2D `c7a61577`。运行时使用 `PATH=/nonexistent`。单工程 8192 顺序换图通过 129 代，备用 PNG 缓冲复用 126 次。完整大原画轮换另见[整图探针](HotArtProbe.md#完整原画轮换)。
 

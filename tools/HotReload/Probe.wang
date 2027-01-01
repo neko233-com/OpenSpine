@@ -94,14 +94,25 @@ fn CheckPages(source:string){
     const w=Watcher.Open("Art","bytes","Flap");
     const x=Initial(w);Assert(x>0.0);AssertEq(w.Pages.Len(),2);
     CheckTexture(w,0xff0000);w.Current[0].repeat=false;
+    // Neither the reusable read window nor a rejected cached receipt
+    // may change Last. A corrupt size must not change the next read.
+    const marker="Art.openspine-hot.json";const original=Sys.FsReadByteBuf(marker);
+    for invalid in [b"",original.Slice(0,original.Len()-1),Bytes.New(32769)]{
+        Overwrite(marker,invalid);Assert(!w.Poll()&&w.Error.Contains("commit marker"));
+        AssertEq(w.MarkerAgeMs(),-1);AssertEq(w.Last,original);AssertEq(w.Generation,1);
+        Overwrite(marker,original);Assert(!w.Poll()&&w.Error=="");AssertEq(w.Last,original);
+    }
+    for i in 0..64{Assert(!w.Poll()&&w.Error=="");}
     CommitPages(base,atlas,green.Data,green.Data);
     Overwrite("Art.page-1.png",red.Data);
     Assert(!w.Poll()&&w.Error.Contains("PNG"));AssertEq(w.Generation,1);CheckTexture(w,0xff0000);
+    AssertEq(w.Last,original);AssertEq(w.Pages[0].Hash,Sha(red.Data));
     Overwrite("Art.page-1.png",green.Data);
     Overwrite("Art.atlas",b"broken");
     Assert(!w.Poll()&&w.Error.Contains("atlas"));AssertEq(w.Generation,1);
     CommitPages(base,atlas,green.Data,green.Data);
     Assert(w.Poll()&&w.TexturesOnly);AssertEq(w.Generation,2);Assert(!w.Current[0].repeat);
+    AssertEq(w.Last,Sys.FsReadByteBuf(marker));AssertEq(w.Pages[0].Hash,Sha(green.Data));
     Assert(Math.Abs(w.Current[0].time-0.5)<0.00001);CheckTexture(w,0x00ff00);
     // Replacing the on-disk page cannot change the in-memory snapshot.
     Overwrite("Art.page-0.png",red.Data);CheckTexture(w,0x00ff00);

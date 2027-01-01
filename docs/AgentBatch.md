@@ -136,6 +136,11 @@ whole project after each change when the batch fits the limits below.
 
 - Create, update and rename bones with `add-bone`, `set-bone`, `rename-bone`
   and `rename-bone-guid`.
+- Move or rotate a rigid setup using `move-bone-world` or
+  `rotate-bone-world`. Each step checks the current parent GUID, animation
+  on the target and its ancestors, and the latest setup pose. If the
+  operation should precede animation of that chain, put it before the
+  first key on the chain.
 - Create or update clips with `add-clip` and `set-clip`.
 - Edit keys and interpolation with `set-key`, `set-step`, `move-key`,
   `remove-key`, `set-curve` and `remove-curve`.
@@ -147,12 +152,13 @@ remove a key before adding its replacement. Updating or moving a key
 preserves existing step bits. A new key starts with mask 0. Changing a
 mask requires an existing key. After a bone rename use its new identity.
 
-For independent tracks, the planner checks target identity, occupied
-times, duration, value bounds and key count without rescanning unrelated
-geometry. Bone, clip and curve operations use the editor's transformations
-and run the full validator after each change. This also covers moving or
-removing curved keys, plus transform changes in rigs with IK, scale or
-shear. Remove incompatible curves before changing adjacency or step masks.
+The planner validates only the affected fields when the edit is independent.
+For instance, extending a clip preserves all its key times. Shortening one
+requires checking every timeline, including attachment and event keys.
+The full validator also runs on potential conflicts with sampled endpoints,
+curve adjacency, stepped channels, IK and affine bounds. Move or remove
+curved keys only after resolving incompatible curves. An invalid intermediate
+edit keeps the original error and operation index and discards the candidate.
 
 For each remaining operation the planner reserves 256 bytes and two lines,
 enough for a bone and its GUID. It also allows two bytes per key if the
@@ -161,11 +167,29 @@ limits it keeps full per-operation SPX round trips. Other operations break
 the run and trigger a fresh budget check before the next eligible edit.
 Every accepted plan passes final encoding, decoding and review digest checks.
 
+### Mixed edit measurements
+
 [BatchTimingProbe](../tests/BatchTimingProbe.wang) builds synthetic projects
-with 259 keys. The mixed tests use the same 19,702-byte project and pin the
-plan hashes from `6e53c8d`. Each runs 16 groups of four operations.
+with 259 keys. Each mixed case runs 16 groups of four operations.
 `setup` edits a bone, clip duration, key and rotation curve. `author` creates
-a bone, clip and key, then sets the new key's step mask.
+a bone, clip and key, then sets the new key's step mask. Both use a
+19,702-byte SPX and retain their original plan hashes from `6e53c8d`.
+`world` enables persistent GUIDs on the same rig (20,396 bytes). It moves
+and rotates the root, edits a wing key and sets its step mask. Its digest
+was captured with the planner at `bdc56b7`.
+
+| Probe | Plan at `bdc56b7` | Current plan | Previous peak RSS | Current peak RSS |
+| --- | ---: | ---: | ---: | ---: |
+| `world` | 172.66 ms | 6.00 ms | 247.92 MB | 22.50 MB |
+| `setup` | 10.33 ms | 6.23 ms | 13.70 MB | 12.37 MB |
+| `author` | 7.63 ms | 5.86 ms | 12.22 MB | 12.09 MB |
+
+These are medians of five alternating runs per version on macOS ARM64
+with Wang `73eba6d0` and `CWANG=0`. Only `Batch.Plan` is timed. Peak RSS
+includes startup and fixture creation. Disk publication and editor refresh
+are outside the probe. All six cases matched their expected plan digests.
+
+### Earlier measurements
 
 | Probe | Plan at `6e53c8d` | Mixed edits | Previous peak RSS | Mixed peak RSS |
 | --- | ---: | ---: | ---: | ---: |
@@ -206,7 +230,7 @@ mkdir -p build
 work=$(mktemp -d "$PWD/build/key-plan.XXXXXXXX")
 trap 'rm -r -- "$work"' EXIT
 wang build tests/BatchTimingProbe.wang -o "$work/probe"
-for mode in setup author keys dense retime; do
+for mode in setup author world keys dense retime; do
     PATH=/nonexistent /usr/bin/time -l "$work/probe/openspine" "$mode"
 done
 ```

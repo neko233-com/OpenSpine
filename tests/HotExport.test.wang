@@ -1,3 +1,4 @@
+import Image;
 import FileSystem;
 import "../src/HotExport.wang" as Hot;
 import "../runtime/src/Project.wang" as P;
@@ -45,4 +46,72 @@ fn LiveRevisionWinsUntilNextDiskChange(){
     Save(path,Rig(43.0));Assert(watch.Tick(2200000).Contains(r#""changed":1"#));
     Assert(Sys.FsReadByteBuf(dir+"/Actor.json")!=published);
     Assert(Hot.WatchAll([path,path],100)!="");Assert(Hot.WatchAll([path],0)!="");Clear(dir);
+}
+fn Paint(file:string,color:string)->bytes{
+    const image=Image.EncodePngRgba8(Crypto.HexDecodeBytes(color),1,1,1,2048);
+    Assert(image.Ok);
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufAtomic(file,image.Data),"ok")));
+    return image.Data;
+}
+@Test
+fn DiskPaintReuseKeepsCanonicalReceiptsAndRejectsForeignMarker(){
+    const dir=FileSystem.temp_dir("hot-receipt");
+    const path=dir+"/Hero.spx";const art=dir+"/Eyes.png";const stem=dir+"/Hero art";
+    const marker=stem+".openspine-hot.json";const page=stem+".page-0.png";
+    const model=P.NewSample();
+    model.Slots.Push(new P.RegionSlot{Id:"Eyes",Name:"Eyes",BoneIndex:1,AssetPath:"Eyes.png",
+        X:0.0,Y:0.0,Rotation:0.0,Width:1.0,Height:1.0});
+    AssertEq(P.Save(model,path),"");Paint(art,"01234567");
+    AssertEq(Hot.Configure(path,["assets","both","Hero art"]).Error,"");
+    const watch=Hot.NewWatch(path);watch.Background=true;
+    Assert(watch.Tick(0).Contains(r#""pageWrites":1"#));
+    const jsonData=Sys.FsReadByteBuf(stem+".json");const binary=Sys.FsReadByteBuf(stem+".bytes");
+    for color in ["abcdef00","98765432","01234567","abcdef00"]{
+        const bytes=Paint(art,color);const update=watch.Tick(50000);
+        Assert(update.Contains(r#""skeletonReused":true"#)&&update.Contains(r#""revisionReused":false"#));
+        const report=Json.Stringify(Json.Get(Json.Parse(update),"result"));
+        Assert(update.Contains(report));AssertEq(Sys.FsReadByteBuf(page),bytes);
+        const record=Sys.FsReadByteBuf(marker).AsString();
+        AssertEq(Json.Stringify(Json.Parse(record)),record);
+        AssertEq(Sys.FsReadByteBuf(stem+".json"),jsonData);
+        AssertEq(Sys.FsReadByteBuf(stem+".bytes"),binary);
+    }
+    AssertEq(watch.Tick(1100000),"");
+    const committed=Sys.FsReadByteBuf(marker).AsString();
+    const spoof=committed.Replace("Hero.spx","Fake.spx");Assert(spoof!=committed);
+    Save(marker,spoof);const prior=Sys.FsReadByteBuf(page);const fresh=Paint(art,"f00f00ff");
+    Assert(watch.Tick(1200000).Contains("unmanaged or changed export marker"));
+    AssertEq(Sys.FsReadByteBuf(page),prior);AssertEq(Sys.FsReadByteBuf(marker).AsString(),spoof);
+    Save(marker,committed);Assert(watch.Tick(3000000).Contains(r#""pageWrites":1"#));
+    AssertEq(Sys.FsReadByteBuf(page),fresh);
+    AssertEq(Hot.Configure(path,["assets","json","Hero art"]).Error,"");
+    Assert(watch.Tick(3100000).Contains(r#""changed":1"#));
+    Assert(!Json.AsBool(Json.Get(Json.Parse(Sys.FsReadByteBuf(marker).AsString()),"binaryEnabled")));
+    AssertEq(Sys.FsReadByteBuf(stem+".bytes"),binary);
+    AssertEq(Hot.Configure(path,["assets","both","Hero art"]).Error,"");
+    Assert(watch.Tick(3200000).Contains(r#""changed":1"#));
+    Assert(Json.AsBool(Json.Get(Json.Parse(Sys.FsReadByteBuf(marker).AsString()),"binaryEnabled")));
+    AssertEq(Sys.FsReadByteBuf(stem+".bytes"),binary);Clear(dir);
+}
+
+@Test
+fn WatchRebindsIdenticalProjectsToTheirOwnDirectory(){
+    const dir=FileSystem.temp_dir("watch-rebind");
+    const a=dir+"/Left/Rig.spx";const b=dir+"/Right/Rig.spx";
+    const text=Rig(44.0);
+    for name in ["Left","Right"]{
+        const base=dir+"/"+name;FileSystem.mkdir_all(base);
+        const path=base+"/Rig.spx";Save(path,text);
+        AssertEq(Hot.Configure(path,["both","Actor"]).Error,"");
+    }
+    AssertEq(Sys.FsReadByteBuf(a+".export.json"),Sys.FsReadByteBuf(b+".export.json"));
+    const watch=Hot.NewWatch(a);watch.Background=true;
+    Assert(watch.Tick(0).Contains(r#""changed":1"#));
+    const left=Sys.FsReadByteBuf(dir+"/Left/Actor.openspine-hot.json");
+    watch.Path=b;
+    Assert(watch.Tick(50000).Contains(r#""changed":1"#));
+    Assert(Sys.FsReadByteBuf(dir+"/Right/Actor.openspine-hot.json").AsString().Contains("Right/Rig.spx"));
+    AssertEq(Sys.FsReadByteBuf(dir+"/Left/Actor.openspine-hot.json"),left);
+    AssertEq(watch.Tick(100000),"");
+    Clear(dir);
 }

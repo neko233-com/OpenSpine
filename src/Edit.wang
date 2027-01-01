@@ -59,12 +59,61 @@ pub class EditCandidate {
         self.Model = checked.Value;
         return "";
     }
+    // Each private setup edit starts from an already valid model. A local
+    // proof covers only the affected invariants. Any doubt (including an
+    // invalid intermediate value) uses the ordinary validator and its exact
+    // first failure. Public editor calls keep the full checked round trip.
+    fn CheckBone(index:int32)->string{
+        if(!self.PrivateBatch){return "";}
+        const m=self.Model;const b=m.Bones[index];
+        if(m.Bones.Len()>256||!Project.ValidName(b.Name)||b.Parent< -1||b.Parent>=index||
+           !Project.ValidNumber(b.X)||!Project.ValidNumber(b.Y)||!Project.ValidNumber(b.Rotation)||
+           !Project.ValidNumber(b.Length)||b.Length<0.0||m.Ik.Len()>0||Project.HasAffine(m)){
+            return Project.Validate(m);
+        }
+        for i in 0..m.Bones.Len(){
+            if(i!=index&&m.Bones[i].Name==b.Name){return Project.Validate(m);}
+        }
+        // Appends generate and collision-check the new GUID before writing.
+        // Existing indices, vertex bindings and all clip tracks stay fixed.
+        return "";
+    }
+    fn CheckClip(index:int32,previous:float64)->string{
+        if(!self.PrivateBatch){return "";}
+        const m=self.Model;const clip=m.Clips[index];
+        // Only a shorter duration can invalidate keys on other timelines.
+        if(m.Clips.Len()>32||!Project.ValidName(clip.Name)||!Project.ValidNumber(clip.Duration)||
+           clip.Duration<=0.0||clip.Duration<previous){return Project.Validate(m);}
+        for i in 0..m.Clips.Len(){
+            if(i!=index&&m.Clips[i].Name==clip.Name){return Project.Validate(m);}
+        }
+        return "";
+    }
+    fn CheckCurve(c:Project.Curve)->string{
+        if(!self.PrivateBatch){return "";}
+        // SetCurve already resolved exact adjacent keys and replaced the
+        // matching channel, if present. This edit has no sampled payload.
+        const m=self.Model;
+        if(m.Curves.Len()>4096||c.Channel<0||c.Channel>2||
+           !Project.ValidNumber(c.X1)||!Project.ValidNumber(c.Y1)||!Project.ValidNumber(c.X2)||
+           !Project.ValidNumber(c.Y2)||c.X1<0.0||c.X2<c.X1||c.X2>1.0||
+           (c.Channel!=2&&(m.Ik.Len()>0||Project.HasAffine(m)))){return Project.Validate(m);}
+        const keys=m.Clips[c.ClipIndex].Keys;
+        for i in 0..keys.Len(){
+            const k=keys[i];
+            if(k.BoneIndex==c.BoneIndex&&k.Time==c.Start){
+                if(k.StepMask!=0){return Project.Validate(m);}
+                return "";
+            }
+        }
+        return Project.Validate(m);
+    }
     fn AddBone(name: string, parent: int32, x: float64, y: float64, rotation: float64, length: float64) -> string {
         const issue=self.Prepare();if(issue!=""){return issue;}
         var m=self.Model;
         if(m.BoneGuidSeed!=""){const guid=Project.GenerateBoneGuid(m.BoneGuidSeed,m.BoneGuidNext,name);if(!Project.CanonicalGuid(guid)||Project.FindBoneGuid(m,guid)>=0){return "bone GUID creation exhausted or collision";}m.BoneGuids.Push(guid);m.BoneGuidNext+=1;}
         m.Bones.Push(new Project.Bone { Name: name.AsBytes().AsString(), Parent: parent, X: x, Y: y, Rotation: rotation, Length: length });
-        return "";
+        return self.CheckBone(m.Bones.Len()-1);
     }
     fn SetBone(index: int32, name: string, parent: int32, x: float64, y: float64, rotation: float64, length: float64) -> string {
         const issue=self.Prepare();if(issue!=""){return issue;}
@@ -72,7 +121,25 @@ pub class EditCandidate {
         if (index < 0 || index >= m.Bones.Len()) { return "unknown bone"; }
         var b = m.Bones[index];
         b.Name = name.AsBytes().AsString(); b.Parent = parent; b.X = x; b.Y = y; b.Rotation = rotation; b.Length = length;
-        return "";
+        return self.CheckBone(index);
+    }
+    fn MoveBoneWorld(guid:string,expectedParent:string,wx:float64,wy:float64)->string{
+        const m=self.Model;
+        const guard=MoveBoneWorldGuard(m,guid,expectedParent);if(guard!=""){return guard;}
+        if(!FiniteWorld(wx)||!FiniteWorld(wy)||Math.Abs(wx)>1000000.0||Math.Abs(wy)>1000000.0){return "invalid world position";}
+        const at=Project.FindBoneGuid(m,guid);const b=m.Bones[at];const poses=Project.Evaluate(m,-1,0.0);if(poses.Len()!=m.Bones.Len()){return "invalid setup pose";}
+        if(wx==poses[at].X&&wy==poses[at].Y){return "unchanged world position";}
+        var x=wx;var y=wy;if(b.Parent>=0){const parent=poses[b.Parent];const a=parent.Rotation*0.017453292519943295;const dx=wx-parent.X;const dy=wy-parent.Y;x=dx*Math.Cos(a)+dy*Math.Sin(a);y=-dx*Math.Sin(a)+dy*Math.Cos(a);}
+        return self.SetBone(at,b.Name,b.Parent,x,y,b.Rotation,b.Length);
+    }
+    fn RotateBoneWorld(guid:string,expectedParent:string,rotation:float64)->string{
+        const m=self.Model;
+        const guard=MoveBoneWorldGuard(m,guid,expectedParent);if(guard!=""){return guard;}
+        if(!FiniteWorld(rotation)||Math.Abs(rotation)>1000000.0){return "invalid world rotation";}
+        const at=Project.FindBoneGuid(m,guid);const b=m.Bones[at];const poses=Project.Evaluate(m,-1,0.0);if(poses.Len()!=m.Bones.Len()){return "invalid setup pose";}
+        if(rotation==poses[at].Rotation){return "unchanged world rotation";}
+        var local=rotation;if(b.Parent>=0){local-=poses[b.Parent].Rotation;}
+        return self.SetBone(at,b.Name,b.Parent,b.X,b.Y,local,b.Length);
     }
     fn RenameBoneGuid(guid:string, expected:string, name:string) -> string {
         const at=Project.FindBoneGuid(self.Model,guid);if(at<0||self.Model.Bones[at].Name!=expected||expected==name){return "stale bone GUID/name or unchanged rename";}
@@ -82,28 +149,31 @@ pub class EditCandidate {
         const issue=self.Prepare();if(issue!=""){return issue;}
         var m=self.Model;
         m.Clips.Push(new Project.Clip { Name: name.AsBytes().AsString(), Duration: duration, Keys: [] });
-        return "";
+        return self.CheckClip(m.Clips.Len()-1,0.0);
     }
     fn SetClip(index: int32, name: string, duration: float64) -> string {
         const issue=self.Prepare();if(issue!=""){return issue;}
         var m=self.Model;
         if (index < 0 || index >= m.Clips.Len()) { return "unknown clip"; }
+        const previous=m.Clips[index].Duration;
         m.Clips[index].Name = name.AsBytes().AsString();
         m.Clips[index].Duration = duration;
-        return "";
+        return self.CheckClip(index,previous);
     }
     fn SetCurve(clip:int32, bone:int32, start:float64, channel:int32, x1:float64, y1:float64, x2:float64, y2:float64) -> string {
         const issue=self.Prepare();if(issue!=""){return issue;}
         var m=self.Model;
         const end=Project.NextKeyTime(m,clip,bone,start);if(end<0.0){return "curve requires next selected-bone key";}
         const curve=new Project.Curve{ClipIndex:clip,BoneIndex:bone,Start:start,End:end,Channel:channel,X1:x1,Y1:y1,X2:x2,Y2:y2,Source:[]};
-        const index=Project.CurveIndex(m,clip,bone,start,channel);
-        if(index<0){m.Curves.Push(curve);}else{m.Curves[index]=curve;}return "";
+        var index=Project.CurveIndex(m,clip,bone,start,channel);
+        if(index<0){index=m.Curves.Len();m.Curves.Push(curve);}else{m.Curves[index]=curve;}
+        return self.CheckCurve(m.Curves[index]);
     }
     fn RemoveCurve(clip:int32, bone:int32, start:float64, channel:int32) -> string {
         const issue=self.Prepare();if(issue!=""){return issue;}
         var m=self.Model;
         const index=Project.CurveIndex(m,clip,bone,start,channel);if(index<0){return "unknown cubic curve";}
+        // Removing a curve can only loosen step, IK and affine constraints.
         m.Curves.Remove(index);
         return "";
     }
@@ -1374,8 +1444,28 @@ pub fn BoneParentGuid(m:Project.Model,bone:int32)->string{
 fn AncestorOrSelf(m:Project.Model,ancestor:int32,bone:int32)->bool{
     var at=bone;for i in 0..m.Bones.Len()+1{if(at<0||at>=m.Bones.Len()){return false;}if(at==ancestor){return true;}at=m.Bones[at].Parent;}return false;
 }
-fn AnimatedAncestry(m:Project.Model,animated:Map<int32,bool>,bone:int32)->bool{
-    var at=bone;for i in 0..m.Bones.Len()+1{if(at<0||at>=m.Bones.Len()){return false;}if(animated.Has(at)){return true;}at=m.Bones[at].Parent;}return true;
+fn AnimatedAncestry(m:Project.Model,bone:int32,other:int32)->bool{
+    // A valid setup has at most 256 bones. Mark the protected chains,
+    // then inspect keys once without inserting their IDs into a map.
+    const n=m.Bones.Len();if(n>256){return true;}
+    const ancestors=Bytes.New(n);
+    for chain in 0..2{
+        var at=bone;if(chain==1){at=other;}
+        for depth in 0..n+1{
+            if(at<0||at>=n){break;}
+            if(depth==n){return true;}
+            ancestors[at]=1;
+            at=m.Bones[at].Parent;
+        }
+    }
+    for i in 0..m.Clips.Len(){
+        const keys=m.Clips[i].Keys;
+        for j in 0..keys.Len(){
+            const at=keys[j].BoneIndex;
+            if(at>=0&&at<n&&ancestors[at]!=0){return true;}
+        }
+    }
+    return false;
 }
 pub fn ReparentWorldGuard(m:Project.Model,guid:string,expectedParent:string,newParent:string)->string{
     const bone=Project.FindBoneGuid(m,guid);if(bone<0){return "world reparent requires an existing persistent bone GUID";}
@@ -1385,9 +1475,7 @@ pub fn ReparentWorldGuard(m:Project.Model,guid:string,expectedParent:string,newP
     if(parent>=0&&AncestorOrSelf(m,bone,parent)){return "cannot parent a bone to itself or its subtree";}
     if(Project.HasAffine(m)){return "world reparent currently requires a rigid setup and animation model";}
     if(m.Ik.Len()>0){return "world reparent currently refuses IK-constrained models";}
-    var animated:Map<int32,bool> = Map.New();
-    for i in 0..m.Clips.Len(){for j in 0..m.Clips[i].Keys.Len(){animated.Set(m.Clips[i].Keys[j].BoneIndex,true);}}
-    if(AnimatedAncestry(m,animated,bone)||(parent>=0&&AnimatedAncestry(m,animated,parent))){return "world reparent refuses animated moved bone or old/new ancestor";}
+    if(AnimatedAncestry(m,bone,parent)){return "world reparent refuses animated moved bone or old/new ancestor";}
     return "";
 }
 fn NearWorldReparent(a:float64,b:float64)->bool{
@@ -1442,24 +1530,17 @@ pub fn MoveBoneWorldGuard(m:Project.Model,guid:string,expectedParent:string)->st
        m.PhysicsConstraints.Len()>0||m.ConstraintsRaw!=""||m.ExtraAnimationsRaw!=""){
         return "world transforms require rigid unconstrained setup and known animation tracks";
     }
-    var animated:Map<int32,bool> = Map.New();for i in 0..m.Clips.Len(){for j in 0..m.Clips[i].Keys.Len(){animated.Set(m.Clips[i].Keys[j].BoneIndex,true);}}
-    if(AnimatedAncestry(m,animated,bone)){return "world move refuses animated moved bone or ancestor";}
+    if(AnimatedAncestry(m,bone,-1)){return "world move refuses animated moved bone or ancestor";}
     return "";
 }
 pub fn MoveBoneWorld(m:Project.Model,guid:string,expectedParent:string,wx:float64,wy:float64)->EditResult{
-    const guard=MoveBoneWorldGuard(m,guid,expectedParent);if(guard!=""){return Failure(guard);}
-    if(!FiniteWorld(wx)||!FiniteWorld(wy)||Math.Abs(wx)>1000000.0||Math.Abs(wy)>1000000.0){return Failure("invalid world position");}
-    const at=Project.FindBoneGuid(m,guid);const b=m.Bones[at];const poses=Project.Evaluate(m,-1,0.0);if(poses.Len()!=m.Bones.Len()){return Failure("invalid setup pose");}
-    if(wx==poses[at].X&&wy==poses[at].Y){return Failure("unchanged world position");}
-    var x=wx;var y=wy;if(b.Parent>=0){const parent=poses[b.Parent];const a=parent.Rotation*0.017453292519943295;const dx=wx-parent.X;const dy=wy-parent.Y;x=dx*Math.Cos(a)+dy*Math.Sin(a);y=-dx*Math.Sin(a)+dy*Math.Cos(a);}
-    return SetBone(m,at,b.Name,b.Parent,x,y,b.Rotation,b.Length);
+    const candidate=new EditCandidate{Model:m,PrivateBatch:false};
+    const issue=candidate.MoveBoneWorld(guid,expectedParent,wx,wy);
+    return candidate.CheckedResult(issue);
 }
 
 pub fn RotateBoneWorld(m:Project.Model,guid:string,expectedParent:string,rotation:float64)->EditResult{
-    const guard=MoveBoneWorldGuard(m,guid,expectedParent);if(guard!=""){return Failure(guard);}
-    if(!FiniteWorld(rotation)||Math.Abs(rotation)>1000000.0){return Failure("invalid world rotation");}
-    const at=Project.FindBoneGuid(m,guid);const b=m.Bones[at];const poses=Project.Evaluate(m,-1,0.0);if(poses.Len()!=m.Bones.Len()){return Failure("invalid setup pose");}
-    if(rotation==poses[at].Rotation){return Failure("unchanged world rotation");}
-    var local=rotation;if(b.Parent>=0){local-=poses[b.Parent].Rotation;}
-    return SetBone(m,at,b.Name,b.Parent,b.X,b.Y,local,b.Length);
+    const candidate=new EditCandidate{Model:m,PrivateBatch:false};
+    const issue=candidate.RotateBoneWorld(guid,expectedParent,rotation);
+    return candidate.CheckedResult(issue);
 }
