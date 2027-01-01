@@ -4,7 +4,7 @@
 set -eu
 export CWANG=0 LC_ALL=C OPENSPINE_PACK_TRACE=1
 usage() {
-    echo 'sh tools/HotReload/VerifySoak.sh OPENSPINE_CLI RELAY [ROUNDS [HOT_ART_PROBE 4096|8192]]' >&2
+    echo 'sh tools/HotReload/VerifySoak.sh OPENSPINE_CLI RELAY [ROUNDS [HOT_ART_PROBE 4096|8192 [unique]]]' >&2
     exit 2
 }
 absolute() {
@@ -14,7 +14,7 @@ number() {
     case "$1" in ''|0*|*[!0-9]*|?????*) usage;; esac
     [ "$1" -ge "$2" ] && [ "$1" -le "$3" ] || usage
 }
-case "$#" in 2|3|5) ;; *) usage;; esac
+case "$#" in 2|3|5|6) ;; *) usage;; esac
 cli=$(absolute "$1")
 relay=$(absolute "$2")
 rounds=${3-60}
@@ -23,8 +23,12 @@ pause=${OPENSPINE_SOAK_PAUSE-0.2}
 number "$rounds" 6 1200
 number "$cap" 8 4096
 case "$pause" in 0|0.2|0.5|1|2) ;; *) usage;; esac
-edge=0 probe=''
-if [ "$#" = 5 ]; then
+edge=0 probe='' unique=0
+if [ "$#" = 6 ]; then
+    [ "$6" = unique ] || usage
+    case "$rounds" in 16|64|96|128) unique=1;; *) usage;; esac
+fi
+if [ "$#" -ge 5 ]; then
     probe=$(absolute "$4")
     edge=$5
     case "$edge" in 4096|8192) ;; *) usage;; esac
@@ -62,7 +66,7 @@ trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 cd "$work"
 run() { PATH=/nonexistent "$cli" "$@" >/dev/null; }
-art() (cd Big && PATH=/nonexistent "$probe" "$edge" "$1")
+art() (cd Big && PATH=/nonexistent "$probe" "$edge" "$@")
 digest() { shasum -a 256 "$1" | awk 'length($1)==64 {print $1; ok=1} END {if(!ok) exit 1}'; }
 fixed() {
     set -- Big/Rig.spx Pet/Rig.spx Big/Packed.atlas Big/Packed.json Big/Packed.bytes \
@@ -127,6 +131,14 @@ if [ -n "$probe" ]; then
     cp "$root/examples/Atelier/Fox.png" "$root/examples/Atelier/Wyrm.png" \
         "$root/examples/Vesper/Portrait.png" "$root/examples/Vesper/Field.png" Big/
     art seed
+    if [ "$unique" = 1 ]; then
+        batch=0
+        while [ $((batch*16)) -lt "$rounds" ]; do
+            art sequence "$batch"
+            batch=$((batch+1))
+        done
+        [ "$(shasum -a 256 Big/Patch.png Big/Paint*.png | awk '{print $1}' | sort -u | wc -l)" -eq $((rounds+1)) ]
+    fi
     bytes=$((4*edge*edge))
 else
     # Same bounded 520x544 atlas as VerifyAsync. Exercise the row codec.
@@ -165,19 +177,28 @@ big=$!
 await both_seen 1 2
 fixed >initial.txt
 initial=$(digest Big/Packed.page-0.png)
+if [ "$unique" = 1 ]; then echo "$initial" >pages.sha; fi
 sample 0
 stage=updates
 start=$(date +%s)
 while [ "$round" -lt "$rounds" ]; do
     round=$((round+1))
     if [ $((round%2)) = 1 ]; then
-        replace Big/Replacement.png Big/Patch.png 202001010102
-        replace "$colors/Color.png" Pet/Art/Triangle.png 202001010101
+        patch=Big/Replacement.png
+        pet_image="$colors/Color.png"
+        big_stamp=202001010102 pet_stamp=202001010101
     else
-        replace Initial.png Big/Patch.png 202001010101
-        replace "$colors/Data.png" Pet/Art/Triangle.png 202001010102
+        patch=Initial.png
+        pet_image="$colors/Data.png"
+        big_stamp=202001010101 pet_stamp=202001010102
     fi
+    if [ "$unique" = 1 ]; then patch="Big/Paint$round.png"; fi
+    replace "$patch" Big/Patch.png "$big_stamp"
+    replace "$pet_image" Pet/Art/Triangle.png "$pet_stamp"
     await both_seen $((round+1)) $((round+2))
+    if [ "$unique" = 1 ]; then
+        digest Big/Packed.page-0.png >>pages.sha
+    fi
     if [ "$round" = 1 ]; then
         alternate=$(digest Big/Packed.page-0.png)
         [ "$initial" != "$alternate" ]
@@ -193,18 +214,22 @@ done
 stage=integrity
 fixed >last.txt
 cmp initial.txt last.txt
-if [ $((round%2)) = 1 ]; then expected=$alternate; else expected=$initial; fi
+if [ "$unique" = 1 ]; then
+    [ "$(sort -u pages.sha | wc -l)" -eq "$((rounds+1))" ]
+    expected=$(tail -n 1 pages.sha)
+elif [ $((round%2)) = 1 ]; then expected=$alternate; else expected=$initial; fi
 [ "$(digest Big/Packed.page-0.png)" = "$expected" ]
 # Validate each accepted generation, not just the last frame. Reports are
 # Wang canonical JSON. The three streams are sequential within each format.
 check_stream() {
-    awk -v stem="$1" -v fmt="$2" -v n="$3" -v a="$4" -v b="$5" -v size="$6" \
+    awk -v unique="$unique" -v stem="$1" -v fmt="$2" -v n="$3" -v a="$4" -v b="$5" -v size="$6" \
         -v source="$(digest "$7")" -v atlas="$(digest "$1.atlas")" -v asset="$(digest "$1.$2")" '
         function text(k,v) {return index($0,"\"" k "\":\"" v "\"")}
         function number(k,v) {return index($0,"\"" k "\":" v ",")}
         text("format",fmt) {
             g++
             page=(g%2?a:b)
+            if(unique && stem=="Big/Packed" && (getline page <"pages.sha")!=1) {bad=1; exit}
             if(!text("stem",stem) || !text("error","") || !number("generation",g) ||
                 !text("sourceSha256",source) || !text("atlasSha256",atlas) ||
                 !text("assetSha256",asset) || !number("decodedBytes",size) ||
@@ -230,7 +255,7 @@ for fmt in json bytes; do
     check_stream Game/Pet "$fmt" $((rounds+2)) "$(digest "$colors/Color.png")" \
         "$(digest "$colors/Data.png")" 65536 Pet/Rig.spx pet.log
 done
-awk -v rounds="$rounds" '
+awk -v unique="$unique" -v rounds="$rounds" '
     /"ok":false/ {bad=1}
     /"project":"Big\/Rig.spx"/ && /"phase":"pack-start"/ {split($0,t,"\"timeUs\":"); start=t[2]+0}
     /"project":"Big\/Rig.spx"/ && /"ok":true/ && /"pageWrites":1,/ {
@@ -238,11 +263,14 @@ awk -v rounds="$rounds" '
         if(us<=0) bad=1
         if(changes++) {
             if(!/"atlasWrites":0,/ || !/"skeletonWrites":0,/) bad=1
+            if(unique && (!/"packedPagePatches":1,/ || !/"packedSourceDecodes":1,/ || !/"revisionReused":false/)) bad=1
+            if(/"packedBufferReuses":1,/) reused++
             total+=us; if(us>peak) peak=us
         }
     }
     END {
-        if(bad || changes!=rounds+1) exit 1
+        if(unique) printf "%d distinct pages, %d reused inactive PNG buffers.\n",changes,reused
+        if(bad || changes!=rounds+1 || (unique && reused<rounds-2)) exit 1
         printf "Big publishes mean %.2f ms, max %.2f ms across %d page replacements.\n",total/rounds/1000,peak/1000,rounds
     }' writer.log
 if [ -n "$probe" ]; then art verify; fi

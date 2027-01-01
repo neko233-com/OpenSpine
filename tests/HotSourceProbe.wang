@@ -1,0 +1,43 @@
+// Optional native stress probe. Only run inside a disposable private
+// directory containing the three full 4092 x 3964 sources from the
+// 8192 art fixture. Every change misses the two recent source revisions.
+import "../src/HotPageFile.wang" as Pages;
+import "../src/HotExport.wang" as Hot;
+import "../runtime/src/Project.wang" as Project;
+
+fn main(){
+    const path="Full.spx";const tile="Source.png";
+    const model=Project.NewSample();
+    model.Slots.Push(new Project.RegionSlot{Id:"Tile",Name:"Tile",AssetPath:tile,BoneIndex:0,
+        X:0.0,Y:0.0,Rotation:0.0,Width:128.0,Height:128.0});
+    var files:[bytes]=[];
+    for name in ["Fox","Wyrm","Portrait"]{
+        const file=Pages.Read("Tile"+name+".png",8388608);
+        Assert(file.ok&&file.data.Len()>0);
+        files.Push(file.data);
+    }
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteTextNewAtomic(path,Project.Encode(model)),"ok")));
+    AssertEq(Hot.Configure(path,["packed-4096","both","FullAtlas"]).Error,"");
+    const watch=Hot.NewWatch(path);watch.Background=true;
+    var expected:[string]=[];
+    for i in 0..24{
+        const k=i%3;const data=files[k];
+        Assert(Pages.Publish(tile,data,data.Len(),i==0));
+        const msg=watch.Tick((i as int64)*2000000);
+        const reply=Json.Parse(msg);
+        Assert(Json.AsBool(Json.Get(reply,"ok")));
+        AssertEq(Json.AsI64(Json.Get(reply,"result.packedDirectDecodes")),1);
+        AssertEq(Json.AsI64(Json.Get(reply,"result.pageWrites")),1);
+        AssertEq(Json.AsI64(Json.Get(reply,"result.rgbaBytes")),4096*3968*4);
+        Assert(!Json.AsBool(Json.Get(reply,"result.revisionReused")));
+        if(i>0){AssertEq(Json.AsI64(Json.Get(reply,"result.skeletonWrites")),0);}
+        const size=Json.AsI64(Json.Get(reply,"result.pngBytes"));
+        const hash=Pages.AuditLarge("FullAtlas.page-0.png",size);
+        AssertEq(hash.Len(),64);
+        if(i<3){
+            for j in 0..i{Assert(hash!=expected[j]);}
+            expected.Push(hash);
+        }else{AssertEq(hash,expected[k]);}
+        Io.Println("publication="+ToString(i+1)+" bytes="+ToString(size)+" sha256="+hash);
+    }
+}

@@ -49,11 +49,12 @@ fn Tile(name:string,w:int32,h:int32)->P.RegionSlot{
     }
     return Add("Tile"+name,rgba,w,h);
 }
-fn Crop(name:string)->bytes{
+fn CropAt(name:string,dx:int32)->bytes{
     const src=Original(name);
-    const crop=Image.CropRgba8(src.Data,src.Width,src.Height,(src.Width-252)/2,(src.Height-252)/2,252,252,4194304,16777216);
+    const crop=Image.CropRgba8(src.Data,src.Width,src.Height,(src.Width-252)/2+dx,(src.Height-252)/2,252,252,4194304,16777216);
     Assert(crop.Ok);return crop.Data;
 }
+fn Crop(name:string)->bytes{return CropAt(name,0);}
 fn Stamp(edge:int32,old:bytes,next:bytes)->string{
     const a=Crypto.Sha256Hex(Crypto.HexEncode(old));const b=Crypto.Sha256Hex(Crypto.HexEncode(next));
     Assert(a.Len()==64&&b.Len()==64&&a!=b);
@@ -138,24 +139,40 @@ fn Verify(edge:int32){
     }
     Io.Println("Verified five RGBA regions and two-pixel extrusion.");
 }
-// Sixteen distinct revisions of the same crop, progressively replacing
-// 15 source rows at a time. All files must be new in the isolated fixture.
-fn PaintSequence(edge:int32){
+// Prepare bounded batches before either watcher starts. Continue from the
+// preceding PNG, including its six untouched rows on each edge. Alternate
+// real crops and move right by eleven pixels on each return to an artwork.
+fn PaintSequence(edge:int32,batch:int32){
     Change(edge,false);
-    const pixels=Crop("Fox");const next=Crop("Wyrm");
+    const base=batch*16;
+    var previous="Patch.png";if(base>0){previous="Paint"+ToString(base)+".png";}
+    const file=Pages.Read(previous,8388608);Assert(file.ok);
+    const patch=Sheet.Decode(file.data,252*252);
+    Check(patch.Ok,patch.Error);Assert(patch.Width==252&&patch.Height==252);
+    const pixels=patch.Data;
+    var source="Wyrm";if(batch%2==1){source="Fox";}
+    const next=CropAt(source,((batch+1)/2)*11);
+    const width=252*4;const strip=width*15;
+    const before=Bytes.New(strip);const after=Bytes.New(strip);
     for i in 0..16{
-        const width=252*4;const at=(6+i*15)*width;
-        Assert(Binary.copy(pixels,at,next,at,width*15));
+        const at=(6+i*15)*width;
+        Assert(Binary.copy(before,0,pixels,at,strip)&&Binary.copy(after,0,next,at,strip));
+        Check(before!=after,"replacement strip has no changed pixels");
+        Assert(Binary.copy(pixels,at,next,at,strip));
         const png=Sheet.Encode(pixels,252,252);Check(png.Ok,png.Error);
-        Assert(Pages.WriteNew("Paint"+ToString(i+1)+".png",png.Data));
+        Assert(Pages.WriteNew("Paint"+ToString(base+i+1)+".png",png.Data));
     }
 }
 fn main(){
     const args=OperatingSystem.args();
-    Check(args.Len()==2&&(args[0]=="4096"||args[0]=="8192"),"expected 4096 or 8192 and seed|sequence|change|bench|verify");
+    Check((args.Len()==2||(args.Len()==3&&args[1]=="sequence"))&&(args[0]=="4096"||args[0]=="8192"),"expected 4096 or 8192 and seed|sequence [0..7]|change|bench|verify");
     var edge=4096;if(args[0]=="8192"){edge=8192;}
     if(args[1]=="seed"){Seed(edge);return;}
-    if(args[1]=="sequence"){PaintSequence(edge);return;}
+    if(args[1]=="sequence"){
+        if(args.Len()==2){PaintSequence(edge,0);return;}
+        for batch in 0..8{if(args[2]==ToString(batch)){PaintSequence(edge,batch);return;}}
+        Check(false,"expected sequence batch 0..7");return;
+    }
     if(args[1]=="change"){Change(edge,true);return;}
     if(args[1]=="verify"){Verify(edge);return;}
     Check(args[1]=="bench","expected seed|sequence|change|bench|verify");

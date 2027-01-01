@@ -1,11 +1,11 @@
-// One bounded plan with existing transforms, new keys and stepped channels.
+// One bounded plan on the same 259-key base. Time only the plan itself.
 import "../src/Batch.wang" as Batch;
 import "../runtime/src/Project.wang" as Project;
 import OperatingSystem;
 fn main(){
     const args=OperatingSystem.args();
     var mode="keys";if(args.Len()==1){mode=args[0];}
-    Assert(args.Len()<=1&&(mode=="keys"||mode=="dense"||mode=="retime"));
+    Assert(args.Len()<=1&&(mode=="keys"||mode=="dense"||mode=="retime"||mode=="setup"||mode=="author"));
     var clips=8;var perClip=32;
     if(mode=="dense"){clips=1;perClip=256;}
     const m=Project.NewSample();
@@ -18,9 +18,28 @@ fn main(){
     }
     const source=Project.Encode(m);
     var ops="";
-    var pairs=32;if(mode=="retime"){pairs=16;}
-    for i in 0..pairs{
+    var rounds=32;var perRound=2;
+    if(mode=="setup"||mode=="author"){rounds=16;perRound=4;}
+    if(mode=="retime"){rounds=16;}
+    for i in 0..rounds{
         if(i>0){ops+=",";}
+        if(mode=="setup"){
+            const target=r#"","clip":"Extra0","bone":"Wing","time":"#+ToString(i);
+            ops+=r#"{"op":"set-bone","bone":"Wing","name":"Wing","parent":"Body","x":35,"y":"#+ToString(i)+r#","rotation":30,"length":65},"#;
+            ops+=r#"{"op":"set-clip","clip":"Extra0","name":"Extra0","duration":"#+ToString(33+i)+"},";
+            ops+=r#"{"op":"set-key"#+target+r#","x":35,"y":5,"rotation":45},"#;
+            ops+=r#"{"op":"set-curve"#+target+r#","channel":"rotation","x1":0.25,"y1":10,"x2":0.75,"y2":20}"#;
+            continue;
+        }
+        if(mode=="author"){
+            const bone="Tip"+ToString(i);const clip="Idle"+ToString(i);
+            const target=r#"","clip":""#+clip+r#"","bone":""#+bone+r#"","time":0"#;
+            ops+=r#"{"op":"add-bone","name":""#+bone+r#"","parent":"Wing","x":5,"y":0,"rotation":0,"length":2},"#;
+            ops+=r#"{"op":"add-clip","name":""#+clip+r#"","duration":1},"#;
+            ops+=r#"{"op":"set-key"#+target+r#","x":7,"y":1,"rotation":30},"#;
+            ops+=r#"{"op":"set-step"#+target+r#","mask":4}"#;
+            continue;
+        }
         if(mode=="retime"){
             const target=r#"","clip":"Extra0","bone":"Wing","time":"#;
             ops+=r#"{"op":"move-key"#+target+ToString(i)+r#","to":"#+ToString(i)+".5},";
@@ -39,9 +58,11 @@ fn main(){
     const plan=Batch.Plan(source,request);
     const elapsed=Time.NowUs()-started;
     if(!plan.Ok){Io.Println(plan.Error);Io.Println(request.Substr(0,300));}
-    Assert(plan.Ok);AssertEq(plan.Operations.Len(),pairs*2);
+    Assert(plan.Ok);AssertEq(plan.Operations.Len(),rounds*perRound);
+    if(mode=="setup"){AssertEq(plan.PlanSha256,"003519ab17535e88084385a348c2af77ab524b4b28d2b28b12a65c94c2b9d8ab");}
+    if(mode=="author"){AssertEq(plan.PlanSha256,"d3e034af8a368ac19e70be32f550377eb340efafd9ff079a847a0fa5b0d49cd8");}
     if(mode=="keys"){AssertEq(plan.PlanSha256,"827311a2287d0e166fe1252f19210965c4f4160566db6368500441c50dc8df6b");}
     if(mode=="dense"){AssertEq(plan.PlanSha256,"99aeead536e92874da75e7fc4db1ca13cd7e5c105a6a8cad4265923103f608ee");}
     if(mode=="retime"){AssertEq(plan.PlanSha256,"ccfcd9f789447ee9202b3be0ef395c7ecf008b9045eda180ed294b9996e98a5c");}
-    Io.Println("planUs="+ToString(elapsed)+" sourceBytes="+ToString(source.AsBytes().Len())+" operations="+ToString(pairs*2)+" planSha256="+plan.PlanSha256);
+    Io.Println("planUs="+ToString(elapsed)+" sourceBytes="+ToString(source.AsBytes().Len())+" operations="+ToString(plan.Operations.Len())+" planSha256="+plan.PlanSha256);
 }

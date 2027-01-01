@@ -10,7 +10,11 @@ description: Develop or automate the OpenSpine Wang-native 2D skeleton editor an
 1. Read [the active agent guide](../../../docs/AgentGuide.md), root policy and
    PLAN first. Current gates supersede version-specific receipts below.
    Use CWANG=0 and v3 Git locks. For continuous native artwork edits build
-   both publisher and reader with reviewed [Wang 47700075](../../../docs/AgentGuide.md#工具链和锁).
+   publisher, art probe and reader with reviewed [Wang 73eba6d0](../../../docs/AgentGuide.md#工具链和锁).
+   Use [unique edits](../../../docs/VerifySoak.md#不重复的原画) to exercise real
+   repacking. For a cache test alternate two revisions separately. Keep process
+   IDs fixed and compare the heap as well as RSS after warmup. Only the active
+   PNG prefix is valid. Treat published engine pixel buffers as read-only.
    Keep the separate Wang 1.1.0 distribution gate a6eaeb61 for installers.
    Windows x64 and macOS arm64 use the typed CPU window. Run desktop-check
    on the installed binary and check both painted frame receipts. Historical CGL, setup and hosted runs cannot qualify this build.

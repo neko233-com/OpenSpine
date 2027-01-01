@@ -10,7 +10,7 @@ pub fn Stamp(path:string)->string{
     return ToString(Json.AsI64(Json.Get(stat,"value.size")))+":"+ToString(Json.AsI64(Json.Get(stat,"value.modified")));
 }
 
-pub class Page { Path:string; Stamp:string; Digest:string; Published:string; Size:int64; NextAudit:int64; }
+pub class Page { Path:string; Stamp:string; Digest:string; Published:string; Size:int64; Modified:int64; NextAudit:int64; }
 pub class Inputs {
     Source:string;Pack:int32; Pages:[Page]; Next:int32; NextCheck:int64;
     Changed:bool; Key:string; Invalidated:[string];
@@ -31,7 +31,7 @@ pub class Inputs {
         if(!same){
             self.Reset();
             for i in 0..input.Files.Len(){
-                self.Pages.Push(new Page{Path:input.Files[i].AsBytes().AsString(),Stamp:"",Digest:"",Published:"",Size:0,NextAudit:0});
+                self.Pages.Push(new Page{Path:input.Files[i].AsBytes().AsString(),Stamp:"",Digest:"",Published:"",Size:0,Modified:0,NextAudit:0});
             }
         }
         self.Source=digest.AsBytes().AsString();self.Pack=pack;return "";
@@ -57,18 +57,54 @@ pub class Inputs {
         for i in 0..inputs.Pages.Len(){
             const src=inputs.Pages[i];
             if(i==self.Pages.Len()){
-                self.Pages.Push(new Page{Path:"",Stamp:"",Digest:"",Published:"",Size:0,NextAudit:0});
+                self.Pages.Push(new Page{Path:"",Stamp:"",Digest:"",Published:"",Size:0,Modified:0,NextAudit:0});
             }
             const dst=self.Pages[i];
             if(dst.Path!=src.Path){dst.Path=src.Path.AsBytes().AsString();}
             if(dst.Stamp!=src.Stamp){dst.Stamp=src.Stamp.AsBytes().AsString();}
             if(dst.Digest!=src.Digest){dst.Digest=src.Digest.AsBytes().AsString();}
-            dst.Size=src.Size;
+            dst.Size=src.Size;dst.Modified=src.Modified;
         }
+    }
+    // Keep the file metadata local. Only scalar values reach the depot
+    // so the native backend can retire the temporary map immediately.
+    fn Inspect(index:int32,files:Sheets.Depot,now:int64,total:int64,audit:bool)->string{
+        const page=self.Pages[index];
+        const info=Sys.FsStat(page.Path,false);
+        if(!Json.AsBool(Json.Get(info,"ok"))||!Json.AsBool(Json.Get(info,"value.is_file"))||
+           Json.AsBool(Json.Get(info,"value.is_symlink"))){return "missing or unsafe source PNG: "+page.Path;}
+        const size=Json.AsI64(Json.Get(info,"value.size"));
+        const modified=Json.AsI64(Json.Get(info,"value.modified"));
+        if(!audit&&page.Stamp!=""&&page.Size==size&&page.Modified==modified){return "";}
+        return self.Refresh(index,files,now,total,audit,size,modified);
+    }
+    fn Refresh(index:int32,files:Sheets.Depot,now:int64,total:int64,audit:bool,size:int64,modified:int64)->string{
+        const page=self.Pages[index];
+        var stamp=page.Stamp;
+        if(stamp==""||size!=page.Size||modified!=page.Modified){
+            stamp=ToString(size)+":"+ToString(modified);
+        }
+        if(stamp!=page.Stamp||audit){
+            var limit=33554432-total;if(limit>8388608){limit=8388608;}
+            if(size<1||size>limit){return "PNG read or input budget failed: "+page.Path;}
+            const id=files.Get(page.Path,size);
+            if(id<0||files.Entries[id].Used!=size){return "unreadable or unstable PNG: "+page.Path;}
+            const hash=files.Entries[id].Hash;
+            if(hash.Len()!=64||Stamp(page.Path)!=stamp){
+                return "empty or unstable PNG: "+page.Path;
+            }
+            if(page.Digest!=hash){self.Key="";}
+            page.Stamp=stamp;page.Digest=hash;page.Size=size;page.Modified=modified;
+            // Only the same-stamp fallback is paced. Changed metadata
+            // and explicit PSD invalidations always bypass this deadline.
+            page.NextAudit=0;
+            if(size>524288){page.NextAudit=now+((size+262143)/262144)*1000000;}
+        }
+        return "";
     }
     pub fn Scan(now:int64)->string{return self.ScanUsing(now,Sheets.NewDepot());}
     pub fn ScanUsing(now:int64,files:Sheets.Depot)->string{
-        self.Changed=false;self.Invalidated=[];
+        self.Changed=false;if(self.Invalidated.Len()!=0){self.Invalidated=[];}
         if(self.Pages.Len()==0){return "";}
         const audit=self.Next;var count=0;
         if(now>=self.NextCheck){
@@ -85,46 +121,27 @@ pub class Inputs {
             self.NextCheck=now+gap;
         }
         var total:int64=0;var hashes="";var tiny=524288;
-        var changed=self.Key=="";
         for i in 0..self.Pages.Len(){
             const page=self.Pages[i];
             if(page.Size>0&&page.Size<=262144&&page.Size<=tiny&&page.Digest==page.Published&&page.Stamp!=""){
                 tiny-=page.Size as int32;
                 const at=files.Find(page.Path,page.Digest);
-                if(at>=0&&files.Check.Matches(page.Path,files.Entries[at].Data)){
+                if(at>=0&&files.Matches(page.Path,at)){
                     total+=page.Size;
                     if(total>33554432){return "aggregate source PNG budget exceeded";}
                     continue;
                 }
                 if(at>=0){page.Stamp="";}
             }
-            const stamp=Stamp(page.Path);
-            if(stamp=="!"||stamp=="-"){return "missing or unsafe source PNG: "+page.Path;}
-            if(stamp!=page.Stamp||(now>=page.NextAudit&&(i+self.Pages.Len()-audit)%self.Pages.Len()<count)){
-                var limit=33554432-total;if(limit>8388608){limit=8388608;}
-                const info=Sys.FsStat(page.Path,false);
-                if(!Json.AsBool(Json.Get(info,"ok"))){return "missing or unsafe source PNG: "+page.Path;}
-                const size=Json.AsI64(Json.Get(info,"value.size"));
-                if(size<1||size>limit){return "PNG read or input budget failed: "+page.Path;}
-                const id=files.Get(page.Path,size);
-                if(id<0||files.Entries[id].Data.Len()!=size){return "unreadable or unstable PNG: "+page.Path;}
-                const hash=files.Entries[id].Hash;
-                if(hash.Len()!=64||Stamp(page.Path)!=stamp){
-                    return "empty or unstable PNG: "+page.Path;
-                }
-                if(page.Digest!=hash){changed=true;self.Key="";}
-                page.Stamp=stamp;page.Digest=hash;page.Size=size;
-                // Only the same-stamp fallback is paced. Changed metadata
-                // and explicit PSD invalidations always bypass this deadline.
-                page.NextAudit=0;
-                if(size>524288){page.NextAudit=now+((size+262143)/262144)*1000000;}
-            }
+            const due=now>=page.NextAudit&&(i+self.Pages.Len()-audit)%self.Pages.Len()<count;
+            const issue=self.Inspect(i,files,now,total,due);
+            if(issue!=""){return issue;}
             total+=page.Size;if(total>33554432){return "aggregate source PNG budget exceeded";}
             if(page.Published!=""&&page.Published!=page.Digest){
                 self.Invalidated.Push(page.Path.AsBytes().AsString());
             }
         }
-        if(changed){
+        if(self.Key==""){
             for i in 0..self.Pages.Len(){hashes+=self.Pages[i].Digest;}
             self.Changed=self.Key!=hashes;self.Key=hashes;
         }

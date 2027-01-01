@@ -148,6 +148,7 @@ fn MissingSidecar(path:string)->bool{
 pub class Watch {
     Path:string;LastStamp:string;LastInput:string;NextAudit:int64;LastError:string;
     Background:bool;Trace:bool;
+    private Bound:string;private SettingsPath:string;private SessionPath:string;private LinkPath:string;
     private Known:[Config.Config];private Revision:string;private Fingerprint:string;private Disk:string;private DiskHash:string;
     fn RefreshSettings(path:string,reviewed:string){
         if(reviewed!=""&&self.Revision==reviewed&&self.Known.Len()>0&&
@@ -184,30 +185,37 @@ pub class Watch {
         return self.PollBound(now,mode,snapshot,identity,authority);
     }
     pub fn PollBound(now:int64,mode:string,snapshot:string,identity:string,authority:string)->string{
-        const path=self.Path;const cfg=path+".export.json";
+        const path=self.Path;
+        if(self.Bound!=path){
+            self.Bound=path.AsBytes().AsString();self.SettingsPath=path+".export.json";
+            self.SessionPath=path+".session";self.LinkPath=path+".psd.json";
+        }
+        const cfg=self.SettingsPath;
         // Only skip an unchanged poll. A single difference, an expired
         // audit or a previous error must take the regular authority path.
         if(mode=="disk"&&self.Background&&self.LastStamp.StartsWith("disk:")&&
            self.LastError==""&&self.Suspended==""&&self.Layers.Path==""&&
            self.DiskHash!=""&&self.Revision!=""&&self.Inputs.Source==self.DiskHash&&
            now<self.NextAudit&&self.Disk.Len()<=65536){
-            if(MissingSidecar(path+".session")&&MissingSidecar(path+".psd.json")&&
-               self.Cache.SameDiskInputs(path,self.DiskHash,self.Revision)){
-                self.Layers.Files=[];self.Layers.Text="";self.Layers.Rig="";
+            if(MissingSidecar(self.SessionPath)&&MissingSidecar(self.LinkPath)&&
+               self.Cache.SameDiskInputs(path,cfg,self.DiskHash,self.Revision)){
+                if(self.Layers.Files.Len()>0){self.Layers.Files=[];}
+                if(self.Layers.Text!=""){self.Layers.Text="";}
+                if(self.Layers.Rig!=""){self.Layers.Rig="";}
                 const issue=self.Inputs.ScanUsing(now,self.Cache.Pages.Files);
                 if(issue==""&&!self.Inputs.Changed&&self.Inputs.Invalidated.Len()==0){return "";}
             }
             // Recheck on the ordinary path after PSD and session checks.
             self.LastStamp="";
         }
-        var stamp=mode+":"+Art.Stamp(cfg)+"/"+Art.Stamp(path+".session");
+        var stamp=mode+":"+Art.Stamp(cfg)+"/"+Art.Stamp(self.SessionPath);
         const preview=mode=="preview"||mode=="draft";
         const memory=mode=="live"||preview;
         const forced=mode=="save"||mode=="draft";
         if(forced){self.LastStamp="";}
         if(memory){stamp+="/"+identity;}else{stamp+="/"+Art.Stamp(path);}
         self.Layers.Files=[];self.Layers.Text="";self.Layers.Rig="";
-        if(mode=="live"||!FileSystem.exists(path+".session")){
+        if(mode=="live"||!FileSystem.exists(self.SessionPath)){
             const change=self.Layers.CheckBound(path,now,authority);
             if(change!=""){self.LastStamp="";return self.Notice(change,"");}
             if(self.Layers.Text!=""||self.Layers.Rig!=""){
@@ -270,7 +278,7 @@ pub class Watch {
         const revision=source+self.Fingerprint;
         // A live host owns its in-memory revision. Dropping the descriptor
         // must not publish an older skeleton when the next input is a PNG.
-        if(mode!="live"&&FileSystem.exists(path+".session")){
+        if(mode!="live"&&FileSystem.exists(self.SessionPath)){
             self.Inputs.Reset();
             if(self.Suspended==revision&&self.LastError==""){return "";}
             self.Suspended=revision;return self.Notice("",Idle("live").Text);
@@ -313,7 +321,7 @@ pub class Watch {
     }
 }
 pub fn NewWatch(path:string)->Watch{
-    return new Watch{Disk:"",DiskHash:"",Known:[],Revision:"",Fingerprint:"",Background:false,Trace:false,Path:path.AsBytes().AsString(),LastStamp:"",LastInput:"",NextAudit:0,LastError:"",Inputs:Art.Create(),Layers:PSD.Create(),Suspended:"",Cache:Publish.NewCache(true)};
+    return new Watch{Bound:"",SettingsPath:"",SessionPath:"",LinkPath:"",Disk:"",DiskHash:"",Known:[],Revision:"",Fingerprint:"",Background:false,Trace:false,Path:path.AsBytes().AsString(),LastStamp:"",LastInput:"",NextAudit:0,LastError:"",Inputs:Art.Create(),Layers:PSD.Create(),Suspended:"",Cache:Publish.NewCache(true)};
 }
 
 // One watch per native task. Only immutable snapshots, scalar fields and
@@ -321,13 +329,13 @@ pub fn NewWatch(path:string)->Watch{
 fn RunWorker(inbox:Channel<string>,outbox:Channel<string>,cancel:Channel<int>,gate:int64){
     Managed.Attach(gate);const path=inbox.Receive();
     const watch=NewWatch(path);watch.Background=true;watch.Cache.Cancel=cancel;
-    var reported:int64= -1;
+    var reported:int64= -1;const disk="disk";const empty="";
     watch.Trace=OperatingSystem.env("OPENSPINE_PACK_TRACE")=="1";
     while(true){
         const action=inbox.Receive();if(action=="quit"){return;}
         if(action=="drop"){reported= -1;watch.Cache.Reset();outbox.Send(r#"{}"#);continue;}
         if(action=="disk"||action=="cycle"){
-            const line=watch.PollBound(Time.NowUs(),"disk","","","disk");
+            const line=watch.PollBound(Time.NowUs(),disk,empty,empty,disk);
             var cost="";
             if(action=="cycle"){
                 // Charge inspections even on failures or unchanged results.
@@ -337,7 +345,7 @@ fn RunWorker(inbox:Channel<string>,outbox:Channel<string>,cancel:Channel<int>,ga
                 cost=ToString(n)+"|";
             }
             const memory=watch.Cache.Memory();
-            if(action=="disk"&&line==""&&memory==reported){outbox.Send("");continue;}
+            if(action=="disk"&&line==""&&memory==reported){outbox.Send(empty);continue;}
             reported=memory;outbox.Send(cost+ToString(memory)+"|"+line);continue;
         }
         reported= -1;
@@ -428,8 +436,10 @@ pub class Pool {
         for i in 0..self.Items.Len(){
             const item=self.Items[i];
             if(item.Failed()){return "background export worker stopped";}
-            const done=item.Take();
-            if(done!=""&&(item.Mode=="disk"||item.Mode=="cycle")){Io.Println(done);}
+            if(item.Busy){
+                const done=item.Take();
+                if(done!=""&&(item.Mode=="disk"||item.Mode=="cycle")){Io.Println(done);}
+            }
             if(item.Charge>0){self.Spent+=item.Charge;item.Charge=0;}
             if(item.Busy){if(item.Mode!="drop"){active+=1;}}
             else{retained+=item.Memory;}
@@ -458,6 +468,18 @@ pub class Pool {
         }
         return "";
     }
+    // Active jobs need prompt collection. When every worker is idle,
+    // wait for the earliest deadline instead of spinning at 125 Hz.
+    pub fn Delay(now:int64)->int32{
+        var delay:int64=50000;
+        for i in 0..self.Items.Len(){
+            const item=self.Items[i];
+            if(item.Busy){return 8;}
+            if(item.Due-now<delay){delay=item.Due-now;}
+        }
+        if(delay<1000){return 1;}
+        return (delay/1000) as int32;
+    }
     pub fn Close()->bool{
         var ok=true;
         for i in 0..self.Items.Len(){if(!self.Items[i].Close()){ok=false;}}
@@ -483,7 +505,7 @@ pub fn WatchWindow(paths:[string],interval:int32,mib:int32)->string{
             if(!pool.Close()){return "background export shutdown failed";}
             return "";
         }
-        Time.SleepMs(8);
+        Time.SleepMs(pool.Delay(Time.NowUs()));
     }
     return "";
 }

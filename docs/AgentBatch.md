@@ -130,8 +130,17 @@ success). Run `python3 tools/VerifyBatch.py <built-native-openspine>`.
 
 ## Planning keyframe edits
 
-Send consecutive `set-key`, `set-step`, `move-key` and `remove-key` operations
-in one request, in their intended order. The planner edits its private
+Send related setup and timeline edits in one request, in their intended
+order. You can interleave the following operations without serializing the
+whole project after each change when the batch fits the limits below.
+
+- Create, update and rename bones with `add-bone`, `set-bone`, `rename-bone`
+  and `rename-bone-guid`.
+- Create or update clips with `add-clip` and `set-clip`.
+- Edit keys and interpolation with `set-key`, `set-step`, `move-key`,
+  `remove-key`, `set-curve` and `remove-curve`.
+
+The planner edits its private
 candidate and checks each step. A later edit cannot repair an invalid
 intermediate state. For example, with 4,096 keys already in the project,
 remove a key before adding its replacement. Updating or moving a key
@@ -140,15 +149,38 @@ mask requires an existing key. After a bone rename use its new identity.
 
 For independent tracks, the planner checks target identity, occupied
 times, duration, value bounds and key count without rescanning unrelated
-geometry. Edits to tracks with cubic curves also check endpoint, adjacency
-and mask constraints. Changes to transforms in rigs with IK, scale or
-shear still run the full project validator. The planner reserves space for
-new key rows and a possible SPX/6 mask on every existing key. Near byte or
-line limits it keeps the full per-operation SPX round trips. Every accepted
-plan still passes final encoding, decoding and the same review digest checks.
+geometry. Bone, clip and curve operations use the editor's transformations
+and run the full validator after each change. This also covers moving or
+removing curved keys, plus transform changes in rigs with IK, scale or
+shear. Remove incompatible curves before changing adjacency or step masks.
+
+For each remaining operation the planner reserves 256 bytes and two lines,
+enough for a bone and its GUID. It also allows two bytes per key if the
+first step or curve upgrades the SPX record layout. Near byte or line
+limits it keeps full per-operation SPX round trips. Other operations break
+the run and trigger a fresh budget check before the next eligible edit.
+Every accepted plan passes final encoding, decoding and review digest checks.
 
 [BatchTimingProbe](../tests/BatchTimingProbe.wang) builds synthetic projects
-with 259 keys and checks each plan hash against the planner at `432fbf6`.
+with 259 keys. The mixed tests use the same 19,702-byte project and pin the
+plan hashes from `6e53c8d`. Each runs 16 groups of four operations.
+`setup` edits a bone, clip duration, key and rotation curve. `author` creates
+a bone, clip and key, then sets the new key's step mask.
+
+| Probe | Plan at `6e53c8d` | Mixed edits | Previous peak RSS | Mixed peak RSS |
+| --- | ---: | ---: | ---: | ---: |
+| `setup` | 323.85 ms | 13.21 ms | 346.67 MB | 13.76 MB |
+| `author` | 216.66 ms | 9.89 ms | 253.35 MB | 12.22 MB |
+
+These medians cover five alternating native runs per version on macOS ARM64
+with Wang `47700075` and `CWANG=0`, during other development work. Only
+`Batch.Plan` is timed. Peak RSS includes startup and fixture creation.
+Disk publication and editor refresh are outside the probe.
+A separate native run with Wang `73eba6d0` reproduced both original
+digests. It measured 12.75 ms for `setup` and 7.91 ms for `author`,
+with peak RSS of 13.76 MB and 12.24 MB respectively.
+
+The original key-only probes still check each plan hash against `432fbf6`.
 `keys` uses eight extra clips with 32 keys each. `dense` puts all 256 extra
 keys on one track. Both replace 16 keys, insert 16 and set 32 masks.
 `retime` uses the eight-clip project for 16 moves and 16 deletions.
@@ -159,10 +191,9 @@ keys on one track. Both replace 16 keys, insert 16 and set 32 masks.
 | `dense` | 19,499 | 64 | 27.69 ms | 6.86 ms | 12.01 MB | 11.93 MB |
 | `retime` | 19,702 | 32 | 123.06 ms | 4.52 ms | 181.58 MB | 10.94 MB |
 
-These are medians of five alternating native runs per version on macOS
-ARM64 with Wang 1.1.0 (`a6eaeb61`) and `CWANG=0`. Only `Batch.Plan` is
-timed. Peak RSS includes startup and fixture creation. Disk publication
-and editor refresh are outside the probe. Rebuilding with Wang `47700075` gave
+The key-only measurements above are historical medians of five alternating
+native runs per version on macOS ARM64 with Wang 1.1.0 (`a6eaeb61`) and
+`CWANG=0`. Rebuilding with Wang `47700075` gave
 5.78 ms, 6.92 ms and 4.59 ms respectively across three native runs
 per case (medians). All three plan hashes matched the previous planner.
 The earlier `keys` sample at
@@ -175,7 +206,7 @@ mkdir -p build
 work=$(mktemp -d "$PWD/build/key-plan.XXXXXXXX")
 trap 'rm -r -- "$work"' EXIT
 wang build tests/BatchTimingProbe.wang -o "$work/probe"
-for mode in keys dense retime; do
+for mode in setup author keys dense retime; do
     PATH=/nonexistent /usr/bin/time -l "$work/probe/openspine" "$mode"
 done
 ```

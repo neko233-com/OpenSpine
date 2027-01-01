@@ -128,3 +128,55 @@ fn CurveAndAffineDependenciesStillValidateEveryEdit(){
     const bad=Batch.Plan(Project.Encode(child.Value),Request(Project.Encode(child.Value),add+","+repair));
     Assert(!bad.Ok);AssertEq(bad.FailedIndex,0);AssertEq(bad.Error,Edit.SetKey(child.Value,0,2,1.0,1000000.0,0.0,0.0).Error);
 }
+@Test
+fn MixedSetupMatchesSequentialEditsAndPreservesNewGuid(){
+    const ids=Edit.EnableBoneGuids(Project.NewSample());Assert(ids.Ok);
+    const m=ids.Value;const source=Project.Encode(m);const wing=Project.BoneGuid(m,1);
+    const a=Edit.AddBone(m,"尖",1,2.0,3.0,4.0,5.0);Assert(a.Ok);
+    const tip=Project.BoneGuid(a.Value,3);
+    const add=r#"{"op":"add-bone","name":"尖","parentGuid":""#+wing+r#"","x":2,"y":3,"rotation":4,"length":5}"#;
+    const rename=r#"{"op":"rename-bone-guid","guid":""#+tip+r#"","oldName":"尖","name":"Tip"}"#;
+    const change=r#"{"op":"set-bone","boneGuid":""#+tip+r#"","name":"Tip","parent":"Feather","x":7,"y":8,"rotation":-2,"length":3}"#;
+    const clip=r#"{"op":"set-clip","clip":"Flap","name":"飞","duration":2}"#;
+    const put=r#"{"op":"set-key","clip":"飞","bone":"Tip","time":2,"x":1,"y":0,"rotation":0}"#;
+    const cubic=r#"{"op":"set-curve","clip":"飞","bone":"Wing","time":0,"channel":"x","x1":0.25,"y1":5,"x2":0.75,"y2":10}"#;
+    const drop=r#"{"op":"remove-curve","clip":"飞","bone":"Wing","time":0,"channel":"x"}"#;
+    const mask=r#"{"op":"set-step","clip":"飞","bone":"Wing","time":0,"mask":1}"#;
+    const ops=add+","+rename+","+change+","+clip+","+put+","+cubic+","+drop+","+mask;
+    const plan=Batch.Plan(source,Request(source,ops));Assert(plan.Ok);AssertEq(plan.Operations.Len(),8);
+    const b=Edit.RenameBoneGuid(a.Value,tip,"尖","Tip");Assert(b.Ok);
+    const c=Edit.SetBone(b.Value,3,"Tip",2,7.0,8.0,-2.0,3.0);Assert(c.Ok);
+    const d=Edit.SetClip(c.Value,0,"飞",2.0);Assert(d.Ok);
+    const e=Edit.SetKey(d.Value,0,3,2.0,1.0,0.0,0.0);Assert(e.Ok);
+    const f=Edit.SetCurve(e.Value,0,1,0.0,0,0.25,5.0,0.75,10.0);Assert(f.Ok);
+    const g=Edit.RemoveCurve(f.Value,0,1,0.0,0);Assert(g.Ok);
+    const h=Edit.SetStepMask(g.Value,0,1,0.0,1);Assert(h.Ok);
+    AssertEq(plan.ModelText,Project.Encode(h.Value));AssertEq(Project.Encode(m),source);
+    AssertEq(plan.Operations[1],"boneGuid:"+tip+" 尖 -> Tip");
+    AssertEq(plan.Operations[3],"set clip:Flap -> 飞");
+    const stale=Batch.Plan(source,Request(source,add+","+rename+","+rename));
+    Assert(!stale.Ok);AssertEq(stale.FailedIndex,2);AssertEq(stale.ModelText,"");
+    AssertEq(stale.Error,Edit.RenameBoneGuid(b.Value,tip,"尖","Tip").Error);
+}
+@Test
+fn InvalidSetupCannotBeRepairedLater(){
+    const m=Project.NewSample();const source=Project.Encode(m);
+    const first=r#"{"op":"set-step","clip":"Flap","bone":"Wing","time":0,"mask":1},"#;
+    const shorten=r#"{"op":"set-clip","clip":"Flap","name":"Flap","duration":0.5}"#;
+    const restore=r#"{"op":"set-clip","clip":"Flap","name":"Flap","duration":1}"#;
+    const late=Batch.Plan(source,Request(source,first+shorten+","+restore));
+    Assert(!late.Ok);AssertEq(late.FailedIndex,1);AssertEq(late.ModelText,"");
+    AssertEq(late.Error,Edit.SetClip(m,0,"Flap",0.5).Error);
+    const cubic=r#"{"op":"set-curve","clip":"Flap","bone":"Wing","time":0,"channel":"x","x1":0.25,"y1":5,"x2":0.75,"y2":10}"#;
+    const clear=r#"{"op":"set-step","clip":"Flap","bone":"Wing","time":0,"mask":0}"#;
+    const conflict=Batch.Plan(source,Request(source,first+cubic+","+clear));
+    Assert(!conflict.Ok);AssertEq(conflict.FailedIndex,1);AssertEq(conflict.Error,"cubic curve conflicts with stepped channel");
+    const cycle=r#"{"op":"set-bone","bone":"Wing","name":"Wing","parent":"Feather","x":35,"y":0,"rotation":0,"length":65}"#;
+    const refused=Batch.Plan(source,Request(source,first+cycle));
+    Assert(!refused.Ok);AssertEq(refused.FailedIndex,1);
+    AssertEq(refused.Error,Edit.SetBone(m,1,"Wing",2,35.0,0.0,0.0,65.0).Error);
+    Assert(!Edit.AddBone(m,"Wing",0,35.0,0.0,0.0,65.0).Ok);
+    Assert(!Edit.AddClip(m,"Flap",1.0).Ok);
+    Assert(!Edit.SetCurve(m,0,1,0.0,0,0.75,1.0,0.25,1.0).Ok);
+    AssertEq(Project.Encode(m),source);
+}

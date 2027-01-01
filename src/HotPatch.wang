@@ -38,12 +38,12 @@ pub class Canvas {
         const png=self.Codec[0].UpdateInto(self.Rgba,empty,spare);
         return new Sheet.Pixels{Ok:png.Ok,Data:png.Data,Width:png.Width,Height:png.Height,Error:png.Error};
     }
-    // Keep one fixed-block decoder per staging canvas. A small paint
-    // edit reuses its dictionary even if the compressed byte count changes.
-    fn SmallTile(view:bytes,t:Pack.Tile,offset:int32)->string{
+    // One reader per canvas, including large row streams. Only the active
+    // extent enters the decoder, regardless of the buffer's capacity.
+    fn UpdateTile(view:bytes,used:int32,t:Pack.Tile,offset:int32)->string{
         if(self.Tiles.Len()==0){self.Tiles.Push(Image.NewPngTileReader());}
         if(self.ScratchRows.Len()!=t.Height){self.ScratchRows=Bytes.New(t.Height);}
-        return self.Tiles[0].UpdateInto(view,t.Width,t.Height,self.Rgba,offset,4*self.Width,
+        return self.Tiles[0].UpdatePrefixInto(view,used,t.Width,t.Height,self.Rgba,offset,4*self.Width,
             self.ScratchRows,t.Width*t.Height,8388608,16000000000);
     }
     // Only a new, private page can accept provisional decoder writes.
@@ -58,9 +58,8 @@ pub class Canvas {
         }
         var view=Art.View(raw);if(view.Len()==0){view=raw;}
         const offset=((at.Top+t.PadY)*self.Width+at.Left+t.PadX)*4;
-        if(t.Width*t.Height<=262144){
-            if(self.SmallTile(view,t,offset)!=""){return false;}
-        }else if(Image.DecodePngLargeRgba8Into(view,t.Width,t.Height,self.Rgba,offset,4*self.Width,
+        if(self.Tiles.Len()==0){self.Tiles.Push(Image.NewPngTileReader());}
+        if(self.Tiles[0].DecodePrefixInto(view,view.Len(),t.Width,t.Height,self.Rgba,offset,4*self.Width,
             t.Width*t.Height,8388608,16000000000)!=""){return false;}
         return Pack.Extrude(self.Rgba,self.Width,at,t,0,t.Height);
     }
@@ -72,16 +71,19 @@ pub class Canvas {
     // A late checksum failure can leave tentative rows. Invalidate the
     // whole tile and both gutters, even when the next input reverts.
     pub fn PlaceChanged(index:int32,raw:bytes,at:Pack.Placement,t:Pack.Tile)->int32{
-        if(self.Key==""||t.X!=0||t.Y!=0||raw.Len()<57){return -1;}
+        return self.PlacePrefix(index,raw,raw.Len(),at,t);
+    }
+    pub fn PlacePrefix(index:int32,raw:bytes,used:int32,at:Pack.Placement,t:Pack.Tile)->int32{
+        if(self.Key==""||t.X!=0||t.Y!=0||used<57||used>raw.Len()){return -1;}
         const top=at.Top+t.PadY;const offset=(top*self.Width+at.Left+t.PadX)*4;
-        if(self.ScratchRows.Len()!=t.Height){self.ScratchRows=Bytes.New(t.Height);}
-        var view=Art.View(raw);if(view.Len()==0){view=raw;}
         const repair=self.Sources[index]=="";
         var error="";
-        if(t.Width*t.Height<=262144){error=self.SmallTile(view,t,offset);}
-        else{
-            error=Image.UpdatePngLargeRgba8Into(view,t.Width,t.Height,self.Rgba,offset,4*self.Width,
-                self.ScratchRows,t.Width*t.Height,8388608,16000000000);
+        if(Binary.read_be(raw,37,4)!=0x63614258){
+            error=self.UpdateTile(raw,used,t,offset);
+        }else{
+            var exact=raw;if(used!=raw.Len()){exact=raw.Slice(0,used);}
+            var view=Art.View(exact);if(view.Len()==0){view=exact;}
+            error=self.UpdateTile(view,view.Len(),t,offset);
         }
         if(error!=""){
             self.Sources[index]="";self.MarkTile(at,t);return -1;
@@ -237,6 +239,7 @@ pub class Book {
                 // 1,200,000 compressed bytes, 1,056,768 filtered bytes,
                 // scanline buffers, checksums and fixed tables at capacity.
                 estimate+=p.Tiles.Len()*2359296+p.ScratchRows.Len();
+                if(p.Tiles.Len()>0&&p.Width*p.Height>262144){estimate+=8388608;}
             }
         }
         return estimate;

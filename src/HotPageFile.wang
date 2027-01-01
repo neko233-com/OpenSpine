@@ -15,25 +15,32 @@ fn Fill(h:int64,at:int32,data:bytes,n:int32)->bool{
         Result.Error(_) => false,
     };
 }
-// Destructuring a successful Result<bytes, string> in native Wang copies
-// the payload into a standalone byte array. Compare the two owned results
-// instead. Both payloads are dropped before the next window is read.
+// Direct equality borrows the successful payload on the native backend.
 fn Check(h:int64,at:int32,scratch:bytes)->bool{
     const got=Sys.FsReadByteReaderRange(h,at as int64,scratch.Len() as int64);
-    const expected:Result<bytes,string> = Result.Ok(scratch);
-    return got==expected;
+    return match (got) {Result.Ok(block)=>block==scratch,Result.Error(_)=>false,};
 }
-// Per owner, never global. A small exact-length tail cache also covers
-// mixed page sizes and tiny markers. No overlapping use across tasks.
-pub class Compare {
-    private Scratch:[bytes];private Next:int32;
-    fn Window(n:int32)->int32{
-        for i in 0..self.Scratch.Len(){if(self.Scratch[i].Len()==n){return i;}}
-        const next=Bytes.New(n);
-        if(self.Scratch.Len()<32){self.Scratch.Push(next);return self.Scratch.Len()-1;}
-        const i=self.Next;self.Scratch[i]=next;self.Next=(i+1)%32;
-        return i;
+// Hash exactly the bytes copied, including the final short window.
+// Only private or inactive storage may be overwritten here.
+fn ReadDigest(h:int64,data:bytes,size:int32)->string{
+    const hash=Result.UnwrapOr(Crypto.Sha256Begin(size as int64),0 as int64);
+    if(hash<=0){return "";}
+    var at=0;
+    while(at<size){
+        const n=Math.Imin(1048576,size-at) as int32;
+        const got=Sys.FsReadByteReaderRange(h,at as int64,n as int64);
+        const ok=match (got) {
+            Result.Ok(block)=>block.Len()==n&&Binary.copy(data,at,block,0,n)&&
+                Result.UnwrapOr(Crypto.Sha256Append(hash,at as int64,block),-1 as int64)==at+n,
+            Result.Error(_)=>false,
+        };
+        if(!ok){Crypto.Sha256Abort(hash);return "";}
+        at+=n;
     }
+    return Result.UnwrapOr(Crypto.Sha256Finish(hash),"");
+}
+pub class Compare {
+    private Scratch:bytes;
     pub fn Matches(path:string,data:bytes)->bool{return self.MatchesPrefix(path,data,data.Len());}
     pub fn MatchesPrefix(path:string,data:bytes,size:int32)->bool{
         if(size<1||size>33554432||size>data.Len()){return false;}
@@ -45,17 +52,22 @@ pub class Compare {
             FileSystem.close_byte_reader(h);return false;
         }
         var at=0;
-        if(size<=65536&&size==data.Len()){
+        if(size<=1048576&&size==data.Len()){
             if(Check(h,0,data)){at=size;}
         }else{
-            // Large regular ranges amortize reader calls. Do not fill the
-            // tail cache with dozens of nearly-megabyte allocations.
             while(at<size){
-                var n=size-at;
-                if(n>=1048576){n=1048576;}else if(n>=65536){n=65536;}
-                const index=self.Window(n);const scratch=self.Scratch[index];
-                if(!Binary.copy(scratch,0,data,at,scratch.Len())||!Check(h,at,scratch)){break;}
-                at+=scratch.Len();
+                const n=Math.Imin(1048576,size-at) as int32;
+                if(n==1048576){
+                    if(self.Scratch.Len()==0){self.Scratch=Bytes.New(n);}
+                    if(!Binary.copy(self.Scratch,0,data,at,n)||!Check(h,at,self.Scratch)){break;}
+                }else{
+                    // A unique length cannot displace a full scratch window.
+                    const tail=data.Slice(at,at+n);
+                    const got=Sys.FsReadByteReaderRange(h,at as int64,n as int64);
+                    const ok=match (got) {Result.Ok(block)=>block==tail,Result.Error(_)=>false,};
+                    if(!ok){break;}
+                }
+                at+=n;
             }
         }
         const after=Result.UnwrapOr(FileSystem.byte_reader_size(h),-1 as int64);
@@ -70,66 +82,32 @@ pub class Compare {
         if(hash<=0){return "";}
         var at=0;
         while(at<size){
-            var n=size-at;if(n>=1048576){n=1048576;}else if(n>=65536){n=65536;}
-            const index=self.Window(n);const block=self.Scratch[index];
-            if(!Binary.copy(block,0,data,at,n)||
-                Result.UnwrapOr(Crypto.Sha256Append(hash,at as int64,block),-1 as int64)!=at+n){
+            const n=Math.Imin(1048576,size-at) as int32;
+            const block=data.Slice(at,at+n);
+            if(Result.UnwrapOr(Crypto.Sha256Append(hash,at as int64,block),-1 as int64)!=at+n){
                 Crypto.Sha256Abort(hash);return "";
             }
             at+=n;
         }
         return Result.UnwrapOr(Crypto.Sha256Finish(hash),"");
     }
-    // Refill a private, inactive buffer. Each retained range compares
-    // exactly against a held file. A length-changing patch often displaces
-    // a long unchanged suffix. Relocate it once, then verify every window.
-    // A failure invalidates the scratch revision, never the active image.
     pub fn Refill(path:string,data:bytes,prior:int32,size:int32,expected:string)->bool{
         if(size<1||size>data.Len()||data.Len()>33554432||prior<0||prior>data.Len()||expected.Len()!=64){return false;}
         const h=Result.UnwrapOr(FileSystem.open_byte_reader(path),0 as int64);
         if(h<=0){return false;}
-        const hash=Result.UnwrapOr(Crypto.Sha256Begin(size as int64),0 as int64);
-        var moved=prior==0||prior==size;var at=0;
-        while(hash>0&&at<size){
-            const n=Math.Imin(65536,size-at) as int32;
-            const index=self.Window(n);const scratch=self.Scratch[index];
-            var same=prior!=0&&Binary.copy(scratch,0,data,at,n)&&Check(h,at,scratch);
-            if(!same&&!moved){
-                moved=true;const delta=size-prior;
-                const from=at+Math.Imax(0,-delta) as int32;
-                if(from<prior&&!Binary.copy(data,from+delta,data,from,prior-from)){break;}
-                same=Binary.copy(scratch,0,data,at,n)&&Check(h,at,scratch);
-            }
-            if(!same&&(!Fill(h,at,data,n)||!Binary.copy(scratch,0,data,at,n))){break;}
-            if(Result.UnwrapOr(Crypto.Sha256Append(hash,at as int64,scratch),-1 as int64)!=at+n){break;}
-            at+=n;
-        }
+        const before=Result.UnwrapOr(FileSystem.byte_reader_size(h),-1 as int64);
+        const valid=before==size&&ReadDigest(h,data,size)==expected;
         const after=Result.UnwrapOr(FileSystem.byte_reader_size(h),-1 as int64);
         const closed=Result.UnwrapOr(FileSystem.close_byte_reader(h),false);
-        if(!closed||at!=size||after!=size){
-            if(hash>0){Crypto.Sha256Abort(hash);}return false;
-        }
-        return Result.UnwrapOr(Crypto.Sha256Finish(hash),"")==expected;
+        return closed&&valid&&after==size;
     }
 }
-pub fn NewCompare()->Compare{return new Compare{Scratch:[],Next:0};}
+pub fn NewCompare()->Compare{return new Compare{Scratch:b""};}
 pub fn Matches(path:string,data:bytes)->bool{return NewCompare().Matches(path,data);}
 // Avoid the allocation of a 2x hex carrier for full-size PNGs.
 pub fn Digest(data:bytes)->string{
-    const size=data.Len();
-    if(size<=262144){return Crypto.Sha256Hex(Crypto.HexEncode(data));}
-    const hash=Result.UnwrapOr(Crypto.Sha256Begin(size as int64),0 as int64);
-    if(hash<=0){return "";}
-    var at=0;var scratch=Bytes.New(262144);
-    while(at<size){
-        if(scratch.Len()>size-at){scratch=Bytes.New(size-at);}
-        if(!Binary.copy(scratch,0,data,at,scratch.Len())||
-           Result.UnwrapOr(Crypto.Sha256Append(hash,at as int64,scratch),-1 as int64)!=at+scratch.Len()){
-            Crypto.Sha256Abort(hash);return "";
-        }
-        at+=scratch.Len();
-    }
-    return Result.UnwrapOr(Crypto.Sha256Finish(hash),"");
+    if(data.Len()==0){return Crypto.Sha256("");}
+    return NewCompare().DigestPrefix(data,data.Len());
 }
 fn Append(h:int64,hash:int64,at:int64,n:int64)->bool{
     const r=Sys.FsReadByteReaderRange(h,at,n);
@@ -268,7 +246,7 @@ pub fn WriteNew(path:string,data:bytes)->bool{
 // one watch. A hit requires byte equality on the current regular file.
 // Retain at most the current 32 MiB source set and 4 MiB of recent edits.
 pub class Input {
-    Path:string; Data:bytes; Hash:string; Last:int64;
+    Path:string; Data:bytes; Used:int32; Hash:string; Last:int64;
 }
 pub class Depot {
     Entries:[Input];Check:Compare;private Tick:int64;private Size:int64;
@@ -277,9 +255,14 @@ pub class Depot {
     pub fn Find(path:string,hash:string)->int32{
         for i in 0..self.Entries.Len(){
             const e=self.Entries[i];
-            if(e.Path==path&&e.Hash==hash){return i;}
+            if(e.Last!=0&&e.Path==path&&e.Hash==hash){return i;}
         }
         return -1;
+    }
+    pub fn Matches(path:string,index:int32)->bool{
+        if(index<0||index>=self.Entries.Len()){return false;}
+        const e=self.Entries[index];
+        return e.Last!=0&&e.Path==path&&self.Check.MatchesPrefix(path,e.Data,e.Used);
     }
     pub fn Get(path:string,limit:int64)->int32{
         if(limit<1||limit>8388608){return -1;}
@@ -295,34 +278,62 @@ pub class Depot {
         for i in [first,second]{
             if(i<0){continue;}
             const e=self.Entries[i];
-            if(e.Data.Len()<=limit&&self.Check.Matches(path,e.Data)){
+            if(e.Used<=limit&&self.Matches(path,i)){
                 e.Last=self.Tick;return i;
             }
         }
-        // Read real artwork through a held descriptor, even below the
-        // large-file threshold. No hex transport or duplicate byte snapshot.
-        var read=Failure(path,"OpenFailed");
-        if(limit>4096){read=ReadHeld(path,limit,262144);}else{read=Read(path,limit);}
-        if(!read.ok||read.data.Len()==0){return -1;}
-        const hash=self.Check.DigestPrefix(read.data,read.data.Len());if(hash.Len()!=64){return -1;}
-        if(second>=0){slot=second;self.Drop(slot);}
-        while(self.Size+read.data.Len()>37748736||(slot<0&&self.Entries.Len()>=512)){
+        const h=Result.UnwrapOr(FileSystem.open_byte_reader(path),0 as int64);
+        if(h<=0){return -1;}
+        const length=Result.UnwrapOr(FileSystem.byte_reader_size(h),-1 as int64);
+        if(length<1||length>limit){FileSystem.close_byte_reader(h);return -1;}
+        const size=length as int32;
+        // Only overwrite the older revision. Unpublish it before touching
+        // any bytes, even on a short read. No page or job aliases this slot.
+        var capacity=size;var old=0;
+        if(second>=0){
+            const previous=self.Entries[second];
+            slot=second;old=previous.Data.Len();
+            previous.Last=0;self.Size-=old;
+            if(size<=1200000){
+                capacity=256;
+                while(capacity<size){capacity*=2;}
+                if(capacity>1200000){capacity=1200000;}
+                if(old>=size&&old<=1200000){capacity=old;}
+            }else{
+                capacity=Math.Imin(8388608,size+262144) as int32;
+                if(old>=size&&old<=size+524288){capacity=old;}
+            }
+            var extra=capacity-size;
+            for i in 0..self.Entries.Len(){
+                if(i!=second){extra+=self.Entries[i].Data.Len()-self.Entries[i].Used;}
+            }
+            if(extra>4194304||self.Size+capacity>37748736){capacity=size;}
+        }
+        while(self.Size+capacity>37748736||(slot<0&&self.Entries.Len()>=512)){
             var oldest= -1;
             for i in 0..self.Entries.Len(){
                 const n=self.Entries[i].Last;
                 if(n!=0&&(oldest<0||n<self.Entries[oldest].Last)){oldest=i;}
             }
-            if(oldest<0){return -1;}
-            self.Drop(oldest);slot=oldest;
+            if(oldest<0){FileSystem.close_byte_reader(h);return -1;}
+            self.Drop(oldest);if(slot<0){slot=oldest;}
         }
-        const input=new Input{Path:path.AsBytes().AsString(),Data:read.data,Hash:hash,Last:self.Tick};
-        if(slot<0){slot=self.Entries.Len();self.Entries.Push(input);}
-        else{self.Entries[slot]=input;}
-        self.Size+=read.data.Len();return slot;
+        if(old!=capacity){
+            const input=new Input{Path:path.AsBytes().AsString(),Data:Bytes.New(capacity),Used:0,Hash:"",Last:0};
+            if(slot<0){slot=self.Entries.Len();self.Entries.Push(input);}
+            else{self.Entries[slot]=input;}
+        }
+        self.Size+=capacity;
+        const next=self.Entries[slot];
+        const hash=ReadDigest(h,next.Data,size);
+        const after=Result.UnwrapOr(FileSystem.byte_reader_size(h),-1 as int64);
+        const closed=Result.UnwrapOr(FileSystem.close_byte_reader(h),false);
+        if(hash.Len()!=64||after!=length||!closed){self.Drop(slot);return -1;}
+        next.Hash=hash;next.Last=self.Tick;next.Used=size;return slot;
     }
     fn Drop(i:int32){
         const e=self.Entries[i];self.Size-=e.Data.Len();
-        self.Entries[i]=new Input{Path:"",Data:b"",Hash:"",Last:0};
+        self.Entries[i]=new Input{Path:"",Data:b"",Used:0,Hash:"",Last:0};
     }
 }
 pub fn NewDepot()->Depot{return new Depot{Entries:[],Check:NewCompare(),Tick:0,Size:0};}

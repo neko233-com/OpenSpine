@@ -23,8 +23,9 @@ fn Exact(fields:Strictjson.Fields,names:string)->bool{
 }
 fn Str(scan:JsonWire.Scan,fields:Strictjson.Fields,name:string)->string{return Strictjson.Text(scan,Strictjson.FieldAt(fields,name));}
 fn Num(scan:JsonWire.Scan,fields:Strictjson.Fields,name:string)->Strictjson.NumberResult{
-    if(Strictjson.FieldAt(fields,name)<0){return new Strictjson.NumberResult{Ok:false,Value:0.0};}
-    return Strictjson.Numeric(scan,Strictjson.FieldAt(fields,name),0.0);
+    const at=Strictjson.FieldAt(fields,name);
+    if(at<0){return new Strictjson.NumberResult{Ok:false,Value:0.0};}
+    return Strictjson.Numeric(scan,at,0.0);
 }
 fn Integer(scan:JsonWire.Scan,fields:Strictjson.Fields,name:string)->int32{
     const at=Strictjson.FieldAt(fields,name);if(Strictjson.Kind(scan,at)!="number"){return -1;}
@@ -40,7 +41,10 @@ fn TimeValue(scan:JsonWire.Scan,fields:Strictjson.Fields,name:string)->Strictjso
     var bits:uint64=0;for i in 0..16{const c=raw[i];var n:int32=-1;if(c>=48&&c<=57){n=c-48;}else if(c>=97&&c<=102){n=c-87;}if(n<0){return new Strictjson.NumberResult{Ok:false,Value:0.0};}bits=bits*16+(n as uint64);}
     const t=Math.Float64FromBits(bits);if(t!=t||t<0.0||t>1000000.0){return new Strictjson.NumberResult{Ok:false,Value:0.0};}return new Strictjson.NumberResult{Ok:true,Value:t};
 }
-fn Parent(m:Project.Model,name:string)->int32{if(name=="-"){return -1;}const index=Edit.FindBone(m,name);if(index<0){return -2;}return index;}
+fn BoneIndex(m:Project.Model,field:string,name:string)->int32{
+    if(field=="boneGuid"||field=="parentGuid"){return Project.FindBoneGuid(m,name);}
+    return Edit.FindBone(m,name);
+}
 fn MeshRenameError(m:Project.Model,index:int32,old:string,name:string)->string{
     if(index<0){return "unknown mesh ID";}
     if(m.Meshes[index].Name!=old){return "stale mesh name";}
@@ -118,22 +122,28 @@ fn MeshEdit(m:Project.Model,s:JsonWire.Scan,f:Strictjson.Fields,op:string)->Atte
     }
     return Bad("invalid mesh operation fields");
 }
-// A key row uses at most 78 bytes including LF. The first step mask can
-// add a tab and a digit to every key when upgrading SPX 1..5 to SPX 6.
-// Stay below the smallest decoder line cap even if every edit inserts.
-// Near either bound keep Edit's per-operation wire checks and diagnostics.
-fn RoomForKeys(snapshot:string,count:int32)->bool{
+// A bone row (206 bytes with a 128-byte name), optional GUID row
+// (43 bytes) and serial growth fit in 256 bytes and two lines. Clip,
+// cubic and key changes cost less. Upgrading SPX 1..5 to stepped keys
+// or curves can also add two bytes to every existing key. Keep Edit's
+// per-operation wire checks near either decoder limit.
+fn RoomForDraft(snapshot:string,count:int32)->bool{
     const raw=snapshot.AsBytes();
-    if(raw.Len()==0||raw.Len()+4096*2+count*80>1048576){return false;}
-    var lines=1+count;
+    if(raw.Len()==0||raw.Len()+4096*2+count*256>1048576){return false;}
+    var lines=1+count*2;
+    if(lines+raw.Len()<=8000){return true;}
     for i in 0..raw.Len(){if(raw[i]==10){lines+=1;if(lines>8000){return false;}}}
     return true;
+}
+fn SetupEdit(op:string)->bool{
+    return op=="add-bone"||op=="set-bone"||op=="rename-bone"||op=="rename-bone-guid"||
+        op=="add-clip"||op=="set-clip"||op=="set-curve"||op=="remove-curve";
 }
 class KeyTarget { Clip:int32;Bone:int32;Time:float64;Label:string;Error:string; }
 fn ReadKeyTarget(m:Project.Model,scan:JsonWire.Scan,f:Strictjson.Fields,op:string)->KeyTarget{
     var boneField="bone";if(Strictjson.FieldAt(f,"boneGuid")>=0){boneField="boneGuid";}
     const clipName=Str(scan,f,"clip");const boneName=Str(scan,f,boneField);
-    var bone=Edit.FindBone(m,boneName);if(boneField=="boneGuid"){bone=Project.FindBoneGuid(m,boneName);}
+    const bone=BoneIndex(m,boneField,boneName);
     const key=new KeyTarget{Clip:Edit.FindClip(m,clipName),Bone:bone,Time:0.0,Label:"",Error:""};
     if(key.Clip<0||key.Bone<0){key.Error="unknown key clip/bone";return key;}
     var expected="op|clip|"+boneField+"|"+TimeName(f,"time");
@@ -204,6 +214,53 @@ class KeyDraft {
         return "";
     }
 }
+class SetupResult { Error:string;Operation:string; }
+fn BadSetup(error:string)->SetupResult{return new SetupResult{Error:error.AsBytes().AsString(),Operation:""};}
+fn Setup(candidate:Edit.EditCandidate,scan:JsonWire.Scan,f:Strictjson.Fields,op:string)->SetupResult{
+    const m=candidate.Model;
+    if(op=="rename-bone-guid"){
+        if(!Exact(f,"op|guid|oldName|name")){return BadSetup("rename-bone-guid fields");}const guid=Str(scan,f,"guid");const old=Str(scan,f,"oldName");const name=Str(scan,f,"name");
+        return new SetupResult{Error:candidate.RenameBoneGuid(guid,old,name),Operation:"boneGuid:"+guid+" "+old+" -> "+name};
+    }
+    if(op=="rename-bone"){
+        if(!Exact(f,"op|bone|name")){return BadSetup("rename-bone fields");}
+        const old=Str(scan,f,"bone");const name=Str(scan,f,"name");const i=Edit.FindBone(m,old);if(i<0||name==""||old==name){return BadSetup("unknown or unchanged bone identity");}const b=m.Bones[i];
+        const applied=candidate.SetBone(i,name,b.Parent,b.X,b.Y,b.Rotation,b.Length);return new SetupResult{Error:applied,Operation:"bone:"+old+" -> "+name};
+    }
+    if(op=="add-bone"||op=="set-bone"){
+        var parentField="parent";if(Strictjson.FieldAt(f,"parentGuid")>=0){parentField="parentGuid";}var boneField="bone";if(Strictjson.FieldAt(f,"boneGuid")>=0){boneField="boneGuid";}
+        var expected="op|name|"+parentField+"|x|y|rotation|length";if(op=="set-bone"){expected+="|"+boneField;}if(!Exact(f,expected)){return BadSetup("bone fields");}
+        const name=Str(scan,f,"name");const parentName=Str(scan,f,parentField);
+        var parent= -1;
+        if(parentName!="-"){
+            parent=BoneIndex(m,parentField,parentName);
+            if(parent<0){return BadSetup("invalid bone transform or parent");}
+        }
+        const x=Num(scan,f,"x");const y=Num(scan,f,"y");const rotation=Num(scan,f,"rotation");const length=Num(scan,f,"length");
+        if(name==""||!x.Ok||!y.Ok||!rotation.Ok||!length.Ok){return BadSetup("invalid bone transform or parent");}
+        if(op=="add-bone"){const applied=candidate.AddBone(name,parent,x.Value,y.Value,rotation.Value,length.Value);return new SetupResult{Error:applied,Operation:"add bone:"+name};}
+        const original=Str(scan,f,boneField);const i=BoneIndex(m,boneField,original);
+        if(i<0){return BadSetup("unknown bone");}
+        const applied=candidate.SetBone(i,name,parent,x.Value,y.Value,rotation.Value,length.Value);
+        return new SetupResult{Error:applied,Operation:"set "+boneField+":"+original+" -> "+name};
+    }
+    if(op=="add-clip"||op=="set-clip"){
+        var expected="op|name|duration";if(op=="set-clip"){expected+="|clip";}if(!Exact(f,expected)){return BadSetup("clip fields");}
+        const name=Str(scan,f,"name");const duration=Num(scan,f,"duration");if(name==""||!duration.Ok){return BadSetup("invalid clip name/duration");}
+        if(op=="add-clip"){const applied=candidate.AddClip(name,duration.Value);return new SetupResult{Error:applied,Operation:"add clip:"+name};}
+        const original=Str(scan,f,"clip");const i=Edit.FindClip(m,original);if(i<0){return BadSetup("unknown clip");}
+        const applied=candidate.SetClip(i,name,duration.Value);return new SetupResult{Error:applied,Operation:"set clip:"+original+" -> "+name};
+    }
+    if(op=="set-curve"||op=="remove-curve"){
+        const key=ReadKeyTarget(m,scan,f,op);if(key.Error!=""){return BadSetup(key.Error);}
+        const clip=key.Clip;const bone=key.Bone;const target=key.Label;
+        const name=Str(scan,f,"channel");var channel:int32=-1;if(name=="x"){channel=0;}else if(name=="y"){channel=1;}else if(name=="rotation"){channel=2;}if(channel<0){return BadSetup("invalid curve channel");}
+        if(op=="remove-curve"){const applied=candidate.RemoveCurve(clip,bone,key.Time,channel);return new SetupResult{Error:applied,Operation:target+" "+name};}
+        const x1=Num(scan,f,"x1");const y1=Num(scan,f,"y1");const x2=Num(scan,f,"x2");const y2=Num(scan,f,"y2");if(!x1.Ok||!y1.Ok||!x2.Ok||!y2.Ok){return BadSetup("invalid curve controls");}
+        const applied=candidate.SetCurve(clip,bone,key.Time,channel,x1.Value,y1.Value,x2.Value,y2.Value);return new SetupResult{Error:applied,Operation:target+" "+name};
+    }
+    return BadSetup("unsupported setup operation");
+}
 fn Operation(m:Project.Model,scan:JsonWire.Scan,f:Strictjson.Fields,op:string)->Attempt{
     if(op=="set-vertex"||op=="append-vertex"||op=="remove-vertex"||op=="set-triangle"||
         op=="remove-triangle"||op=="set-vertex-weights"||op=="paint-weights"){
@@ -227,41 +284,10 @@ fn Operation(m:Project.Model,scan:JsonWire.Scan,f:Strictjson.Fields,op:string)->
         const guid=Str(scan,f,"guid");const old=Str(scan,f,"oldParentGuid");const next=Str(scan,f,"newParentGuid");
         return new Attempt{Edit:Edit.ReparentBoneWorld(m,guid,old,next),Operation:"keep world boneGuid:"+guid+" "+old+" -> "+next};
     }
-    if(op=="rename-bone-guid"){
-        if(!Exact(f,"op|guid|oldName|name")){return Bad("rename-bone-guid fields");}const guid=Str(scan,f,"guid");const old=Str(scan,f,"oldName");const name=Str(scan,f,"name");
-        return new Attempt{Edit:Edit.RenameBoneGuid(m,guid,old,name),Operation:"boneGuid:"+guid+" "+old+" -> "+name};
-    }
     if(op=="reorder-bones"){
         if(!Exact(f,"op|guids")){return Bad("reorder-bones fields");}const start=Strictjson.FieldAt(f,"guids");if(Strictjson.Kind(scan,start)!="array_start"){return Bad("GUID permutation must be array");}
         var ids:[string]=[];var at=start+1;while(Strictjson.Kind(scan,at)!="array_end"){if(Strictjson.Kind(scan,at)!="string"||ids.Len()>=256){return Bad("invalid GUID permutation");}ids.Push(Strictjson.Text(scan,at));at+=1;if(Strictjson.Kind(scan,at)=="comma"){at+=1;}else if(Strictjson.Kind(scan,at)!="array_end"){return Bad("invalid GUID permutation");}}
         return new Attempt{Edit:Edit.ReorderBones(m,ids),Operation:"reorder "+ToString(ids.Len())+" exact bone GUIDs"};
-    }
-    if(op=="rename-bone"){
-        if(!Exact(f,"op|bone|name")){return Bad("rename-bone fields");}
-        const old=Str(scan,f,"bone");const name=Str(scan,f,"name");const i=Edit.FindBone(m,old);if(i<0||name==""||old==name){return Bad("unknown or unchanged bone identity");}const b=m.Bones[i];
-        const applied=Edit.SetBone(m,i,name,b.Parent,b.X,b.Y,b.Rotation,b.Length);return new Attempt{Edit:applied,Operation:"bone:"+old+" -> "+name};
-    }
-    if(op=="add-bone"||op=="set-bone"){
-        var parentField="parent";if(Strictjson.FieldAt(f,"parentGuid")>=0){parentField="parentGuid";}var boneField="bone";if(Strictjson.FieldAt(f,"boneGuid")>=0){boneField="boneGuid";}
-        var expected="op|name|"+parentField+"|x|y|rotation|length";if(op=="set-bone"){expected+="|"+boneField;}if(!Exact(f,expected)){return Bad("bone fields");}
-        const name=Str(scan,f,"name");var parent=Parent(m,Str(scan,f,parentField));if(parentField=="parentGuid"){const guid=Str(scan,f,parentField);parent=-1;if(guid!="-"){parent=Project.FindBoneGuid(m,guid);if(parent<0){parent=-2;}}}const x=Num(scan,f,"x");const y=Num(scan,f,"y");const rotation=Num(scan,f,"rotation");const length=Num(scan,f,"length");
-        if(name==""||parent< -1||!x.Ok||!y.Ok||!rotation.Ok||!length.Ok){return Bad("invalid bone transform or parent");}
-        if(op=="add-bone"){const applied=Edit.AddBone(m,name,parent,x.Value,y.Value,rotation.Value,length.Value);return new Attempt{Edit:applied,Operation:"add bone:"+name};}
-        var i=Edit.FindBone(m,Str(scan,f,boneField));if(boneField=="boneGuid"){i=Project.FindBoneGuid(m,Str(scan,f,boneField));}if(i<0){return Bad("unknown bone");}const applied=Edit.SetBone(m,i,name,parent,x.Value,y.Value,rotation.Value,length.Value);return new Attempt{Edit:applied,Operation:"set "+boneField+":"+Str(scan,f,boneField)+" -> "+name};
-    }
-    if(op=="add-clip"||op=="set-clip"){
-        var expected="op|name|duration";if(op=="set-clip"){expected+="|clip";}if(!Exact(f,expected)){return Bad("clip fields");}
-        const name=Str(scan,f,"name");const duration=Num(scan,f,"duration");if(name==""||!duration.Ok){return Bad("invalid clip name/duration");}
-        if(op=="add-clip"){const applied=Edit.AddClip(m,name,duration.Value);return new Attempt{Edit:applied,Operation:"add clip:"+name};}const i=Edit.FindClip(m,Str(scan,f,"clip"));if(i<0){return Bad("unknown clip");}
-        const applied=Edit.SetClip(m,i,name,duration.Value);return new Attempt{Edit:applied,Operation:"set clip:"+Str(scan,f,"clip")+" -> "+name};
-    }
-    if(op=="set-curve"||op=="remove-curve"){
-        const key=ReadKeyTarget(m,scan,f,op);if(key.Error!=""){return Bad(key.Error);}
-        const clip=key.Clip;const bone=key.Bone;const target=key.Label;
-        const name=Str(scan,f,"channel");var channel:int32=-1;if(name=="x"){channel=0;}else if(name=="y"){channel=1;}else if(name=="rotation"){channel=2;}if(channel<0){return Bad("invalid curve channel");}
-        if(op=="remove-curve"){const applied=Edit.RemoveCurve(m,clip,bone,key.Time,channel);return new Attempt{Edit:applied,Operation:target+" "+name};}
-        const x1=Num(scan,f,"x1");const y1=Num(scan,f,"y1");const x2=Num(scan,f,"x2");const y2=Num(scan,f,"y2");if(!x1.Ok||!y1.Ok||!x2.Ok||!y2.Ok){return Bad("invalid curve controls");}
-        const applied=Edit.SetCurve(m,clip,bone,key.Time,channel,x1.Value,y1.Value,x2.Value,y2.Value);return new Attempt{Edit:applied,Operation:target+" "+name};
     }
     if(op=="paste-track-keys"){
         if(!Exact(f,"op|clip|"+TimeName(f,"anchor")+"|packet")){return Bad("paste-track-keys fields");}
@@ -304,7 +330,7 @@ pub fn Plan(source:string,request:string)->PlanResult{
         count+=1;probe=Strictjson.Next(scan,probe);if(Strictjson.Kind(scan,probe)=="comma"){probe+=1;}else if(Strictjson.Kind(scan,probe)!="array_end"){return Failure("invalid operation array",count);}
     }
     if(count==0){return Failure("empty batch",-1);}
-    var keyRun=false;var localKeys=false;
+    var inRun=false;var privateBatch=false;
     var modelOps=0;var operations:[string]=[];
     for n in 0..count{
         const f=Strictjson.Object(scan,offsets[n],"*");
@@ -312,20 +338,21 @@ pub fn Plan(source:string,request:string)->PlanResult{
         const op=Str(scan,f,"op");
         const retime=op=="move-key"||op=="remove-key";
         const key=op=="set-key"||op=="set-step"||retime;
-        if(key&&!keyRun){
+        const eligible=key||SetupEdit(op);
+        if(eligible&&!inRun){
             // Check the budget once per run. Other operations may change
             // the serialized size, the record count or the wire version.
             var snapshot=initial;
             if(operations.Len()>0){snapshot=Project.Encode(m);}
-            localKeys=RoomForKeys(snapshot,count-operations.Len());
-            if(localKeys&&(operations.Len()>0||initial!=source)){
+            privateBatch=RoomForDraft(snapshot,count-operations.Len());
+            if(privateBatch&&(operations.Len()>0||initial!=source)){
                 // Retain Edit's normalization of noncanonical source bytes
                 // or of a candidate produced by a different operation.
                 const normalized=Project.Decode(snapshot);
-                if(normalized.Ok){m=normalized.Value;}else{localKeys=false;}
+                if(normalized.Ok){m=normalized.Value;}else{privateBatch=false;}
             }
         }
-        keyRun=key;
+        inRun=eligible;
         if(retime){
             const index=operations.Len();
             const target=ReadKeyTarget(m,scan,f,op);if(target.Error!=""){return Failure(target.Error,index);}
@@ -335,14 +362,16 @@ pub fn Plan(source:string,request:string)->PlanResult{
                 to=time.Value;label+=" -> "+ToString(to);
             }
             const draft=new KeyDraft{Model:m};
-            if(localKeys&&!draft.Curved(target)){
+            if(privateBatch&&!draft.Curved(target)){
                 const issue=draft.Retime(target,op=="remove-key",to);if(issue!=""){return Failure(issue,index);}
-            }else if(op=="move-key"){
-                const changed=Edit.MoveKey(m,target.Clip,target.Bone,target.Time,to);
-                if(!changed.Ok){return Failure(changed.Error,index);}m=changed.Value;
             }else{
-                const changed=Edit.RemoveKey(m,target.Clip,target.Bone,target.Time);
-                if(!changed.Ok){return Failure(changed.Error,index);}m=changed.Value;
+                const candidate=new Edit.EditCandidate{Model:m,PrivateBatch:privateBatch};
+                var issue="";
+                if(op=="move-key"){issue=candidate.MoveKey(target.Clip,target.Bone,target.Time,to);}
+                else{issue=candidate.RemoveKey(target.Clip,target.Bone,target.Time);}
+                if(issue!=""){return Failure(issue,index);}
+                const checked=candidate.FinishBatch();if(checked!=""){return Failure(checked,index);}
+                m=candidate.Model;
             }
             operations.Push(label);
         }else if(key){
@@ -356,7 +385,7 @@ pub fn Plan(source:string,request:string)->PlanResult{
                 if(!px.Ok||!py.Ok||!r.Ok){return Failure("invalid key transform",index);}
                 x=px.Value;y=py.Value;rotation=r.Value;
             }
-            if(localKeys){
+            if(privateBatch){
                 const draft=new KeyDraft{Model:m};
                 const issue=draft.Change(target,mask,x,y,rotation);if(issue!=""){return Failure(issue,index);}
             }else if(mask>=0){
@@ -367,6 +396,12 @@ pub fn Plan(source:string,request:string)->PlanResult{
                 if(!changed.Ok){return Failure(changed.Error,index);}m=changed.Value;
             }
             operations.Push(target.Label);
+        }else if(eligible){
+            const candidate=new Edit.EditCandidate{Model:m,PrivateBatch:privateBatch};
+            const change=Setup(candidate,scan,f,op);
+            if(change.Error!=""){return Failure(change.Error,n);}
+            const checked=candidate.FinishBatch();if(checked!=""){return Failure(checked,n);}
+            m=candidate.Model;operations.Push(change.Operation.AsBytes().AsString());
         }else if(op=="auto-weight"||op=="bake-shapes"||op=="apply-parameters"){
             // Embed the requests so a reviewed edit cannot follow a changed file.
             // The first op sees the exact source bytes. Subsequent edits see

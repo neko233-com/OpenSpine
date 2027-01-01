@@ -107,6 +107,9 @@ fn CheckPages(source:string){
     Overwrite("Art.page-0.png",red.Data);CheckTexture(w,0x00ff00);
     CommitPages(base,atlas,red.Data.Slice(0,red.Data.Len()-1),green.Data);
     Assert(!w.Poll()&&w.Error.Contains("decode"));AssertEq(w.Generation,2);
+    // A rejected third generation has the spare's old RGBA extent but
+    // cannot qualify for an undo cache hit, even on the exact same wire.
+    Assert(!w.Poll()&&w.Error.Contains("decode"));AssertEq(w.Generation,2);CheckTexture(w,0x00ff00);
     CommitPages(base,atlas.Replace("Art.page-1","Other"),red.Data,green.Data);
     Assert(!w.Poll()&&w.Error.Contains("identity"));AssertEq(w.Generation,2);
     CommitPages(base,atlas.Replace("size: 2,2","size: 3,2"),red.Data,green.Data);
@@ -118,8 +121,62 @@ fn CheckPages(source:string){
     Assert(w.Poll()&&!w.TexturesOnly);AssertEq(w.Pages.Len(),1);CheckTexture(w,0x00ff00);
     CommitPages(base,atlas,green.Data,red.Data);
     Assert(w.Poll()&&!w.TexturesOnly);AssertEq(w.Pages.Len(),2);AssertEq(w.Pages[1].Hash,Sha(red.Data));
-    w.Close();AssertEq(w.Pages.Len(),0);CheckEdge(base);
+    w.Close();AssertEq(w.Pages.Len(),0);CheckEdge(base);CheckUpdates(base,green.Data);
     Io.Println("BlackEngine v2 two pages, pinned RGBA + alpha, stale page, bad geometry and texture-only refresh passed");
+}
+
+fn Large(raw:bytes)->bytes{
+    const encoded=Image.EncodePngLargeCompressedRgba8(raw,512,512,262144,1048576,16000000000);
+    Assert(encoded.Ok);return encoded.Data;
+}
+fn CheckUpdates(base:string,second:bytes){
+    const atlas="Art.page-0.png\nsize: 512,512\nArt/Triangle.png\nbounds: 0,0,512,512\n\nArt.page-1.png\nsize: 2,2\nExtra.png\nbounds: 0,0,2,2\n";
+    const raw=Bytes.New(512*512*4);raw[0]=9;
+    const first=Watcher.Open("Art","bytes","Flap");const twin=Watcher.Open("Art","json","Flap");
+    const watches=[first,twin];
+    CommitPages(base,atlas,Large(raw),second);
+    Assert(Watcher.PollAt(watches,0)&&Watcher.PollAt(watches,1));
+    AssertEq(first.Pages[0].Pixels,raw);AssertEq(twin.ReusedDecodes,2);
+    const live=raw.Slice(0,raw.Len());
+    // Page 0 prepares new pixels, then page 1 rejects the generation.
+    raw[512*4*230+9]=85;
+    CommitPages(base,atlas,Large(raw),second.Slice(0,second.Len()-1));
+    Assert(!first.Poll()&&first.Error.Contains("decode"));AssertEq(first.Pages[0].Pixels,live);
+    raw[512*4*400+3]=19;CommitPages(base,atlas,Large(raw),second);
+    Assert(first.Poll()&&first.TexturesOnly&&first.ReusedRows>500);
+    AssertEq(first.Pages[0].Pixels,raw);AssertEq(twin.Pages[0].Pixels,live);
+    // Peer publication replaces the canvas. Returning to the first
+    // reader's history must erase even changes made solely by the peer.
+    const owned=raw.Slice(0,raw.Len());raw[1234]=101;
+    CommitPages(base,atlas,Large(raw),second);Assert(twin.Poll());
+    Assert(Watcher.PollAt(watches,0)&&first.ReusedDecodes==1);AssertEq(first.Pages[0].Pixels,raw);
+    owned[3074]=205;CommitPages(base,atlas,Large(owned),second);
+    Assert(first.Poll()&&first.ReusedRows>500);AssertEq(first.Pages[0].Pixels,owned);
+    AssertEq(twin.Pages[0].Pixels,raw);first.Close();twin.Close();
+
+    const small="Art.page-0.png\nsize: 64,32\nArt/Triangle.png\nbounds: 0,0,64,32\n";
+    const pixels=Bytes.New(64*32*4);const w=Watcher.Open("Art","bytes","Flap");
+    for i in 0..7{
+        for x in 0..64{pixels[(i*64+x)*4]=i+x;pixels[(i*64+x)*4+1]=x;}
+        const patch=Image.EncodePngCompressedRgba8(pixels,64,32,2048,65536,2000000000);
+        Assert(patch.Ok);CommitPages(base,small,patch.Data,b"");
+        if(i==4){
+            // A warm receipt may only vary its exact lowercase hash
+            // bodies. Same-size punctuation or metadata edits still fail.
+            const path="Art.openspine-hot.json";const marker=Sys.FsReadByteBuf(path).AsString();
+            const digest=Sha(patch.Data);
+            for bad in [marker.Replace(digest,digest.ToUpper()),marker.Replace("Art.SPX","Foo.SPX"),
+                marker.Replace("\"pageSha256\":[","\"pageSha256\":]")]{
+                Assert(bad!=marker);Overwrite(path,bad.AsBytes());
+                Assert(!w.Poll());AssertEq(w.Generation,i);
+                if(bad.Contains("Foo.SPX")){Assert(w.Error.Contains("source changed"));}
+                else{Assert(w.Error.Contains("invalid commit marker"));}
+            }
+            Overwrite(path,marker.AsBytes());
+        }
+        Assert(w.Poll());AssertEq(w.PageDecodes,1);AssertEq(w.Pages[0].Pixels,pixels);
+    }
+    w.Close();Io.Println("BlackEngine sparse RGBA, rejected updates, peer handoff and distinct small images passed");
 }
 
 // A-B-A forces two switches without packing. Each texel carries its own

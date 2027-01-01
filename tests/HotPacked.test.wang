@@ -57,3 +57,29 @@ fn RepackKeepsOutputAndSourceSeparate(){
     Assert(Hot.Settings(path).Text.Contains(r#""pack":2048"#));
     FileSystem.grant("delete");FileSystem.remove_all(dir);FileSystem.revoke("delete");
 }
+
+@Test
+fn ExportAliasesNeverReplaceCanonicalSourceOnRepaint(){
+    const d=FileSystem.temp_dir("alias-source");const path=d+"/Rig.spx";
+    const m=P.NewSample();
+    for id in ["Body","Wing"]{
+        m.Slots.Push(new P.RegionSlot{Id:id,Name:id,BoneIndex:0,AssetPath:"Art.png",
+            X:0.0,Y:0.0,Rotation:0.0,Width:4.0,Height:3.0});
+    }
+    m.Atlas.Push(new P.AtlasRect{Id:"Wing",X:1,Y:0,Width:2,Height:3,
+        OriginalWidth:8,OriginalHeight:9,OffsetX:3,OffsetY:6,Rotation:90});
+    AssertEq(P.Save(m,path),"");
+    AssertEq(Hot.Configure(path,["packed-512","both","Game"]).Error,"");
+    const original=Sys.FsReadByteBuf(path);const watch=Hot.NewWatch(path);
+    for step in 0..5{
+        const pixels=Bytes.New(48);pixels[4]=step+1;pixels[7]=255;
+        const png=Image.EncodePngRgba8(pixels,4,3,12,1024);Assert(png.Ok);
+        Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufAtomic(d+"/Art.png",png.Data),"ok")));
+        const report=watch.Tick(1100000*step);
+        AssertEq(Count(report,"sourcePngs"),1);AssertEq(Count(report,"pageWrites"),1);
+        if(step>0){AssertEq(Count(report,"skeletonWrites"),0);}
+        Assert(Sys.FsReadByteBuf(d+"/Game.json").AsString().Contains("openspine-frame-0.png"));
+        AssertEq(original,Sys.FsReadByteBuf(path));
+    }
+    FileSystem.grant("delete");FileSystem.remove_all(d);FileSystem.revoke("delete");
+}

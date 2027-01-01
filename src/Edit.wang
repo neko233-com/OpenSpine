@@ -33,22 +33,116 @@ pub fn FindClip(model: Project.Model, name: string) -> int32 {
     for i in 0..model.Clips.Len() { if (model.Clips[i].Name == name) { return i; } }
     return -1;
 }
+// Ordinary editor calls copy and round-trip each edit. Batch.Plan can
+// instead supply its own canonical candidate with a reserved wire budget.
+// It must discard that entire private model on *any* failure and verify the
+// final encoding before returning a plan. Both paths use the same writes.
+pub class EditCandidate {
+    Model: Project.Model;
+    PrivateBatch: bool;
+    fn Prepare() -> string {
+        if (!self.PrivateBatch) {
+            const copy = Copy(self.Model);
+            if (!copy.Ok) { return copy.Error; }
+            self.Model = copy.Value;
+        }
+        return "";
+    }
+    fn CheckedResult(issue: string) -> EditResult {
+        if (issue != "") { return Failure(issue); }
+        return Checked(self.Model);
+    }
+    fn FinishBatch() -> string {
+        if (self.PrivateBatch) { return Project.Validate(self.Model); }
+        const checked = Checked(self.Model);
+        if (!checked.Ok) { return checked.Error; }
+        self.Model = checked.Value;
+        return "";
+    }
+    fn AddBone(name: string, parent: int32, x: float64, y: float64, rotation: float64, length: float64) -> string {
+        const issue=self.Prepare();if(issue!=""){return issue;}
+        var m=self.Model;
+        if(m.BoneGuidSeed!=""){const guid=Project.GenerateBoneGuid(m.BoneGuidSeed,m.BoneGuidNext,name);if(!Project.CanonicalGuid(guid)||Project.FindBoneGuid(m,guid)>=0){return "bone GUID creation exhausted or collision";}m.BoneGuids.Push(guid);m.BoneGuidNext+=1;}
+        m.Bones.Push(new Project.Bone { Name: name.AsBytes().AsString(), Parent: parent, X: x, Y: y, Rotation: rotation, Length: length });
+        return "";
+    }
+    fn SetBone(index: int32, name: string, parent: int32, x: float64, y: float64, rotation: float64, length: float64) -> string {
+        const issue=self.Prepare();if(issue!=""){return issue;}
+        var m=self.Model;
+        if (index < 0 || index >= m.Bones.Len()) { return "unknown bone"; }
+        var b = m.Bones[index];
+        b.Name = name.AsBytes().AsString(); b.Parent = parent; b.X = x; b.Y = y; b.Rotation = rotation; b.Length = length;
+        return "";
+    }
+    fn RenameBoneGuid(guid:string, expected:string, name:string) -> string {
+        const at=Project.FindBoneGuid(self.Model,guid);if(at<0||self.Model.Bones[at].Name!=expected||expected==name){return "stale bone GUID/name or unchanged rename";}
+        const b=self.Model.Bones[at];return self.SetBone(at,name,b.Parent,b.X,b.Y,b.Rotation,b.Length);
+    }
+    fn AddClip(name: string, duration: float64) -> string {
+        const issue=self.Prepare();if(issue!=""){return issue;}
+        var m=self.Model;
+        m.Clips.Push(new Project.Clip { Name: name.AsBytes().AsString(), Duration: duration, Keys: [] });
+        return "";
+    }
+    fn SetClip(index: int32, name: string, duration: float64) -> string {
+        const issue=self.Prepare();if(issue!=""){return issue;}
+        var m=self.Model;
+        if (index < 0 || index >= m.Clips.Len()) { return "unknown clip"; }
+        m.Clips[index].Name = name.AsBytes().AsString();
+        m.Clips[index].Duration = duration;
+        return "";
+    }
+    fn SetCurve(clip:int32, bone:int32, start:float64, channel:int32, x1:float64, y1:float64, x2:float64, y2:float64) -> string {
+        const issue=self.Prepare();if(issue!=""){return issue;}
+        var m=self.Model;
+        const end=Project.NextKeyTime(m,clip,bone,start);if(end<0.0){return "curve requires next selected-bone key";}
+        const curve=new Project.Curve{ClipIndex:clip,BoneIndex:bone,Start:start,End:end,Channel:channel,X1:x1,Y1:y1,X2:x2,Y2:y2,Source:[]};
+        const index=Project.CurveIndex(m,clip,bone,start,channel);
+        if(index<0){m.Curves.Push(curve);}else{m.Curves[index]=curve;}return "";
+    }
+    fn RemoveCurve(clip:int32, bone:int32, start:float64, channel:int32) -> string {
+        const issue=self.Prepare();if(issue!=""){return issue;}
+        var m=self.Model;
+        const index=Project.CurveIndex(m,clip,bone,start,channel);if(index<0){return "unknown cubic curve";}
+        m.Curves.Remove(index);
+        return "";
+    }
+    fn MoveKey(clip:int32, bone:int32, from:float64, to:float64) -> string {
+        const issue=self.Prepare();if(issue!=""){return issue;}
+        var m=self.Model;
+        if(clip<0 || clip>=m.Clips.Len() || to!=to || to<0.0 || to>m.Clips[clip].Duration){return "invalid key destination";}
+        var found:int32=-1;const c=m.Clips[clip];
+        for i in 0..c.Keys.Len(){const k=c.Keys[i];if(k.BoneIndex==bone){if(k.Time==from){found=i;}else if(k.Time==to){return "destination key exists";}}}
+        if(found<0){return "unknown key";}
+        for i in 0..m.Curves.Len(){const curve=m.Curves[i];if(curve.ClipIndex==clip && curve.BoneIndex==bone && (curve.Start==from || curve.End==from) && curve.Source.Len()>0){return "explicitly replace/remove sampled curve before moving endpoint";}}
+        c.Keys[found].Time=to;
+        for i in 0..m.Curves.Len(){var curve=m.Curves[i];if(curve.ClipIndex==clip && curve.BoneIndex==bone){if(curve.Start==from){curve.Start=to;}else if(curve.End==from){curve.End=to;}}}
+        return "";
+    }
+    fn RemoveKey(clip: int32, bone: int32, time: float64) -> string {
+        const issue=self.Prepare();if(issue!=""){return issue;}
+        var m=self.Model;
+        if (clip < 0 || clip >= m.Clips.Len()) { return "unknown clip"; }
+        var c = m.Clips[clip];
+        for i in 0..c.Keys.Len() {
+            const k = c.Keys[i];
+            if (k.BoneIndex == bone && k.Time == time) {
+                c.Keys.Remove(i);
+                return "";
+            }
+        }
+        return "unknown key";
+    }
+}
 pub fn AddBone(model: Project.Model, name: string, parent: int32, x: float64, y: float64, rotation: float64, length: float64) -> EditResult {
-    var copy = Copy(model);
-    if (!copy.Ok) { return copy; }
-    var m = copy.Value;
-    if(m.BoneGuidSeed!=""){const guid=Project.GenerateBoneGuid(m.BoneGuidSeed,m.BoneGuidNext,name);if(!Project.CanonicalGuid(guid)||Project.FindBoneGuid(m,guid)>=0){return Failure("bone GUID creation exhausted or collision");}m.BoneGuids.Push(guid);m.BoneGuidNext+=1;}
-    m.Bones.Push(new Project.Bone { Name: name, Parent: parent, X: x, Y: y, Rotation: rotation, Length: length });
-    return Checked(m);
+    const candidate = new EditCandidate { Model: model, PrivateBatch: false };
+    const issue = candidate.AddBone(name, parent, x, y, rotation, length);
+    return candidate.CheckedResult(issue);
 }
 pub fn SetBone(model: Project.Model, index: int32, name: string, parent: int32, x: float64, y: float64, rotation: float64, length: float64) -> EditResult {
-    var copy = Copy(model);
-    if (!copy.Ok) { return copy; }
-    var m = copy.Value;
-    if (index < 0 || index >= m.Bones.Len()) { return Failure("unknown bone"); }
-    var b = m.Bones[index];
-    b.Name = name; b.Parent = parent; b.X = x; b.Y = y; b.Rotation = rotation; b.Length = length;
-    return Checked(m);
+    const candidate = new EditCandidate { Model: model, PrivateBatch: false };
+    const issue = candidate.SetBone(index, name, parent, x, y, rotation, length);
+    return candidate.CheckedResult(issue);
 }
 pub fn EnableBoneGuids(model:Project.Model)->EditResult{
     if(model.BoneGuidSeed!=""){return Failure("bone GUID catalog already enabled");}var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
@@ -56,8 +150,9 @@ pub fn EnableBoneGuids(model:Project.Model)->EditResult{
     for i in 0..m.Bones.Len(){const guid=Project.GenerateBoneGuid(m.BoneGuidSeed,m.BoneGuidNext,m.Bones[i].Name);if(!Project.CanonicalGuid(guid)||Project.FindBoneGuid(m,guid)>=0){return Failure("bone GUID migration collision");}m.BoneGuids.Push(guid);m.BoneGuidNext+=1;}return Checked(m);
 }
 pub fn RenameBoneGuid(model:Project.Model,guid:string,expected:string,name:string)->EditResult{
-    const at=Project.FindBoneGuid(model,guid);if(at<0||model.Bones[at].Name!=expected||expected==name){return Failure("stale bone GUID/name or unchanged rename");}
-    const b=model.Bones[at];return SetBone(model,at,name,b.Parent,b.X,b.Y,b.Rotation,b.Length);
+    const candidate = new EditCandidate { Model: model, PrivateBatch: false };
+    const issue = candidate.RenameBoneGuid(guid, expected, name);
+    return candidate.CheckedResult(issue);
 }
 pub fn ReorderBones(model:Project.Model,guids:[string])->EditResult{
     if(model.BoneGuidSeed==""||guids.Len()!=model.Bones.Len()||guids.Len()>256){return Failure("expected full bone GUID permutation");}
@@ -99,11 +194,9 @@ pub fn MoveBoneSibling(model:Project.Model,guid:string,direction:int32)->EditRes
     return ReorderBones(model,order);
 }
 pub fn AddClip(model: Project.Model, name: string, duration: float64) -> EditResult {
-    var copy = Copy(model);
-    if (!copy.Ok) { return copy; }
-    var m = copy.Value;
-    m.Clips.Push(new Project.Clip { Name: name, Duration: duration, Keys: [] });
-    return Checked(m);
+    const candidate = new EditCandidate { Model: model, PrivateBatch: false };
+    const issue = candidate.AddClip(name, duration);
+    return candidate.CheckedResult(issue);
 }
 pub fn SetKey(model: Project.Model, clip: int32, bone: int32, time: float64, x: float64, y: float64, rotation: float64) -> EditResult {
     var copy = Copy(model);
@@ -131,46 +224,25 @@ pub fn SetStepMask(model:Project.Model,clip:int32,bone:int32,time:float64,mask:i
     return Failure("unknown key");
 }
 pub fn SetCurve(model:Project.Model,clip:int32,bone:int32,start:float64,channel:int32,x1:float64,y1:float64,x2:float64,y2:float64)->EditResult{
-    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
-    const end=Project.NextKeyTime(m,clip,bone,start);if(end<0.0){return Failure("curve requires next selected-bone key");}
-    const curve=new Project.Curve{ClipIndex:clip,BoneIndex:bone,Start:start,End:end,Channel:channel,X1:x1,Y1:y1,X2:x2,Y2:y2,Source:[]};
-    const index=Project.CurveIndex(m,clip,bone,start,channel);
-    if(index<0){m.Curves.Push(curve);}else{m.Curves[index]=curve;}return Checked(m);
+    const candidate = new EditCandidate { Model: model, PrivateBatch: false };
+    const issue = candidate.SetCurve(clip, bone, start, channel, x1, y1, x2, y2);
+    return candidate.CheckedResult(issue);
 }
 pub fn RemoveCurve(model:Project.Model,clip:int32,bone:int32,start:float64,channel:int32)->EditResult{
-    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
-    const index=Project.CurveIndex(m,clip,bone,start,channel);if(index<0){return Failure("unknown cubic curve");}
-    var curves:[Project.Curve]=[];for i in 0..m.Curves.Len(){if(i!=index){curves.Push(m.Curves[i]);}}m.Curves=curves;
-    return Checked(m);
+    const candidate = new EditCandidate { Model: model, PrivateBatch: false };
+    const issue = candidate.RemoveCurve(clip, bone, start, channel);
+    return candidate.CheckedResult(issue);
 }
 // Move one exact key without losing any channel or outgoing interpolation.
 pub fn MoveKey(model:Project.Model,clip:int32,bone:int32,from:float64,to:float64)->EditResult {
-    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
-    if(clip<0 || clip>=m.Clips.Len() || to!=to || to<0.0 || to>m.Clips[clip].Duration){return Failure("invalid key destination");}
-    var found:int32=-1;const c=m.Clips[clip];
-    for i in 0..c.Keys.Len(){const k=c.Keys[i];if(k.BoneIndex==bone){if(k.Time==from){found=i;}else if(k.Time==to){return Failure("destination key exists");}}}
-    if(found<0){return Failure("unknown key");}
-    for i in 0..m.Curves.Len(){const curve=m.Curves[i];if(curve.ClipIndex==clip && curve.BoneIndex==bone && (curve.Start==from || curve.End==from) && curve.Source.Len()>0){return Failure("explicitly replace/remove sampled curve before moving endpoint");}}
-    c.Keys[found].Time=to;
-    for i in 0..m.Curves.Len(){var curve=m.Curves[i];if(curve.ClipIndex==clip && curve.BoneIndex==bone){if(curve.Start==from){curve.Start=to;}else if(curve.End==from){curve.End=to;}}}
-    return Checked(m);
+    const candidate = new EditCandidate { Model: model, PrivateBatch: false };
+    const issue = candidate.MoveKey(clip, bone, from, to);
+    return candidate.CheckedResult(issue);
 }
 pub fn RemoveKey(model: Project.Model, clip: int32, bone: int32, time: float64) -> EditResult {
-    var copy = Copy(model);
-    if (!copy.Ok) { return copy; }
-    var m = copy.Value;
-    if (clip < 0 || clip >= m.Clips.Len()) { return Failure("unknown clip"); }
-    var c = m.Clips[clip];
-    var keys: [Project.Key] = [];
-    var found = false;
-    for i in 0..c.Keys.Len() {
-        var k = c.Keys[i];
-        if (k.BoneIndex == bone && k.Time == time) { found = true; }
-        else { keys.Push(k); }
-    }
-    if (!found) { return Failure("unknown key"); }
-    c.Keys = keys;
-    return Checked(m);
+    const candidate = new EditCandidate { Model: model, PrivateBatch: false };
+    const issue = candidate.RemoveKey(clip, bone, time);
+    return candidate.CheckedResult(issue);
 }
 // Independent immutable serialized snapshots avoid aliasing mutable editor
 // objects. Bounded to 32 states and eight MiB total UTF-8, dropping oldest.
@@ -296,13 +368,9 @@ pub fn RemoveBone(model: Project.Model, index: int32) -> EditResult {
     return Checked(m);
 }
 pub fn SetClip(model: Project.Model, index: int32, name: string, duration: float64) -> EditResult {
-    var copy = Copy(model);
-    if (!copy.Ok) { return copy; }
-    var m = copy.Value;
-    if (index < 0 || index >= m.Clips.Len()) { return Failure("unknown clip"); }
-    m.Clips[index].Name = name;
-    m.Clips[index].Duration = duration;
-    return Checked(m);
+    const candidate = new EditCandidate { Model: model, PrivateBatch: false };
+    const issue = candidate.SetClip(index, name, duration);
+    return candidate.CheckedResult(issue);
 }
 pub fn RemoveClip(model: Project.Model, index: int32) -> EditResult {
     var copy = Copy(model);

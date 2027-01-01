@@ -52,13 +52,13 @@ fn DirtyRowsIncludeGuttersAndRecoverAfterRejectedEdit(){
     cache.Capture=true;cache.Select(0);
     const restored=cache.BuildPacked(src,m,512);AssertEq(restored.Error,"");
     AssertEq(restored.Pages[0].Bank,0);AssertEq(restored.Pages[0].Data.Len(),0);
-    AssertEq(restored.Pages[0].Used,png.Len());AssertEq(cache.Left.Slice(0,png.Len()),png);
+    AssertEq(restored.Pages[0].Used,png.Len());AssertEq(cache.Wires[0].Slice(0,png.Len()),png);
     cache.Select(1);
     const copied=cache.BuildPacked(src,m,512);AssertEq(copied.Error,"");
-    AssertEq(copied.Pages[0].Bank,1);AssertEq(cache.Right.Slice(0,png.Len()),png);
+    AssertEq(copied.Pages[0].Bank,1);AssertEq(cache.Wires[1].Slice(0,png.Len()),png);
     cache.Select(0);
     const owned=cache.BuildPacked(src,m,512);AssertEq(owned.Error,"");AssertEq(cache.PackedBufferReuses(),1);
-    AssertEq(cache.Left.Slice(0,png.Len()),png);AssertEq(cache.Right.Slice(0,png.Len()),png);
+    AssertEq(cache.Wires[0].Slice(0,png.Len()),png);AssertEq(cache.Wires[1].Slice(0,png.Len()),png);
     cache.Select(-1);cache.Capture=false;
     const previous=cache.BuildPacked(src,m,512);AssertEq(previous.Error,"");
     AssertEq(previous.Pages[0].Data,png);AssertEq(cache.PackedReuses(),4);
@@ -69,4 +69,34 @@ fn DirtyRowsIncludeGuttersAndRecoverAfterRejectedEdit(){
     AssertEq(repaired.Pages[0].Data,reference.Pages[0].Data);
     cache.Reset();AssertEq(cache.Memory(),0);
     FileSystem.grant("delete");FileSystem.remove_all(d);FileSystem.revoke("delete");
+}
+
+@Test
+fn BothSheetsKeepIndependentActiveAndInactivePayloads(){
+    const dir=FileSystem.temp_dir("multipage-banks");const src=dir+"/Rig.spx";
+    const m=P.NewSample();const cache=Atlas.NewStore();cache.Capture=true;
+    for id in ["top","bottom","second","last"]{
+        m.Slots.Push(new P.RegionSlot{Id:id,Name:id,BoneIndex:0,AssetPath:id+".png",
+            X:0.0,Y:0.0,Rotation:0.0,Width:508.0,Height:252.0});
+        Tile(dir+"/"+id+".png",m.Slots.Len());
+    }
+    var previous="";var fixed="";var priorSize=0;
+    for step in 0..5{
+        cache.Select(step%2);Tile(dir+"/last.png",step+30);
+        const frame=cache.BuildPacked(src,m,512);AssertEq(frame.Error,"");AssertEq(frame.Pages.Len(),2);
+        const a=frame.Pages[0];const b=frame.Pages[1];
+        AssertEq(a.Bank,step%2);AssertEq(b.Bank,step%2+2);
+        if(step>0){
+            AssertEq(a.Hash,fixed);Assert(b.Hash!=previous);
+            AssertEq(Crypto.Sha256Hex(Crypto.HexEncode(cache.Wires[3-step%2].Slice(0,priorSize))),previous);
+        }
+        const wire=cache.Wires[b.Bank].Slice(0,b.Used);
+        AssertEq(Crypto.Sha256Hex(Crypto.HexEncode(wire)),b.Hash);
+        const pixels=Image.DecodePngLargeRgba8(wire,262144,1048576,2000000000);
+        Assert(pixels.Ok);AssertEq(pixels.Data[256*512*4],step+30);
+        previous=b.Hash;fixed=a.Hash;priorSize=b.Used;
+    }
+    Assert(cache.PackedBufferReuses()>=4);AssertEq(cache.Wires.Len(),4);
+    cache.Reset();AssertEq(cache.Memory(),0);
+    FileSystem.grant("delete");FileSystem.remove_all(dir);FileSystem.revoke("delete");
 }
