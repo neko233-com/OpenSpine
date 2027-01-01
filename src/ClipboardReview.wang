@@ -1,0 +1,78 @@
+// Read-only exact saved clipboard review. Existing Clipboard owns semantics.
+import FileSystem;
+import Utf8;
+import "./HotConfig.wang" as Config;
+import "./Clipboard.wang" as Clipboard;
+import "./Edit.wang" as Edit;
+import "../runtime/src/Project.wang" as P;
+import "../storage/src/Manifest.wang" as Manifest;
+pub class Report{Ok:bool;Error:string;Text:string;}
+fn Fail(error:string)->Report{return new Report{Ok:false,Error:error,Text:""};}
+fn Canonical(raw:string)->string{
+    const path=Config.Resolve("",raw);if(path==""){return "";}
+    var root=FileSystem.root().Replace("\\","/");if(!root.EndsWith("/")){root+="/";}
+    if(raw!=path&&raw!=root+path){return "";}return path;
+}
+fn Read(path:string,cap:int64)->bytes{
+    if(!Config.ParentsPresent(path)||Config.FileState(path)!=1){return b"";}
+    const r=FileSystem.read_byte_buf_limited_large(path,cap);
+    if(!r.ok||r.data.Len()==0||Utf8.first_error(r.data)>=0||!Config.ParentsPresent(path)||Config.FileState(path)!=1){return b"";}
+    return r.data;
+}
+fn ValidFile(path:string,sha:string)->bool{return path!=""&&path.AsBytes().Len()<=4096&&Manifest.ValidHex64(sha);}
+fn ValidSource(path:string,sha:string)->bool{return ValidFile(path,sha)&&Config.Normalize(path)==path;}
+fn Budget(m:P.Model)->bool{
+    // Bound all marker identity lookups and native curve endpoint searches.
+    // The legacy clipboard APIs are unchanged; this new review has a tighter profile.
+    var keys:int32=0;for i in 0..m.Clips.Len(){
+        const n=m.Clips[i].Keys.Len();if(n>4096-keys){return false;}keys+=n;
+    }
+    var total=keys;for kind in 0..9{
+        const n=Edit.TrackKeyCount(m,kind);if(n<0||n>4096-total){return false;}total+=n;
+    }
+    return m.Curves.Len()<=256&&(m.Curves.Len() as int64)*(keys as int64)<=1048576;
+}
+fn ValidIds(ids:[string])->bool{
+    if(ids.Len()<1||ids.Len()>64){return false;}
+    var seen:Map<string,bool> = Map.New();for i in 0..ids.Len(){
+        const id=ids[i];if(id==""||id.AsBytes().Len()>256||seen.Has(id)){return false;}seen.Set(id,true);
+    }return true;
+}
+fn Strings(ids:[string])->json{const a=Json.Array();for i in 0..ids.Len(){Json.Push(a,Json.FromString(ids[i]));}return a;}
+pub fn CopyReview(path:string,sha:string,ids:[string])->Report{
+    const src=Canonical(path);if(!ValidSource(src,sha)||!ValidIds(ids)){return Fail("invalid clipboard copy identity or bounds");}
+    const raw=Read(src,1048576);if(raw.Len()==0||Crypto.Sha256(raw.AsString())!=sha){return Fail("stale or invalid saved SPX");}
+    const wire=raw.AsString();const decoded=P.Decode(wire);if(!decoded.Ok||P.Encode(decoded.Value)!=wire){return Fail("expected canonical SPX");}
+    if(!Budget(decoded.Value)){return Fail("clipboard review work budget exceeded");}
+    const copied=Clipboard.Copy(decoded.Value,ids);if(!copied.Ok){return Fail(copied.Error);}
+    if(copied.Text.AsBytes().Len()>32768||Read(src,1048576)!=raw){return Fail("clipboard packet budget or source changed");}
+    const packet=Json.Parse(copied.Text);if(Json.Len(Json.Get(packet,"keys"))!=ids.Len()){return Fail("clipboard selection count mismatch");}
+    const out=Json.Object();Json.Set(out,"schema",Json.FromString("openspine-copy-review/v1"));
+    Json.Set(out,"sourceSha256",Json.FromString(sha));Json.Set(out,"packetSha256",Json.FromString(Crypto.Sha256(copied.Text)));
+    Json.Set(out,"packet",Json.FromString(copied.Text));Json.Set(out,"keyCount",Json.FromI64(ids.Len()));Json.Set(out,"applied",Json.FromBool(false));
+    return new Report{Ok:true,Error:"",Text:Json.Stringify(out)};
+}
+pub fn PasteReview(path:string,sha:string,clipName:string,anchorHex:string,packetPath:string,packetSha:string)->Report{
+    const src=Canonical(path);const packetFile=Canonical(packetPath);
+    if(!ValidSource(src,sha)||!ValidFile(packetFile,packetSha)||!packetFile.EndsWith(".json")||src==packetFile||clipName==""||clipName.AsBytes().Len()>256||anchorHex.AsBytes().Len()!=16){
+        return Fail("invalid clipboard paste identity or bounds");
+    }
+    const anchor=P.ParseFloatHex(anchorHex);if(P.FloatHex(anchor)!=anchorHex||anchor!=anchor||anchor<0.0||anchor>1000000.0){return Fail("invalid exact clipboard anchor");}
+    const raw=Read(src,1048576);const packet=Read(packetFile,32768);
+    if(raw.Len()==0||Crypto.Sha256(raw.AsString())!=sha||packet.Len()==0||Crypto.Sha256(packet.AsString())!=packetSha){return Fail("stale or invalid saved SPX or packet");}
+    const wire=raw.AsString();const text=packet.AsString();const decoded=P.Decode(wire);
+    if(!decoded.Ok||P.Encode(decoded.Value)!=wire){return Fail("expected canonical SPX");}
+    if(!Budget(decoded.Value)){return Fail("clipboard review work budget exceeded");}
+    const clip=Edit.FindClip(decoded.Value,clipName);if(clip<0){return Fail("unknown target clip");}
+    const pasted=Clipboard.Paste(decoded.Value,clip,anchor,text);if(!pasted.Edit.Ok){return Fail(pasted.Edit.Error);}
+    if(Json.Stringify(Json.Parse(text))!=text){return Fail("expected canonical clipboard packet");}
+    const final=P.Encode(pasted.Edit.Value);
+    if(final==""||final.AsBytes().Len()>1048576||!ValidIds(pasted.Ids)){return Fail("clipboard proposal budget or identity mismatch");}
+    if(Read(src,1048576)!=raw||Read(packetFile,32768)!=packet){return Fail("saved SPX or clipboard packet changed");}
+    const out=Json.Object();Json.Set(out,"schema",Json.FromString("openspine-paste-review/v1"));
+    Json.Set(out,"sourceSha256",Json.FromString(sha));Json.Set(out,"packetSha256",Json.FromString(packetSha));
+    Json.Set(out,"clip",Json.FromString(clipName));Json.Set(out,"anchorHex",Json.FromString(anchorHex));
+    Json.Set(out,"resultSha256",Json.FromString(Crypto.Sha256(final)));Json.Set(out,"keyCount",Json.FromI64(pasted.Ids.Len()));
+    Json.Set(out,"ids",Strings(pasted.Ids));Json.Set(out,"applied",Json.FromBool(false));
+    return new Report{Ok:true,Error:"",Text:Json.Stringify(out)};
+}

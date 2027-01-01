@@ -207,6 +207,15 @@ sampled visibility or edits. Stock Mac Wang 1.1.0 ownership passed
 a separate actual native Main local stdio page matched the direct
 receipt with stale/extra refusal and unchanged source.
 See [attachment inventory](docs/AgentBatch.md#bounded-saved-authored-attachment-inventory).
+Read-only exact selection clipboard copy/paste review now exposes
+portable packet text/digest or proposed canonical result digest and IDs
+through CLI/MCP, with exact source/packet pins and anchor bits, scoped
+marker/curve work limits and `applied:false`, no new write authority.
+Stock Mac Wang 1.1.0 ownership passed (206 modules, 6121 functions,
+819 structs), selected Source 2/2, and a separate real native Main
+local stdio packet/placement review matched direct receipts with four
+refusals and unchanged fixture. See
+[clipboard review](docs/AgentBatch.md#read-only-exact-animation-clipboard-review).
 The larger storage, scalable manifest/index paging and general
 multi-entity transactions remain open. See the [scoped inventory receipt](docs/TypedProjectStorage.md#bounded-bone-inventory-pagination)
 and [multi-row receipt](docs/TypedProjectStorage.md#one-generation-indexed-multi-row-transaction).

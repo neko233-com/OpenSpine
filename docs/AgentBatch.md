@@ -1196,3 +1196,52 @@ injected apply field refused, original fixture bytes and directory entries
 unchanged. The owned binary and fixture were removed. No native unit
 harness rerun, listener/network, visible editor, installer or
 other-platform claim.
+
+
+## Read-only exact animation clipboard review
+
+`review-copy-track-keys INPUT.spx SOURCE_SHA256 KEY_ID...` and
+`openspine_review_copy_track_keys` accept an exact canonical saved
+project and 1–64 distinct existing marker IDs. They return the existing
+portable clipboard packet as exact JSON text, key count and packet SHA.
+The MCP shape is exactly `path`, `sourceSha256`, `ids`. For explicit
+target placement, `review-paste-track-keys INPUT.spx SOURCE_SHA256 CLIP
+ANCHOR_HEX PACKET.json PACKET_SHA256` and the corresponding
+`openspine_review_paste_track_keys` require exact target source digest,
+canonical float64 anchor bits, clip and packet file/digest. The MCP
+shape is exactly `path`, `sourceSha256`, `clip`, `anchorHex`, `packet`,
+`packetSha256`. Both use the existing compatible-setup, track identity,
+sampled endpoint, native curve-pair and destination collision rules.
+Paste uses the existing in-memory clipboard delegate and returns only
+the proposed canonical result SHA and exact new marker IDs/count. Both
+receipts state `applied:false`; neither saves a packet, model, or index
+generation. Existing clipboard/Batch writing behavior is unchanged.
+
+The new review profile requires regular nonredirected canonical working
+root paths, source ≤1 MiB and canonical clipboard JSON ≤32 KiB, at most
+4,096 existing markers, 256 native curves and 1,048,576 native curve ×
+bone-key endpoint pairs, plus a ≤1 MiB proposed result. Input source and
+packet bytes are reread before returning. This tighter read-only profile
+does not change the old clipboard API or claim concurrent snapshot
+semantics.
+
+Actual official Wang 1.1.0 macOS ARM64 `CWANG=0` strict ownership passed
+(206 modules, 6121 functions, 819 structs); selected direct Source VM
+tests passed 2/2. Native curve-pair/event packet and proposal receipts
+matched the direct existing clipboard delegate including reversed copy
+selection, exact proposed IDs and canonical result digest. Duplicate
+selection, incomplete native curve pair, stale hashes, exact-anchor
+validation, occupied destination, redirected packet and extra arguments
+refused; original source and packet bytes stayed unchanged.
+
+A separate real stock native CLI `src/Main.wang --mode server --no-plugins`
+build passed (5,451,632 bytes; SHA-256
+`06f959c1cbb09e6089d2e40bc9bf64e8db736da2a1934df295ead5a9bd31ea5b`).
+One owned tiny fixture selected two existing bone keys, reviewed their
+packet and proposed placement in a separate clip. Native local stdio MCP
+copy/paste receipts matched the direct CLI; duplicate selection, stale
+packet digest, extra apply field and occupied destination refused. The
+source, packet and fixture directory entries stayed unchanged after
+fixture preparation. The owned binary and fixture were removed. No
+native unit harness rerun, listener/network, visible editor, installer
+or other-platform claim.

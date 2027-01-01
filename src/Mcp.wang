@@ -38,6 +38,7 @@ import "./DeformTransfer.wang" as DeformTransfer;
 import "./AtlasBatch.wang" as AtlasBatch;
 import "./TrackInventory.wang" as TrackInventory;
 import "./AttachmentInventory.wang" as AttachmentInventory;
+import "./ClipboardReview.wang" as ClipboardReview;
 import "../storage/src/Manifest.wang" as Manifest;
 import "./JsonFields.wang" as Strict;
 import "./Edit.wang" as Edit;
@@ -88,6 +89,8 @@ fn Tool(name:string,description:string,properties:string)->json {
     if(name=="openspine_plan_indexed_multi_batch"){required=r#"["path","generation","rootSha256","boneGuids","request","requestSha256"]"#;}
     if(name=="openspine_inspect_track_page"){required=r#"["path","sourceSha256","clip","kind","offset","limit"]"#;}
     if(name=="openspine_inspect_attachment_page"){required=r#"["path","sourceSha256","offset","limit"]"#;}
+    if(name=="openspine_review_copy_track_keys"){required=r#"["path","sourceSha256","ids"]"#;}
+    if(name=="openspine_review_paste_track_keys"){required=r#"["path","sourceSha256","clip","anchorHex","packet","packetSha256"]"#;}
     const schema=Json.Parse(r#"{"type":"object","properties":"#+properties+r#","required":"#+required+r#"}"#);
     if(name=="openspine_inspect_index_page"||name=="openspine_audit_asset_page"||name=="openspine_plan_missing_asset_relink"||name=="openspine_apply_missing_asset_relink"||IsVerifiedFileTool(name)){Json.Set(schema,"additionalProperties",Json.FromBool(false));}
     Json.Set(t,"inputSchema",schema);return t;
@@ -99,6 +102,8 @@ fn ToolsResult()->json {
     Json.Push(list,Tool("openspine_plan_indexed_multi_batch","Read-only review of 2..16 exact bone rows at an explicit indexed generation/root and request SHA; does not apply.",r#"{"path":{"type":"string"},"generation":{"type":"integer","minimum":1},"rootSha256":{"type":"string","minLength":64,"maxLength":64},"boneGuids":{"type":"array","minItems":2,"maxItems":16,"uniqueItems":true,"items":{"type":"string","minLength":32,"maxLength":32}},"request":{"type":"string"},"requestSha256":{"type":"string","minLength":64,"maxLength":64}}"#));
     Json.Push(list,Tool("openspine_inspect_track_page","Inspect bounded exact saved clip marker IDs, semantic scope and raw time; read-only, all kinds or one.",r#"{"path":{"type":"string"},"sourceSha256":{"type":"string","minLength":64,"maxLength":64},"clip":{"type":"string","maxLength":256},"kind":{"type":"string","enum":["all","0","1","2","3","4","5","6","7","8","9"]},"offset":{"type":"integer","minimum":0,"maximum":16384},"limit":{"type":"integer","minimum":1,"maximum":64}}"#));
     Json.Push(list,Tool("openspine_inspect_attachment_page","Read bounded exact saved authored draw-order region, mesh and clipping identities.",r#"{"path":{"type":"string"},"sourceSha256":{"type":"string","minLength":64,"maxLength":64},"offset":{"type":"integer","minimum":0,"maximum":4096},"limit":{"type":"integer","minimum":1,"maximum":64}}"#));
+    Json.Push(list,Tool("openspine_review_copy_track_keys","Read exact selected keys as a bounded portable clipboard packet and digest; no writes.",r#"{"path":{"type":"string"},"sourceSha256":{"type":"string","minLength":64,"maxLength":64},"ids":{"type":"array","minItems":1,"maxItems":64,"uniqueItems":true,"items":{"type":"string","maxLength":256}}}"#));
+    Json.Push(list,Tool("openspine_review_paste_track_keys","Review exact packet placement in a saved clip; proposed IDs and digest only, not applied.",r#"{"path":{"type":"string"},"sourceSha256":{"type":"string","minLength":64,"maxLength":64},"clip":{"type":"string","maxLength":256},"anchorHex":{"type":"string","minLength":16,"maxLength":16},"packet":{"type":"string"},"packetSha256":{"type":"string","minLength":64,"maxLength":64}}"#));
     const atlasProps=r#""path":{"type":"string"},"sourceSha256":{"type":"string","minLength":64,"maxLength":64},"revision":{"type":"integer","minimum":1,"maximum":2147483614},"atlasPath":{"type":"string","maxLength":256},"atlasSha256":{"type":"string","minLength":64,"maxLength":64},"selections":{"type":"array","minItems":2,"maxItems":16,"items":{"type":"object","required":["id","region","pageSha256"],"additionalProperties":false,"properties":{"id":{"type":"string","maxLength":256},"region":{"type":"string","maxLength":512},"pageSha256":{"type":"string","minLength":64,"maxLength":64}}}}"#;
     Json.Push(list,Tool("openspine_plan_atlas_batch","Review selected atlas region/page bindings without writing; pin exact source, revision and atlas/page digests.",r#"{"#+atlasProps+r#"}"#));
     Json.Push(list,Tool("openspine_apply_atlas_batch","Recheck the exact reviewed atlas binding plan and publish only a new sibling SPX.",r#"{"#+atlasProps+r#","output":{"type":"string"},"planSha256":{"type":"string","minLength":64,"maxLength":64}}"#));
@@ -239,8 +244,11 @@ fn IsAtlasBatchTool(name:string)->bool{
 fn IsIndexedReviewTool(name:string)->bool{
     return name=="openspine_inspect_index_clip_page"||name=="openspine_plan_indexed_bone_clip_batch"||name=="openspine_plan_indexed_multi_batch";
 }
+fn IsClipboardReviewTool(name:string)->bool{
+    return name=="openspine_review_copy_track_keys"||name=="openspine_review_paste_track_keys";
+}
 fn IsVerifiedFileTool(name:string)->bool{
-    return name=="openspine_export_spine_bundle"||name=="openspine_import_spine_bundle"||name=="openspine_import_spine_materialized_links"||IsReviewedMeshFileTool(name)||IsAtlasBatchTool(name)||IsIndexedReviewTool(name)||name=="openspine_inspect_track_page"||name=="openspine_inspect_attachment_page";
+    return name=="openspine_export_spine_bundle"||name=="openspine_import_spine_bundle"||name=="openspine_import_spine_materialized_links"||IsReviewedMeshFileTool(name)||IsAtlasBatchTool(name)||IsIndexedReviewTool(name)||name=="openspine_inspect_track_page"||name=="openspine_inspect_attachment_page"||IsClipboardReviewTool(name);
 }
 // These verified file routes require unambiguous raw requests and closed
 // exact argument shapes. Atlas batch also has bounded typed rows.
@@ -273,6 +281,17 @@ fn ExactSelectedBoneGuids(scan:JsonWire.Scan,at:int32)->bool{
     }
     return count>=2;
 }
+fn ExactClipboardIds(scan:JsonWire.Scan,at:int32)->bool{
+    if(Strict.Kind(scan,at)!="array_start"){return false;}
+    var i=at+1;var count:int32=0;var seen:Map<string,bool> = Map.New();
+    while(Strict.Kind(scan,i)!="array_end"){
+        if(count>=64||Strict.Kind(scan,i)!="string"){return false;}
+        const id=Strict.Text(scan,i);if(id==""||id.AsBytes().Len()>256||seen.Has(id)){return false;}
+        seen.Set(id,true);count+=1;i=Strict.Next(scan,i);
+        if(Strict.Kind(scan,i)=="comma"){i+=1;}else if(Strict.Kind(scan,i)!="array_end"){return false;}
+    }
+    return count>=1;
+}
 fn ExactVerifiedFileRequest(scan:JsonWire.Scan,name:string)->bool{
     if(scan.data.Len()>32768){return false;}
     const envelope=Strict.Object(scan,0,"jsonrpc|id|method|params");
@@ -292,6 +311,8 @@ fn ExactVerifiedFileRequest(scan:JsonWire.Scan,name:string)->bool{
     if(name=="openspine_plan_indexed_multi_batch"){keys="path|generation|rootSha256|boneGuids|request|requestSha256";count=6;}
     if(name=="openspine_inspect_track_page"){keys="path|sourceSha256|clip|kind|offset|limit";count=6;}
     if(name=="openspine_inspect_attachment_page"){keys="path|sourceSha256|offset|limit";count=4;}
+    if(name=="openspine_review_copy_track_keys"){keys="path|sourceSha256|ids";count=3;}
+    if(name=="openspine_review_paste_track_keys"){keys="path|sourceSha256|clip|anchorHex|packet|packetSha256";count=6;}
     const args=Strict.Object(scan,Strict.FieldAt(params,"arguments"),keys);
     if(!args.Ok||args.Value.Len()!=count){return false;}
     for i in 0..args.Value.Len(){
@@ -309,6 +330,8 @@ fn ExactVerifiedFileRequest(scan:JsonWire.Scan,name:string)->bool{
                (field.Name=="limit"&&(value<1||value>64))||(field.Name=="clipOrdinal"&&(value<0||value>127))){return false;}
         }else if(name=="openspine_plan_indexed_multi_batch"&&field.Name=="boneGuids"){
             if(!ExactSelectedBoneGuids(scan,field.Value)){return false;}
+        }else if(name=="openspine_review_copy_track_keys"&&field.Name=="ids"){
+            if(!ExactClipboardIds(scan,field.Value)){return false;}
         }else if(name=="openspine_inspect_attachment_page"&&(field.Name=="offset"||field.Name=="limit")){
             if(Strict.Kind(scan,field.Value)!="number"){return false;}
             const value=Manifest.ParseNat(Strict.Raw(scan,field.Value));
@@ -393,6 +416,16 @@ fn IndexedReviewCall(name:string,args:json)->json{
     return TextResult(r.Text,false);
 }
 fn VerifiedFileTool(name:string,args:json)->json{
+    if(name=="openspine_review_copy_track_keys"){
+        const list=Json.Get(args,"ids");if(Json.Type(list)!="array"||Json.Len(list)<1||Json.Len(list)>64){return TextResult("invalid clipboard selection",true);}
+        const ids=ArgStrings(args,"ids");if(ids.Len()!=Json.Len(list)){return TextResult("invalid clipboard selection strings",true);}
+        const r=ClipboardReview.CopyReview(ArgString(args,"path"),ArgString(args,"sourceSha256"),ids);
+        if(!r.Ok){return TextResult(r.Error,true);}return TextResult(r.Text,false);
+    }
+    if(name=="openspine_review_paste_track_keys"){
+        const r=ClipboardReview.PasteReview(ArgString(args,"path"),ArgString(args,"sourceSha256"),ArgString(args,"clip"),ArgString(args,"anchorHex"),ArgString(args,"packet"),ArgString(args,"packetSha256"));
+        if(!r.Ok){return TextResult(r.Error,true);}return TextResult(r.Text,false);
+    }
     if(name=="openspine_inspect_attachment_page"){
         const offset=Json.Get(args,"offset");const limit=Json.Get(args,"limit");
         if(Json.Type(offset)!="int"||Json.Type(limit)!="int"){return TextResult("expected exact attachment page integers",true);}
@@ -804,6 +837,7 @@ pub fn Dispatch(request:string)->string {
                 if(IsIndexedReviewTool(name)){message="expected exact unambiguous indexed review arguments";}
                 if(name=="openspine_inspect_track_page"){message="expected exact unambiguous track inspection arguments";}
                 if(name=="openspine_inspect_attachment_page"){message="expected exact unambiguous attachment inspection arguments";}
+                if(IsClipboardReviewTool(name)){message="expected exact unambiguous clipboard review arguments";}
                 return Json.Stringify(Success(id,TextResult(message,true)));
             }
             const result=VerifiedFileTool(name,Json.Get(params,"arguments"));return Json.Stringify(Success(id,result));

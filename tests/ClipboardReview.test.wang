@@ -1,0 +1,68 @@
+import FileSystem;
+import "../runtime/src/Project.wang" as P;
+import "../src/Edit.wang" as Edit;
+import "../src/Clipboard.wang" as Clipboard;
+import "../src/ClipboardReview.wang" as Review;
+import "../src/Mcp.wang" as Mcp;
+fn Good(r:Edit.EditResult)->P.Model{Assert(r.Ok);return r.Value;}
+fn Fixture()->P.Model{
+    var m=P.NewEmpty("Clipboard");m.Bones.Push(new P.Bone{Name:"Root",Parent:-1,X:0.0,Y:0.0,Rotation:0.0,Length:30.0});
+    m=Good(Edit.AddClip(m,"Source",1.0));m=Good(Edit.AddClip(m,"Target",2.0));m=Good(Edit.SetKey(m,0,0,0.25,0.0,0.0,0.0));m=Good(Edit.SetKey(m,0,0,0.5,10.0,0.0,0.0));m=Good(Edit.SetCurve(m,0,0,0.25,0,0.2,1.0,0.8,9.0));
+    m=Good(Edit.SetEventDefinition(m,"Hit",17,0.0,""));m=Good(Edit.SetEventKey(m,"First",0,0.25,"Hit",4,0,0.0,"quoted \"text\"\nline"));
+    return Good(Edit.EnableBoneGuids(m));
+}
+fn Ids(m:P.Model)->[string]{return [Edit.BoneTrackKeyAt(m,0,0).Id,Edit.BoneTrackKeyAt(m,0,1).Id,"eventKey:First"];}
+fn CopyArgs(path:string,sha:string,ids:[string])->json{
+    const a=Json.Object();const keys=Json.Array();for i in 0..ids.Len(){Json.Push(keys,Json.FromString(ids[i]));}
+    Json.Set(a,"path",Json.FromString(path));Json.Set(a,"sourceSha256",Json.FromString(sha));Json.Set(a,"ids",keys);return a;
+}
+fn PasteArgs(path:string,sha:string,clip:string,anchor:string,packet:string,packetSha:string)->json{
+    const a=Json.Object();Json.Set(a,"path",Json.FromString(path));Json.Set(a,"sourceSha256",Json.FromString(sha));
+    Json.Set(a,"clip",Json.FromString(clip));Json.Set(a,"anchorHex",Json.FromString(anchor));Json.Set(a,"packet",Json.FromString(packet));Json.Set(a,"packetSha256",Json.FromString(packetSha));return a;
+}
+fn Request(name:string,args:json)->string{
+    const p=Json.Object();Json.Set(p,"name",Json.FromString(name));Json.Set(p,"arguments",args);
+    const r=Json.Object();Json.Set(r,"jsonrpc",Json.FromString("2.0"));Json.Set(r,"id",Json.FromI64(7));Json.Set(r,"method",Json.FromString("tools/call"));Json.Set(r,"params",p);return Json.Stringify(r);
+}
+fn Text(req:string)->string{
+    const r=Json.Get(Json.Parse(Mcp.Dispatch(req)),"result");AssertEq(Json.Type(Json.Get(r,"isError")),"bool");Assert(!Json.AsBool(Json.Get(r,"isError")));
+    return Json.AsString(Json.Get(Json.Get(Json.Get(r,"content"),"[0]"),"text"));
+}
+fn Refused(req:string)->bool{
+    const parsed=Json.Parse(Mcp.Dispatch(req));const r=Json.Get(parsed,"result");
+    return Json.Type(Json.Get(parsed,"error"))=="object"||(Json.Type(r)=="object"&&Json.Type(Json.Get(r,"isError"))=="bool"&&Json.AsBool(Json.Get(r,"isError")));
+}
+fn Write(path:string,text:string){Assert(Json.AsBool(Json.Get(Sys.FsWriteTextNewAtomic(path,text),"ok")));}
+fn Clean(dir:string){FileSystem.grant("delete");FileSystem.remove_all(dir);FileSystem.revoke("delete");}
+@Test
+fn ExactClipboardReadOnlyReviewPacketAndProposal(){
+    const m=Fixture();const dir=FileSystem.temp_dir("clipboard-review");const path=dir+"/Rig.spx";const packetPath=dir+"/Packet.json";const wire=P.Encode(m);
+    AssertEq(P.Save(m,path),"");const sha=Crypto.Sha256(wire);const ids=Ids(m);const copy=Review.CopyReview(path,sha,ids);Assert(copy.Ok);
+    const copied=Clipboard.Copy(m,ids);Assert(copied.Ok);const receipt=Json.Parse(copy.Text);const packet=Json.AsString(Json.Get(receipt,"packet"));AssertEq(packet,copied.Text);
+    const packetSha=Crypto.Sha256(packet);AssertEq(Json.AsString(Json.Get(receipt,"packetSha256")),packetSha);AssertEq(Json.AsI64(Json.Get(receipt,"keyCount")),3);Assert(!Json.AsBool(Json.Get(receipt,"applied")));
+    AssertEq(Text(Request("openspine_review_copy_track_keys",CopyArgs(path,sha,[ids[2],ids[1],ids[0]]))),copy.Text);
+    Write(packetPath,packet);
+    const direct=Clipboard.Paste(m,1,0.5,packet);Assert(direct.Edit.Ok);const resultWire=P.Encode(direct.Edit.Value);
+    const paste=Review.PasteReview(path,sha,"Target",P.FloatHex(0.5),packetPath,packetSha);Assert(paste.Ok);const report=Json.Parse(paste.Text);
+    AssertEq(Json.AsString(Json.Get(report,"resultSha256")),Crypto.Sha256(resultWire));AssertEq(Json.AsI64(Json.Get(report,"keyCount")),3);Assert(!Json.AsBool(Json.Get(report,"applied")));
+    const proposed=Json.Get(report,"ids");for i in 0..direct.Ids.Len(){AssertEq(Json.AsString(Json.Get(proposed,"["+ToString(i)+"]")),direct.Ids[i]);}
+    AssertEq(Text(Request("openspine_review_paste_track_keys",PasteArgs(path,sha,"Target",P.FloatHex(0.5),packetPath,packetSha))),paste.Text);
+    AssertEq(Sys.FsReadByteBuf(path).AsString(),wire);AssertEq(Sys.FsReadByteBuf(packetPath).AsString(),packet);Clean(dir);
+}
+@Test
+fn ClipboardReadOnlyReviewStaleInvalidAndCollisionRefuse(){
+    const m=Fixture();const dir=FileSystem.temp_dir("clipboard-review-red");const path=dir+"/Rig.spx";const packetPath=dir+"/Packet.json";const wire=P.Encode(m);
+    AssertEq(P.Save(m,path),"");const sha=Crypto.Sha256(wire);const ids=Ids(m);const packet=Clipboard.Copy(m,ids);Assert(packet.Ok);const packetSha=Crypto.Sha256(packet.Text);Write(packetPath,packet.Text);
+    Assert(!Review.CopyReview(path,sha,[ids[0]]).Ok);Assert(!Review.CopyReview(path,sha,[ids[0],ids[0]]).Ok);Assert(!Review.CopyReview(path,Crypto.Sha256("stale"),ids).Ok);
+    Assert(!Review.PasteReview(path,sha,"Source",P.FloatHex(0.25),packetPath,packetSha).Ok);
+    Assert(!Review.PasteReview(path,sha,"Target","0.5",packetPath,packetSha).Ok);
+    Assert(!Review.PasteReview(path,sha,"Target",P.FloatHex(0.5),packetPath,Crypto.Sha256("stale")).Ok);
+    const link=FileSystem.symlink_result("Packet.json",dir+"/Alias.json");Assert(Json.AsBool(Json.Get(link,"ok")));
+    Assert(!Review.PasteReview(path,sha,"Target",P.FloatHex(0.5),dir+"/Alias.json",packetSha).Ok);
+    const copy=Request("openspine_review_copy_track_keys",CopyArgs(path,sha,ids));
+    Assert(Refused(Request("openspine_review_copy_track_keys",CopyArgs(path,sha,[ids[0],ids[0]]))));
+    const bad=copy.Replace(r#""arguments":{"#,r#""arguments":{"output":"x","#);Assert(bad!=copy);Assert(Refused(bad));
+    const paste=Request("openspine_review_paste_track_keys",PasteArgs(path,sha,"Target",P.FloatHex(0.5),packetPath,packetSha));
+    const extra=paste.Replace(r#""arguments":{"#,r#""arguments":{"apply":true,"#);Assert(extra!=paste);Assert(Refused(extra));
+    AssertEq(Sys.FsReadByteBuf(path).AsString(),wire);AssertEq(Sys.FsReadByteBuf(packetPath).AsString(),packet.Text);Clean(dir);
+}
