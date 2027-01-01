@@ -1,0 +1,99 @@
+import FileSystem;
+import "../src/IndexedProject.wang" as Index;
+import "../src/Edit.wang" as Edit;
+import "../src/Mcp.wang" as Mcp;
+import "../runtime/src/Project.wang" as Project;
+import "../storage/src/Store.wang" as Store;
+class Fixture{Folder:string;Path:string;Dir:string;Root:string;Generation:int64;SourceSha:string;}
+fn Make()->Fixture{
+    const folder=FileSystem.temp_dir("indexed-page");
+    const path=FileSystem.join(folder,"Rig.spx");const dir=FileSystem.join(folder,"Rig.spxstore");
+    const sample=Project.NewSample();sample.Name="小鸟";const model=Edit.EnableBoneGuids(sample);Assert(model.Ok);
+    AssertEq(Project.Save(model.Value,path),"");const created=Index.Create(path,dir);Assert(created.Ok);
+    const doc=Json.Parse(created.Text);
+    return new Fixture{Folder:folder,Path:path,Dir:dir,Root:Json.AsString(Json.Get(doc,"rootSha256")),
+        Generation:Json.AsI64(Json.Get(doc,"generation")),SourceSha:Json.AsString(Json.Get(doc,"sourceSha256"))};
+}
+fn Clean(f:Fixture){FileSystem.grant("delete");FileSystem.remove_all(f.Folder);FileSystem.revoke("delete");}
+fn Body(r:Index.Report)->json{AssertEq(r.Error,"");Assert(r.Ok);return Json.Parse(r.Text);}
+fn GoodWrite(path:string,data:bytes){Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufAtomic(path,data),"ok")));}
+@Test
+fn ExactOrderedPagesReadOnlyAndEndCursor(){
+    const f=Make();const store=Store.Bind(f.Dir,0);const head=Store.LoadHead(store);Assert(head.Ok);
+    AssertEq(head.M.Ids.Len(),3);Assert(head.M.Ids[0].Id<head.M.Ids[1].Id&&head.M.Ids[1].Id<head.M.Ids[2].Id);
+    const hp=Store.HeadPath(store);const jp=Store.JournalPath(store);const mp=Store.GenPath(store,f.Generation,f.Root);
+    const before=Sys.FsReadByteBuf(hp);const journal=Sys.FsReadByteBuf(jp);const manifest=Sys.FsReadByteBuf(mp);
+    const first=Body(Index.InspectPage(f.Dir,f.Generation,f.Root,0,2));
+    AssertEq(Json.AsString(Json.Get(first,"schema")),"openspine-indexed-bone-page/v1");
+    AssertEq(Json.AsString(Json.Get(first,"rootSha256")),f.Root);
+    AssertEq(Json.AsI64(Json.Get(first,"generation")),f.Generation);AssertEq(Json.AsI64(Json.Get(first,"total")),3);
+    AssertEq(Json.AsI64(Json.Get(first,"offset")),0);AssertEq(Json.AsI64(Json.Get(first,"nextOffset")),2);
+    const rows=Json.Get(first,"rows");AssertEq(Json.Len(rows),2);AssertEq(Json.AsI64(Json.Get(first,"pagesRead")),1);
+    for i in 0..2{
+        const row=Json.Get(rows,"["+ToString(i)+"]");
+        AssertEq(Json.AsString(Json.Get(row,"guid")),head.M.Ids[i].Id);
+        const text=Json.AsString(Json.Get(row,"row"));Assert(text.StartsWith("bone\t"));
+        AssertEq(Json.AsString(Json.Get(row,"tokenSha256")),Crypto.Sha256(text));
+        AssertEq(Json.AsString(Json.Get(row,"tokenSha256")),head.M.Ids[i].TokenSha);
+    }
+    const last=Body(Index.InspectPage(f.Dir,f.Generation,f.Root,2,2));
+    AssertEq(Json.Type(Json.Get(last,"nextOffset")),"null");AssertEq(Json.Len(Json.Get(last,"rows")),1);
+    AssertEq(Json.AsString(Json.Get(Json.Get(Json.Get(last,"rows"),"[0]"),"guid")),head.M.Ids[2].Id);
+    const end=Body(Index.InspectPage(f.Dir,f.Generation,f.Root,3,1));
+    AssertEq(Json.Len(Json.Get(end,"rows")),0);AssertEq(Json.Type(Json.Get(end,"nextOffset")),"null");AssertEq(Json.AsI64(Json.Get(end,"pagesRead")),0);
+    Assert(!Index.InspectPage(f.Dir,f.Generation,f.Root,4,1).Ok);
+    Assert(!Index.InspectPage(f.Dir,f.Generation,f.Root,0,65).Ok);
+    Assert(!Index.InspectPage(f.Dir,f.Generation+1,f.Root,0,1).Ok);
+    Assert(!Index.InspectPage(f.Dir,f.Generation,"bad",0,1).Ok);
+    Assert(!Index.InspectPageArgs(f.Dir,"01",f.Root,"0","1").Ok);
+    Assert(!Index.InspectPageArgs(f.Dir,"9223372036854775808",f.Root,"0","1").Ok);
+    Assert(!Index.InspectPageArgs(f.Dir,ToString(f.Generation),f.Root,"-1","1").Ok);
+    AssertEq(Sys.FsReadByteBuf(hp),before);AssertEq(Sys.FsReadByteBuf(jp),journal);AssertEq(Sys.FsReadByteBuf(mp),manifest);
+    AssertEq(Crypto.Sha256(FileSystem.read_byte_buf_limited(f.Path,1048576).data.AsString()),f.SourceSha);
+    Clean(f);
+}
+@Test
+fn BoundedMetadataAndRequestedPageCorruptionFailClosed(){
+    const f=Make();const store=Store.Bind(f.Dir,0);const head=Store.LoadHead(store);Assert(head.Ok);
+    const hp=Store.HeadPath(store);const mp=Store.GenPath(store,f.Generation,f.Root);
+    const pagePath=Store.PagePath(store,head.M.Chunks[0].Segments[0].Sha);
+    const prevHead=Sys.FsReadByteBuf(hp);const manifest=Sys.FsReadByteBuf(mp);const page=Sys.FsReadByteBuf(pagePath);
+    GoodWrite(pagePath,b"corrupt");
+    const broken=Index.InspectPage(f.Dir,f.Generation,f.Root,0,1);Assert(!broken.Ok);AssertEq(broken.Text,"");
+    // End cursor requests no row pages, and does not claim their validity.
+    const end=Body(Index.InspectPage(f.Dir,f.Generation,f.Root,3,1));AssertEq(Json.AsI64(Json.Get(end,"pagesRead")),0);
+    GoodWrite(pagePath,Bytes.New(16385));Assert(!Index.InspectPage(f.Dir,f.Generation,f.Root,0,1).Ok);
+    GoodWrite(pagePath,page);GoodWrite(mp,Bytes.New(524289));Assert(!Index.InspectPage(f.Dir,f.Generation,f.Root,0,1).Ok);
+    GoodWrite(mp,manifest);GoodWrite(hp,Bytes.New(129));Assert(!Index.InspectPage(f.Dir,f.Generation,f.Root,0,1).Ok);
+    GoodWrite(hp,prevHead);Assert(Index.InspectPage(f.Dir,f.Generation,f.Root,0,1).Ok);
+    const absent=FileSystem.join(f.Folder,"absent.spxstore");Assert(!Index.InspectPage(absent,f.Generation,f.Root,0,1).Ok);Assert(!FileSystem.exists(absent));
+    Clean(f);
+}
+fn Request(path:string,generation:string,root:string,offset:string,limit:string)->string{
+    const args=Json.Object();Json.Set(args,"path",Json.FromString(path));Json.Set(args,"generation",Json.Parse(generation));Json.Set(args,"rootSha256",Json.FromString(root));
+    Json.Set(args,"offset",Json.Parse(offset));Json.Set(args,"limit",Json.Parse(limit));
+    return r#"{"jsonrpc":"2.0","method":"tools/call","id":2,"params":{"name":"openspine_inspect_index_page","arguments":"#+Json.Stringify(args)+"}}";
+}
+@Test
+fn McpRequiredIdentityAndStaleAfterActualPublication(){
+    const f=Make();Assert(Mcp.Dispatch(r#"{"jsonrpc":"2.0","method":"tools/list","id":1}"#).Contains("openspine_inspect_index_page"));
+    const good=Request(f.Dir,ToString(f.Generation),f.Root,"0","1");
+    const reply=Mcp.Dispatch(good);Assert(reply.Contains("openspine-indexed-bone-page/v1"));
+    Assert(Mcp.Dispatch(Request(f.Dir,"1.5",f.Root,"0","1")).Contains("expected exact"));
+    Assert(Mcp.Dispatch(Request(f.Dir,ToString(f.Generation),f.Root,"0.5","1")).Contains("expected integer offset"));
+    Assert(Mcp.Dispatch(Request(f.Dir,ToString(f.Generation),f.Root,"0","65")).Contains("invalid indexed page identity or bounds"));
+    const old=Project.Load(f.Path);Assert(old.Ok);const guid=Project.BoneGuid(old.Value,0);
+    const request=FileSystem.join(f.Folder,"edit.json");
+    const body=r#"{"schema":"openspine-agent-batch/v1","expectedSourceSha256":""#+f.SourceSha+r#"","operations":[{"op":"rename-bone-guid","guid":""#+guid+r#"","oldName":"Body","name":"主体"}]}"#;
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteTextNewAtomic(request,body),"ok")));
+    const review=Body(Index.Review(f.Dir,guid,request,false,""));
+    const applied=Body(Index.Review(f.Dir,guid,request,true,Json.AsString(Json.Get(review,"planSha256"))));
+    const next=Json.Get(applied,"published");const generation=Json.AsI64(Json.Get(next,"generation"));const root=Json.AsString(Json.Get(next,"rootSha256"));
+    AssertEq(generation,f.Generation+1);Assert(root!=f.Root);
+    Assert(!Index.InspectPage(f.Dir,f.Generation,f.Root,0,1).Ok);
+    Assert(!Index.InspectPage(f.Dir,f.Generation,root,0,1).Ok);
+    Assert(Mcp.Dispatch(good).Contains("stale or invalid indexed head"));
+    const rows=Json.Get(Body(Index.InspectPage(f.Dir,generation,root,0,3)),"rows");var found=false;
+    for i in 0..Json.Len(rows){const item=Json.Get(rows,"["+ToString(i)+"]");if(Json.AsString(Json.Get(item,"guid"))==guid){Assert(Json.AsString(Json.Get(item,"row")).Contains("主体"));found=true;}}
+    Assert(found);Clean(f);
+}

@@ -110,3 +110,36 @@ asset/GUID revision indexes. VM run `wang test tests/Storage.test.wang
 --strict -j 1`: 7/7 passed. This is bounded mechanism evidence, not a
 compatibility, native-runtime or production-scale acceptance claim; the
 typed editor's whole-snapshot paths are not yet cut over to `storage/`.
+
+
+### Bounded bone inventory pagination
+
+The indexed pilot now has a read-only, generation-bound inventory in
+[AgentBatch](AgentBatch.md). It verifies the expected canonical HEAD before
+and after the selected page, decodes the bounded immutable manifest, then
+reads only requested bone rows in GUID order. A requested row must have
+valid bounded UTF-8 fields and the exact manifest token digest. The
+operation never exports or decodes the whole SPX, changes HEAD, creates a
+new store or enumerates asset paths. Unrequested data pages are not certified.
+
+This new endpoint has separate file-read bounds: HEAD ≤128 bytes, manifest
+≤512 KiB with ≤4,096 nonempty records, ≤512 bytes and six tabs per record
+before the manifest decoder, requested pages ≤16 KiB each, and indexed rows
+≤256 bytes each, at most 64 per response. The existing compact pilot cap
+of 256 bones and one ≤1 MiB SPX document is unchanged. Extra-fragmented or
+larger manifests outside this narrower endpoint are refused; there is no
+fallback to its older unbounded file-reading path. These bounds are not
+production-scale manifest streaming or a new storage format.
+
+The stock Wang 1.1.0 macOS ARM64 compiler checked the CLI entry's ownership
+(197 modules, 6003 functions, 796 structs). Three
+[IndexedPage](../tests/IndexedPage.test.wang) synthetic cases passed in each
+of Source/VM and native (6/6) using explicit CWANG=0 and one worker. Actual
+checks covered 2+1+empty ordered pages, exact row digests, read-only bytes,
+oversized HEAD/manifest/page and corrupted page refusal, missing-store
+refusal, MCP required numeric identity and a stale generation after a real
+reviewed one-row publication. The CLI argument adapter was checked, not a
+separate external CLI process. No large disk data, all-entity index, visible
+editor integration, installer or other platform claim. The next storage
+step is scalable bounded manifest/index paging and a multi-row transaction,
+not loosening this pilot's limits.

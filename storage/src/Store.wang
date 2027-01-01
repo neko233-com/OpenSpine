@@ -94,6 +94,7 @@ pub fn PagePath(store:Store,sha:string)->string{return FileSystem.join(PagesDir(
 
 pub class Store {
     Dir:string; CacheLimit:int64; Cache:[PageData]; Resident:int64; Peak:int64;
+    private PageReadLimit:int32;
     Touched:int64; Loads:int64; Hits:int64; Writes:int64; Fault:string;
 
     pub fn ResetCounters(){self.Touched=0;self.Loads=0;self.Hits=0;self.Writes=0;self.Peak=self.Resident;}
@@ -106,7 +107,13 @@ pub class Store {
         if(hit>=0){self.Hits+=1;return new PageLoad{Ok:true,Code:"",Data:CopyBytes(self.Cache[hit].Data)};}
         const path=PagePath(self,sha);const stat=Sys.FsStat(path,false);
         if(!Json.AsBool(Json.Get(stat,"ok"))){return FailLoad("page_missing");}
-        const data=Sys.FsReadByteBuf(path);
+        var data=b"";
+        if(self.PageReadLimit<0){return FailLoad("invalid_page_read_limit");}
+        if(self.PageReadLimit>0){
+            const read=FileSystem.read_byte_buf_limited(path,self.PageReadLimit);
+            if(!read.ok){self.Loads+=1;return FailLoad("bounded_page_read_failed");}
+            data=read.data;
+        }else{data=Sys.FsReadByteBuf(path);}
         if(ShaBytes(data)!=sha){self.Loads+=1;return FailLoad("page_digest_mismatch");}
         self.Loads+=1;const n=(data.Len() as int64);
         if(self.CacheLimit>0 && n<=self.CacheLimit){
@@ -187,9 +194,16 @@ pub fn Open(dir:string,cacheBytes:int64)->Store{
 }
 
 // Bind to existing paths without creating anything during inspection or review.
-pub fn Bind(dir:string,cacheBytes:int64)->Store{
+pub fn Bind(dir:string,cacheBytes:int64)->Store{return BoundStore(dir,cacheBytes,0);}
+// Optional hard file-read cap for bounded clients. Existing Bind/Open
+// retain their original behavior. A bad cap never selects the legacy read.
+pub fn BindBoundedPages(dir:string,cacheBytes:int64,pageBytes:int32)->Store{
+    if(pageBytes<1||pageBytes>1048576){return BoundStore(dir,cacheBytes,-1);}
+    return BoundStore(dir,cacheBytes,pageBytes);
+}
+fn BoundStore(dir:string,cacheBytes:int64,pageBytes:int32)->Store{
     var limit=cacheBytes;if(limit<0){limit=0;}
-    return new Store{Dir:dir,CacheLimit:limit,Cache:[],Resident:0,Peak:0,Touched:0,Loads:0,Hits:0,Writes:0,Fault:""};
+    return new Store{Dir:dir,CacheLimit:limit,Cache:[],Resident:0,Peak:0,PageReadLimit:pageBytes,Touched:0,Loads:0,Hits:0,Writes:0,Fault:""};
 }
 
 // ---- HEAD / generations ---------------------------------------------------

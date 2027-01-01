@@ -409,17 +409,36 @@ The store does not copy assets or replace the original SPX.
 openspine index-project Rig.spx Rig.spxstore
 openspine inspect-index Rig.spxstore
 openspine inspect-index Rig.spxstore "$GUID"
+openspine inspect-index-page Rig.spxstore "$GENERATION" "$ROOT" 0 16
 openspine plan-indexed-batch Rig.spxstore "$GUID" Edit.json
 openspine apply-indexed-batch Rig.spxstore "$GUID" Edit.json "$PLAN"
 openspine export-indexed-project Rig.spxstore Next.spx "$ROOT"
 openspine validate Next.spx
 ```
 
-1. Set GUID from the source catalog. Creation reports `sourceSha256` for
-   the request's `expectedSourceSha256`. Reuse the v1 request schema.
-   Inspection without a GUID reads the head and manifest. With a GUID it
-   reads only the row pages and checks the UTF-8 bytes and `tokenSha256`.
-   Offsets are byte offsets. Page size is 16 KiB, page cache 256 KiB.
+1. Set GENERATION and ROOT from creation or head inspection. Discover GUIDs
+   from the new read-only `inspect-index-page` command, which returns
+   `schema=openspine-indexed-bone-page/v1`, exact `generation` and
+   `rootSha256`, `offset`, `total`, `nextOffset` (null at end),
+   `rows` and `pagesRead`. Each row contains the exact GUID, UTF-8 bone
+   row and verified `tokenSha256`. All pages share the same exact
+   generation/root and are ordered by manifest GUID, not by bone-tree
+   order. OFFSET is a zero-based inventory ordinal, not a byte offset or
+   a public key identity. The limit is 1–64. An offset equal to total
+   returns an empty page without reading data pages. If HEAD changes
+   before or during inspection, start again from a fresh HEAD. CLI
+   decimal arguments must be canonical non-negative integers.
+   Creation reports `sourceSha256` for the request's
+   `expectedSourceSha256`. Reuse the v1 request schema. Inspection
+   without a GUID reads the head and manifest; with a known GUID it reads
+   only the row pages and verifies the token. Page size is 16 KiB and
+   page cache 256 KiB.
+
+   The equivalent MCP tool is `openspine_inspect_index_page`, with
+   required `path`, integer `generation`, `rootSha256`, integer
+   `offset` and integer `limit`. Neither page endpoint writes files
+   nor validates unrequested SPX content. Full validation remains an
+   explicit review/export gate.
 2. Review verifies the full bounded canonical document and all row tokens.
    Only the selected setup bone row may differ. Renaming that bone with
    `rename-bone-guid` is a minimal example. Changes to keys, the catalog or

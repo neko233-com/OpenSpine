@@ -83,6 +83,78 @@ pub fn Inspect(dir:string,guid:string)->Report{
     }
     return Success(value);
 }
+// The page endpoint accepts only the current, explicitly expected HEAD.
+fn SameHead(store:Store.Store,generation:int64,root:string)->bool{
+    const read=FileSystem.read_byte_buf_limited(Store.HeadPath(store),128);
+    return read.ok&&read.data==("generation\t"+ToString(generation)+"\t"+root+"\n").AsBytes();
+}
+fn BoundedManifest(raw:bytes)->bool{
+    if(raw.Len()<1||raw.Len()>524288||raw[raw.Len()-1]!=10||Utf8.first_error(raw)>=0){return false;}
+    var width=0;var lines=0;var tabs=0;
+    for i in 0..raw.Len(){
+        const c=raw[i];
+        if(c==10){if(width<1){return false;}lines+=1;if(lines>4096){return false;}width=0;tabs=0;}
+        else{width+=1;if(width>512){return false;}if(c==9){tabs+=1;if(tabs>6){return false;}}else if(c<32||c==127){return false;}}
+    }
+    return true;
+}
+fn BoundedIndex(m:Manifest.Manifest)->bool{
+    if(!ValidShape(m)){return false;}const size=m.Chunks[0].Length;
+    for i in 0..m.Ids.Len(){
+        const e=m.Ids[i];
+        if(!Project.CanonicalGuid(e.Id)||e.ChunkId!="doc"||e.Offset<0||e.Length<1||e.Length>256||
+            e.Length>size||e.Offset>size-e.Length){return false;}
+        for j in 0..i{
+            const other=m.Ids[j];
+            if(e.Offset<other.Offset+other.Length&&other.Offset<e.Offset+e.Length){return false;}
+        }
+    }
+    return true;
+}
+fn BoneRow(raw:bytes)->bool{
+    if(raw.Len()<1||raw.Len()>256||Utf8.first_error(raw)>=0){return false;}
+    const row=raw.AsString();const fields=row.Split("\t");
+    if(fields.Len()!=7||fields[0]!="bone"){return false;}
+    const name=fields[1].AsBytes();if(name.Len()<1||name.Len()>128){return false;}
+    for i in 0..name.Len(){if(name[i]<32||name[i]==127){return false;}}
+    if(fields[2]!="-1"){const parent=Manifest.ParseNat(fields[2]);if(parent<0||parent>=256){return false;}}
+    for i in 3..7{
+        if(fields[i].AsBytes().Len()!=16){return false;}
+        const value=Project.ParseFloatHex(fields[i]);
+        if(Project.FloatHex(value)!=fields[i]||value!=value||Math.Abs(value)>1000000.0||(i==6&&value<0.0)){return false;}
+    }
+    return true;
+}
+// Read-only inventory, ordered by the immutable manifest's GUIDs. Never
+// materialize the complete SPX or use its byte offsets as public key IDs.
+pub fn InspectPage(dir:string,generation:int64,root:string,offset:int64,limit:int64)->Report{
+    if(!Directory(dir)||generation<1||!Manifest.ValidHex64(root)||offset<0||offset>256||limit<1||limit>64){return Reject("invalid indexed page identity or bounds");}
+    const store=Store.BindBoundedPages(dir,262144,16384);
+    if(!SameHead(store,generation,root)){return Reject("stale or invalid indexed head");}
+    const raw=FileSystem.read_byte_buf_limited(Store.GenPath(store,generation,root),524288);
+    if(!raw.ok||!BoundedManifest(raw.data)){return Reject("indexed manifest exceeds page inspection bounds or is unreadable");}
+    const dec=Manifest.Decode(raw.data.AsString());
+    if(!dec.Ok||dec.M.Generation!=generation||dec.M.Root!=root||!BoundedIndex(dec.M)){return Reject("invalid indexed page manifest");}
+    const m=dec.M;const total=m.Ids.Len() as int64;
+    if(offset>total){return Reject("indexed page offset beyond end");}
+    const end=Math.Imin(offset+limit,total);
+    const list=Json.Array();
+    for i in (offset as int32)..(end as int32){
+        const e=m.Ids[i];const row=Store.ReadRange(store,m,"doc",e.Offset,e.Length);
+        if(!row.Ok||!BoneRow(row.Data)||Crypto.Sha256(row.Data.AsString())!=e.TokenSha){return Reject("invalid indexed bone row");}
+        const item=Json.Object();Json.Set(item,"guid",Json.FromString(e.Id));
+        Json.Set(item,"row",Json.FromString(row.Data.AsString()));Json.Set(item,"tokenSha256",Json.FromString(e.TokenSha));Json.Push(list,item);
+    }
+    if(!SameHead(store,generation,root)){return Reject("indexed head changed during page inspection");}
+    const value=Info(m);
+    Json.Set(value,"schema",Json.FromString("openspine-indexed-bone-page/v1"));
+    Json.Set(value,"offset",Json.FromI64(offset));Json.Set(value,"total",Json.FromI64(total));
+    if(end<total){Json.Set(value,"nextOffset",Json.FromI64(end));}else{Json.Set(value,"nextOffset",Json.Null());}
+    Json.Set(value,"rows",list);Json.Set(value,"pagesRead",Json.FromI64(store.Loads));return Success(value);
+}
+pub fn InspectPageArgs(dir:string,generation:string,root:string,offset:string,limit:string)->Report{
+    return InspectPage(dir,Manifest.ParseNat(generation),root,Manifest.ParseNat(offset),Manifest.ParseNat(limit));
+}
 fn ExactDocument(store:Store.Store,m:Manifest.Manifest)->string{
     if(!ValidShape(m)){return "";}
     const read=Store.ReadRange(store,m,"doc",0,m.Chunks[0].Length);

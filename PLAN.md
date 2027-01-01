@@ -57,6 +57,15 @@ passed for the 198-module, 6000-function, 796-struct desktop entry.
 The three new WGIE memory-host cases passed VM and native (6/6)
 with the pinned font in an isolated source copy; no physical keyboard,
 visible window or installer claim.
+
+The bounded indexed bone store now supplies GUID-ordered inventory pages
+via CLI and MCP, tied to the explicit generation/root before and after
+inspection. HEAD/manifest/requested-page reads are bounded separately;
+no entire SPX decode or asset enumeration is used by this endpoint.
+Stock Wang 1.1.0 CLI ownership passed (197 modules, 6003 functions,
+796 structs); new IndexedPage Source/VM and native tests passed 3/3 each.
+The larger storage, scalable manifest/index paging and multi-row
+transaction design remain open. See [the scoped receipt](docs/TypedProjectStorage.md#bounded-bone-inventory-pagination).
 The synchronous packing lane and each background worker retain their own
 inactive PNG storage per large output page, with the active revision reserved
 for rollback. Keep a single canonical SPX decode and ordered layout while
