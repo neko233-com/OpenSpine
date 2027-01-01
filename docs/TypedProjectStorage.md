@@ -141,5 +141,37 @@ refusal, MCP required numeric identity and a stale generation after a real
 reviewed one-row publication. The CLI argument adapter was checked, not a
 separate external CLI process. No large disk data, all-entity index, visible
 editor integration, installer or other platform claim. The next storage
-step is scalable bounded manifest/index paging and a multi-row transaction,
-not loosening this pilot's limits.
+step is scalable bounded manifest/index paging and broader transaction
+support, not loosening this pilot's limits.
+
+### One-generation indexed multi-row transaction
+
+The explicit commands in [AgentBatch](AgentBatch.md#explicit-multi-row-indexed-edits)
+review 2–16 selected setup-bone GUID rows in one canonical ≤1 MiB SPX candidate.
+Only existing selected rows (≤256 bytes each) may change; unselected bytes
+and all stable GUID identities are preserved, and revised row offsets and
+tokens are checked against the exact canonical candidate. The piece table
+reuses original segments outside the replacements. New fragments are held
+in a private draft, then one existing immutable-generation Publish appends
+one journal record and atomically replaces HEAD under the existing
+**external single-writer** contract. Review has no disk writes. The old
+one-row commands and storage format are unchanged. For this bounded
+publisher, existing-page and manifest collision reads use explicit limits,
+and HEAD reads remain bounded; no fallback to unbounded reads. A failed
+publish can leave immutable orphans as before, not a partially visible
+generation. This does not establish concurrent CAS or crash durability.
+
+Stock Wang 1.1.0 macOS ARM64 CLI ownership passed (197 modules, 6008
+functions, 797 structs). Three [IndexedMultiBatch](../tests/IndexedMultiBatch.test.wang)
+tests passed VM and native, 6/6. The actual two-row same-page and distinct
+original-page cases verified two new page fragments, retained old segments,
+one generation/journal append, exact old generation/source bytes and exact
+new SPX export. The distinct-page fixture contains 110 bones and is less
+than 40 KiB. Duplicate, missing, stale, oversized selection, unchanged
+selection, wrong outer digest and an extra equal-length unselected edit
+refused without changing HEAD/journal. Initial VM refusal test also
+refused an extra length-changing edit at the earlier length gate; the
+test was corrected to exercise the final byte gate and only that VM
+case repeated. No external CLI process, real large data, multiwriter
+or crash qualification. The separate general multi-entity storage
+implementation remains open.

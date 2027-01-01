@@ -1,0 +1,105 @@
+import FileSystem;
+import "../runtime/src/Project.wang" as Project;
+import "../src/Edit.wang" as Edit;
+import "../src/Batch.wang" as Batch;
+import "../src/IndexedProject.wang" as Index;
+import "../storage/src/Store.wang" as Store;
+import "../storage/src/Manifest.wang" as Manifest;
+class Fixture{Folder:string;Path:string;Dir:string;RequestPath:string;Root:string;Generation:int64;Text:string;Model:Project.Model;}
+fn Body(r:Index.Report)->json{AssertEq(r.Error,"");Assert(r.Ok);return Json.Parse(r.Text);}
+fn Good(r:Edit.EditResult)->Project.Model{Assert(r.Ok);return r.Value;}
+fn Make(model:Project.Model)->Fixture{
+    const folder=FileSystem.temp_dir("indexed-multi");
+    const path=FileSystem.join(folder,"Rig.spx");const dir=FileSystem.join(folder,"Rig.spxstore");
+    const request=FileSystem.join(folder,"edit.json");const m=Good(Edit.EnableBoneGuids(model));const text=Project.Encode(m);
+    AssertEq(Project.Save(m,path),"");const created=Body(Index.Create(path,dir));
+    return new Fixture{Folder:folder,Path:path,Dir:dir,RequestPath:request,Root:Json.AsString(Json.Get(created,"rootSha256")),
+        Generation:Json.AsI64(Json.Get(created,"generation")),Text:text,Model:m};
+}
+fn Clean(f:Fixture){FileSystem.grant("delete");FileSystem.remove_all(f.Folder);FileSystem.revoke("delete");}
+fn Rename(m:Project.Model,i:int32,name:string)->json{
+    const op=Json.Object();Json.Set(op,"op",Json.FromString("rename-bone-guid"));Json.Set(op,"guid",Json.FromString(Project.BoneGuid(m,i)));
+    Json.Set(op,"oldName",Json.FromString(m.Bones[i].Name));Json.Set(op,"name",Json.FromString(name));return op;
+}
+fn Request(f:Fixture,ops:json)->string{
+    const doc=Json.Object();Json.Set(doc,"schema",Json.FromString("openspine-agent-batch/v1"));
+    Json.Set(doc,"expectedSourceSha256",Json.FromString(Crypto.Sha256(f.Text)));Json.Set(doc,"operations",ops);return Json.Stringify(doc);
+}
+fn Write(f:Fixture,text:string){Assert(Json.AsBool(Json.Get(Sys.FsWriteTextAtomic(f.RequestPath,text),"ok")));}
+fn Pair(f:Fixture,first:int32,last:int32)->string{
+    const ops=Json.Array();Json.Push(ops,Rename(f.Model,first,"主体"));Json.Push(ops,Rename(f.Model,last,"FinalBone"));
+    return Request(f,ops);
+}
+fn GuidPair(f:Fixture,first:int32,last:int32)->[string]{return [Project.BoneGuid(f.Model,first),Project.BoneGuid(f.Model,last)];}
+fn CheckPublication(f:Fixture,ids:[string],expectedText:string)->json{
+    const store=Store.Bind(f.Dir,0);const hp=Store.HeadPath(store);const jp=Store.JournalPath(store);
+    const oldManifest=Store.GenPath(store,f.Generation,f.Root);
+    const oldHead=Sys.FsReadByteBuf(hp);const oldJournal=Sys.FsReadByteBuf(jp);const oldManifestBytes=Sys.FsReadByteBuf(oldManifest);
+    const before=Body(Index.ReviewRows(f.Dir,f.Generation,f.Root,ids,f.RequestPath,false,""));
+    const plan=Json.AsString(Json.Get(before,"planSha256"));AssertEq(Json.AsI64(Json.Get(before,"proposedFragments")),2);
+    const reverse=[ids[1].AsBytes().AsString(),ids[0].AsBytes().AsString()];
+    const again=Body(Index.ReviewRows(f.Dir,f.Generation,f.Root,reverse,f.RequestPath,false,""));
+    AssertEq(Json.AsString(Json.Get(again,"planSha256")),plan);
+    Assert(!Index.ReviewRows(f.Dir,f.Generation,f.Root,ids,f.RequestPath,true,f.Root).Ok);
+    AssertEq(Sys.FsReadByteBuf(hp),oldHead);AssertEq(Sys.FsReadByteBuf(jp),oldJournal);AssertEq(Sys.FsReadByteBuf(oldManifest),oldManifestBytes);
+    const applied=Body(Index.ReviewRows(f.Dir,f.Generation,f.Root,reverse,f.RequestPath,true,plan));
+    const published=Json.Get(applied,"published");const generation=Json.AsI64(Json.Get(published,"generation"));
+    const root=Json.AsString(Json.Get(published,"rootSha256"));
+    AssertEq(generation,f.Generation+1);AssertEq(root,Json.AsString(Json.Get(before,"resultRootSha256")));
+    AssertEq(Json.AsI64(Json.Get(applied,"newPages")),2);
+    Assert(!Index.ReviewRows(f.Dir,f.Generation,f.Root,ids,f.RequestPath,true,plan).Ok);
+    const old=Store.LoadGeneration(store,f.Generation,f.Root);Assert(old.Ok);
+    AssertEq(Store.ReadRange(store,old.M,"doc",0,old.M.Chunks[0].Length).Data.AsString(),f.Text);
+    AssertEq(Sys.FsReadByteBuf(oldManifest),oldManifestBytes);
+    const head=Store.LoadHead(store);Assert(head.Ok);AssertEq(head.M.Generation,generation);AssertEq(head.M.Parent,f.Root);
+    const journal=Sys.FsReadByteBuf(jp).AsString();AssertEq(journal,oldJournal.AsString()+ToString(generation)+"\t"+root+"\t"+f.Root+"\n");
+    const output=FileSystem.join(f.Folder,"Next.spx");Assert(Index.Export(f.Dir,output,root).Ok);
+    AssertEq(FileSystem.read_byte_buf_limited(output,1048576).data.AsString(),expectedText);
+    AssertEq(FileSystem.read_byte_buf_limited(f.Path,1048576).data.AsString(),f.Text);
+    return published;
+}
+@Test
+fn SamePageTwoRowsOneGenerationAndExactOldRoot(){
+    const f=Make(Project.NewSample());const request=Pair(f,0,2);Write(f,request);
+    const plan=Batch.Plan(f.Text,request);Assert(plan.Ok);const ids=GuidPair(f,0,2);
+    const store=Store.Bind(f.Dir,0);const old=Store.LoadHead(store);Assert(old.Ok);AssertEq(old.M.Chunks[0].Segments.Len(),1);
+    const published=CheckPublication(f,ids,plan.ModelText);AssertEq(Json.AsI64(Json.Get(published,"bones")),3);
+    const head=Store.LoadHead(store);const oldIndex=Manifest.FindId(old.M,Project.BoneGuid(f.Model,1));const newIndex=Manifest.FindId(head.M,Project.BoneGuid(f.Model,1));
+    AssertEq(old.M.Ids[oldIndex].TokenSha,head.M.Ids[newIndex].TokenSha);
+    Clean(f);
+}
+@Test
+fn DistinctOriginalPagesKeepUnchangedSegments(){
+    var m=Project.NewEmpty("Cross pages");var suffix="";for i in 0..100{suffix+="x";}
+    for i in 0..110{var parent=0;if(i==0){parent= -1;}m.Bones.Push(new Project.Bone{Name:"B"+ToString(i)+suffix,
+        Parent:parent,X:0.0,Y:0.0,Rotation:0.0,Length:1.0});}
+    m=Good(Edit.AddClip(m,"Move",1.0));
+    const f=Make(m);Assert(f.Text.AsBytes().Len()>16384&&f.Text.AsBytes().Len()<40000);
+    const request=Pair(f,0,109);Write(f,request);const plan=Batch.Plan(f.Text,request);Assert(plan.Ok);
+    const ids=GuidPair(f,0,109);const store=Store.Bind(f.Dir,0);const old=Store.LoadHead(store);Assert(old.Ok);
+    const a=Manifest.FindId(old.M,ids[0]);const b=Manifest.FindId(old.M,ids[1]);Assert(old.M.Ids[a].Offset/16384!=old.M.Ids[b].Offset/16384);
+    const published=CheckPublication(f,ids,plan.ModelText);AssertEq(Json.AsI64(Json.Get(published,"bones")),110);
+    const next=Store.LoadHead(store);Assert(next.Ok);
+    for i in 0..old.M.Chunks[0].Segments.Len(){
+        const sha=old.M.Chunks[0].Segments[i].Sha;var retained=false;
+        for j in 0..next.M.Chunks[0].Segments.Len(){if(next.M.Chunks[0].Segments[j].Sha==sha){retained=true;}}
+        Assert(retained);
+    }
+    Clean(f);
+}
+@Test
+fn RefusedSelectionAndNonselectedChangeLeaveHeadAndJournalUntouched(){
+    const f=Make(Project.NewSample());const ids=GuidPair(f,0,2);const store=Store.Bind(f.Dir,0);
+    const hp=Store.HeadPath(store);const jp=Store.JournalPath(store);const oldHead=Sys.FsReadByteBuf(hp);const oldJournal=Sys.FsReadByteBuf(jp);
+    Write(f,Pair(f,0,2));
+    Assert(!Index.ReviewRows(f.Dir,f.Generation,f.Root,[ids[0],ids[0]],f.RequestPath,false,"").Ok);
+    Assert(!Index.ReviewRows(f.Dir,f.Generation,f.Root,[ids[0]],f.RequestPath,false,"").Ok);
+    var over:[string]=[];for i in 0..17{over.Push(ids[0].AsBytes().AsString());}Assert(!Index.ReviewRows(f.Dir,f.Generation,f.Root,over,f.RequestPath,false,"").Ok);
+    Assert(!Index.ReviewRows(f.Dir,f.Generation,f.Root,[ids[0],"11111111111111111111111111111111"],f.RequestPath,false,"").Ok);
+    Assert(!Index.ReviewRows(f.Dir,f.Generation+1,f.Root,ids,f.RequestPath,false,"").Ok);
+    const ops=Json.Array();Json.Push(ops,Rename(f.Model,0,"NewBody"));Json.Push(ops,Rename(f.Model,1,"Wang"));Json.Push(ops,Rename(f.Model,2,"NewFeather"));
+    Write(f,Request(f,ops));const excess=Index.ReviewRows(f.Dir,f.Generation,f.Root,ids,f.RequestPath,false,"");
+    Assert(!excess.Ok);Assert(excess.Error.Contains("batch_exceeds_selected_rows"));
+    const one=Json.Array();Json.Push(one,Rename(f.Model,0,"NewBody"));Write(f,Request(f,one));Assert(!Index.ReviewRows(f.Dir,f.Generation,f.Root,ids,f.RequestPath,false,"").Ok);
+    AssertEq(Sys.FsReadByteBuf(hp),oldHead);AssertEq(Sys.FsReadByteBuf(jp),oldJournal);Clean(f);
+}

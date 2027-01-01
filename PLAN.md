@@ -64,8 +64,15 @@ inspection. HEAD/manifest/requested-page reads are bounded separately;
 no entire SPX decode or asset enumeration is used by this endpoint.
 Stock Wang 1.1.0 CLI ownership passed (197 modules, 6003 functions,
 796 structs); new IndexedPage Source/VM and native tests passed 3/3 each.
-The larger storage, scalable manifest/index paging and multi-row
-transaction design remain open. See [the scoped receipt](docs/TypedProjectStorage.md#bounded-bone-inventory-pagination).
+The indexed pilot additionally supports an explicit two-to-sixteen
+selected setup-bone row transaction, with exact byte/identity validation,
+reused unchanged segments and one immutable generation publication
+under externally serialized single-writer ownership. Stock CLI ownership
+passed (197 modules, 6008 functions, 797 structs), and selected VM/native
+tests passed 3/3 each with exact old generation and new export.
+The larger storage, scalable manifest/index paging and general
+multi-entity transactions remain open. See the [scoped inventory receipt](docs/TypedProjectStorage.md#bounded-bone-inventory-pagination)
+and [multi-row receipt](docs/TypedProjectStorage.md#one-generation-indexed-multi-row-transaction).
 The synchronous packing lane and each background worker retain their own
 inactive PNG storage per large output page, with the active revision reserved
 for rollback. Keep a single canonical SPX decode and ordered layout while

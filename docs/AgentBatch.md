@@ -440,9 +440,11 @@ openspine validate Next.spx
    nor validates unrequested SPX content. Full validation remains an
    explicit review/export gate.
 2. Review verifies the full bounded canonical document and all row tokens.
-   Only the selected setup bone row may differ. Renaming that bone with
-   `rename-bone-guid` is a minimal example. Changes to keys, the catalog or
-   another row require an ordinary batch against a fresh export.
+   The original one-row command still admits only its selected setup bone
+   row. Renaming that bone with `rename-bone-guid` is a minimal example.
+   The explicit multi-row command below can change several selected bone
+   rows in one publication; changes to keys, the catalog or other rows
+   still require an ordinary batch against a fresh export.
 3. Check `guid`, `generation`, the nested batch, and `resultRootSha256`.
    Set PLAN to the **outer** `planSha256`. It binds the ordinary plan to
    the exact indexed edit. A token, source digest or inner digest cannot
@@ -454,3 +456,37 @@ openspine validate Next.spx
 5. Serialize writers externally. A plan digest does not lock a directory.
    On damage, retain the original SPX and diagnostic evidence. Do not
    overwrite blobs, edit HEAD by hand or discard a live generation.
+
+
+### Explicit multi-row indexed edits
+
+Use two to sixteen distinct existing bone GUIDs from the same current
+indexed manifest. These are ordinary v1 batch requests, not raw offsets
+or a new SPX/storage format:
+
+```sh
+openspine plan-indexed-multi-batch Rig.spxstore "$GENERATION" "$ROOT" Edit.json "$GUID1" "$GUID2"
+openspine apply-indexed-multi-batch Rig.spxstore "$GENERATION" "$ROOT" Edit.json "$PLAN" "$GUID1" "$GUID2"
+```
+
+Review returns `schema=openspine-indexed-multi-batch/1`, the base identity,
+the nested ordinary batch result, each selected GUID with its old/new
+token digests, proposed fragments, resulting root and an outer plan
+SHA-256. Selected GUID order does not affect the outer digest. Every
+selected setup bone row must actually change, every other byte must
+remain identical, and every final row identity/extent must match the
+canonical ≤1 MiB document. A duplicate, missing or unchanged selected
+row, extra edit, stale HEAD, malformed identity or plan mismatch
+refuses the whole reviewed selection. Review makes no filesystem changes.
+
+Supply the exact outer digest for apply, and serialize **all writers
+externally** just as for the original indexed command. Apply rechecks the
+current generation/root and reviews the exact request again before one
+immutable generation publication; it does not call single-row apply
+repeatedly. On success read `published.generation/rootSha256` for the next
+operation. A successful publish creates only the needed row fragments and
+reuses unchanged piece-table segments. An unsuccessful publication may
+leave unpublished immutable orphans under the existing store policy.
+There is no multiwriter CAS, crash-durability or automatic rollback claim,
+and the original SPX stays unchanged. This remains a bounded setup-bone
+pilot, not a general large-document or cross-entity transaction.

@@ -177,6 +177,81 @@ pub fn Export(dir:string,path:string,root:string)->Report{
     if(!Json.AsBool(Json.Get(Sys.FsWriteTextNewAtomic(path,text),"ok"))){return Reject("expected new SPX destination");}
     return Success(Info(head.M));
 }
+fn FindRow(rows:[Manifest.IdEntry],guid:string)->int32{
+    for i in 0..rows.Len(){if(rows[i].Id==guid){return i;}}return -1;
+}
+// Opt-in multi-row publication. As with the existing indexed writer,
+// callers serialize all writers externally. Review itself writes nothing.
+pub fn ReviewRows(dir:string,generation:int64,root:string,ids:[string],requestPath:string,apply:bool,expected:string)->Report{
+    if(!Directory(dir)||generation<1||!Manifest.ValidHex64(root)||ids.Len()<2||ids.Len()>16||
+        (apply&&!Manifest.ValidHex64(expected))){return Reject("expected indexed generation/root and 2..16 exact bone GUIDs");}
+    var selected:Map<string,bool> = Map.New();
+    for i in 0..ids.Len(){
+        if(!Project.CanonicalGuid(ids[i])||selected.Has(ids[i])){return Reject("invalid or duplicate selected GUID");}
+        selected.Set(ids[i],true);
+    }
+    const store=Store.BindBoundedPages(dir,262144,16384);
+    if(!SameHead(store,generation,root)){return Reject("stale or invalid indexed head");}
+    const raw=FileSystem.read_byte_buf_limited(Store.GenPath(store,generation,root),524288);
+    if(!raw.ok||!BoundedManifest(raw.data)){return Reject("indexed manifest exceeds review bounds or is unreadable");}
+    const head=Manifest.Decode(raw.data.AsString());
+    if(!head.Ok||head.M.Generation!=generation||head.M.Root!=root||!BoundedIndex(head.M)){return Reject("invalid indexed manifest");}
+    const source=ExactDocument(store,head.M);if(source==""){return Reject("invalid indexed document");}
+    for i in 0..ids.Len(){if(Manifest.FindId(head.M,ids[i])<0){return Reject("unknown selected GUID");}}
+    const req=Batch.ReadRequest(requestPath);if(!req.Ok){return Reject(req.Error);}
+    const batch=Batch.Plan(source,req.Text);if(!batch.Ok){return Reject(batch.Error);}
+    const nextModel=Project.Decode(batch.ModelText);
+    if(!nextModel.Ok){return Reject("invalid canonical batch document");}
+    const bytes=batch.ModelText.AsBytes();const rows=Rows(bytes,nextModel.Value);
+    if(rows.Len()!=head.M.Ids.Len()){return Reject("batch changes indexed bone identities");}
+    var edits:[Store.EditRequest]=[];var review="";const details=Json.Array();
+    // The manifest order gives a deterministic selection independent of
+    // caller GUID ordering. Each selected row must actually change.
+    for i in 0..head.M.Ids.Len(){
+        const old=head.M.Ids[i];const at=FindRow(rows,old.Id);
+        if(at<0){return Reject("batch changes indexed bone identities");}
+        if(!selected.Has(old.Id)){continue;}
+        const row=rows[at];
+        if(row.TokenSha==old.TokenSha){return Reject("selected row is unchanged");}
+        if(row.Offset<0||row.Length<1||row.Length>256||row.Offset>bytes.Len()||row.Length>bytes.Len()-row.Offset){
+            return Reject("invalid selected replacement row");
+        }
+        const data=bytes.Slice(row.Offset as int32,(row.Offset+row.Length) as int32);
+        if(!BoneRow(data)){return Reject("invalid selected replacement row");}
+        edits.Push(Store.ReplaceRequest(old.Id,old.TokenSha,data.AsString()));
+        review+=old.Id+"\t"+old.TokenSha+"\t"+row.TokenSha+"\n";
+        const item=Json.Object();Json.Set(item,"guid",Json.FromString(old.Id));
+        Json.Set(item,"oldTokenSha256",Json.FromString(old.TokenSha));Json.Set(item,"newTokenSha256",Json.FromString(row.TokenSha));Json.Push(details,item);
+    }
+    if(edits.Len()!=ids.Len()){return Reject("selected row count mismatch");}
+    const draft=Store.PlanRowReplacements(store,head.M,edits,batch.ModelText);
+    if(!draft.Ok){return Reject("invalid indexed multi-row candidate: "+draft.Code);}
+    if(!BoundedIndex(draft.M)||!BoundedManifest(Manifest.Encode(draft.M).AsBytes())){return Reject("indexed candidate manifest exceeds review bounds");}
+    for i in 0..rows.Len(){
+        const row=rows[i];const at=Manifest.FindId(draft.M,row.Id);
+        if(at<0){return Reject("candidate row identity mismatch");}
+        const e=draft.M.Ids[at];if(e.Offset!=row.Offset||e.Length!=row.Length||e.TokenSha!=row.TokenSha){return Reject("candidate row extent mismatch");}
+    }
+    const digest=Crypto.Sha256("openspine-indexed-multi-batch/1\n"+ToString(generation)+"\n"+root+"\n"+
+        batch.PlanSha256+"\n"+draft.M.Root+"\n"+review);
+    if(!SameHead(store,generation,root)){return Reject("indexed head changed during review");}
+    const value=Info(head.M);Json.Set(value,"schema",Json.FromString("openspine-indexed-multi-batch/1"));
+    Json.Set(value,"batch",Batch.Report(batch));Json.Set(value,"rows",details);
+    Json.Set(value,"planSha256",Json.FromString(digest));Json.Set(value,"resultRootSha256",Json.FromString(draft.M.Root));
+    Json.Set(value,"proposedFragments",Json.FromI64(draft.Pages.Len()));Json.Set(value,"applied",Json.FromBool(apply));
+    if(apply){
+        if(expected!=digest){return Reject("indexed multi-row plan SHA-256 mismatch");}
+        // Exactly one publication under the existing external single-writer
+        // contract; no intermediate per-row ApplyEdit call.
+        const result=store.Publish(draft,generation,root);
+        if(!result.Ok){return Reject(result.Code);}
+        Json.Set(value,"published",Info(result.M));Json.Set(value,"newPages",Json.FromI64(result.Pages));
+    }
+    return Success(value);
+}
+pub fn ReviewRowsArgs(dir:string,generation:string,root:string,ids:[string],requestPath:string,apply:bool,expected:string)->Report{
+    return ReviewRows(dir,Manifest.ParseNat(generation),root,ids,requestPath,apply,expected);
+}
 pub fn Review(dir:string,guid:string,requestPath:string,apply:bool,expected:string)->Report{
     if(!Directory(dir)||!Project.CanonicalGuid(guid)){return Reject("invalid store or GUID");}
     const store=Store.Bind(dir,262144);const head=Store.LoadHead(store);

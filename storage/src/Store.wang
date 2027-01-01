@@ -138,17 +138,23 @@ pub class Store {
             if(expectedGeneration!=head.Generation||expectedRootSha!=head.Root){return FailCommit("stale_generation");}
         }
         if(!Mf.CheckedAdd(expectedGeneration,1)){return FailCommit("generation_overflow");}
+        if(self.PageReadLimit<0){return FailCommit("invalid_page_read_limit");}
         const m=CopyManifest(d.M);
         m.Generation=expectedGeneration+1;
         if(head.Exists){m.Parent=head.Root;}else{m.Parent="";}
         const sealed=Mf.Seal(m);const root=sealed.Root;const text=Mf.Encode(sealed);
-        for i in 0..d.Pages.Len(){const b=d.Pages[i];if(!Mf.ValidHex64(b.Sha)||ShaBytes(b.Data)!=b.Sha){return FailCommit("blob_digest_mismatch");}}
+        if(self.PageReadLimit>0&&text.AsBytes().Len()>524288){return FailCommit("bounded_manifest_write_limit");}
+        for i in 0..d.Pages.Len(){const b=d.Pages[i];if(!Mf.ValidHex64(b.Sha)||ShaBytes(b.Data)!=b.Sha){return FailCommit("blob_digest_mismatch");}
+            if(self.PageReadLimit>0&&b.Data.Len()>self.PageReadLimit){return FailCommit("bounded_page_write_limit");}}
         if(!ReferencedPresent(self,sealed,d.Pages)){return FailCommit("page_missing_before_publish");}
         if(self.Fault=="beforePages"){return FailCommit("injected_before_pages");}
         var written:int64=0;
         for i in 0..d.Pages.Len(){const b=d.Pages[i];const path=PagePath(self,b.Sha);
             if(FileSystem.exists(path)){
-                if(Sys.FsReadByteBuf(path)!=b.Data){return FailCommit("existing_page_mismatch");}
+                if(self.PageReadLimit>0){
+                    const read=FileSystem.read_byte_buf_limited(path,self.PageReadLimit);
+                    if(!read.ok||read.data!=b.Data){return FailCommit("existing_page_mismatch");}
+                }else if(Sys.FsReadByteBuf(path)!=b.Data){return FailCommit("existing_page_mismatch");}
                 continue;
             }
             const w=Sys.FsWriteByteBufNewAtomic(path,b.Data);
@@ -159,8 +165,13 @@ pub class Store {
         const genPath=GenPath(self,sealed.Generation,root);
         const mw=Sys.FsWriteTextNewAtomic(genPath,text);
         if(!Json.AsBool(Json.Get(mw,"ok"))){
-            const again=Sys.FsReadText(genPath);
-            if(!Json.AsBool(Json.Get(again,"ok"))||Json.AsString(Json.Get(again,"value"))!=text){return FailCommit("manifest_write_failed");}
+            if(self.PageReadLimit>0){
+                const again=FileSystem.read_byte_buf_limited(genPath,524288);
+                if(!again.ok||again.data!=text.AsBytes()){return FailCommit("manifest_write_failed");}
+            }else{
+                const again=Sys.FsReadText(genPath);
+                if(!Json.AsBool(Json.Get(again,"ok"))||Json.AsString(Json.Get(again,"value"))!=text){return FailCommit("manifest_write_failed");}
+            }
         }
         if(self.Fault=="beforeJournal"){return FailCommit("injected_before_journal");}
         var parent=head.Root;if(parent==""){parent="-";}
@@ -213,8 +224,16 @@ pub fn ReadHeadRaw(store:Store)->HeadRaw{
         if(Json.AsString(Json.Get(stat,"kind"))=="NotFound"){return new HeadRaw{Ok:true,Code:"",Exists:false,Generation:0,Root:""};}
         return new HeadRaw{Ok:false,Code:"head_stat_failed",Exists:false,Generation:0,Root:""};
     }
-    const read=Sys.FsReadText(hp);if(!Json.AsBool(Json.Get(read,"ok"))){return new HeadRaw{Ok:false,Code:"head_read_failed",Exists:false,Generation:0,Root:""};}
-    const text=Json.AsString(Json.Get(read,"value"));
+    var text="";
+    if(store.PageReadLimit<0){return new HeadRaw{Ok:false,Code:"invalid_page_read_limit",Exists:false,Generation:0,Root:""};}
+    if(store.PageReadLimit>0){
+        const read=FileSystem.read_byte_buf_limited(hp,128);
+        if(!read.ok){return new HeadRaw{Ok:false,Code:"head_read_failed",Exists:false,Generation:0,Root:""};}
+        text=read.data.AsString();
+    }else{
+        const read=Sys.FsReadText(hp);if(!Json.AsBool(Json.Get(read,"ok"))){return new HeadRaw{Ok:false,Code:"head_read_failed",Exists:false,Generation:0,Root:""};}
+        text=Json.AsString(Json.Get(read,"value"));
+    }
     if(!text.EndsWith("\n")||text.Split("\n").Len()!=2){return new HeadRaw{Ok:false,Code:"head_malformed",Exists:true,Generation:0,Root:""};}
     const f=text.Split("\n")[0].Split("\t");
     if(f.Len()!=3||f[0]!="generation"||!Mf.ValidHex64(f[2])){return new HeadRaw{Ok:false,Code:"head_malformed",Exists:true,Generation:0,Root:""};}
@@ -483,6 +502,67 @@ pub fn PlanEdit(store:Store,base:Mf.Manifest,theReq:EditRequest)->EditPlan{
     if((offset>0&&oldLeft=="")||(editEnd<chunk.Length&&oldRight=="")){return FailPlan("neighbor_read_failed");}
     const planSha=Crypto.Sha256("openspine-storage-edit/1\n"+base.Root+"\n"+ToString(base.Generation)+"\n"+kind+"\n"+targetId+"\n"+chunk.Id+"\n"+ToString(offset)+"\n"+ToString(oldLen)+"\n"+ToString(replLen)+"\n"+chunk.Root+"\n"+newRoot+"\n"+next.Root);
     return new EditPlan{Ok:true,Code:"",Op:kind,Id:targetId,ChunkId:chunk.Id,ExpectedGeneration:base.Generation,ExpectedRootSha:base.Root,ResultRootSha:next.Root,PlanSha:planSha,Offset:offset,OldLength:oldLen,NewLength:replLen,OldTokenSha:ChunkOldToken(base,chunk.Id,targetId),NewTokenSha:newTokenSha,OldBytes:oldText,NewBytes:repl,OldLeftSha:oldLeft,OldRightSha:oldRight,OldChunkRoot:chunk.Root,NewChunkRoot:newRoot,Touched:store.Touched,Canonical:canonical,Pages:newBlobs,Result:next};
+}
+
+class RowReplacement{Entry:Mf.IdEntry;Text:string;Sha:string;}
+fn FailDraft(code:string)->Draft{return new Draft{Ok:false,Code:code,M:Mf.BlankManifest(),Pages:[]};}
+// Build one private piece-table draft for multiple existing rows. The
+// expected canonical SPX is verified byte-for-byte from its proposed
+// pieces before any write. No intermediate generation is published.
+pub fn PlanRowReplacements(store:Store,base:Mf.Manifest,requests:[EditRequest],expectedText:string)->Draft{
+    if(base.Generation<1||!Mf.ValidHex64(base.Root)||base.PageSize!=16384||base.Chunks.Len()!=1||
+        base.Chunks[0].Id!="doc"||base.Chunks[0].Kind!="spx"||base.Assets.Len()!=0||
+        base.Ids.Len()<2||base.Ids.Len()>256||requests.Len()<2||requests.Len()>16||
+        !Mf.CheckedAdd(base.Generation,1)){return FailDraft("invalid_indexed_row_scope");}
+    const chunk=base.Chunks[0];const expectedBytes=expectedText.AsBytes();
+    if(chunk.Length<1||chunk.Length>1048576||expectedBytes.Len()<1||expectedBytes.Len()>1048576){return FailDraft("indexed_document_limit");}
+    for i in 0..base.Ids.Len(){
+        const e=base.Ids[i];if(e.ChunkId!="doc"||!Project.CanonicalGuid(e.Id)||!Mf.ValidHex64(e.TokenSha)||
+            e.Offset<0||e.Length<1||e.Length>256||e.Length>chunk.Length||e.Offset>chunk.Length-e.Length){return FailDraft("invalid_indexed_row");}
+        for j in 0..i{const other=base.Ids[j];if(e.Id==other.Id||(e.Offset<other.Offset+other.Length&&other.Offset<e.Offset+e.Length)){return FailDraft("overlapping_indexed_rows");}}
+    }
+    var rows:[RowReplacement]=[];var seen:Map<string,bool> = Map.New();
+    for i in 0..requests.Len(){
+        const req=requests[i];const at=Mf.FindId(base,req.Id);const bytes=req.Replacement.AsBytes();
+        if(req.Kind!="replace"||at<0||seen.Has(req.Id)||bytes.Len()<1||bytes.Len()>256){return FailDraft("invalid_or_duplicate_row_replacement");}
+        const e=base.Ids[at];
+        if(req.ExpectedTokenSha!=e.TokenSha||(req.ChunkId!=""&&req.ChunkId!=e.ChunkId)){return FailDraft("stale_row_token");}
+        const old=ReadChunkRange(store,[],chunk,e.Offset,e.Length);
+        if(!old.Ok||ShaBytes(old.Data)!=e.TokenSha||old.Data==bytes){return FailDraft("stale_or_unchanged_row_bytes");}
+        const row=new RowReplacement{Entry:Mf.CloneIdEntry(e),Text:req.Replacement.AsBytes().AsString(),Sha:ShaBytes(bytes)};
+        var index=0;while(index<rows.Len()&&rows[index].Entry.Offset<e.Offset){index+=1;}
+        rows.Insert(index,row);seen.Set(req.Id,true);
+    }
+    var segs:[Mf.Segment]=[];var pages:[PageData]=[];var cursor:int64=0;var delta:int64=0;
+    for i in 0..rows.Len(){
+        const row=rows[i];const e=row.Entry;
+        const unchanged=SliceSegs(chunk.Segments,cursor,e.Offset);for j in 0..unchanged.Len(){segs.Push(unchanged[j]);}
+        const bytes=row.Text.AsBytes();pages.Push(new PageData{Sha:row.Sha,Data:bytes});
+        segs.Push(new Mf.Segment{Kind:0,Sha:row.Sha,Start:0,Length:bytes.Len() as int64});
+        delta+=(bytes.Len() as int64)-e.Length;cursor=e.Offset+e.Length;
+    }
+    const suffix=SliceSegs(chunk.Segments,cursor,chunk.Length);for j in 0..suffix.Len(){segs.Push(suffix[j]);}
+    const length=chunk.Length+delta;
+    if(length!=expectedBytes.Len() as int64||Mf.SegmentsLength(segs)!=length){return FailDraft("indexed_candidate_length");}
+    var ids:[Mf.IdEntry]=[];
+    for i in 0..base.Ids.Len(){
+        const e=base.Ids[i];var offset=e.Offset;var size=e.Length;var token=e.TokenSha.AsBytes().AsString();
+        for j in 0..rows.Len(){
+            const row=rows[j];const changed=row.Entry;
+            if(changed.Offset+changed.Length<=e.Offset){offset+=(row.Text.AsBytes().Len() as int64)-changed.Length;}
+            if(changed.Id==e.Id){size=row.Text.AsBytes().Len() as int64;token=row.Sha.AsBytes().AsString();}
+        }
+        if(offset<0||size<1||size>length||offset>length-size){return FailDraft("candidate_row_range");}
+        ids.Push(new Mf.IdEntry{Id:e.Id.AsBytes().AsString(),ChunkId:"doc",Offset:offset,Length:size,TokenSha:token});
+    }
+    const nextChunk=new Mf.Chunk{Id:"doc",Kind:"spx",Length:length,Segments:segs,Root:Mf.ChunkRoot("spx",length,segs)};
+    const materialized=ReadChunkRange(store,pages,nextChunk,0,length);
+    if(!materialized.Ok||materialized.Data!=expectedBytes){return FailDraft("batch_exceeds_selected_rows");}
+    const decoded=Project.Decode(materialized.Data.AsString());
+    if(!decoded.Ok||Project.Encode(decoded.Value)!=expectedText){return FailDraft("canonical_document_invalid");}
+    var next=CopyManifest(base);next.Generation=base.Generation+1;next.Parent=base.Root.AsBytes().AsString();
+    next.Chunks[0]=nextChunk;next.Ids=ids;next.Root="";next=Mf.Seal(next);
+    return DraftFromManifest(next,pages);
 }
 
 fn DraftFromManifest(m:Mf.Manifest,pages:[PageData])->Draft{
