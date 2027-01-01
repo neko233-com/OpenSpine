@@ -140,7 +140,8 @@ fn DraftAllowance(snapshot:string,count:int32)->int32{
     return extra;
 }
 fn SetupEdit(op:string)->bool{
-    return op=="move-bone-world"||op=="rotate-bone-world"||
+    return op=="move-track-key"||op=="translate-track-keys"||
+        op=="move-bone-world"||op=="rotate-bone-world"||
         op=="add-bone"||op=="set-bone"||op=="rename-bone"||op=="rename-bone-guid"||
         op=="add-clip"||op=="set-clip"||op=="set-curve"||op=="remove-curve";
 }
@@ -231,6 +232,17 @@ fn BadSetup(error:string)->SetupResult{return new SetupResult{Error:error.AsByte
 fn Setup(candidate:Edit.EditCandidate,scan:JsonWire.Scan,f:Strictjson.Fields,op:string,meshOp:bool)->SetupResult{
     if(meshOp){return MeshEdit(candidate,scan,f,op);}
     const m=candidate.Model;
+    if(op=="translate-track-keys"){
+        var field="delta";if(Strictjson.FieldAt(f,"deltaHex")>=0){field="deltaHex";}if(!Exact(f,"op|ids|"+field)){return BadSetup("translate-track-keys fields");}
+        var delta=Num(scan,f,"delta");if(field=="deltaHex"){const raw=Str(scan,f,"deltaHex");const value=Project.ParseFloatHex(raw);delta=new Strictjson.NumberResult{Ok:raw.AsBytes().Len()==16&&Project.FloatHex(value)==raw&&value==value&&Math.Abs(value)<=1000000.0,Value:value};}const start=Strictjson.FieldAt(f,"ids");if(!delta.Ok||Strictjson.Kind(scan,start)!="array_start"){return BadSetup("invalid translation selection/offset");}
+        var ids:[string]=[];var at=start+1;while(Strictjson.Kind(scan,at)!="array_end"){if(Strictjson.Kind(scan,at)!="string"||ids.Len()>=64){return BadSetup("translation key selection limit");}ids.Push(Strictjson.Text(scan,at));at+=1;if(Strictjson.Kind(scan,at)=="comma"){at+=1;}else if(Strictjson.Kind(scan,at)!="array_end"){return BadSetup("invalid translation identity list");}}
+        return new SetupResult{Error:candidate.Translate(ids,delta.Value),Operation:"translate "+ToString(ids.Len())+" exact keys by "+ToString(delta.Value)};
+    }
+    if(op=="move-track-key"){
+        if(!Exact(f,"op|id|"+TimeName(f,"to"))){return BadSetup("move-track-key fields");}
+        const id=Str(scan,f,"id");const to=TimeValue(scan,f,"to");if(!to.Ok){return BadSetup("invalid destination time");}
+        return new SetupResult{Error:candidate.MoveMarker(id,to.Value),Operation:id+" -> "+ToString(to.Value)};
+    }
     if(op=="rotate-bone-world"){
         if(!Exact(f,"op|guid|parentGuid|rotationHex")){return BadSetup("rotate-bone-world exact fields");}
         const guid=Str(scan,f,"guid");const parent=Str(scan,f,"parentGuid");const raw=Str(scan,f,"rotationHex");const rotation=Project.ParseFloatHex(raw);
@@ -302,17 +314,6 @@ fn Operation(m:Project.Model,scan:JsonWire.Scan,f:Strictjson.Fields,op:string)->
         if(!Exact(f,"op|clip|"+TimeName(f,"anchor")+"|packet")){return Bad("paste-track-keys fields");}
         const clip=Edit.FindClip(m,Str(scan,f,"clip"));const at=TimeValue(scan,f,"anchor");const packet=Clipboard.Inline(scan,Strictjson.FieldAt(f,"packet"));if(clip<0||!at.Ok||!packet.Ok){return Bad("invalid clipboard target/anchor/packet");}
         const pasted=Clipboard.Paste(m,clip,at.Value,packet.Text);return new Attempt{Edit:pasted.Edit,Operation:"paste "+ToString(pasted.Ids.Len())+" exact keys into "+m.Clips[clip].Name+" @"+ToString(at.Value)};
-    }
-    if(op=="translate-track-keys"){
-        var field="delta";if(Strictjson.FieldAt(f,"deltaHex")>=0){field="deltaHex";}if(!Exact(f,"op|ids|"+field)){return Bad("translate-track-keys fields");}
-        var delta=Num(scan,f,"delta");if(field=="deltaHex"){const raw=Str(scan,f,"deltaHex");const value=Project.ParseFloatHex(raw);delta=new Strictjson.NumberResult{Ok:raw.AsBytes().Len()==16&&Project.FloatHex(value)==raw&&value==value&&Math.Abs(value)<=1000000.0,Value:value};}const start=Strictjson.FieldAt(f,"ids");if(!delta.Ok||Strictjson.Kind(scan,start)!="array_start"){return Bad("invalid translation selection/offset");}
-        var ids:[string]=[];var at=start+1;while(Strictjson.Kind(scan,at)!="array_end"){if(Strictjson.Kind(scan,at)!="string"||ids.Len()>=64){return Bad("translation key selection limit");}ids.Push(Strictjson.Text(scan,at));at+=1;if(Strictjson.Kind(scan,at)=="comma"){at+=1;}else if(Strictjson.Kind(scan,at)!="array_end"){return Bad("invalid translation identity list");}}
-        return new Attempt{Edit:Edit.TranslateTrackKeys(m,ids,delta.Value),Operation:"translate "+ToString(ids.Len())+" exact keys by "+ToString(delta.Value)};
-    }
-    if(op=="move-track-key"){
-        if(!Exact(f,"op|id|"+TimeName(f,"to"))){return Bad("move-track-key fields");}
-        const id=Str(scan,f,"id");const to=TimeValue(scan,f,"to");if(!to.Ok){return Bad("invalid destination time");}
-        return new Attempt{Edit:Edit.MoveTrackKey(m,id,to.Value),Operation:id+" -> "+ToString(to.Value)};
     }
     if(op=="rename-asset-reference"){
         if(!Exact(f,"op|guid|revision|oldPath|newPath")){return Bad("asset refactor fields");}
@@ -420,7 +421,9 @@ pub fn Plan(source:string,request:string)->PlanResult{
             if(change.Error!=""){return Failure(change.Error,n);}
             // Private setup edits validated the changed data in place.
             // Near wire limits also enforce the per-step encoded form.
-            if(!privateBatch){
+            // A single marker outside the private path already returned
+            // a fully checked copy from the editor.
+            if(!privateBatch&&op!="move-track-key"){
                 const checked=candidate.FinishBatch();if(checked!=""){return Failure(checked,n);}
             }
             m=candidate.Model;operations.Push(change.Operation.AsBytes().AsString());

@@ -22,9 +22,9 @@ fn Check(h:int64,at:int32,scratch:bytes)->bool{
 }
 // Hash exactly the bytes copied, including the final short window.
 // Only private or inactive storage may be overwritten here.
-fn ReadDigest(h:int64,data:bytes,size:int32)->string{
+fn ReadHash(h:int64,data:bytes,size:int32)->int64{
     const hash=Result.UnwrapOr(Crypto.Sha256Begin(size as int64),0 as int64);
-    if(hash<=0){return "";}
+    if(hash<=0){return 0;}
     var at=0;
     while(at<size){
         const n=Math.Imin(1048576,size-at) as int32;
@@ -34,10 +34,19 @@ fn ReadDigest(h:int64,data:bytes,size:int32)->string{
                 Result.UnwrapOr(Crypto.Sha256Append(hash,at as int64,block),-1 as int64)==at+n,
             Result.Error(_)=>false,
         };
-        if(!ok){Crypto.Sha256Abort(hash);return "";}
+        if(!ok){Crypto.Sha256Abort(hash);return 0;}
         at+=n;
     }
-    return Result.UnwrapOr(Crypto.Sha256Finish(hash),"");
+    return hash;
+}
+// Consume the handle even on failure. Only the destination's 64 ASCII
+// bytes survive. Neither the owned result nor its conversion escapes.
+fn FinishInto(hash:int64,target:bytes)->bool{
+    if(hash<=0){return false;}
+    const digest=Result.UnwrapOr(Crypto.Sha256Finish(hash),"");
+    if(digest.Len()!=64||target.Len()!=64){return false;}
+    const key=digest.AsBytes();
+    return Binary.copy(target,0,key,0,64);
 }
 pub class Compare {
     private Window:int32;
@@ -74,36 +83,58 @@ pub class Compare {
     }
     // Capacity beyond the PNG extent is private. Never hash, publish or
     // compare that tail. Reuse the reader windows instead of making a copy.
-    pub fn DigestPrefix(data:bytes,size:int32)->string{
-        if(size<1||size>data.Len()||size>33554432){return "";}
+    fn PrefixHash(data:bytes,size:int32)->int64{
+        if(size<1||size>data.Len()||size>33554432){return 0;}
         const hash=Result.UnwrapOr(Crypto.Sha256Begin(size as int64),0 as int64);
-        if(hash<=0){return "";}
+        if(hash<=0){return 0;}
         var at=0;
         while(at<size){
             const n=Math.Imin(1048576,size-at) as int32;
             if(Result.UnwrapOr(Crypto.Sha256Append(hash,at as int64,data.Slice(at,at+n)),-1 as int64)!=at+n){
-                Crypto.Sha256Abort(hash);return "";
+                Crypto.Sha256Abort(hash);return 0;
             }
             at+=n;
         }
+        return hash;
+    }
+    pub fn DigestPrefix(data:bytes,size:int32)->string{
+        const hash=self.PrefixHash(data,size);
+        if(hash<=0){return "";}
         return Result.UnwrapOr(Crypto.Sha256Finish(hash),"");
+    }
+    pub fn DigestInto(data:bytes,size:int32,target:bytes)->bool{
+        // Equal 64-byte buffers could alias. Refuse that ambiguous case
+        // before reading or writing. Other capacities cannot alias target.
+        if(target.Len()!=64||(data.Len()==64&&data==target)){return false;}
+        return FinishInto(self.PrefixHash(data,size),target);
     }
     pub fn Refill(path:string,data:bytes,prior:int32,size:int32,expected:string)->bool{
         return expected.Len()==64&&self.RefillDigest(path,data,prior,size)==expected;
     }
-    // The caller must match this digest against its receipt before using
-    // data. Return the exact SHA object so a reader can retain it as its key.
-    pub fn RefillDigest(path:string,data:bytes,prior:int32,size:int32)->string{
-        if(size<1||size>data.Len()||data.Len()>33554432||prior<0||prior>data.Len()){return "";}
+    fn RefillHash(path:string,data:bytes,prior:int32,size:int32)->int64{
+        if(size<1||size>data.Len()||data.Len()>33554432||prior<0||prior>data.Len()){return 0;}
         const h=Result.UnwrapOr(FileSystem.open_byte_reader(path),0 as int64);
-        if(h<=0){return "";}
+        if(h<=0){return 0;}
         const before=Result.UnwrapOr(FileSystem.byte_reader_size(h),-1 as int64);
-        if(before!=size){FileSystem.close_byte_reader(h);return "";}
-        const digest=ReadDigest(h,data,size);
+        if(before!=size){FileSystem.close_byte_reader(h);return 0;}
+        const digest=ReadHash(h,data,size);
         const after=Result.UnwrapOr(FileSystem.byte_reader_size(h),-1 as int64);
         const closed=Result.UnwrapOr(FileSystem.close_byte_reader(h),false);
-        if(!closed||after!=size){return "";}
+        if(!closed||after!=size){if(digest>0){Crypto.Sha256Abort(digest);}return 0;}
         return digest;
+    }
+    pub fn RefillDigest(path:string,data:bytes,prior:int32,size:int32)->string{
+        const hash=self.RefillHash(path,data,prior,size);
+        if(hash<=0){return "";}
+        return Result.UnwrapOr(Crypto.Sha256Finish(hash),"");
+    }
+    // Two inactive, disjoint buffers. The caller verifies the digest
+    // against the commit marker before exposing either set of bytes.
+    pub fn RefillHashInto(path:string,data:bytes,prior:int32,size:int32,target:bytes)->bool{
+        // Require a separate capacity class. Equality on bytes is by
+        // contents and cannot test the identity of two equal buffers.
+        if(target.Len()!=64||data.Len()<=64){return false;}
+        return FinishInto(self.RefillHash(path,data,prior,size),target);
     }
 }
 pub fn NewCompare()->Compare{return new Compare{Window:1048576};}
@@ -248,13 +279,14 @@ pub fn WriteNew(path:string,data:bytes)->bool{
 // one watch. A hit requires byte equality on the current regular file.
 // Retain at most the current 32 MiB source set and 4 MiB of recent edits.
 pub class Input {
-    Path:string; Data:bytes; Used:int32; Hash:string; Last:int64;
+    // Data and Hash are borrowed until this inactive slot is recycled.
+    Path:string; Data:bytes; Used:int32; Hash:bytes; Last:int64;
 }
 pub class Depot {
     Entries:[Input];Check:Compare;private Tick:int64;private Size:int64;
     pub fn Clear(){self.Entries=[];self.Tick=0;self.Size=0;}
     pub fn Memory()->int64{return self.Size;}
-    pub fn Find(path:string,hash:string)->int32{
+    pub fn Find(path:string,hash:bytes)->int32{
         for i in 0..self.Entries.Len(){
             const e=self.Entries[i];
             if(e.Last!=0&&e.Path==path&&e.Hash==hash){return i;}
@@ -277,7 +309,9 @@ pub class Depot {
             if(first<0||self.Entries[first].Last<e.Last){second=first;first=i;}
             else{second=i;}
         }
-        for i in [first,second]{
+        // Visit both revisions in recency order without a temporary list.
+        for pass in 0..2{
+            var i=first;if(pass==1){i=second;}
             if(i<0){continue;}
             const e=self.Entries[i];
             if(e.Used<=limit&&self.Matches(path,i)){
@@ -321,21 +355,21 @@ pub class Depot {
             self.Drop(oldest);if(slot<0){slot=oldest;}
         }
         if(old!=capacity){
-            const input=new Input{Path:path.AsBytes().AsString(),Data:Bytes.New(capacity),Used:0,Hash:"",Last:0};
+            const input=new Input{Path:path.AsBytes().AsString(),Data:Bytes.New(capacity),Used:0,Hash:Bytes.New(64),Last:0};
             if(slot<0){slot=self.Entries.Len();self.Entries.Push(input);}
             else{self.Entries[slot]=input;}
         }
         self.Size+=capacity;
         const next=self.Entries[slot];
-        const hash=ReadDigest(h,next.Data,size);
+        const hashed=FinishInto(ReadHash(h,next.Data,size),next.Hash);
         const after=Result.UnwrapOr(FileSystem.byte_reader_size(h),-1 as int64);
         const closed=Result.UnwrapOr(FileSystem.close_byte_reader(h),false);
-        if(hash.Len()!=64||after!=length||!closed){self.Drop(slot);return -1;}
-        next.Hash=hash;next.Last=self.Tick;next.Used=size;return slot;
+        if(!hashed||after!=length||!closed){self.Drop(slot);return -1;}
+        next.Last=self.Tick;next.Used=size;return slot;
     }
     fn Drop(i:int32){
         const e=self.Entries[i];self.Size-=e.Data.Len();
-        self.Entries[i]=new Input{Path:"",Data:b"",Used:0,Hash:"",Last:0};
+        self.Entries[i]=new Input{Path:"",Data:b"",Used:0,Hash:b"",Last:0};
     }
 }
 pub fn NewDepot()->Depot{return new Depot{Entries:[],Check:NewCompare(),Tick:0,Size:0};}

@@ -55,7 +55,7 @@ wang get . --reachable \
   --install Presentation --commit cb86c5af4fd1cae878ac7fc9d0466a6e9d8be2cd \
   --install ByteCodec --commit e5fda831df8bcdfb8f518cdf58fb2223ad042fce \
   --install WangJson --commit 773cb30ac82968053c8108b3193bffce6f522b84 \
-  --install Image --commit bdbbe6a58e5cd437830b14c378efcfeb9f94b795 \
+  --install Image --commit f02c46cc901e5100945ace36faab9d0788e0c2ef \
   --install Av --commit 4cac3997b17d9862e779b0392f14752e440ae10b
 ```
 

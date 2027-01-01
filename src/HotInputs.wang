@@ -3,6 +3,7 @@
 import "./HotAtlas.wang" as Atlas;
 import "./HotPageFile.wang" as Sheets;
 import "../runtime/src/Project.wang" as Project;
+import Binary;
 pub fn Stamp(path:string)->string{
     const stat=Sys.FsStat(path,false);
     if(!Json.AsBool(Json.Get(stat,"ok"))){return "-";}
@@ -10,13 +11,39 @@ pub fn Stamp(path:string)->string{
     return ToString(Json.AsI64(Json.Get(stat,"value.size")))+":"+ToString(Json.AsI64(Json.Get(stat,"value.modified")));
 }
 
-pub class Page { Path:string; Stamp:string; Digest:string; Published:string; Size:int64; Modified:int64; NextAudit:int64; }
+// Re-read the same two integer fields from a fresh receipt. Preserve
+// regular-file and symlink checks without rendering another text stamp.
+fn Unchanged(path:string,size:int64,modified:int64)->bool{
+    const info=Sys.FsStat(path,false);
+    return Json.AsBool(Json.Get(info,"ok"))&&Json.AsBool(Json.Get(info,"value.is_file"))&&
+        !Json.AsBool(Json.Get(info,"value.is_symlink"))&&Json.AsI64(Json.Get(info,"value.size"))==size&&
+        Json.AsI64(Json.Get(info,"value.modified"))==modified;
+}
+
+pub class Page {
+    Path:string; Stamp:string; Digest:bytes; Published:bytes;
+    Size:int64; Modified:int64; NextAudit:int64;
+    // The depot, current scan and last accepted scan all have different
+    // lifetimes. Copy value bytes, never a pointer into another owner.
+    fn Observe(hash:bytes){
+        if(self.Digest==hash){return;}
+        if(self.Digest.Len()!=hash.Len()){self.Digest=Bytes.New(hash.Len());}
+        Assert(Binary.copy(self.Digest,0,hash,0,hash.Len()));
+    }
+    fn Accept(){
+        if(self.Published==self.Digest){return;}
+        const n=self.Digest.Len();
+        if(self.Published.Len()!=n){self.Published=Bytes.New(n);}
+        Assert(Binary.copy(self.Published,0,self.Digest,0,n));
+    }
+}
 pub class Inputs {
-    private NoIssue:string;
+    private NoIssue:string;private Checked:string;private Pending:bool;private Indexed:bool;
     Source:string;Pack:int32; Pages:[Page]; Next:int32; NextCheck:int64;
+    // Invalidated is borrowed until the next scan or reset.
     Changed:bool; Key:string; Invalidated:[string];
     pub fn Reset(){
-        self.Source="";self.Pack=0;self.Pages=[];self.Next=0;self.NextCheck=0;
+        self.Pending=true;self.Source="";self.Pack=0;self.Pages=[];self.Next=0;self.NextCheck=0;
         self.Changed=false;self.Key="";self.Invalidated=[];
     }
     pub fn Bind(owner:string,text:string,digest:string,pack:int32)->string{
@@ -32,7 +59,7 @@ pub class Inputs {
         if(!same){
             self.Reset();
             for i in 0..input.Files.Len(){
-                self.Pages.Push(new Page{Path:input.Files[i].AsBytes().AsString(),Stamp:"",Digest:"",Published:"",Size:0,Modified:0,NextAudit:0});
+                self.Pages.Push(new Page{Path:input.Files[i].AsBytes().AsString(),Stamp:"",Digest:b"",Published:b"",Size:0,Modified:0,NextAudit:0});
             }
         }
         self.Source=digest.AsBytes().AsString();self.Pack=pack;return self.NoIssue;
@@ -47,23 +74,33 @@ pub class Inputs {
     }
     pub fn Accept(){
         for i in 0..self.Pages.Len(){
-            const page=self.Pages[i];
-            if(page.Published!=page.Digest){page.Published=page.Digest.AsBytes().AsString();}
+            self.Pages[i].Accept();
         }
     }
-    // Publication owns a stable view of the scanner. Copy only changed
-    // scalar fields, preserving order across insertions and removals.
+    pub fn Matches(keys:Atlas.Digests)->bool{
+        if(self.Pages.Len()!=keys.Values.Len()){return false;}
+        for i in 0..self.Pages.Len(){
+            if(self.Pages[i].Digest!=keys.Values[i]){return false;}
+        }
+        return true;
+    }
+    pub fn Remember(keys:Atlas.Digests){
+        for i in 0..self.Pages.Len(){keys.Put(i,self.Pages[i].Digest);}
+        keys.Finish(self.Pages.Len());
+    }
+    // Capture metadata and an independent digest, never the source Page.
     pub fn Capture(inputs:Inputs){
+        self.Key=inputs.Key;
         while(self.Pages.Len()>inputs.Pages.Len()){self.Pages.Pop();}
         for i in 0..inputs.Pages.Len(){
             const src=inputs.Pages[i];
             if(i==self.Pages.Len()){
-                self.Pages.Push(new Page{Path:"",Stamp:"",Digest:"",Published:"",Size:0,Modified:0,NextAudit:0});
+                self.Pages.Push(new Page{Path:"",Stamp:"",Digest:b"",Published:b"",Size:0,Modified:0,NextAudit:0});
             }
             const dst=self.Pages[i];
-            if(dst.Path!=src.Path){dst.Path=src.Path.AsBytes().AsString();}
-            if(dst.Stamp!=src.Stamp){dst.Stamp=src.Stamp.AsBytes().AsString();}
-            if(dst.Digest!=src.Digest){dst.Digest=src.Digest.AsBytes().AsString();}
+            if(dst.Path!=src.Path){dst.Path=src.Path;}
+            if(dst.Stamp!=src.Stamp){dst.Stamp=src.Stamp;}
+            dst.Observe(src.Digest);
             dst.Size=src.Size;dst.Modified=src.Modified;
         }
     }
@@ -82,20 +119,20 @@ pub class Inputs {
     fn Refresh(index:int32,files:Sheets.Depot,now:int64,total:int64,audit:bool,size:int64,modified:int64)->string{
         const page=self.Pages[index];
         var stamp=page.Stamp;
-        if(stamp==""||size!=page.Size||modified!=page.Modified){
-            stamp=ToString(size)+":"+ToString(modified);
-        }
-        if(stamp!=page.Stamp||audit){
+        const changed=stamp==""||size!=page.Size||modified!=page.Modified;
+        if(!self.Indexed&&changed){stamp=ToString(size)+":"+ToString(modified);}
+        if(stamp!=page.Stamp||audit||(self.Indexed&&changed)){
             var limit=33554432-total;if(limit>8388608){limit=8388608;}
             if(size<1||size>limit){return "PNG read or input budget failed: "+page.Path;}
             const id=files.Get(page.Path,size);
             if(id<0||files.Entries[id].Used!=size){return "unreadable or unstable PNG: "+page.Path;}
             const hash=files.Entries[id].Hash;
-            if(hash.Len()!=64||Stamp(page.Path)!=stamp){
+            if(hash.Len()!=64||!Unchanged(page.Path,size,modified)){
                 return "empty or unstable PNG: "+page.Path;
             }
-            if(page.Digest!=hash){self.Key="";}
-            page.Stamp=stamp;page.Digest=hash;page.Size=size;page.Modified=modified;
+            if(page.Digest!=hash){self.Key=self.NoIssue;self.Pending=true;page.Observe(hash);}
+            if(self.Indexed){page.Stamp=self.Checked;}else{page.Stamp=stamp;}
+            page.Size=size;page.Modified=modified;
             // Only the same-stamp fallback is paced. Changed metadata
             // and explicit PSD invalidations always bypass this deadline.
             page.NextAudit=0;
@@ -105,7 +142,19 @@ pub class Inputs {
     }
     pub fn Scan(now:int64)->string{return self.ScanUsing(now,Sheets.NewDepot());}
     pub fn ScanUsing(now:int64,files:Sheets.Depot)->string{
-        self.Changed=false;if(self.Invalidated.Len()!=0){self.Invalidated=[];}
+        self.Indexed=false;
+        return self.ScanPages(now,files);
+    }
+    // The watcher compares the numeric stamp and the full digest vector.
+    // Only legacy Scan/ScanUsing expose the flattened string key.
+    pub fn ScanFrame(now:int64,files:Sheets.Depot)->string{
+        self.Indexed=true;
+        return self.ScanPages(now,files);
+    }
+    fn ScanPages(now:int64,files:Sheets.Depot)->string{
+        self.Changed=false;
+        // The current scan owns this work list. Keep its capacity.
+        while(self.Invalidated.Len()>0){self.Invalidated.Pop();}
         if(self.Pages.Len()==0){return self.NoIssue;}
         const audit=self.Next;var count=0;
         if(now>=self.NextCheck){
@@ -132,24 +181,25 @@ pub class Inputs {
                     if(total>33554432){return "aggregate source PNG budget exceeded";}
                     continue;
                 }
-                if(at>=0){page.Stamp="";}
+                if(at>=0){page.Stamp=self.NoIssue;}
             }
             const due=now>=page.NextAudit&&(i+self.Pages.Len()-audit)%self.Pages.Len()<count;
             const issue=self.Inspect(i,files,now,total,due);
             if(issue!=""){return issue;}
             total+=page.Size;if(total>33554432){return "aggregate source PNG budget exceeded";}
-            if(page.Published!=""&&page.Published!=page.Digest){
-                self.Invalidated.Push(page.Path.AsBytes().AsString());
+            if(page.Published.Len()!=0&&page.Published!=page.Digest){
+                self.Invalidated.Push(page.Path);
             }
         }
-        if(self.Key==""){
+        if(self.Indexed){self.Changed=self.Pending;}
+        else if(self.Key==""){
             var hashes="";
-            for i in 0..self.Pages.Len(){hashes+=self.Pages[i].Digest;}
+            for i in 0..self.Pages.Len(){hashes+=self.Pages[i].Digest.AsString();}
             self.Changed=self.Key!=hashes;self.Key=hashes;
         }
-        return self.NoIssue;
+        self.Pending=false;return self.NoIssue;
     }
 }
 pub fn Create()->Inputs{
-    return new Inputs{NoIssue:"",Source:"",Pack:0,Pages:[],Next:0,NextCheck:0,Changed:false,Key:"",Invalidated:[]};
+    return new Inputs{Pending:true,Indexed:false,NoIssue:"",Checked:"checked",Source:"",Pack:0,Pages:[],Next:0,NextCheck:0,Changed:false,Key:"",Invalidated:[]};
 }

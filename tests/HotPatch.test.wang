@@ -88,14 +88,14 @@ fn BothSheetsKeepIndependentActiveAndInactivePayloads(){
         const a=frame.Pages[0];const b=frame.Pages[1];
         AssertEq(a.Bank,step%2);AssertEq(b.Bank,step%2+2);
         if(step>0){
-            AssertEq(a.Hash,fixed);Assert(b.Hash!=previous);
+            AssertEq(a.Hash.AsString(),fixed);Assert(b.Hash.AsString()!=previous);
             AssertEq(Crypto.Sha256Hex(Crypto.HexEncode(cache.Wires[3-step%2].Slice(0,priorSize))),previous);
         }
         const wire=cache.Wires[b.Bank].Slice(0,b.Used);
-        AssertEq(Crypto.Sha256Hex(Crypto.HexEncode(wire)),b.Hash);
+        AssertEq(Crypto.Sha256Hex(Crypto.HexEncode(wire)),b.Hash.AsString());
         const pixels=Image.DecodePngLargeRgba8(wire,262144,1048576,2000000000);
         Assert(pixels.Ok);AssertEq(pixels.Data[256*512*4],step+30);
-        previous=b.Hash;fixed=a.Hash;priorSize=b.Used;
+        previous=b.Hash.AsString();fixed=a.Hash.AsString();priorSize=b.Used;
     }
     Assert(cache.PackedBufferReuses()>=4);AssertEq(cache.Wires.Len(),4);
     // Retire an unneeded large buffer in the candidate frame only.
@@ -151,7 +151,7 @@ fn SmallSheetsKeepExactIndependentCompressedSnapshots(){
         AssertEq(left.WireSize(),frame.Data.Len());
         const key=ToString(step);
         left.Accept(key,key,frame.Data.Len(),["body",key]);
-        AssertEq(left.Sources[0],"body");AssertEq(left.Sources[1],key);
+        AssertEq(left.Sources[0].AsString(),"body");AssertEq(left.Sources[1].AsString(),key);
         AssertEq(left.Snapshot(),frame.Data);AssertEq(right.Snapshot(),second.Data);
         const check=Image.DecodePngRgba8(frame.Data,72,4096,2000000000);
         Assert(check.Ok);AssertEq(check.Data,data);
@@ -160,4 +160,33 @@ fn SmallSheetsKeepExactIndependentCompressedSnapshots(){
     left.Rgba=b"";
     Assert(!book.EncodeWithSpare(a,b"",false).Ok);
     AssertEq(left.Snapshot(),saved);AssertEq(right.Snapshot(),second.Data);
+}
+
+@Test
+fn FrameDigestsDetachBorrowedSourcesAndProtectCommitOrder(){
+    const book=Patch.New();const index=book.Open("frame","one",4,4);
+    const page=book.Entries[index];
+    const x=Crypto.Sha256("first").AsBytes();const y=Crypto.Sha256("second").AsBytes();
+    const z=Crypto.Sha256("wire").AsBytes();
+    const a=x.Slice(0,64);const b=y.Slice(0,64);const wire=z.Slice(0,64);
+    Assert(page.AcceptFrame(wire,57,[a,b]));
+    wire[0]=0;a[0]=0;b[63]=0;
+    AssertEq(page.Hash,z);Assert(page.MatchesSources([x,y]));Assert(!page.MatchesSources([y,x]));
+    Assert(!page.Needs(0,x));Assert(!page.Needs(1,y));Assert(page.Needs(2,y));
+    // The old source becomes the new wire digest, the old wire goes into
+    // the source list, and the old sources exchange positions.
+    Assert(page.AcceptFrame(page.Sources[0],58,[page.Sources[1],page.Sources[0],page.Hash]));
+    AssertEq(page.Hash,x);Assert(page.MatchesSources([y,x,z]));
+    Assert(!page.Needs(0,y));Assert(!page.Needs(1,x));Assert(!page.Needs(2,z));
+    Assert(page.AcceptFrame(page.Hash,59,page.Sources));
+    AssertEq(page.Hash,x);Assert(page.MatchesSources([y,x,z]));
+    page.Dirty[1]=1;
+    Assert(!page.AcceptFrame(z,60,[x,y,b"short"]));Assert(!page.AcceptFrame(b"short",60,[y]));
+    Assert(!page.AcceptFrame(z,-1,[x,y]));
+    AssertEq(page.Hash,x);Assert(page.MatchesSources([y,x,z]));Assert(page.DirtyPixels());AssertEq(page.BytesUsed,59);
+    Assert(page.AcceptFrame(page.Sources[2],61,[page.Sources[1]]));
+    AssertEq(page.Hash,z);Assert(page.MatchesSources([x]));Assert(!page.DirtyPixels());
+    // Diagnostic access to the staging slot cannot alter the committed key.
+    page.Sources[0][0]=0;Assert(page.MatchesSources([x]));Assert(page.Needs(0,x));
+    AssertEq(page.Hash,z);
 }

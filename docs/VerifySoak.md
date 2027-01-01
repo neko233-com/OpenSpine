@@ -85,7 +85,54 @@ sh tools/HotReload/VerifyWindow.sh "$cli" "$reader" "$bin/art/openspine" 8192 12
 - 骨架和图集文件的标识、内容须保持不变。末次独立解码核对五个区域、透明像素的 RGB 和两圈挤出边。
 - 两个进程的 PID 全程不变。任一进程在这 N+1 代的采样峰值比首次高出 128 MiB 以上即失败。另列预热后正向差值和相邻两段均值差。双工程长测另有 16 MiB 的均值差上限。
 
+## Retained-frame development checkpoint
+
+The following is a bounded local development measurement, not a
+distribution-toolchain or unlimited-session sign-off. All three project
+locks now select WangImage `f02c46cc901e5100945ace36faab9d0788e0c2ef`.
+BlackEngine-Spine2D remains pinned at `c7a615770033ba399fb0d237142d44730ad70a6d`.
+The original rapid test used the same local experimental Wang developer
+binary for publisher, artwork probe and relay (SHA-256
+`5e1561ea847c280b37bbe9cab49584a10ef04eaf840b2e621ba0e173d57a1c58`),
+with explicit `CWANG=0`, heap sampling and a strict zero-growth threshold.
+It is not an immutable publicly released compiler source cut.
+
+| 128 distinct replacements at 8192² | Actual rapid run |
+| --- | ---: |
+| Elapsed | 46 s |
+| Big page publishing mean / max | 79.72 / 100.62 ms |
+| Big read and pose mean / max | 60.87 / 79.71 ms |
+| Big / Pet JSON / Pet binary verified generations | 129 / 130 / 130 |
+| Distinct page digests / inactive PNG buffer reuses | 129 / 126 |
+
+The final independent pixel checks verified five RGBA regions and
+two-pixel extrusion. All PIDs were held fixed. Between rounds 16 and
+110, each process retained exactly its starting measured live bytes
+and allocation count.
+
+| Process | Live bytes at both samples | Allocation count delta | RSS first / peak / last MiB | Two-window mean delta MiB |
+| --- | ---: | ---: | ---: | ---: |
+| Publisher | 378661632 | 0 | 335.89 / 373.31 / 288.48 | +0.03 |
+| Pet | 2429232 | 0 | 5.78 / 6.11 / 5.64 | +0.00 |
+| Big | 753333136 | 0 | 685.97 / 728.25 / 468.36 | +0.01 |
+
+A paced run on these exact final sources remains pending. A subsequent
+local development build kept the publisher byte-identical but rebuilt
+the relay with different bytes. The separate `Verify.sh` synthetic
+two-project check passed on that new pair, with A JSON and binary
+generation 2 and B binary generation 1. This is not a second large-page
+soak result.
+
+The documented stock Wang 1.1.0 compiler (SHA-256
+`dc88d44c4058109838ec7199960cabbd9400c867af90cddc46ca29cb2a273070`)
+independently passed the current HotExport ownership check and the
+current HotAtlas and BatchTrack test files in both VM and native modes
+(18/18 total). The focused compatibility result does not depend on the
+experimental compiler optimizations.
+
 ## 当前锁定版本实测
+
+本节保留上一版锁定源码的历史结果；当前开发检查见上节。
 
 **两组零增长验收均失败。** 在 macOS ARM64 上用 [Wang 2f022681](AgentGuide.md#工具链和锁)、WangImage `bdbbe6a5` 和 BlackEngine-Spine2D `c7a61577`，显式 `CWANG=0`。设 `OPENSPINE_SOAK_HEAP=1` 和 `OPENSPINE_SOAK_HEAP_MAX_KIB=0`。每组固定三个 PID，四张大图和一块 252×252 贴片组成 8192² 图集。128 次更新产生 129 个不同页摘要，复用 126 次非活动缓冲。每组 Big 二进制达到 129 代，Pet 两个订阅分别达到 130 代。最终读回验证五个 RGBA 区域和两圈挤出边。所有步骤保留当前缓存，无进程轮换。
 

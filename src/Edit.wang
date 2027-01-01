@@ -295,6 +295,137 @@ pub class EditCandidate {
         }
         if(changed==0){return "no eligible brush weights changed";}return "";
     }
+    fn MoveMarker(id:string,destination:float64)->string{
+        // Other single-marker moves use removal checks specific to their
+        // storage kinds. Keep that checked path including its diagnostics.
+        if(!self.PrivateBatch||(!id.StartsWith("boneTrack:")&&!id.StartsWith("eventKey:"))){
+            const applied=MoveTrackKey(self.Model,id,destination);
+            if(!applied.Ok){return applied.Error;}
+            self.Model=applied.Value;return "";
+        }
+        const key=FindTrackKey(self.Model,id);
+        const error=TrackMoveError(self.Model,key,destination);if(error!=""){return error;}
+        if(key.Kind==0){
+            // Occurrences retain their ID. A tie goes after existing events.
+            const events=self.Model.EventKeys;var at=key.Index;
+            events[at].Time=destination;
+            while(at>0&&events[at-1].ClipIndex==key.Clip&&events[at-1].Time>destination){
+                events.Swap(at-1,at);at-=1;
+            }
+            while(at+1<events.Len()&&events[at+1].ClipIndex==key.Clip&&events[at+1].Time<=destination){
+                events.Swap(at,at+1);at+=1;
+            }
+            return "";
+        }
+        const bone=self.Model.Clips[key.Clip].Keys[key.Index].BoneIndex;
+        const issue=self.MoveKey(key.Clip,bone,key.Time,destination);
+        if(issue!=""||self.Model.Curves.Len()==0){return issue;}
+        return Project.Validate(self.Model);
+    }
+    fn Translate(ids:[string],delta:float64)->string{
+        const plan=PlanSelection(self.Model,ids,delta,self.PrivateBatch);
+        if(!plan.Ok){return plan.Error;}
+        const issue=self.Prepare();if(issue!=""){return issue;}
+        self.ApplyTranslation(plan);
+        if(self.PrivateBatch){
+            // Bone-only moves cannot change pose bounds, step masks, key
+            // counts or wire size. Curves still require adjacency checks.
+            if(self.Model.Curves.Len()!=0){return Project.Validate(self.Model);}
+            for i in 0..plan.Moves.Len(){
+                if(plan.Moves[i].Key.Kind!=9){return Project.Validate(self.Model);}
+            }
+        }
+        return "";
+    }
+    fn ApplyTranslation(plan:TrackTranslation){
+        var out=self.Model;
+        var changed:[bool]=[false,false,false,false,false,false,false,false,false];
+        const clip=plan.Clip;
+        // Native curve endpoints move together with their exact original key
+        // identities; values and normalized-time controls remain unchanged.
+        for i in 0..out.Curves.Len(){var c=out.Curves[i];if(c.ClipIndex!=clip){continue;}const start=c.Start;const end=c.End;
+            for j in 0..plan.Moves.Len(){const move=plan.Moves[j];if(move.Key.Kind!=9){continue;}const k=out.Clips[clip].Keys[move.Key.Index];if(k.BoneIndex!=c.BoneIndex){continue;}
+                if(k.Time==start){c.Start=move.To;}if(k.Time==end){c.End=move.To;}
+            }
+        }
+        // Do this only after every curve has read the old key times.
+        for i in 0..plan.Moves.Len(){
+            const move=plan.Moves[i];
+            const kind=move.Key.Kind;const at=move.Key.Index;
+            if(kind==9){out.Clips[clip].Keys[at].Time=move.To;continue;}
+            changed[kind]=true;
+            if(kind==0){out.EventKeys[at].Time=move.To;}
+            if(kind==1){out.DrawKeys[at].Time=move.To;}
+            if(kind==2){out.AttachmentKeys[at].Time=move.To;}
+            if(kind==3){out.SkinKeys[at].Time=move.To;}
+            if(kind==4){out.TintKeys[at].Time=move.To;}
+            if(kind==5){out.ScaleKeys[at].Time=move.To;}
+            if(kind==6){out.ShearKeys[at].Time=move.To;}
+            if(kind==7){out.DeformKeys[at].Time=move.To;}
+            if(kind==8){out.IkKeys[at].Time=move.To;}
+        }
+        for kind in 0..9{if(changed[kind]){self.OrderShifted(kind,plan);}}
+    }
+    // Retain the editor's per-track insertion order. In particular, an
+    // event joins a tie after all stationary occurrences at that time.
+    fn BeforeStationary(kind:int32,a:int32,b:int32)->bool{
+        const m=self.Model;
+        if(kind==0){const row=m.EventKeys[a];const k=m.EventKeys[b];return k.ClipIndex>row.ClipIndex||(k.ClipIndex==row.ClipIndex&&k.Time>row.Time);}
+        if(kind==1){const row=m.DrawKeys[a];const k=m.DrawKeys[b];return k.ClipIndex>row.ClipIndex||(k.ClipIndex==row.ClipIndex&&k.Time>row.Time);}
+        if(kind==2){const row=m.AttachmentKeys[a];const k=m.AttachmentKeys[b];return k.ClipIndex>row.ClipIndex||(k.ClipIndex==row.ClipIndex&&k.Time>row.Time);}
+        if(kind==3){const row=m.SkinKeys[a];const k=m.SkinKeys[b];return k.ClipIndex>row.ClipIndex||(k.ClipIndex==row.ClipIndex&&k.GroupId==row.GroupId&&k.Time>row.Time);}
+        if(kind==4){const row=m.TintKeys[a];const k=m.TintKeys[b];return k.ClipIndex>row.ClipIndex||(k.ClipIndex==row.ClipIndex&&k.Kind==row.Kind&&k.TargetId==row.TargetId&&k.Mask==row.Mask&&k.Time>row.Time);}
+        if(kind==5){const row=m.ScaleKeys[a];const k=m.ScaleKeys[b];return k.ClipIndex==row.ClipIndex&&k.BoneIndex==row.BoneIndex&&k.Axis==row.Axis&&k.Time>row.Time;}
+        if(kind==6){const row=m.ShearKeys[a];const k=m.ShearKeys[b];return k.ClipIndex==row.ClipIndex&&k.BoneIndex==row.BoneIndex&&k.Axis==row.Axis&&k.Time>row.Time;}
+        if(kind==7){const row=m.DeformKeys[a];const k=m.DeformKeys[b];return k.ClipIndex>row.ClipIndex||(k.ClipIndex==row.ClipIndex&&k.MeshId==row.MeshId&&k.Time>row.Time);}
+        if(kind==8){const row=m.IkKeys[a];const k=m.IkKeys[b];return k.ClipIndex==row.ClipIndex&&k.Id==row.Id&&k.Channel==row.Channel&&k.Time>row.Time;}
+        return false;
+    }
+    fn SwapTrack(kind:int32,a:int32,b:int32){
+        if(kind==0){self.Model.EventKeys.Swap(a,b);return;}
+        if(kind==1){self.Model.DrawKeys.Swap(a,b);return;}
+        if(kind==2){self.Model.AttachmentKeys.Swap(a,b);return;}
+        if(kind==3){self.Model.SkinKeys.Swap(a,b);return;}
+        if(kind==4){self.Model.TintKeys.Swap(a,b);return;}
+        if(kind==5){self.Model.ScaleKeys.Swap(a,b);return;}
+        if(kind==6){self.Model.ShearKeys.Swap(a,b);return;}
+        if(kind==7){self.Model.DeformKeys.Swap(a,b);return;}
+        if(kind==8){self.Model.IkKeys.Swap(a,b);return;}
+    }
+    fn OrderShifted(kind:int32,plan:TrackTranslation){
+        const count=TrackKeyCount(self.Model,kind);
+        var order:[int32]=[];var shifted:[int32]=[];
+        var destination:[int32]=[];
+        var selected:Map<int32,bool> = Map.New();
+        for i in 0..plan.Moves.Len(){
+            const key=plan.Moves[i].Key;
+            if(key.Kind==kind){selected.Set(key.Index,true);}
+        }
+        for i in 0..count{
+            destination.Push(i);
+            if(selected.Has(i)){shifted.Push(i);}else{order.Push(i);}
+        }
+        // Build an index permutation without borrowing rows into temporary
+        // lists. Keep selected rows in source order, independent of ids.
+        for i in 0..shifted.Len(){
+            const row=shifted[i];var at=order.Len();
+            for j in 0..order.Len(){
+                if(self.BeforeStationary(kind,row,order[j])){at=j;break;}
+            }
+            var cursor=order.Len();order.Push(row);
+            while(cursor>at){order[cursor]=order[cursor-1];cursor-=1;}
+            order[at]=row;
+        }
+        for i in 0..count{destination[order[i]]=i;}
+        // Each swap puts one row in its final position.
+        for i in 0..count{
+            while(destination[i]!=i){
+                const slot=destination[i];
+                self.SwapTrack(kind,i,slot);
+                destination.Swap(i,slot);
+            }
+        }
+    }
 }
 pub fn AddBone(model: Project.Model, name: string, parent: int32, x: float64, y: float64, rotation: float64, length: float64) -> EditResult {
     const candidate = new EditCandidate { Model: model, PrivateBatch: false };
@@ -1346,10 +1477,32 @@ pub fn VisibleBoneTrack(m:Project.Model,clip:int32,marker:string)->TrackKeyRef{
     for i in 0..m.Clips[clip].Keys.Len(){if(Project.BoneKeySemanticId(m,clip,i,false)==marker){return BoneTrackKeyAt(m,clip,i);}}return MissingTrack();
 }
 pub fn FindTrackKey(m:Project.Model,id:string)->TrackKeyRef{
-    if(id.AsBytes().Len()>256){return MissingTrack();}if(id.StartsWith("boneTrack:")){for c in 0..m.Clips.Len(){for i in 0..m.Clips[c].Keys.Len(){const k=BoneTrackKeyAt(m,c,i);if(k.Id==id){return k;}}}return MissingTrack();}
+    if(id.AsBytes().Len()>256){return MissingTrack();}
+    if(id.StartsWith("boneTrack:")){
+        // Narrow the scan to one clip and one exact bit pattern. Confirm
+        // the complete generated identity, including GUID vs index and
+        // signed zero, instead of accepting a parsed approximation.
+        const fields=id.Split(":");
+        if(fields.Len()!=5){return MissingTrack();}
+        const bits=Math.Float64ToBits(Project.ParseFloatHex(fields[4]));
+        for c in 0..m.Clips.Len(){
+            if(ToString(c)!=fields[1]){continue;}
+            const keys=m.Clips[c].Keys;
+            for i in 0..keys.Len(){
+                if(Math.Float64ToBits(keys[i].Time)!=bits){continue;}
+                const key=BoneTrackKeyAt(m,c,i);
+                if(key.Id==id){return key;}
+            }
+            break;
+        }
+        return MissingTrack();
+    }
 
     var kind:int32=-1;
-    if(id.StartsWith("eventKey:")){kind=0;}
+    if(id.StartsWith("eventKey:")){
+        const at=Project.FindEventKey(m,id.Substr(9,id.Len()-9));
+        return TrackKeyAt(m,0,at);
+    }
     if(id.StartsWith("drawKey:")){kind=1;}
     if(id.StartsWith("attachmentKey:")){kind=2;}
     if(id.StartsWith("skinKey:")){kind=3;}
@@ -1361,9 +1514,16 @@ pub fn FindTrackKey(m:Project.Model,id:string)->TrackKeyRef{
     for i in 0..TrackKeyCount(m,kind){const k=TrackKeyAt(m,kind,i);if(k.Id==id){return k;}}return MissingTrack();
 }
 pub fn TrackDestination(key:TrackKeyRef,time:float64)->float64{if(key.Source){return (time as float32) as float64;}return time;}
+fn TrackMoveError(m:Project.Model,key:TrackKeyRef,destination:float64)->string{
+    if(!key.Ok||key.Clip<0||key.Clip>=m.Clips.Len()||destination!=destination||destination<0.0||destination>m.Clips[key.Clip].Duration){return "unknown track key or invalid destination";}
+    const to=TrackDestination(key,destination);
+    if(to==key.Time||to>m.Clips[key.Clip].Duration){return "unchanged or out-of-range track destination";}
+    return "";
+}
 pub fn MoveTrackKey(m:Project.Model,id:string,destination:float64)->EditResult{
-    const key=FindTrackKey(m,id);if(!key.Ok||key.Clip<0||key.Clip>=m.Clips.Len()||destination!=destination||destination<0.0||destination>m.Clips[key.Clip].Duration){return Failure("unknown track key or invalid destination");}
-    const to=TrackDestination(key,destination);if(to==key.Time||to>m.Clips[key.Clip].Duration){return Failure("unchanged or out-of-range track destination");}
+    const key=FindTrackKey(m,id);
+    const issue=TrackMoveError(m,key,destination);if(issue!=""){return Failure(issue);}
+    const to=TrackDestination(key,destination);
     const clip=key.Clip;const at=key.Index;const from=key.Time;
     if(key.Kind==0){const k=m.EventKeys[at];return SetEventKey(m,k.Id,clip,to,k.Name,k.OverrideMask,k.Integer,k.Number,k.Text);}
     if(key.Kind==1){const k=m.DrawKeys[at];if(Project.DrawKeyIndex(m,clip,to)>=0){return Failure("destination key exists");}const removed=RemoveDrawKey(m,clip,from);if(!removed.Ok){return removed;}return SetDrawKey(removed.Value,clip,to,k.Ids);}
@@ -1406,6 +1566,30 @@ pub fn SampledEndpoint(m:Project.Model,key:TrackKeyRef)->bool{
     return false;
 }
 pub fn PlanTrackTranslation(m:Project.Model,ids:[string],delta:float64)->TrackTranslation{
+    return PlanSelection(m,ids,delta,false);
+}
+// The incoming private model already passed validation. Stationary keys
+// cannot collide with one another. Check each final destination against
+// stationary keys and the other selected destinations. Vacated times are
+// available even when the request lists moves in reverse order.
+fn BoneCollision(m:Project.Model,clip:int32,moves:[TrackMove])->bool{
+    const keys=m.Clips[clip].Keys;
+    var selected:Map<int32,bool> = Map.New();
+    for i in 0..moves.Len(){selected.Set(moves[i].Key.Index,true);}
+    for i in 0..moves.Len(){
+        const row=moves[i];const bone=keys[row.Key.Index].BoneIndex;
+        for j in 0..i{
+            if(moves[j].To==row.To&&keys[moves[j].Key.Index].BoneIndex==bone){return true;}
+        }
+        for j in 0..keys.Len(){
+            if(keys[j].BoneIndex==bone&&keys[j].Time==row.To&&!selected.Has(j)){return true;}
+        }
+    }
+    return false;
+}
+fn PlanSelection(m:Project.Model,ids:[string],delta:float64,validated:bool)->TrackTranslation{
+    var bonesOnly=validated;
+    var selected:[bool]=[false,false,false,false,false,false,false,false,false,false];
     if(ids.Len()==0||ids.Len()>64||delta!=delta||delta==0.0||Math.Abs(delta)>1000000.0){return TranslationFailure("expected 1..64 exact keys and finite nonzero offset");}
     var moves:[TrackMove]=[];var target:Map<string,float64> = Map.New();var clip:int32=-1;
     for i in 0..ids.Len(){const k=FindTrackKey(m,ids[i]);if(!k.Ok||k.Clip<0||k.Clip>=m.Clips.Len()){return TranslationFailure("unknown selected key");}
@@ -1414,10 +1598,18 @@ pub fn PlanTrackTranslation(m:Project.Model,ids:[string],delta:float64)->TrackTr
         const rawTo=k.Time+delta;if(rawTo<0.0||rawTo>m.Clips[clip].Duration){return TranslationFailure("outside-clip raw destination");}var to=TrackDestination(k,rawTo);if(to==0.0){to=0.0;}
         if(to==k.Time||to<0.0||to>m.Clips[clip].Duration){return TranslationFailure("unchanged or outside-clip destination");}
         if(SampledEndpoint(m,k)){return TranslationFailure("explicitly convert sampled source curve before translating endpoint");}
+        if(k.Kind!=9){bonesOnly=false;}
+        selected[k.Kind]=true;
         target.Set(tag,to);moves.Push(new TrackMove{Key:k,To:to});
     }
+    if(bonesOnly){
+        if(BoneCollision(m,clip,moves)){return TranslationFailure("final selection destination collision");}
+        return new TrackTranslation{Ok:true,Error:"",Clip:clip,Moves:moves};
+    }
     var finalKeys:Map<string,bool> = Map.New();
-    for kind in 0..10{var count=TrackKeyCount(m,kind);if(kind==9){count=m.Clips[clip].Keys.Len();}
+    for kind in 0..10{
+        if(validated&&!selected[kind]){continue;}
+        var count=TrackKeyCount(m,kind);if(kind==9){count=m.Clips[clip].Keys.Len();}
         for i in 0..count{var k=TrackKeyAt(m,kind,i);if(kind==9){k=BoneTrackKeyAt(m,clip,i);}if(k.Clip!=clip){continue;}
             var time=k.Time;const tag=MoveTag(kind,i);if(target.Has(tag)){time=target.Get(tag);}if(time==0.0){time=0.0;}
             const identity=TrackScope(m,k)+":"+Project.FloatHex(time);
@@ -1427,72 +1619,9 @@ pub fn PlanTrackTranslation(m:Project.Model,ids:[string],delta:float64)->TrackTr
     return new TrackTranslation{Ok:true,Error:"",Clip:clip,Moves:moves};
 }
 pub fn TranslateTrackKeys(m:Project.Model,ids:[string],delta:float64)->EditResult{
-    const plan=PlanTrackTranslation(m,ids,delta);if(!plan.Ok){return Failure(plan.Error);}var copied=Copy(m);if(!copied.Ok){return copied;}var out=copied.Value;
-    var targets:Map<string,float64> = Map.New();var changed:[bool]=[false,false,false,false,false,false,false,false,false,false];for i in 0..plan.Moves.Len(){const move=plan.Moves[i];targets.Set(MoveTag(move.Key.Kind,move.Key.Index),move.To);changed[move.Key.Kind]=true;}
-    const clip=plan.Clip;
-    // Native curve endpoints move together with their exact original key
-    // identities; values and normalized-time controls remain unchanged.
-    for i in 0..out.Curves.Len(){var c=out.Curves[i];if(c.ClipIndex!=clip){continue;}const start=c.Start;const end=c.End;
-        for j in 0..plan.Moves.Len(){const move=plan.Moves[j];if(move.Key.Kind!=9){continue;}const k=m.Clips[clip].Keys[move.Key.Index];if(k.BoneIndex!=c.BoneIndex){continue;}
-            if(k.Time==start){c.Start=move.To;}if(k.Time==end){c.End=move.To;}
-        }
-    }
-    for i in 0..out.Clips[clip].Keys.Len(){const tag=MoveTag(9,i);if(targets.Has(tag)){out.Clips[clip].Keys[i].Time=targets.Get(tag);}}
-    if(changed[0]){
-        var kept:[Project.EventKey]=[];var shifted:[Project.EventKey]=[];
-        for i in 0..out.EventKeys.Len(){var row=out.EventKeys[i];const tag=MoveTag(0,i);if(targets.Has(tag)){row.Time=targets.Get(tag);shifted.Push(row);}else{kept.Push(row);}}
-        for i in 0..shifted.Len(){const row=shifted[i];var next:[Project.EventKey]=[];var inserted=false;for j in 0..kept.Len(){const k=kept[j];if(!inserted&&(k.ClipIndex>row.ClipIndex||(k.ClipIndex==row.ClipIndex&&k.Time>row.Time))){next.Push(row);inserted=true;}next.Push(k);}if(!inserted){next.Push(row);}kept=next;}
-        out.EventKeys=kept;
-    }
-    if(changed[1]){
-        var kept:[Project.DrawKey]=[];var shifted:[Project.DrawKey]=[];
-        for i in 0..out.DrawKeys.Len(){var row=out.DrawKeys[i];const tag=MoveTag(1,i);if(targets.Has(tag)){row.Time=targets.Get(tag);shifted.Push(row);}else{kept.Push(row);}}
-        for i in 0..shifted.Len(){const row=shifted[i];var next:[Project.DrawKey]=[];var inserted=false;for j in 0..kept.Len(){const k=kept[j];if(!inserted&&(k.ClipIndex>row.ClipIndex||(k.ClipIndex==row.ClipIndex&&k.Time>row.Time))){next.Push(row);inserted=true;}next.Push(k);}if(!inserted){next.Push(row);}kept=next;}
-        out.DrawKeys=kept;
-    }
-    if(changed[2]){
-        var kept:[Project.AttachmentKey]=[];var shifted:[Project.AttachmentKey]=[];
-        for i in 0..out.AttachmentKeys.Len(){var row=out.AttachmentKeys[i];const tag=MoveTag(2,i);if(targets.Has(tag)){row.Time=targets.Get(tag);shifted.Push(row);}else{kept.Push(row);}}
-        for i in 0..shifted.Len(){const row=shifted[i];var next:[Project.AttachmentKey]=[];var inserted=false;for j in 0..kept.Len(){const k=kept[j];if(!inserted&&(k.ClipIndex>row.ClipIndex||(k.ClipIndex==row.ClipIndex&&k.Time>row.Time))){next.Push(row);inserted=true;}next.Push(k);}if(!inserted){next.Push(row);}kept=next;}
-        out.AttachmentKeys=kept;
-    }
-    if(changed[3]){
-        var kept:[Project.SkinKey]=[];var shifted:[Project.SkinKey]=[];
-        for i in 0..out.SkinKeys.Len(){var row=out.SkinKeys[i];const tag=MoveTag(3,i);if(targets.Has(tag)){row.Time=targets.Get(tag);shifted.Push(row);}else{kept.Push(row);}}
-        for i in 0..shifted.Len(){const row=shifted[i];var next:[Project.SkinKey]=[];var inserted=false;for j in 0..kept.Len(){const k=kept[j];if(!inserted&&(k.ClipIndex>row.ClipIndex||(k.ClipIndex==row.ClipIndex&&k.GroupId==row.GroupId&&k.Time>row.Time))){next.Push(row);inserted=true;}next.Push(k);}if(!inserted){next.Push(row);}kept=next;}
-        out.SkinKeys=kept;
-    }
-    if(changed[4]){
-        var kept:[Project.TintKey]=[];var shifted:[Project.TintKey]=[];
-        for i in 0..out.TintKeys.Len(){var row=out.TintKeys[i];const tag=MoveTag(4,i);if(targets.Has(tag)){row.Time=targets.Get(tag);shifted.Push(row);}else{kept.Push(row);}}
-        for i in 0..shifted.Len(){const row=shifted[i];var next:[Project.TintKey]=[];var inserted=false;for j in 0..kept.Len(){const k=kept[j];if(!inserted&&(k.ClipIndex>row.ClipIndex||(k.ClipIndex==row.ClipIndex&&k.Kind==row.Kind&&k.TargetId==row.TargetId&&k.Mask==row.Mask&&k.Time>row.Time))){next.Push(row);inserted=true;}next.Push(k);}if(!inserted){next.Push(row);}kept=next;}
-        out.TintKeys=kept;
-    }
-    if(changed[5]){
-        var kept:[Project.ScaleKey]=[];var shifted:[Project.ScaleKey]=[];
-        for i in 0..out.ScaleKeys.Len(){var row=out.ScaleKeys[i];const tag=MoveTag(5,i);if(targets.Has(tag)){row.Time=targets.Get(tag);shifted.Push(row);}else{kept.Push(row);}}
-        for i in 0..shifted.Len(){const row=shifted[i];var next:[Project.ScaleKey]=[];var inserted=false;for j in 0..kept.Len(){const k=kept[j];if(!inserted&&(k.ClipIndex==row.ClipIndex&&k.BoneIndex==row.BoneIndex&&k.Axis==row.Axis&&k.Time>row.Time)){next.Push(row);inserted=true;}next.Push(k);}if(!inserted){next.Push(row);}kept=next;}
-        out.ScaleKeys=kept;
-    }
-    if(changed[6]){
-        var kept:[Project.ShearKey]=[];var shifted:[Project.ShearKey]=[];
-        for i in 0..out.ShearKeys.Len(){var row=out.ShearKeys[i];const tag=MoveTag(6,i);if(targets.Has(tag)){row.Time=targets.Get(tag);shifted.Push(row);}else{kept.Push(row);}}
-        for i in 0..shifted.Len(){const row=shifted[i];var next:[Project.ShearKey]=[];var inserted=false;for j in 0..kept.Len(){const k=kept[j];if(!inserted&&(k.ClipIndex==row.ClipIndex&&k.BoneIndex==row.BoneIndex&&k.Axis==row.Axis&&k.Time>row.Time)){next.Push(row);inserted=true;}next.Push(k);}if(!inserted){next.Push(row);}kept=next;}
-        out.ShearKeys=kept;
-    }
-    if(changed[7]){
-        var kept:[Project.DeformKey]=[];var shifted:[Project.DeformKey]=[];
-        for i in 0..out.DeformKeys.Len(){var row=out.DeformKeys[i];const tag=MoveTag(7,i);if(targets.Has(tag)){row.Time=targets.Get(tag);shifted.Push(row);}else{kept.Push(row);}}
-        for i in 0..shifted.Len(){const row=shifted[i];var next:[Project.DeformKey]=[];var inserted=false;for j in 0..kept.Len(){const k=kept[j];if(!inserted&&(k.ClipIndex>row.ClipIndex||(k.ClipIndex==row.ClipIndex&&k.MeshId==row.MeshId&&k.Time>row.Time))){next.Push(row);inserted=true;}next.Push(k);}if(!inserted){next.Push(row);}kept=next;}
-        out.DeformKeys=kept;
-    }
-    if(changed[8]){
-        var kept:[Project.IkKey]=[];var shifted:[Project.IkKey]=[];
-        for i in 0..out.IkKeys.Len(){var row=out.IkKeys[i];const tag=MoveTag(8,i);if(targets.Has(tag)){row.Time=targets.Get(tag);shifted.Push(row);}else{kept.Push(row);}}
-        for i in 0..shifted.Len(){const row=shifted[i];var next:[Project.IkKey]=[];var inserted=false;for j in 0..kept.Len(){const k=kept[j];if(!inserted&&(k.ClipIndex==row.ClipIndex&&k.Id==row.Id&&k.Channel==row.Channel&&k.Time>row.Time)){next.Push(row);inserted=true;}next.Push(k);}if(!inserted){next.Push(row);}kept=next;}
-        out.IkKeys=kept;
-    }
-    return Checked(out);
+    const candidate=new EditCandidate{Model:m,PrivateBatch:false};
+    const issue=candidate.Translate(ids,delta);
+    return candidate.CheckedResult(issue);
 }
 pub fn TranslatedSelection(before:Project.Model,after:Project.Model,ids:[string],delta:float64)->[string]{
     const plan=PlanTrackTranslation(before,ids,delta);var result:[string]=[];if(!plan.Ok){return result;}

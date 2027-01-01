@@ -35,7 +35,7 @@ fn MixedAtlasPreservesSourceAndCoordinates(){
     const result=Atlas.Build(src,doc);AssertEq(result.Error,"");AssertEq(result.Pages.Len(),2);
     AssertEq(P.Encode(doc),before);
     AssertEq(result.Pages[0].Data,red);AssertEq(result.Pages[1].Data,another);
-    AssertEq(result.Pages[0].Path,paths.Files[0]);AssertEq(result.Pages[0].Hash,Crypto.Sha256Hex(Crypto.HexEncode(red)));
+    AssertEq(result.Pages[0].Path,paths.Files[0]);AssertEq(result.Pages[0].Hash.AsString(),Crypto.Sha256Hex(Crypto.HexEncode(red)));
     const check=Image.DecodePngRgba8(result.Pages[0].Data,12,4096,100000);
     Assert(check.Ok);AssertEq(check.Data[0],120);AssertEq(check.Data[3],0);AssertEq(check.Data[47],220);
     AssertEq(result.Aliases.Len(),4);
@@ -115,4 +115,62 @@ fn SharedPageSurvivesPortableExport(){
     AssertEq(fromBytes.Value.Slots[0].AssetPath,atlas.Regions[0].Name);
     AssertEq(Sys.FsReadByteBuf(stem+".page-0.png"),art);
     Clean(dir);
+}
+
+@Test
+fn RetiredFrameRechecksPathsAndRedirects(){
+    const dir=FileSystem.temp_dir("atlas-retired");const src=dir+"/Rig.spx";
+    const m=P.NewSample();m.Slots.Push(Slot("A","a.png"));m.Slots.Push(Slot("B","b.png"));
+    m.Slots.Push(Slot("C","a.png"));
+    m.Atlas.Push(new P.AtlasRect{Id:"C",X:1,Y:0,Width:2,Height:3,OriginalWidth:0,OriginalHeight:0,OffsetX:0,OffsetY:0,Rotation:0});
+    const hash=Crypto.Sha256(P.Encode(m));const store=Atlas.NewStore();store.Capture=true;
+    const lease=new Atlas.SourceLease{Handle: -1};
+    Paint(dir+"/a.png",17);Paint(dir+"/b.png",17);
+    const frame=store.PackRevision(src,m,512,lease,hash);
+    AssertEq(frame.Error,"");AssertEq(store.PackedSourceDecodes(),1);
+    AssertEq(frame.Inputs.Len(),2);AssertEq(frame.Aliases.Len(),3);
+    const old=frame.Pages[0];const original=old.Hash;
+    Paint(dir+"/a.png",40);Paint(dir+"/b.png",99);
+    frame.PackFrame(store,src,m,512,lease,hash);
+    AssertEq(frame.Error,"");AssertEq(store.PackedSourceDecodes(),3);
+    Assert(frame.Pages[0].Hash!=original);AssertEq(old.Hash,original);
+    const active=store.PackRevision(src,m,512,lease,hash);
+    const expectedInput=frame.Inputs[1].AsBytes().AsString();Assert(expectedInput.EndsWith("/b.png"));
+    const priorInputs=frame.Inputs;const priorAliases=frame.Aliases;
+    priorInputs[1]="other.png";priorAliases[2]="caller.png";
+    frame.Pages[0].Regions="";frame.Pages[0].Data[0]=0;
+    AssertEq(active.Inputs[1],expectedInput);AssertEq(active.Aliases[2],"openspine-frame-0.png");
+    Assert(active.Pages[0].Regions!="");AssertEq(active.Pages[0].Data[0],137);
+    Paint(dir+"/a.png",17);Paint(dir+"/b.png",17);
+    frame.PackFrame(store,src,m,512,lease,hash);
+    AssertEq(frame.Error,"");AssertEq(frame.Pages[0].Hash,original);
+    AssertEq(store.PackedSourceDecodes(),4);AssertEq(frame.Pages[0].Data,old.Data);
+    AssertEq(frame.Inputs[1],expectedInput);AssertEq(frame.Aliases[2],"openspine-frame-0.png");
+    AssertEq(priorInputs[1],"other.png");AssertEq(priorAliases[2],"caller.png");
+    AssertEq(frame.Pages[0].Regions,active.Pages[0].Regions);
+    Clean(dir);
+}
+
+@Test
+fn InactiveDescriptorAndOrderedFingerprint(){
+    const d=FileSystem.temp_dir("retired-index");const owner=Config.Normalize(d+"/Bird.spx");
+    const m=P.NewSample();m.Slots.Push(Slot("Wing","a.png"));m.Slots.Push(Slot("Tail","b.png"));
+    const a=Paint(d+"/a.png",9);const b=Paint(d+"/b.png",20);
+    const ha=Crypto.Sha256Hex(Crypto.HexEncode(a));const hb=Crypto.Sha256Hex(Crypto.HexEncode(b));
+    const digest=Crypto.Sha256(P.Encode(m));const lease=new Atlas.SourceLease{Handle: -1};
+    const s=Atlas.NewStore();s.Capture=true;s.Select(0);
+    const dest=s.PackRevision(owner,m,512,lease,digest);AssertEq(dest.Error,"");
+    const descriptor=dest.Pages[0];const before=descriptor.Hash.AsString();
+    s.Select(1);const active=s.PackRevision(owner,m,512,lease,digest);AssertEq(active.Error,"");
+    s.Select(0);Paint(d+"/a.png",20);Paint(d+"/b.png",9);
+    dest.PackRetired(s,owner,m,512,lease,digest);
+    AssertEq(dest.Error,"");AssertEq(s.Identity.Values[0].AsString(),hb);AssertEq(s.Identity.Values[1].AsString(),ha);
+    Assert(descriptor.Hash.AsString()!=before);AssertEq(descriptor.Hash,dest.Pages[0].Hash);
+    AssertEq(active.Pages[0].Hash.AsString(),before);Assert(active.Pages[0].Data!=descriptor.Data);
+    // Even a clean frame must refresh a displaced or oversized vector.
+    s.Identity.Put(0,ha.AsBytes());s.Identity.Put(2,hb.AsBytes());
+    dest.PackRetired(s,owner,m,512,lease,digest);
+    AssertEq(dest.Error,"");AssertEq(s.Identity.Values.Len(),2);
+    AssertEq(s.Identity.Values[0].AsString(),hb);AssertEq(s.Identity.Values[1].AsString(),ha);
+    Clean(d);
 }

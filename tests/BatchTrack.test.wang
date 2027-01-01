@@ -1,0 +1,93 @@
+import "../src/Batch.wang" as Batch;
+import "../src/Edit.wang" as Edit;
+import "../runtime/src/Project.wang" as Project;
+
+fn Plan(source:string,ops:string)->Batch.PlanResult{
+    const req=r#"{"schema":"openspine-agent-batch/v1","expectedSourceSha256":""#+Crypto.Sha256(source)+r#"","operations":["#+ops+"]}";
+    return Batch.Plan(source,req);
+}
+fn Marker(id:string,to:string)->string{
+    return r#"{"op":"move-track-key","id":""#+id+r#"","to":"#+to+"}";
+}
+fn Shift(ids:[string],delta:string)->string{
+    var list="";
+    for i in 0..ids.Len(){
+        if(i>0){list+=",";}
+        list+="\""+ids[i]+"\"";
+    }
+    return r#"{"op":"translate-track-keys","ids":["#+list+r#"],"delta":"#+delta+"}";
+}
+
+@Test
+fn ExactMarkerIdentityAndLateCollision(){
+    const m=Project.NewSample();
+    m.Clips[0].Keys[0].Time=Project.ParseFloatHex("8000000000000000");
+    const source=Project.Encode(m);
+    const id=Edit.BoneTrackKeyAt(m,0,0).Id;
+    AssertEq(id,"boneTrack:0:bone:1:8000000000000000");
+    Assert(Edit.FindTrackKey(m,id).Ok);
+    for invalid in ["boneTrack:0:bone:1:0000000000000000","boneTrack:00:bone:1:8000000000000000",
+        "boneTrack:0:bone:1:BAD","boneTrack:0:bone:1:8000000000000000:x","boneTrack:1:bone:1:8000000000000000"]{
+        Assert(!Edit.FindTrackKey(m,invalid).Ok);
+    }
+    const first=Marker(id,"0.25");
+    const expected=Edit.MoveTrackKey(m,id,0.25);Assert(expected.Ok);
+    const current=Edit.BoneTrackKeyAt(expected.Value,0,0).Id;
+    const plan=Plan(source,first);Assert(plan.Ok);
+    AssertEq(plan.ModelText,Project.Encode(expected.Value));
+    const stale=Plan(source,first+","+Marker(id,"0.375"));
+    Assert(!stale.Ok&&stale.FailedIndex==1&&stale.ModelText=="");
+    const collision=Plan(source,first+","+Shift([current],"0.25")+","+Marker(current,"0.375"));
+    Assert(!collision.Ok&&collision.FailedIndex==1&&collision.ModelText=="");
+    AssertEq(collision.Error,"final selection destination collision");
+    AssertEq(Project.Encode(m),source);
+}
+
+@Test
+fn SimultaneousGuidMovesKeepCurveEndpoints(){
+    const m=Project.NewSample();m.Clips[0].Duration=2.0;
+    const curve=Edit.SetCurve(m,0,1,0.0,0,0.2,5.0,0.8,12.0);Assert(curve.Ok);
+    const rig=Edit.EnableBoneGuids(curve.Value);Assert(rig.Ok);
+    const source=Project.Encode(rig.Value);
+    var ids:[string]=[];
+    for i in 0..3 {ids.Push(Edit.BoneTrackKeyAt(rig.Value,0,2-i).Id);}
+    Assert(ids[0].Contains("boneGuid:"));
+    const first=Shift(ids,"0.5");
+    const expected=Edit.TranslateTrackKeys(rig.Value,ids,0.5);Assert(expected.Ok);
+    const current=Edit.BoneTrackKeyAt(expected.Value,0,0).Id;
+    const moved=Edit.MoveTrackKey(expected.Value,current,0.75);Assert(moved.Ok);
+    const plan=Plan(source,first+","+Marker(current,"0.75"));
+    Assert(plan.Ok);AssertEq(plan.ModelText,Project.Encode(moved.Value));
+    AssertEq(moved.Value.Curves[0].Start,0.75);AssertEq(moved.Value.Curves[0].End,1.0);
+    const invalid=Plan(source,first+","+Marker(current,"1.25"));
+    Assert(!invalid.Ok&&invalid.FailedIndex==1&&invalid.ModelText=="");
+    AssertEq(Project.Encode(rig.Value),source);
+}
+
+@Test
+fn EventTiesAndMixedTrackPermutation(){
+    const m=Project.NewSample();
+    m.EventDefinitions.Push(new Project.EventDefinition{Name:"Hit",Integer:1,Number:0.0,Text:""});
+    for i in 0..4{
+        var at=(i as float64)/4.0;if(i==3){at=0.5;}
+        m.EventKeys.Push(new Project.EventKey{Id:"E"+ToString(i),ClipIndex:0,Time:at,Name:"Hit",OverrideMask:1,Integer:i,Number:0.0,Text:""});
+    }
+    const scale=Edit.SetScaleKey(m,0,1,0,0.25,1.25,false,false);Assert(scale.Ok);
+    const rig=Edit.SetScaleKey(scale.Value,0,1,0,0.375,1.5,false,true);Assert(rig.Ok);
+    const source=Project.Encode(rig.Value);
+    const id=Edit.TrackKeyAt(rig.Value,5,0).Id;
+    const first=Marker("eventKey:E0","0.5")+","+Marker("eventKey:E3","0.25");
+    const next=Shift(["eventKey:E3",id,"eventKey:E1"],"0.25");
+    const plan=Plan(source,first+","+next);Assert(plan.Ok);
+    const read=Project.Decode(plan.ModelText);Assert(read.Ok);
+    const order=[2,0,1,3];
+    for i in 0..4{
+        AssertEq(read.Value.EventKeys[i].Integer,order[i]);
+        AssertEq(read.Value.EventKeys[i].Time,0.5);
+    }
+    AssertEq(read.Value.ScaleKeys[0].Value,1.5);Assert(read.Value.ScaleKeys[0].Step);
+    AssertEq(read.Value.ScaleKeys[1].Value,1.25);AssertEq(read.Value.ScaleKeys[1].Time,0.5);
+    const bad=Plan(source,first+","+Shift(["eventKey:E3",id],"0.125"));
+    Assert(!bad.Ok&&bad.FailedIndex==2&&bad.ModelText=="");
+    AssertEq(Project.Encode(rig.Value),source);
+}

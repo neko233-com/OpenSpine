@@ -7,7 +7,8 @@ fn main(){
     const args=OperatingSystem.args();
     var mode="keys";if(args.Len()==1){mode=args[0];}
     const mesh=mode=="mesh"||mode=="topology";
-    Assert(args.Len()<=1&&(mode=="keys"||mode=="dense"||mode=="retime"||mode=="setup"||mode=="author"||mode=="world"||mesh));
+    const tracks=mode=="markers"||mode=="selection";
+    Assert(args.Len()<=1&&(mode=="keys"||mode=="dense"||mode=="retime"||mode=="setup"||mode=="author"||mode=="world"||mesh||tracks));
     var clips=8;var perClip=32;
     if(mode=="dense"){clips=1;perClip=256;}
     const m=Project.NewSample();
@@ -29,6 +30,10 @@ fn main(){
         }
         m.Meshes.Push(face);
     }
+    if(mode=="markers"){
+        m.EventDefinitions.Push(new Project.EventDefinition{Name:"Hit",Integer:1,Number:0.0,Text:""});
+        m.EventKeys.Push(new Project.EventKey{Id:"First",ClipIndex:8,Time:0.0,Name:"Hit",OverrideMask:0,Integer:0,Number:0.0,Text:""});
+    }
     var source=Project.Encode(m);var root="";
     if(mode=="world"){
         const rig=Edit.EnableBoneGuids(m);Assert(rig.Ok);
@@ -38,8 +43,26 @@ fn main(){
     var rounds=32;var perRound=2;
     if(mode=="setup"||mode=="author"||mode=="world"||mesh){rounds=16;perRound=4;}
     if(mode=="retime"){rounds=16;}
+    if(mode=="selection"){perRound=1;}
     for i in 0..rounds{
         if(i>0){ops+=",";}
+        if(mode=="markers"){
+            const id=Edit.BoneTrackKeyAt(m,8,i).Id;
+            const to=ToString(i)+".5";
+            ops+=r#"{"op":"move-track-key","id":""#+id+r#"","to":"#+to+"},";
+            ops+=r#"{"op":"move-track-key","id":"eventKey:First","to":"#+to+"}";
+            continue;
+        }
+        if(mode=="selection"){
+            ops+=r#"{"op":"translate-track-keys","delta":0.25,"ids":["#;
+            for j in 0..8{
+                if(j>0){ops+=",";}
+                const key=Edit.BoneTrackKeyAt(m,1+i/4,(i%4)*8+j);
+                ops+="\""+key.Id+"\"";
+            }
+            ops+="]}";
+            continue;
+        }
         if(mode=="mesh"){
             const vertex=ToString(i+3);
             ops+=r#"{"op":"set-vertex","id":"M","vertex":"#+vertex+r#","x":"#+ToString(i+2)+r#","y":3,"u":0.25,"v":0.75},"#;
@@ -101,6 +124,8 @@ fn main(){
     const elapsed=Time.NowUs()-started;
     if(!plan.Ok){Io.Println(plan.Error);Io.Println(request.Substr(0,300));}
     Assert(plan.Ok);AssertEq(plan.Operations.Len(),rounds*perRound);
+    if(mode=="markers"){AssertEq(plan.PlanSha256,"98dee0225f9ab34c8cf389067712a6ce2e2602c5fbdac16f497e0561dd7e367a");}
+    if(mode=="selection"){AssertEq(plan.PlanSha256,"f576ff1f888d9f6931eadcbc625a2dad55380a5cae8404169ff2555600ca2744");}
     if(mode=="mesh"){AssertEq(plan.PlanSha256,"7052e2be8b99b3b41256773ab537bf78a7f0689f8f2e46c6a6adf567ef496dfa");}
     if(mode=="topology"){AssertEq(plan.PlanSha256,"229220fdb4da4facb2ef3a3e52f4544b07dbe9d53e12eec29ac28fa3dc2d1c76");}
     if(mode=="setup"){AssertEq(plan.PlanSha256,"003519ab17535e88084385a348c2af77ab524b4b28d2b28b12a65c94c2b9d8ab");}

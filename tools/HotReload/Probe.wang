@@ -5,6 +5,7 @@ import "./src/Raster.wang" as Raster;
 import "./src/CanvasTexture.wang" as Texture;
 import "./src/HotConfig.wang" as Config;
 import "./src/HotPublish.wang" as Publication;
+import "./src/HotPageFile.wang" as PageFile;
 import "./Watcher.wang" as Watcher;
 import "./runtime/src/Project.wang" as Project;
 import "./runtime/src/TextureLimits.wang" as Limits;
@@ -21,7 +22,23 @@ fn Initial(w:Watcher.Watch)->float64{
     return w.Current[0].surfaces.Get(0).xyuv.Get(4);
 }
 fn Overwrite(path:string,data:bytes){Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufAtomic(path,data),"ok")));}
+fn CheckRefill(){
+    const file="Probe.data";const cache=PageFile.NewDepot();
+    const data=Bytes.New(96);const key=Bytes.New(64);
+    const a=b"first";const b=b"other";
+    AssertEq(cache.Get(file,96),-1);
+    Overwrite(file,a);const first=cache.Get(file,96);Assert(first>=0);
+    AssertEq(cache.Get(file,96),first);
+    Assert(!cache.Check.RefillHashInto(file,data,0,5,Bytes.New(63)));
+    Assert(!cache.Check.RefillHashInto(file,key,0,5,key));
+    Assert(!cache.Check.RefillHashInto(file,data,0,6,key));
+    Assert(cache.Check.RefillHashInto(file,data,0,5,key));AssertEq(key.AsString(),Sha(a));
+    Overwrite(file,b);const second=cache.Get(file,96);Assert(second>=0&&second!=first);
+    Assert(cache.Check.RefillHashInto(file,data,5,5,key));AssertEq(key.AsString(),Sha(b));
+    Overwrite(file,a);AssertEq(cache.Get(file,96),first);AssertEq(cache.Entries.Len(),2);
+}
 fn main(){
+    CheckRefill();
     const bird=FileSystem.read_byte_buf_limited("ClockworkBirdMesh.spx",1048576);Assert(bird.ok);
     const a=bird.data.AsString();
     const b=a.Replace("404e000000000000","0000000000000000");Assert(a!=b);
@@ -106,13 +123,13 @@ fn CheckPages(source:string){
     CommitPages(base,atlas,green.Data,green.Data);
     Overwrite("Art.page-1.png",red.Data);
     Assert(!w.Poll()&&w.Error.Contains("PNG"));AssertEq(w.Generation,1);CheckTexture(w,0xff0000);
-    AssertEq(w.Last,original);AssertEq(w.Pages[0].Hash,Sha(red.Data));
+    AssertEq(w.Last,original);AssertEq(w.Pages[0].HashHex(),Sha(red.Data));
     Overwrite("Art.page-1.png",green.Data);
     Overwrite("Art.atlas",b"broken");
     Assert(!w.Poll()&&w.Error.Contains("atlas"));AssertEq(w.Generation,1);
     CommitPages(base,atlas,green.Data,green.Data);
     Assert(w.Poll()&&w.TexturesOnly);AssertEq(w.Generation,2);Assert(!w.Current[0].repeat);
-    AssertEq(w.Last,Sys.FsReadByteBuf(marker));AssertEq(w.Pages[0].Hash,Sha(green.Data));
+    AssertEq(w.Last,Sys.FsReadByteBuf(marker));AssertEq(w.Pages[0].HashHex(),Sha(green.Data));
     Assert(Math.Abs(w.Current[0].time-0.5)<0.00001);CheckTexture(w,0x00ff00);
     // Replacing the on-disk page cannot change the in-memory snapshot.
     Overwrite("Art.page-0.png",red.Data);CheckTexture(w,0x00ff00);
@@ -131,7 +148,7 @@ fn CheckPages(source:string){
     CommitPages(base,atlas.Split("\n\n")[0]+"\n",green.Data,b"");
     Assert(w.Poll()&&!w.TexturesOnly);AssertEq(w.Pages.Len(),1);CheckTexture(w,0x00ff00);
     CommitPages(base,atlas,green.Data,red.Data);
-    Assert(w.Poll()&&!w.TexturesOnly);AssertEq(w.Pages.Len(),2);AssertEq(w.Pages[1].Hash,Sha(red.Data));
+    Assert(w.Poll()&&!w.TexturesOnly);AssertEq(w.Pages.Len(),2);AssertEq(w.Pages[1].HashHex(),Sha(red.Data));
     w.Close();AssertEq(w.Pages.Len(),0);CheckEdge(base);CheckUpdates(base,green.Data);
     Io.Println("BlackEngine v2 two pages, pinned RGBA + alpha, stale page, bad geometry and texture-only refresh passed");
 }
@@ -178,12 +195,12 @@ fn CheckUpdates(base:string,second:bytes){
             const digest=Sha(patch.Data);
             // Structurally valid re-paints still require the new digest,
             // including a retry with exactly the same rejected receipt.
-            const saved=w.Last.Slice(0,w.Last.Len());const current=w.Pages[0].Hash;
+            const saved=w.Last.Slice(0,w.Last.Len());const current=w.Pages[0].HashHex();
             const wrong=marker.Replace(digest,Sha(second));Assert(wrong!=marker);
             Overwrite(path,wrong.AsBytes());
             for attempt in 0..2{
                 Assert(!w.Poll()&&w.Error.Contains("PNG"));AssertEq(w.Generation,i);
-                AssertEq(w.Last,saved);AssertEq(w.Pages[0].Hash,current);
+                AssertEq(w.Last,saved);AssertEq(w.Pages[0].HashHex(),current);
             }
             for bad in [marker.Replace(digest,digest.ToUpper()),marker.Replace("Art.SPX","Foo.SPX"),
                 marker.Replace("\"pageSha256\":[","\"pageSha256\":]")]{
@@ -195,7 +212,7 @@ fn CheckUpdates(base:string,second:bytes){
             Overwrite(path,marker.AsBytes());
         }
         Assert(w.Poll());AssertEq(w.PageDecodes,1);AssertEq(w.Pages[0].Pixels,pixels);
-        AssertEq(w.Pages[0].Hash,Sha(patch.Data));
+        AssertEq(w.Pages[0].HashHex(),Sha(patch.Data));
     }
     const stats=Watcher.NewStats();stats.Capture(w);AssertEq(stats.DecodedBytes,64*32*4);
     const snapshot=w.Metrics();

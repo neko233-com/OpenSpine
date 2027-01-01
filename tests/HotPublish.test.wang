@@ -177,3 +177,41 @@ fn ExplicitUpgradePauseAndAliasProtection(){
     AssertEq(Read(marker),original);AssertEq(Read(stem+".page-0.png"),body);
     Clean(dir);
 }
+
+@Test
+fn RecycledPageSlotsRejectExternalEditsAndShorterRetries(){
+    const d=Temp("hot-slot");const owner=d+"/Rig.spx";const art=d+"/Body.png";
+    const source=Rig("Body.png","",17.0);
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteTextNewAtomic(owner,source),"ok")));
+    const a=Target(d+"/Hero",true,true);const b=Target(d+"/Peer",true,true);
+    AssertEq(Config.WritePacked(owner,true,[Target("Hero",true,true),Target("Peer",true,true)],true,512),"");
+    const cache=Pub.NewCache(true);
+    cache.Settings=cache.SettingsRevision(owner);
+    AssertEq(cache.Art.Bind(owner,source,Crypto.Sha256(source),512),"");
+    var now:int64=0;
+    for color in ["ff0000ff00ff0080","660000ff00ff0080","770000ff00ff0080","880000ff00ff0080"]{
+        Art(art,color);now+=1000001;
+        AssertEq(cache.Art.ScanUsing(now,cache.Pages.Files),"");
+        const report=Pub.PublishCached(owner,source,[a,b],true,512,cache);
+        AssertEq(Count(report,"pageWrites"),2);
+        AssertEq(Read(a.Stem+".page-0.png"),Read(b.Stem+".page-0.png"));
+        cache.Art.Accept();
+    }
+    const first=a.Stem+".page-0.png";const peer=b.Stem+".page-0.png";
+    const committed=Read(first);const marker=Read(a.Stem+".openspine-hot.json");
+    Art(art,"110000ff00ff0080");now+=1000001;
+    AssertEq(cache.Art.ScanUsing(now,cache.Pages.Files),"");
+    const manual=Art(peer,"001100ff00ff0080");
+    Assert(Pub.PublishCached(owner,source,[a,b],true,512,cache).Error.Contains("externally edited"));
+    AssertEq(Read(first),committed);AssertEq(Read(peer),manual);
+    AssertEq(Read(a.Stem+".openspine-hot.json"),marker);
+    // A failed two-target preparation must not leave the peer write live.
+    AssertEq(Config.WritePacked(owner,true,[Target("Hero",true,true)],true,512),"");
+    cache.Settings=cache.SettingsRevision(owner);
+    const only=Pub.PublishCached(owner,source,[a],true,512,cache);
+    AssertEq(Count(only,"pageWrites"),1);AssertEq(Read(peer),manual);Assert(Read(first)!=committed);
+    const same=Pub.PublishCached(owner,source,[a],true,512,cache);
+    AssertEq(Count(same,"pageWrites"),0);AssertEq(Count(same,"changed"),0);
+    AssertEq(Read(peer),manual);
+    Clean(d);
+}

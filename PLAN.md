@@ -7,7 +7,7 @@ fixtures are original synthetic bounded data.
 
 ## Current source verification
 
-The root, Dev and isolated Media locks pin WangImage bdbbe6a5. The
+The root, Dev and isolated Media locks pin WangImage f02c46cc. The
 [optional square probe](docs/AtlasPack.md) packed four synthetic source
 images into a complete 4096² page and a separate 8192² page. The pinned
 BlackEngine reader loaded both. Its decoded pixel budget is divided among
@@ -27,7 +27,21 @@ distinct rapid replacements the publisher retained 22.90 KiB per round,
 down from 80.29. Pet retained 0.31 and Big 4.00 KiB per round. Both the
 rapid and paced runs failed the strict heap gate. Check the isolated
 [worker poll probe](docs/VerifySoak.md#单独测量后台空闲开销) separately.
-Unbounded native sessions still need work.
+Unbounded native sessions still need work. A later developmental run
+with the new retained-frame storage and digest-index scratch passed the
+strict zero-growth gate for 128 distinct 8192² page replacements (46 s),
+including all three fixed processes. See [the new receipt](docs/VerifySoak.md#retained-frame-development-checkpoint).
+That measurement used an experimental local compiler, not the distribution
+binary, and a paced rerun is still pending.
+
+The documented Wang 1.1.0 stock macOS compiler passed the current
+HotExport ownership check (76 modules, 2054 functions, 327 structs),
+and the focused HotAtlas (6) and BatchTrack (3) tests in both VM and
+native modes (18/18). The later developmental publisher/relay pair
+passed the two-project synthetic watch check: A JSON and binary
+advanced together to generation two while B stayed at generation one.
+No full frozen suite, Windows, installer refresh or unlimited-session
+acceptance is claimed for this wave.
 The synchronous packing lane and each background worker retain their own
 inactive PNG storage per large output page, with the active revision reserved
 for rollback. Keep a single canonical SPX decode and ordered layout while

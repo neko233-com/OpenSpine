@@ -57,6 +57,9 @@ Supported exact op fields (besides `op`):
 | set-key | clip, bone, time, x, y, rotation |
 | remove-key | clip, bone, time |
 | move-key | clip, bone, time, to |
+| move-track-key | id, to or toHex |
+| translate-track-keys | ids, delta or deltaHex |
+| paste-track-keys | clip, anchor or anchorHex, packet |
 | set-step | clip, bone, time, mask (0..7) |
 | set-curve | clip, bone, time, channel (x/y/rotation), x1, y1, x2, y2 |
 | remove-curve | clip, bone, time, channel |
@@ -144,6 +147,10 @@ whole project after each change when the batch fits the limits below.
 - Create or update clips with `add-clip` and `set-clip`.
 - Edit keys and interpolation with `set-key`, `set-step`, `move-key`,
   `remove-key`, `set-curve` and `remove-curve`.
+- Move a bone marker or event occurrence with `move-track-key`. Use
+  `translate-track-keys` for simultaneous moves across timelines.
+  Single moves of other marker types keep their per-type removal checks
+  and complete round trips.
 - Update geometry and bindings with `set-vertex`, `append-vertex`,
   `remove-vertex`, `set-triangle`, `remove-triangle`, `set-vertex-weights`
   and `paint-weights`. A `rename-mesh` inside this run preserves the
@@ -182,6 +189,53 @@ When space is tight, the affected steps retain their full per-operation
 SPX round trips. Other operations break the run and trigger a fresh budget
 check before the next eligible edit.
 Every accepted plan passes final encoding, decoding and review digest checks.
+
+### Moving markers and selections
+
+Use exact IDs from the current candidate. A bone marker contains the clip
+index, bone identity and the 16 hexadecimal digits of its time. A project
+with bone GUIDs uses `boneGuid` in that identity. Editing a key's time
+changes its ID. Positive and negative zero have distinct marker strings.
+An event uses its stable occurrence ID, such as `eventKey:First`.
+
+For example, on the sample bird these two operations first move the
+Wing key at 0 seconds to 0.125, then move that key and the 0.5-second
+key forward together by 0.125 seconds.
+
+```json
+[
+  {"op":"move-track-key","id":"boneTrack:0:bone:1:0000000000000000","to":0.125},
+  {"op":"translate-track-keys","ids":["boneTrack:0:bone:1:3fc0000000000000","boneTrack:0:bone:1:3fe0000000000000"],"delta":0.125}
+]
+```
+
+Use this array as the request's `operations`. A translation accepts 1–64
+distinct markers belonging to one clip. The offset can be negative and
+must be finite and nonzero. For `deltaHex` use the exact binary64 bit
+string. Moving into a selected key's vacated time is allowed. Stationary
+and final destination collisions reject the whole batch. Events may share
+a time. Moved events follow stationary ones and retain their relative
+source order at a tie. Sampled endpoints must be explicitly converted
+before moving. See the [mixed timeline tests](../tests/BatchTrack.test.wang)
+for rollback, stale IDs, GUIDs and curve endpoints.
+
+### Timeline planning measurements
+
+The [native probe](../tests/BatchTimingProbe.wang) starts from 259 bone
+keys. `markers` moves 32 bone markers and retimes an event occurrence 32
+times. `selection` translates 32 groups of eight keys across eight clips.
+Each group belongs to one clip.
+
+| Probe | Source bytes | Plan at `1e4089e` | New plan | Previous peak RSS | New peak RSS |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `markers` | 20,316 | 272.85 ms | 5.22 ms | 385.58 MB | 11.57 MB |
+| `selection` | 19,702 | 178.05 ms | 6.14 ms | 273.20 MB | 12.73 MB |
+
+Medians use five alternating runs per version on macOS ARM64 with Wang
+`2f022681`, `CWANG=0` and `PATH=/nonexistent` for native execution.
+Every run matched the plan SHA-256 from the original implementation.
+Timing covers `Batch.Plan` only. Peak RSS includes fixture generation and
+process startup. These probes do not measure editor refresh or disk I/O.
 
 ### Mesh edit measurements
 
