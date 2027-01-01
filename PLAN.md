@@ -40,6 +40,12 @@ and the focused HotAtlas (6) and BatchTrack (3) tests in both VM and
 native modes (18/18). The later developmental publisher/relay pair
 passed the two-project synthetic watch check: A JSON and binary
 advanced together to generation two while B stayed at generation one.
+The current stock publisher/patch selected rollback tests passed 4/4
+(Source VM and native), and the isolated, frozen-engine native integration
+passed all five bounded groups including peer handoff, texture refresh,
+exact pixel ownership and decoded-byte retirement on close. See the
+[current stock receipt](docs/VerifySoak.md#current-stock-publisherconsumer-rollback).
+It is not a new process heap or RSS soak measurement.
 No full frozen suite, Windows, installer refresh or unlimited-session
 acceptance is claimed for this wave.
 

@@ -130,6 +130,33 @@ current HotAtlas and BatchTrack test files in both VM and native modes
 (18/18 total). The focused compatibility result does not depend on the
 experimental compiler optimizations.
 
+### Current stock publisher/consumer rollback
+
+At source `eb7af9ec925d8d90b27355206c28ecb98cb29138`, the same
+stock macOS ARM64 Wang 1.1.0 checksum above, with explicit `CWANG=0`,
+passed the selected `HotPublish.RecycledPageSlotsRejectExternalEditsAndShorterRetries`
+and `HotPatch.FrameDigestsDetachBorrowedSourcesAndProtectCommitOrder`
+cases once each in Source VM and native mode (4/4). The existing
+`sh tools/HotReload/Build.sh ../BlackEngine-Spine2D --verify` also passed:
+the isolated relay checked 83 modules, 2568 functions, 414 structs and
+single-owner ownership, then built with plugins off and ran with an empty
+executable search path. It used only the frozen BlackEngine-Spine2D commit
+`c7a615770033ba399fb0d237142d44730ad70a6d` already present locally;
+no dependency fetch was required.
+
+Actual bounded checks include rollback after invalid marker/page updates,
+detached frame digests and safe commit order, independent peer pixels,
+sparse RGBA updates with over 500 reused rows, stale geometry refusal,
+texture-only refresh, and the 8192×5 narrow packed strip and over-budget
+refusal. In the small 64×32 case the consumer's decoded-byte counter was
+8192 before `Close` and zero afterwards, while the prior snapshot still
+reported 8192. The A-B-A fixture reduced atlas pages 2→1, packet runs
+3→1 and switches 2→0, with decoded RGBA bytes 96→448. The JSON and
+binary skeleton readers both reached the expected sampled pose at 30
+ticks. The isolated build directory was removed. This is a logical cache
+and correctness witness, not an RSS/heap measurement, large-page soak,
+GPU, physical-window or unlimited-session sign-off.
+
 ## 当前锁定版本实测
 
 本节保留上一版锁定源码的历史结果；当前开发检查见上节。
