@@ -1,17 +1,40 @@
 import "./Args.wang" as Args;
 import "./Watcher.wang" as Watcher;
+import OperatingSystem;
 fn main(){
     const request=Args.Parse();const rounds=request.Rounds;const watches=request.Watches;
+    const trace=OperatingSystem.env("OPENSPINE_PACK_TRACE")=="1";
     var ok=true;
     for poll in 0..rounds{
         ok=true;
         for i in 0..watches.Len(){
             const w=watches[i];const prev=w.Error;
+            var started:int64=0;if(trace){started=Time.NowUs();}
             const changed=Watcher.PollAt(watches,i);
             if(w.Current.Len()>0&&!w.Tick(6)){w.Error="pose failed";}
             if(w.Error!=""){ok=false;}
             if(changed||prev!=w.Error||poll==rounds-1){
                 const report=Json.Object();Json.Set(report,"stem",Json.FromString(w.Stem));
+                // Time.NowUs has a per-process origin. Keep the read and
+                // first pose interval separate from the producer's clock.
+                if(trace){
+                    const sampled=Time.NowUs();
+                    Json.Set(report,"timeUs",Json.FromI64(sampled));
+                    Json.Set(report,"decodedRows",Json.FromI64(w.DecodedRows));
+                    Json.Set(report,"reusedRows",Json.FromI64(w.ReusedRows));
+                    Json.Set(report,"pollUs",Json.FromI64(sampled-started));
+                    // Approximate age includes time waiting for the next
+                    // poll. Ignore a clock jump or an intervening commit.
+                    if(changed&&w.Error==""){
+                        const marker=w.Stem+".openspine-hot.json";
+                        const now=Time.NowMs();
+                        const info=Json.Get(Sys.FsStat(marker,false),"value");
+                        const stamp=Json.AsI64(Json.Get(info,"modified"));
+                        if(stamp>0&&stamp<=now&&Watcher.Read(marker,32768)==w.Last){
+                            Json.Set(report,"markerAgeMs",Json.FromI64(now-stamp));
+                        }
+                    }
+                }
                 Json.Set(report,"format",Json.FromString(w.Format));Json.Set(report,"generation",Json.FromI64(w.Generation));
                 Json.Set(report,"sourceSha256",Json.FromString(w.SourceHash));Json.Set(report,"error",Json.FromString(w.Error));
                 if(w.Current.Len()>0){

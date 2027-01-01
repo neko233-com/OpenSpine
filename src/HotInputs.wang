@@ -1,6 +1,7 @@
 // Only paths and hashes survive a poll. File stamps are hints. A rotating
 // audit catches same-size edits on filesystems with coarse timestamps.
 import "./HotAtlas.wang" as Atlas;
+import "./HotPageFile.wang" as Sheets;
 import "../runtime/src/Project.wang" as Project;
 pub fn Stamp(path:string)->string{
     const stat=Sys.FsStat(path,false);
@@ -10,7 +11,7 @@ pub fn Stamp(path:string)->string{
     return ToString(Json.AsI64(Json.Get(v,"size")))+":"+ToString(Json.AsI64(Json.Get(v,"modified")));
 }
 
-pub class Page { Path:string; Stamp:string; Digest:string; Published:string; Size:int64; }
+pub class Page { Path:string; Stamp:string; Digest:string; Published:string; Size:int64; NextAudit:int64; }
 pub class Inputs {
     Source:string;Pack:int32; Pages:[Page]; Next:int32; NextCheck:int64;
     Changed:bool; Key:string; Invalidated:[string];
@@ -31,7 +32,7 @@ pub class Inputs {
         if(!same){
             self.Reset();
             for i in 0..input.Files.Len(){
-                self.Pages.Push(new Page{Path:input.Files[i].AsBytes().AsString(),Stamp:"",Digest:"",Published:"",Size:0});
+                self.Pages.Push(new Page{Path:input.Files[i].AsBytes().AsString(),Stamp:"",Digest:"",Published:"",Size:0,NextAudit:0});
             }
         }
         self.Source=digest.AsBytes().AsString();self.Pack=pack;return "";
@@ -68,18 +69,19 @@ pub class Inputs {
         for i in 0..self.Pages.Len(){
             const page=self.Pages[i];const stamp=Stamp(page.Path);
             if(stamp=="!"||stamp=="-"){return "missing or unsafe source PNG: "+page.Path;}
-            if(stamp!=page.Stamp||(i+self.Pages.Len()-audit)%self.Pages.Len()<count){
+            if(stamp!=page.Stamp||(now>=page.NextAudit&&(i+self.Pages.Len()-audit)%self.Pages.Len()<count)){
                 var limit=33554432-total;if(limit>8388608){limit=8388608;}
-                // Same bounded regular-file read as FileSystem. Hash the hex
-                // carrier directly without converting every input twice.
-                const got=Sys.FsReadHexLimitedLarge(page.Path,limit);
-                if(!Json.AsBool(Json.Get(got,"ok"))){return "PNG read or input budget failed: "+page.Path;}
-                const hex=Json.AsString(Json.Get(got,"value"));
-                const hash=Crypto.Sha256Hex(hex);
-                if(hex.Len()==0||hash.Len()!=64||Stamp(page.Path)!=stamp){
+                const size=Json.AsI64(Json.Get(Json.Get(Sys.FsStat(page.Path,false),"value"),"size"));
+                if(size<1||size>limit){return "PNG read or input budget failed: "+page.Path;}
+                const hash=Sheets.Audit(page.Path,size);
+                if(hash.Len()!=64||Stamp(page.Path)!=stamp){
                     return "empty or unstable PNG: "+page.Path;
                 }
-                page.Stamp=stamp;page.Digest=hash;page.Size=hex.Len()/2;
+                page.Stamp=stamp;page.Digest=hash;page.Size=size;
+                // Only the same-stamp fallback is paced. Changed metadata
+                // and explicit PSD invalidations always bypass this deadline.
+                page.NextAudit=0;
+                if(size>524288){page.NextAudit=now+((size+262143)/262144)*1000000;}
             }
             total+=page.Size;if(total>33554432){return "aggregate source PNG budget exceeded";}
             if(page.Published!=""&&page.Published!=page.Digest){

@@ -1,0 +1,59 @@
+import Image;
+import FileSystem;
+import "../runtime/src/Project.wang" as P;
+import "../src/HotAtlas.wang" as Atlas;
+
+fn Save(path:string,data:bytes){
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufAtomic(path,data),"ok")));
+}
+fn Tile(path:string,red:int32)->bytes{
+    // The first and last rows of both 508x252 tiles touch the shelf
+    // gutters. Change hidden RGB in the very first texel of the first row.
+    const art=Bytes.New(508*252*4);art[0]=red;
+    const png=Image.EncodePngRgba8(art,508,252,508*252,1048576);
+    Assert(png.Ok);Save(path,png.Data);return png.Data;
+}
+@Test
+fn DirtyRowsIncludeGuttersAndRecoverAfterRejectedEdit(){
+    const d=FileSystem.temp_dir("hot-patch");const src=d+"/Rig.spx";
+    const m=P.NewSample();const cache=Atlas.NewStore();
+    for id in ["top","bottom"]{
+        m.Slots.Push(new P.RegionSlot{Id:id,Name:id,BoneIndex:0,AssetPath:id+".png",
+            X:0.0,Y:0.0,Rotation:0.0,Width:508.0,Height:252.0});
+    }
+    const a=d+"/top.png";const b=d+"/bottom.png";
+    Tile(a,1);const oldB=Tile(b,2);
+    const cold=cache.BuildPacked(src,m,512);AssertEq(cold.Error,"");
+    AssertEq(cold.Pages.Len(),1);AssertEq(cache.PackedSourceDecodes(),2);
+    AssertEq(cache.PackedRowEncodes(),512);AssertEq(cache.PackedPagePatches(),0);
+    Assert(cache.Memory()>=512*512*4);
+    const newA=Tile(a,3);
+    const patch=cache.BuildPacked(src,m,512);AssertEq(patch.Error,"");
+    AssertEq(cache.PackedSourceDecodes(),3);AssertEq(cache.PackedTileBlits(),3);
+    AssertEq(cache.PackedPagePatches(),1);
+    // Top two rows of extrusion, first image row and the filter successor.
+    AssertEq(cache.PackedRowEncodes(),516);AssertEq(cache.PackedRowReuses(),508);
+    const png=patch.Pages[0].Data;
+    const pixels=Image.DecodePngLargeRgba8(png,512*512,1048576,2000000000);
+    Assert(pixels.Ok);AssertEq(pixels.Width,512);AssertEq(pixels.Height,512);
+    for y in 0..3{
+        for x in 0..3{
+            const i=(y*512+x)*4;
+            AssertEq(pixels.Data[i],3);AssertEq(pixels.Data[i+3],0);
+            AssertEq(pixels.Data[i+256*512*4],2);
+        }
+    }
+    // The first tile is repainted before the second decode fails.
+    Tile(a,4);Save(b,oldB.Slice(0,oldB.Len()-1));
+    Assert(cache.BuildPacked(src,m,512).Error!="");
+    Save(a,newA);Save(b,oldB);
+    const previous=cache.BuildPacked(src,m,512);AssertEq(previous.Error,"");
+    AssertEq(previous.Pages[0].Data,png);AssertEq(cache.PackedReuses(),1);
+    previous.Pages[0].Data[0]=0;
+    Tile(b,5);
+    const repaired=cache.BuildPacked(src,m,512);AssertEq(repaired.Error,"");
+    const reference=Atlas.NewStore().BuildPacked(src,m,512);AssertEq(reference.Error,"");
+    AssertEq(repaired.Pages[0].Data,reference.Pages[0].Data);
+    cache.Reset();AssertEq(cache.Memory(),0);
+    FileSystem.grant("delete");FileSystem.remove_all(d);FileSystem.revoke("delete");
+}

@@ -1,6 +1,8 @@
 // Save, live collaboration, MCP and the multi-project watcher use the same
 // registered targets. No process launch, engine plugin or implicit target.
 import FileSystem;
+import OperatingSystem;
+import "./HotFiles.wang" as Managed;
 import Utf8;
 import "./HotConfig.wang" as Config;
 import "./HotInputs.wang" as Art;
@@ -135,12 +137,14 @@ pub fn Release(handle:int64)->bool{
 
 pub class Watch {
     Path:string;LastStamp:string;LastInput:string;NextAudit:int64;LastError:string;
+    Background:bool;Trace:bool;
     Inputs:Art.Inputs;Layers:PSD.Monitor;Suspended:string;Cache:Publish.Cache;
     fn Notice(error:string,report:string)->string{
         if(error!=""&&self.LastError==error){return "";}
         self.LastError=error.AsBytes().AsString();
         const obj=Json.Object();Json.Set(obj,"project",Json.FromString(self.Path));
         Json.Set(obj,"ok",Json.FromBool(error==""));
+        if(self.Trace){Json.Set(obj,"timeUs",Json.FromI64(Time.NowUs()));}
         if(error!=""){Json.Set(obj,"error",Json.FromString(error));}
         else{Json.Set(obj,"result",Json.Parse(report));}
         if(self.Layers.Text!=""){Json.Set(obj,"psd",Json.Parse(self.Layers.Text));}
@@ -156,7 +160,10 @@ pub class Watch {
     pub fn PollBound(now:int64,mode:string,snapshot:string,identity:string,authority:string)->string{
         const path=self.Path;const cfg=path+".export.json";
         var stamp=mode+":"+Art.Stamp(cfg)+"/"+Art.Stamp(path+".session");
-        const memory=mode=="live"||mode=="preview";
+        const preview=mode=="preview"||mode=="draft";
+        const memory=mode=="live"||preview;
+        const forced=mode=="save"||mode=="draft";
+        if(forced){self.LastStamp="";}
         if(memory){stamp+="/"+identity;}else{stamp+="/"+Art.Stamp(path);}
         self.Layers.Files=[];self.Layers.Text="";self.Layers.Rig="";
         if(mode=="live"||!FileSystem.exists(path+".session")){
@@ -175,14 +182,19 @@ pub class Watch {
         }
         self.LastStamp=stamp;self.NextAudit=now+1000000;
         var reviewed="";
-        if(mode=="preview"){
+        if(preview){
             if(identity.Len()<65){return self.Notice("missing preview consent","");}
             reviewed=identity.Substr(0,64);
         }
+        if(self.Background&&reviewed==""&&Config.FileState(cfg)==1){
+            reviewed=Config.Revision(path);
+            if(reviewed==""){return self.Notice("unreadable export settings","");}
+        }
         const c=Config.ReadBound(path,reviewed);
         if(c.Error!=""){self.Inputs.Reset();return self.Notice(c.Error,"");}
+        if(self.Background&&c.Present&&reviewed==""){return self.Notice("export settings changed during poll","");}
         const structural=self.Layers.Rig!=""||(self.Layers.Text!=""&&Json.AsBool(Json.Get(Json.Parse(self.Layers.Text),"rigChanged")));
-        if(!Enabled(c)||(mode!="disk"&&!c.Assets&&!structural)){
+        if(!Enabled(c)||(mode!="disk"&&!c.Assets&&!structural&&!forced)){
             self.Inputs.Reset();self.Suspended="";self.Cache.Reset();
             if(self.LastInput=="disabled"&&self.LastError==""&&self.Layers.Text==""){return "";}
             self.LastInput="disabled";return self.Notice("",Idle("disabled").Text);
@@ -228,9 +240,23 @@ pub class Watch {
             return "";
         }
         var handle:int64= -1;
-        if(!memory&&FileSystem.exists(path+".preview.lock")){
+        if(!memory&&mode!="save"&&FileSystem.exists(path+".preview.lock")){
             handle=Lease(path);
             if(handle<0){self.LastInput=key;return self.Notice("",Idle("preview").Text);}
+        }
+        if(self.Background){
+            self.Cache.Settings=reviewed;self.Cache.CheckDisk=!memory||self.Layers.Rig!="";
+            self.Cache.Art.Reset();
+            for i in 0..self.Inputs.Pages.Len(){
+                const page=self.Inputs.Pages[i];
+                self.Cache.Art.Pages.Push(new Art.Page{Path:page.Path.AsBytes().AsString(),
+                    Stamp:page.Stamp.AsBytes().AsString(),Digest:"",Published:"",Size:page.Size,NextAudit:0});
+            }
+        }
+        if(self.Trace){
+            const trace=Json.Object();Json.Set(trace,"project",Json.FromString(path));
+            Json.Set(trace,"phase",Json.FromString("pack-start"));Json.Set(trace,"timeUs",Json.FromI64(Time.NowUs()));
+            Io.Println(Json.Stringify(trace));
         }
         const result=Publish.PublishCached(path,text,c.Targets,c.Assets,c.Pack,self.Cache);
         if(!Release(handle)){return self.Notice("preview lock release failed","");}
@@ -239,21 +265,136 @@ pub class Watch {
     }
 }
 pub fn NewWatch(path:string)->Watch{
-    return new Watch{Path:path.AsBytes().AsString(),LastStamp:"",LastInput:"",NextAudit:0,LastError:"",Inputs:Art.Create(),Layers:PSD.Create(),Suspended:"",Cache:Publish.NewCache(true)};
+    return new Watch{Background:false,Trace:false,Path:path.AsBytes().AsString(),LastStamp:"",LastInput:"",NextAudit:0,LastError:"",Inputs:Art.Create(),Layers:PSD.Create(),Suspended:"",Cache:Publish.NewCache(true)};
+}
+
+// One watch per native task. Only immutable snapshots, scalar fields and
+// channels cross tasks. An inbox carries one header and at most one SPX.
+fn RunWorker(inbox:Channel<string>,outbox:Channel<string>,cancel:Channel<int>,gate:int64){
+    Managed.Attach(gate);const path=inbox.Receive();
+    const watch=NewWatch(path);watch.Background=true;watch.Cache.Cancel=cancel;
+    watch.Trace=OperatingSystem.env("OPENSPINE_PACK_TRACE")=="1";
+    while(true){
+        const action=inbox.Receive();if(action=="quit"){return;}
+        if(action=="drop"){watch.Cache.Reset();outbox.Send(r#"{}"#);continue;}
+        const header=Json.Parse(action);
+        const mode=Json.AsString(Json.Get(header,"mode"));
+        const identity=Json.AsString(Json.Get(header,"id"));
+        const revision=Json.AsString(Json.Get(header,"revision"));
+        var text="";
+        if(mode=="preview"||mode=="draft"){text=inbox.Receive();}
+        const line=watch.PollBound(Time.NowUs(),mode,text,identity,revision);
+        const msg=Json.Object();
+        Json.Set(msg,"bytes",Json.FromI64(watch.Cache.Pages.Memory()));
+        if(line!=""){Json.Set(msg,"line",Json.FromString(line));}
+        if(mode!="disk"){
+            const files=Json.Array();
+            for i in 0..watch.Layers.Files.Len(){Json.Push(files,Json.FromString(watch.Layers.Files[i]));}
+            if(line!=""&&watch.LastError==""){
+                for i in 0..watch.Inputs.Invalidated.Len(){Json.Push(files,Json.FromString(watch.Inputs.Invalidated[i]));}
+            }
+            Json.Set(msg,"files",files);Json.Set(msg,"rig",Json.FromString(watch.Layers.Rig));
+            Json.Set(msg,"error",Json.FromString(watch.LastError));
+        }
+        outbox.Send(Json.Stringify(msg));
+    }
+}
+pub class Worker {
+    private Inbox:Channel<string>;private Outbox:Channel<string>;private Cancel:Channel<int>;private Handle:Task;
+    Busy:bool;Closed:bool;Mode:string;Due:int64;Used:int64;Memory:int64;
+    pub fn Request(mode:string,text:string,identity:string,revision:string)->bool{
+        if(self.Busy||self.Closed||self.Handle.IsDone()){return false;}
+        if(self.Cancel.Len()>0){self.Cancel.Receive();}
+        const h=Json.Object();Json.Set(h,"mode",Json.FromString(mode));
+        Json.Set(h,"id",Json.FromString(identity));Json.Set(h,"revision",Json.FromString(revision));
+        if(mode=="drop"){self.Inbox.Send("drop");}
+        else{
+            self.Inbox.Send(Json.Stringify(h));
+            if(mode=="preview"||mode=="draft"){self.Inbox.Send(text);}
+        }
+        self.Mode=mode.AsBytes().AsString();self.Busy=true;return true;
+    }
+    pub fn Revoke(){if(self.Busy&&!self.Closed){self.Cancel.TrySend(1);}}
+    pub fn Failed()->bool{return !self.Closed&&self.Handle.IsDone();}
+    pub fn Take()->string{
+        if(self.Closed||!self.Busy||self.Outbox.Len()==0){return "";}
+        self.Busy=false;
+        const raw=self.Outbox.Receive();const msg=Json.Parse(raw);
+        self.Memory=Json.AsI64(Json.Get(msg,"bytes"));
+        if(Json.Has(msg,"line")){self.Used=Time.NowUs();}
+        return raw;
+    }
+    pub fn Close()->bool{
+        if(self.Closed){return true;}
+        self.Closed=true;self.Inbox.Send("quit");
+        const ok=self.Handle.Join();self.Inbox.Close();self.Outbox.Close();self.Cancel.Close();
+        self.Busy=false;return ok;
+    }
+}
+pub fn Start(path:string)->Worker{
+    const inbox:Channel<string> = Channel.Create(4);inbox.Send(path);
+    const outbox:Channel<string> = Channel.Create(1);
+    const cancel:Channel<int> = Channel.Create(1);
+    const gate=Managed.Gate();
+    const work=Task.Launch(RunWorker,inbox,outbox,cancel,gate);
+    return new Worker{Inbox:inbox,Outbox:outbox,Cancel:cancel,Handle:work,Busy:false,Closed:false,
+        Mode:"",Due:0,Used:0,Memory:0};
+}
+
+// Bound simultaneous publication separately from retained idle caches.
+pub class Pool {
+    Items:[Worker];Next:int32;
+    pub fn Pump(now:int64,interval:int32)->string{
+        var active=0;var retained:int64=0;
+        for i in 0..self.Items.Len(){
+            const item=self.Items[i];
+            if(item.Failed()){return "background export worker stopped";}
+            const done=item.Take();
+            if(done!=""){
+                const line=Json.AsString(Json.Get(Json.Parse(done),"line"));
+                if(line!=""){Io.Println(line);}
+            }
+            if(item.Busy){if(item.Mode!="drop"){active+=1;}}
+            else{retained+=item.Memory;}
+        }
+        while(retained>402653184){
+            var index:int32= -1;
+            for i in 0..self.Items.Len(){
+                const item=self.Items[i];
+                if(!item.Busy&&item.Memory>0&&(index<0||item.Used<self.Items[index].Used)){index=i;}
+            }
+            if(index<0||!self.Items[index].Request("drop","","","")){return "cannot trim atlas cache";}
+            retained-=self.Items[index].Memory;
+        }
+        for i in 0..self.Items.Len(){
+            if(active>=3){break;}
+            const item=self.Items[self.Next];self.Next=(self.Next+1)%self.Items.Len();
+            if(item.Busy||now<item.Due){continue;}
+            if(!item.Request("disk","","","disk")){return "cannot queue export poll";}
+            item.Due=now+(interval as int64)*1000;active+=1;
+        }
+        return "";
+    }
+    pub fn Close()->bool{
+        var ok=true;
+        for i in 0..self.Items.Len(){if(!self.Items[i].Close()){ok=false;}}
+        return ok;
+    }
 }
 pub fn WatchAll(paths:[string],interval:int32)->string{
     if(interval<50||interval>60000||paths.Len()<1||paths.Len()>32){return "expected 50..60000 ms and 1..32 projects";}
-    var items:[Watch]=[];var used:Map<string,bool> = Map.New();
+    var names:[string]=[];var used:Map<string,bool> = Map.New();
     for i in 0..paths.Len(){
         const path=Config.Normalize(paths[i]);
         if(path==""||used.Has(path.ToLower())){return "invalid or duplicate project path";}
-        used.Set(path.ToLower(),true);items.Push(NewWatch(path));
+        used.Set(path.ToLower(),true);names.Push(path);
     }
+    const pool=new Pool{Items:[],Next:0};
+    for i in 0..names.Len(){pool.Items.Push(Start(names[i]));}
     while(true){
-        for i in 0..items.Len(){
-            const line=items[i].Tick(Time.NowUs());if(line!=""){Io.Println(line);}
-        }
-        Time.SleepMs(interval);
+        const problem=pool.Pump(OperatingSystem.monotonic_ms()*1000,interval);
+        if(problem!=""){pool.Close();return problem;}
+        Time.SleepMs(8);
     }
     return "";
 }

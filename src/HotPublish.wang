@@ -1,19 +1,21 @@
 // Single-writer per stem. Publish the marker only after every changed
 // payload has been written and read back, so readers can reject torn pairs.
 import FileSystem;
+import "./HotFiles.wang" as Managed;
 import "./HotPageFile.wang" as Sheets;
 import JsonWire;
 import "./JsonFields.wang" as F;
 import Utf8;
 import "./HotConfig.wang" as Config;
 import "./HotAtlas.wang" as Atlas;
+import "./HotInputs.wang" as Inputs;
 import "./Interchange.wang" as Interchange;
 import "./SpineBinary.wang" as Spine;
 import "../runtime/src/Project.wang" as P;
 pub class Result { Error:string; Text:string; }
 fn Failed(reason:string)->Result{return new Result{Error:reason,Text:""};}
 fn Success(value:json)->bool{return Json.AsBool(Json.Get(value,"ok"));}
-fn Digest(data:bytes)->string{return Crypto.Sha256Hex(Crypto.HexEncode(data));}
+fn Digest(data:bytes)->string{return Sheets.Digest(data);}
 fn IsHash(text:string)->bool{
     const raw=text.AsBytes();if(raw.Len()!=64){return false;}
     for i in 0..64{const c=raw[i];if((c<48||c>57)&&(c<97||c>102)){return false;}}
@@ -93,20 +95,16 @@ fn Parse(old:Snapshot,owner:string,stem:string)->Record{
     if(Marker(owner,source,stem,je,be,j,b,r)!=old.Data){return bad;}
     return r;
 }
-fn RemoveManaged(path:string)->bool{
-    const caps=FileSystem.caps();var had=false;
-    for i in 0..caps.Len(){if(caps.Get(i)=="delete"){had=true;}}
-    if(!had){FileSystem.grant("delete");}
-    const ok=Success(Sys.FsRemove(path));
-    if(!had){FileSystem.revoke("delete");}
-    return ok;
-}
 class Write {
     Path:string; Before:Snapshot; Next:bytes; NextHash:string; Page:int32;
     fn Commit(data:bytes)->bool{
-        const current=Read(self.Path,33554432);
-        if(current.Error!=""||current.Hash!=self.Before.Hash){return false;}
-        if(self.NextHash==""){return self.Before.Hash!=""&&RemoveManaged(self.Path);}
+        if(self.Before.Data.Len()>262144){
+            if(!Sheets.Matches(self.Path,self.Before.Data)){return false;}
+        }else{
+            const current=Read(self.Path,33554432);
+            if(current.Error!=""||current.Hash!=self.Before.Hash){return false;}
+        }
+        if(self.NextHash==""){return self.Before.Hash!=""&&Managed.Remove(self.Path);}
         if(self.Before.Hash==""){return Sheets.WriteNew(self.Path,data);}
         return Success(Sys.FsWriteByteBufAtomic(self.Path,data));
     }
@@ -115,7 +113,7 @@ class Write {
     }
     fn Restore()->bool{
         if(!self.Verify()){return false;}
-        if(self.Before.Hash==""){return RemoveManaged(self.Path);}
+        if(self.Before.Hash==""){return Managed.Remove(self.Path);}
         if(self.NextHash==""){return Sheets.WriteNew(self.Path,self.Before.Data);}
         return Success(Sys.FsWriteByteBufAtomic(self.Path,self.Before.Data));
     }
@@ -214,11 +212,16 @@ class Job {
     }
     fn Apply(change:Write,data:bytes,index:int32)->string{
         const done=change.Commit(data);var written=index;
-        if(done){written+=1;if(change.Verify()){return "";}}
+        if(done){
+            written+=1;
+            if(data.Len()>262144){
+                if(Sheets.Matches(change.Path,data)){return "";}
+            }else if(change.Verify()){return "";}
+        }
         if(!self.Rollback(written)){return "rollback incomplete, inspect files: "+change.Path;}
         return "publication failed: "+change.Path;
     }
-    fn Commit()->string{
+    fn Commit(cache:Cache)->string{
         for i in 0..self.Files.Len(){
             const change=self.Files[i];var data=self.JsonData;
             if(change.NextHash==""){data=b"";}
@@ -226,6 +229,10 @@ class Job {
             else if(change.Next.Len()>0){data=change.Next;}
             else if(change.Path.EndsWith(".bytes")){data=self.BinData;}
             const error=self.Apply(change,data,i);if(error!=""){return error;}
+        }
+        if(self.Markers.Len()>0&&!cache.Current(self.Owner,self.SourceHash)){
+            if(!self.Rollback(self.Files.Len())){return "rollback incomplete after changed export inputs";}
+            return "export inputs changed before marker";
         }
         for i in 0..self.Markers.Len(){
             const change=self.Markers[i];
@@ -246,12 +253,29 @@ pub fn PublishPacked(sourcePath:string,source:string,targets:[Config.Target],ass
 // Watchers keep only their current small wire payloads. A paint update
 // can change region aliases when a page is resized, even with identical SPX.
 pub class Cache {
+    Pages:Atlas.Store;
+    Settings:string;CheckDisk:bool;Cancel:Channel<int>;Art:Inputs.Inputs;
+    fn Current(path:string,hash:string)->bool{
+        if(self.Settings==""){return true;}
+        if(self.Cancel.Len()>0||Config.FileState(path+".session")!=0||
+           Config.Revision(path)!=self.Settings){return false;}
+        if(self.CheckDisk){
+            const raw=FileSystem.read_byte_buf_limited(path,1048576);
+            if(!raw.ok||Crypto.Sha256Hex(Crypto.HexEncode(raw.data))!=hash){return false;}
+        }
+        for i in 0..self.Art.Pages.Len(){
+            const input=self.Art.Pages[i];
+            if(Inputs.Stamp(input.Path)!=input.Stamp){return false;}
+        }
+        return true;
+    }
     private Enabled:bool;private Key:string;
     private JsonData:bytes;private BinData:bytes;
     private JsonHash:string;private BinHash:string;
-    pub fn Reset(){self.Key="";self.JsonData=b"";self.BinData=b"";self.JsonHash="";self.BinHash="";}
+    pub fn Reset(){self.Pages.Reset();self.ClearWire();}
+    fn ClearWire(){self.Key="";self.JsonData=b"";self.BinData=b"";self.JsonHash="";self.BinHash="";}
     fn Store(key:string,job:Job){
-        self.Reset();
+        self.ClearWire();
         if(!self.Enabled||job.JsonData.Len()+job.BinData.Len()>524288){return;}
         self.Key=key.AsBytes().AsString();
         self.JsonData=job.JsonData.Slice(0,job.JsonData.Len());
@@ -260,26 +284,43 @@ pub class Cache {
     }
 }
 pub fn NewCache(enabled:bool)->Cache{
-    return new Cache{Enabled:enabled,Key:"",JsonData:b"",BinData:b"",JsonHash:"",BinHash:""};
+    var store=Atlas.NewStore();
+    if(!enabled){store=Atlas.SharedStore();}
+    const cancel:Channel<int> = Channel.Create(1);
+    return new Cache{Pages:store,Settings:"",CheckDisk:false,Cancel:cancel,Art:Inputs.Create(),Enabled:enabled,Key:"",JsonData:b"",BinData:b"",JsonHash:"",BinHash:""};
+}
+fn LinkRevision(owner:string)->string{
+    const path=owner+".psd.json";
+    if(Config.FileState(path)!=1){return "";}
+    const data=FileSystem.read_byte_buf_limited(path,262144);
+    if(!data.ok){return "";}
+    return Digest(data.data);
+}
+fn Acquire(owner:string)->int64{
+    const file=owner+".psd.lock";
+    if(!Config.ParentsSafe(owner)||Config.FileState(file)<0||
+       Json.AsI64(Json.Get(Json.Get(Sys.FsStat(file,false),"value"),"size"))!=0){return -1;}
+    const lock=Sys.FsLockExclusive(file);
+    if(!Success(lock)){return -1;}
+    return Json.AsI64(Json.Get(lock,"value"));
 }
 pub fn PublishCached(sourcePath:string,source:string,targets:[Config.Target],assets:bool,pack:int32,cache:Cache)->Result{
     // Hold the link writer's lease for the multi-file PNG snapshot.
     const owner=Config.Normalize(sourcePath);
+    var id:int64= -1;var link="";
     if(assets&&owner!=""&&Config.FileState(owner+".psd.json")!=0){
-        const file=owner+".psd.lock";
-        if(!Config.ParentsSafe(owner)||Config.FileState(file)<0||
-            Json.AsI64(Json.Get(Json.Get(Sys.FsStat(file,false),"value"),"size"))!=0){
-            return Failed("invalid PSD link lock");
+        id=Acquire(owner);if(id<0){return Failed("PSD sync busy or invalid PSD link lock");}
+        if(pack!=0){
+            link=LinkRevision(owner);
+            if(link==""){Sys.FsUnlock(id);return Failed("linked PSD revision unavailable");}
         }
-        const lock=Sys.FsLockExclusive(file);
-        if(!Success(lock)){return Failed("PSD sync busy");}
-        const current=ExportAssets(sourcePath,source,targets,assets,pack,cache);
-        if(!Success(Sys.FsUnlock(Json.AsI64(Json.Get(lock,"value"))))){return Failed("PSD read lock release failed");}
-        return current;
     }
-    return ExportAssets(sourcePath,source,targets,assets,pack,cache);
+    const lease=new Atlas.SourceLease{Handle:id};
+    const current=ExportAssets(sourcePath,source,targets,assets,pack,cache,lease,link);
+    if(!lease.Release()){return Failed("PSD read lock release failed");}
+    return current;
 }
-fn ExportAssets(sourcePath:string,source:string,targets:[Config.Target],assets:bool,pack:int32,cache:Cache)->Result{
+fn ExportAssets(sourcePath:string,source:string,targets:[Config.Target],assets:bool,pack:int32,cache:Cache,lease:Atlas.SourceLease,link:string)->Result{
     if(pack!=0&&(!assets||!Config.ValidPack(pack))){return Failed("expected assets with a supported pack size");}
     const owner=Config.Normalize(sourcePath);
     if(owner==""||targets.Len()>8||source.AsBytes().Len()>1048576){return Failed("invalid auto-export source or target limit");}
@@ -296,12 +337,15 @@ fn ExportAssets(sourcePath:string,source:string,targets:[Config.Target],assets:b
     const job=new Job{Owner:owner,SourceHash:sourceHash,JsonData:b"",BinData:b"",JsonHash:"",BinHash:"",
         SourcePng:Map.New(),Art:new Atlas.Bundle{Error:"",Pages:[],Aliases:[]},PageWrites:0,AtlasWrites:0,SkeletonWrites:0,PageRemovals:0,
         Locks:[],Files:[],Markers:[],Changed:0,RollbackBytes:0};
-    var reused=false;var inputCount=0;const priorHits=Atlas.PackedReuses();const decoded=Atlas.PackedSourceDecodes();
+    var reused=false;var inputCount=0;const pages=cache.Pages;
+    const priorHits=pages.PackedReuses();const decoded=pages.PackedSourceDecodes();
+    const patched=pages.PackedPagePatches();const blits=pages.PackedTileBlits();
+    const rows=pages.PackedRowEncodes();const kept=pages.PackedRowReuses();
     if(active>0){
         const model=P.Decode(source);if(!model.Ok){return Failed(model.Error);}
         if(assets){
             if(pack==0){
-                job.Art=Atlas.Build(owner,model.Value);
+                job.Art=pages.Build(owner,model.Value);
                 for i in 0..job.Art.Pages.Len(){job.SourcePng.Set(job.Art.Pages[i].Path.ToLower(),true);}
                 inputCount=job.Art.Pages.Len();
             }else{
@@ -309,7 +353,7 @@ fn ExportAssets(sourcePath:string,source:string,targets:[Config.Target],assets:b
                 if(files.Error!=""){return Failed(files.Error);}
                 for i in 0..files.Files.Len(){job.SourcePng.Set(files.Files[i].ToLower(),true);}
                 inputCount=files.Files.Len();
-                job.Art=Atlas.BuildPacked(owner,model.Value,pack);
+                job.Art=pages.PackSnapshot(owner,model.Value,pack,lease);
             }
             if(job.Art.Error!=""){return Failed(job.Art.Error);}
             if(inputCount>0&&(job.Art.Pages.Len()<1||job.Art.Pages.Len()>32)){return Failed("invalid sheet count");}
@@ -354,7 +398,16 @@ fn ExportAssets(sourcePath:string,source:string,targets:[Config.Target],assets:b
         error=job.Lock(t.Stem);if(error!=""){break;}
         error=job.Prepare(t);if(error!=""){break;}
     }
-    if(error==""){error=job.Commit();}
+    if(error==""&&link!=""&&lease.Handle<0){
+        const handle=Acquire(owner);
+        if(handle<0){error="PSD sync busy during publication";}
+        else{
+            job.Locks.Push(handle);
+            if(LinkRevision(owner)!=link){error="linked PSD changed during packing";}
+        }
+    }
+    if(error==""&&!cache.Current(owner,sourceHash)){error="export inputs changed during packing";}
+    if(error==""){error=job.Commit(cache);}
     for i in 0..job.Locks.Len(){
         if(!Success(Sys.FsUnlock(job.Locks[i]))&&error==""){error="export lock release failed";}
     }
@@ -368,8 +421,12 @@ fn ExportAssets(sourcePath:string,source:string,targets:[Config.Target],assets:b
     Json.Set(report,"pack",Json.FromI64(pack));Json.Set(report,"sourcePngs",Json.FromI64(inputCount));
     Json.Set(report,"pages",Json.FromI64(job.Art.Pages.Len()));
     Json.Set(report,"rgbaBytes",Json.FromI64(texels*4));Json.Set(report,"pngBytes",Json.FromI64(encoded));
-    const hits=Atlas.PackedReuses()-priorHits;
-    Json.Set(report,"packedSourceDecodes",Json.FromI64(Atlas.PackedSourceDecodes()-decoded));
+    const hits=pages.PackedReuses()-priorHits;
+    Json.Set(report,"packedPagePatches",Json.FromI64(pages.PackedPagePatches()-patched));
+    Json.Set(report,"packedTileBlits",Json.FromI64(pages.PackedTileBlits()-blits));
+    Json.Set(report,"packedRowEncodes",Json.FromI64(pages.PackedRowEncodes()-rows));
+    Json.Set(report,"packedRowReuses",Json.FromI64(pages.PackedRowReuses()-kept));
+    Json.Set(report,"packedSourceDecodes",Json.FromI64(pages.PackedSourceDecodes()-decoded));
     Json.Set(report,"packedPageReuses",Json.FromI64(hits));
     if(pack!=0){Json.Set(report,"packedPageEncodes",Json.FromI64(job.Art.Pages.Len()-hits));}
     Json.Set(report,"skeletonReused",Json.FromBool(reused));

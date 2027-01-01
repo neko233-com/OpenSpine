@@ -1,5 +1,7 @@
 import FileSystem;
 import Image;
+import "../src/HotInputs.wang" as Inputs;
+import "../src/HotPageFile.wang" as Pages;
 import "../src/HotExport.wang" as Hot;
 import "../runtime/src/Project.wang" as P;
 fn Paint(file:string,rgba:string){
@@ -64,4 +66,34 @@ fn SessionDoesNotRevertToDiskOnPaint(){
     AssertEq(Sys.FsReadByteBuf(dir+"/Actor.bytes"),last);
     model.Bones[1].X+=5;AssertEq(P.Save(model,path),"");
     Assert(disk.Tick(4200000).Contains(r#""skeletonWrites":1"#));Clear(dir);
+}
+
+@Test
+fn RawWindowsAndSameStampFallback(){
+    const dir=FileSystem.temp_dir("art-audit");const file=dir+"/Eyes.png";
+    // Exercise the first/last bytes of the short final block without a
+    // multi-megabyte fixture. This is a raw file test, not a PNG decoder.
+    const data=Bytes.New(524291);data[0]=13;data[262144]=95;data[524290]=156;
+    Assert(Pages.WriteNew(file,data));Assert(Pages.Matches(file,data));
+    const hash=Crypto.Sha256Hex(Crypto.HexEncode(data));
+    AssertEq(Pages.Digest(data),hash);AssertEq(Pages.Audit(file,524291),hash);
+    AssertEq(Pages.Audit(file,524290),"");Assert(!Pages.Read(file,524290).ok);
+    AssertEq(Pages.Read(file,524291).data,data);
+    const a=Inputs.Create();
+    const page=new Inputs.Page{Path:file,Stamp:"",Digest:"",Published:"",Size:0,NextAudit:0};
+    a.Pages.Push(page);AssertEq(a.Scan(0),"");AssertEq(page.Digest,hash);
+    AssertEq(page.NextAudit,3000000);a.Accept();
+    data[524290]=155;Assert(!Pages.Matches(file,data));
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufAtomic(file,data),"ok")));
+    // Simulate a coarse timestamp even on hosts with subsecond precision.
+    page.Stamp=Inputs.Stamp(file);AssertEq(a.Scan(1000000),"");Assert(!a.Changed);
+    AssertEq(a.Scan(3000000),"");Assert(a.Changed);AssertEq(a.Invalidated.Len(),1);
+    AssertEq(page.Digest,Pages.Digest(data));a.Accept();
+    data[0]=99;Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufAtomic(file,data),"ok")));
+    page.Stamp=Inputs.Stamp(file);a.Invalidate([file]);
+    AssertEq(a.Scan(3000001),"");Assert(a.Changed);AssertEq(page.Digest,Pages.Digest(data));
+    const small=b"replacement";
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufAtomic(file,small),"ok")));
+    AssertEq(a.Scan(3000002),"");Assert(a.Changed);AssertEq(page.NextAudit,0);
+    Assert(!Pages.Matches(file,data));Assert(Pages.Matches(file,small));Clear(dir);
 }

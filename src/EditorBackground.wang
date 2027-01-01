@@ -1,0 +1,121 @@
+// The event loop owns selection, history, consent and the preview lease.
+// The worker owns file polling and publication. Coalesce edits locally
+// instead of queuing snapshots or moving a mutable model between tasks.
+import FileSystem;
+import "./EditorWatch.wang" as Watch;
+import "./EditorState.wang" as Editor;
+import "./EditorExport.wang" as UI;
+import "./HotExport.wang" as Hot;
+import "./HotConfig.wang" as Config;
+import "../runtime/src/Project.wang" as Project;
+
+pub class Background {
+    Check:Watch.Monitor;Jobs:[Hot.Worker];Changed:[string];RigChanged:bool;
+    Pending:bool;PreviewId:string;Sent:int64;Reported:bool;
+    fn Finish(state:Editor.State,raw:string)->bool{
+        if(raw==""){return false;}
+        const msg=Json.Parse(raw);
+        const files=Json.Get(msg,"files");var seen:Map<string,bool> = Map.New();
+        for i in 0..Json.Len(files){
+            const path=Json.AsString(Json.Get(files,"["+ToString(i)+"]"));
+            if(path!=""&&!seen.Has(path)){seen.Set(path,true);self.Changed.Push(path.AsBytes().AsString());}
+        }
+        const rig=Json.AsString(Json.Get(msg,"rig"));
+        if(rig!=""){
+            if(!state.FollowRig(self.Check.Source.Path,rig)){
+                state.ReportStatus("Linked geometry changed. Save your draft separately before reloading.");
+                return true;
+            }
+            self.RigChanged=true;
+        }
+        const line=Json.AsString(Json.Get(msg,"line"));
+        if(line!=""){
+            const error=Json.AsString(Json.Get(msg,"error"));
+            if(error!=""){
+                state.ReportStatus("Background export: "+error);return true;
+            }
+            const report=Json.Get(Json.Parse(line),"result");
+            if(Json.AsI64(Json.Get(report,"changed"))>0){
+                state.ReportStatus("Engine assets updated.");return true;
+            }
+        }
+        return self.RigChanged||self.Changed.Len()>0;
+    }
+    pub fn Step(panel:UI.Panel,state:Editor.State,now:int64)->bool{
+        self.Changed=[];self.RigChanged=false;
+        if(self.Jobs.Len()==0){return false;}
+        const job=self.Jobs[0];const path=self.Check.Source.Path;
+        if(job.Failed()){
+            if(self.Reported){return false;}
+            self.Reported=true;state.ReportStatus("Background export stopped. Reopen the project.");return true;
+        }
+        if(!panel.PreviewEdits){self.Pending=false;}
+        if(job.Busy&&(job.Mode=="preview"||job.Mode=="draft")&&
+           (!panel.PreviewEdits||state.EditRevision!=self.Sent||panel.PreviewSource!=self.PreviewId)){
+            job.Revoke();
+        }
+        const updated=self.Finish(state,job.Take());
+        if(panel.Active){return updated;}
+        if(!panel.PreviewEdits&&self.Check.Handle>=0&&!job.Busy){
+            if(!self.Check.Close()){state.ReportStatus("Preview lock release failed.");return true;}
+            self.Check.Due=0;
+        }
+        if(panel.PreviewEdits&&self.Check.Handle<0){
+            self.Check.Handle=Hot.Lease(path);
+            if(self.Check.Handle<0){
+                panel.PausePreview();state.ReportStatus("Preview busy or unavailable.");return true;
+            }
+            self.Check.Due=0;
+        }
+        if(panel.PreviewDue(path,state,now)){
+            if(!panel.PreviewEdits){self.Pending=false;job.Revoke();return true;}
+            self.Pending=true;
+        }
+        if(job.Busy){return updated;}
+        const save=state.SavedForExport;
+        if(!save&&(panel.Due!=0||(!self.Pending&&now<self.Check.Due))){return updated;}
+        self.Check.Due=now+200;
+        var mode="editor";var text="";var identity="";
+        if(save){mode="save";}
+        else if(panel.PreviewEdits){
+            if(path!=panel.PreviewPath||Config.Revision(path)!=panel.PreviewSource||FileSystem.exists(path+".session")){
+                panel.PausePreview();self.Pending=false;
+                state.ReportStatus("Preview paused. Review export settings and live session.");return true;
+            }
+            if(!state.CanAgentBatch()&&!state.CanFollowRig()){return updated;}
+            mode="preview";if(self.Pending){mode="draft";}
+            if(self.Check.Revision!=state.EditRevision||self.Check.Text==""){
+                self.Check.Text=Project.Encode(state.Model);self.Check.Revision=state.EditRevision;
+            }
+            text=self.Check.Text;self.Sent=state.EditRevision;
+            self.PreviewId=panel.PreviewSource.AsBytes().AsString();
+            identity=self.PreviewId+":"+ToString(self.Sent);
+        }
+        if(!job.Request(mode,text,identity,self.Check.Expected(path,state))){
+            state.ReportStatus("Could not schedule asset refresh.");return true;
+        }
+        if(save){state.SetBackgroundExports(true);}
+        else{self.Pending=false;}
+        return updated;
+    }
+    pub fn Close(state:Editor.State)->bool{
+        var ok=true;
+        if(self.Jobs.Len()>0){
+            const job=self.Jobs[0];
+            if(job.Mode=="draft"||job.Mode=="preview"){job.Revoke();}
+            if(state.SavedForExport){
+                while(job.Busy&&!job.Failed()){if(job.Take()==""){Time.SleepMs(2);}}
+                ok=job.Request("save","","",self.Check.Expected(self.Check.Source.Path,state));
+            }
+            if(!job.Close()){ok=false;}
+        }
+        state.SetBackgroundExports(false);
+        return self.Check.Close()&&ok;
+    }
+}
+pub fn Open(path:string,state:Editor.State)->Background{
+    const result=new Background{Check:Watch.Open(path),Jobs:[],Changed:[],RigChanged:false,
+        Pending:false,PreviewId:"",Sent: -1,Reported:false};
+    if(path!=""){result.Jobs.Push(Hot.Start(path));state.SetBackgroundExports(true);}
+    return result;
+}

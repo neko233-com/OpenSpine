@@ -1,9 +1,90 @@
 import FileSystem;
+import "./HotFiles.wang" as Managed;
 import Binary;
 import OperatingSystem;
 
 fn Failure(path:string,kind:string)->FileSystem.BoundedByteRead{
     return new FileSystem.BoundedByteRead{ok:false,kind:kind.AsBytes().AsString(),path:path.AsBytes().AsString(),data:b""};
+}
+// Match a raw range directly. Unwrapping a successful byte result into
+// another owned buffer adds a full window copy on the stock native backend.
+fn Fill(h:int64,at:int32,data:bytes,n:int32)->bool{
+    const r=Sys.FsReadByteReaderRange(h,at as int64,n as int64);
+    return match (r) {
+        Result.Ok(block) => block.Len()==n&&Binary.copy(data,at,block,0,n),
+        Result.Error(_) => false,
+    };
+}
+fn Check(h:int64,at:int32,scratch:bytes)->bool{
+    const r=Sys.FsReadByteReaderRange(h,at as int64,scratch.Len() as int64);
+    return match (r) {
+        Result.Ok(block) => block==scratch,
+        Result.Error(_) => false,
+    };
+}
+// For payloads already held in memory, compare the exact saved bytes
+// without allocating a second full snapshot or a hex representation.
+pub fn Matches(path:string,data:bytes)->bool{
+    const size=data.Len();
+    if(size<1||size>33554432){return false;}
+    const stat=Sys.FsStat(path,false);const info=Json.Get(stat,"value");
+    if(!Ok(stat)||!Json.AsBool(Json.Get(info,"is_file"))||Json.AsBool(Json.Get(info,"is_symlink"))||
+       Json.AsI64(Json.Get(info,"size"))!=size){return false;}
+    const h=Result.UnwrapOr(FileSystem.open_byte_reader(path),0 as int64);
+    if(h<=0){return false;}
+    var at=0;var scratch=Bytes.New(Math.Imin(size,262144) as int32);
+    while(at<size){
+        if(scratch.Len()>size-at){scratch=Bytes.New(size-at);}
+        if(!Binary.copy(scratch,0,data,at,scratch.Len())||!Check(h,at,scratch)){break;}
+        at+=scratch.Len();
+    }
+    const after=Result.UnwrapOr(FileSystem.byte_reader_size(h),-1 as int64);
+    const closed=Result.UnwrapOr(FileSystem.close_byte_reader(h),false);
+    return at==size&&after==size&&closed;
+}
+// Avoid the allocation of a 2x hex carrier for full-size PNGs.
+pub fn Digest(data:bytes)->string{
+    const size=data.Len();
+    if(size<=262144){return Crypto.Sha256Hex(Crypto.HexEncode(data));}
+    const hash=Result.UnwrapOr(Crypto.Sha256Begin(size as int64),0 as int64);
+    if(hash<=0){return "";}
+    var at=0;var scratch=Bytes.New(262144);
+    while(at<size){
+        if(scratch.Len()>size-at){scratch=Bytes.New(size-at);}
+        if(!Binary.copy(scratch,0,data,at,scratch.Len())||
+           Result.UnwrapOr(Crypto.Sha256Append(hash,at as int64,scratch),-1 as int64)!=at+scratch.Len()){
+            Crypto.Sha256Abort(hash);return "";
+        }
+        at+=scratch.Len();
+    }
+    return Result.UnwrapOr(Crypto.Sha256Finish(hash),"");
+}
+fn Append(h:int64,hash:int64,at:int64,n:int64)->bool{
+    const r=Sys.FsReadByteReaderRange(h,at,n);
+    return match (r) {
+        Result.Ok(block) => block.Len()==n&&Result.UnwrapOr(Crypto.Sha256Append(hash,at,block),-1 as int64)==at+n,
+        Result.Error(_) => false,
+    };
+}
+// Audit an input without retaining its pixels or materializing a carrier.
+pub fn Audit(path:string,size:int64)->string{
+    if(size<1||size>8388608){return "";}
+    const h=Result.UnwrapOr(FileSystem.open_byte_reader(path),0 as int64);
+    if(h<=0){return "";}
+    const hash=Result.UnwrapOr(Crypto.Sha256Begin(size),0 as int64);
+    var at:int64=0;
+    while(hash>0&&at<size){
+        const n=Math.Imin(262144,size-at);
+        if(!Append(h,hash,at,n)){break;}
+        at+=n;
+    }
+    const after=Result.UnwrapOr(FileSystem.byte_reader_size(h),-1 as int64);
+    const closed=Result.UnwrapOr(FileSystem.close_byte_reader(h),false);
+    if(at!=size||after!=size||!closed){
+        if(hash>0){Crypto.Sha256Abort(hash);}
+        return "";
+    }
+    return Result.UnwrapOr(Crypto.Sha256Finish(hash),"");
 }
 // A held regular file prevents each range from resolving a different path.
 // In-place writes of the same length still require the caller's SHA check.
@@ -19,8 +100,7 @@ fn ReadHeld(path:string,limit:int64,window:int32)->FileSystem.BoundedByteRead{
     const count=size as int32;const data=Bytes.New(count);var at=0;
     while(at<count){
         var n=count-at;if(n>window){n=window;}
-        const block=Result.UnwrapOr(FileSystem.read_byte_reader_range(h,at as int64,n as int64),b"");
-        if(block.Len()!=n||!Binary.copy(data,at,block,0,n)){
+        if(!Fill(h,at,data,n)){
             FileSystem.close_byte_reader(h);return Failure(path,"ShortRead");
         }
         at+=n;
@@ -32,15 +112,15 @@ fn ReadHeld(path:string,limit:int64,window:int32)->FileSystem.BoundedByteRead{
 }
 pub fn Read(path:string,limit:int64)->FileSystem.BoundedByteRead{
     if(limit<0||limit>33554432){return Failure(path,"InvalidLimit");}
-    if(limit>8388608){
+    if(limit>262144){
         const stat=Sys.FsStat(path,false);
         if(!Ok(stat)){return Failure(path,"StatFailed");}
         const info=Json.Get(stat,"value");
         if(!Json.AsBool(Json.Get(info,"is_file"))||Json.AsBool(Json.Get(info,"is_symlink"))){return Failure(path,"UnsafePage");}
-        if(Json.AsI64(Json.Get(info,"size"))<=8388608){return FileSystem.read_byte_buf_limited_large(path,8388608);}
+        if(Json.AsI64(Json.Get(info,"size"))>262144){return ReadHeld(path,limit,1048576);}
+        return FileSystem.read_byte_buf_limited_large(path,262144);
     }
-    if(limit<=8388608){return FileSystem.read_byte_buf_limited_large(path,limit);}
-    return ReadHeld(path,limit,1048576);
+    return FileSystem.read_byte_buf_limited_large(path,limit);
 }
 
 fn Ok(r:json)->bool{return Json.AsBool(Json.Get(r,"ok"));}
@@ -81,15 +161,11 @@ fn WriteWindows(path:string,data:bytes)->bool{
     const written=Ok(Sys.FsWriteByteBufAtomic(stage,data));
     const check=Read(stage,33554432);
     if(!check.ok||(written&&check.data!=data)||(!written&&check.data!=token)){return false;}
-    const caps=FileSystem.caps();var had=false;
-    for i in 0..caps.Len(){if(caps.Get(i)=="delete"){had=true;}}
-    if(!had){FileSystem.grant("delete");}
-    const published=written&&Ok(FileSystem.rename_new_atomic_result(stage,path));
+    const published=written&&Managed.RenameNew(stage,path);
     if(!published){
         const own=Read(stage,33554432);
-        if(own.ok&&own.data==check.data){Sys.FsRemove(stage);}
+        if(own.ok&&own.data==check.data){Managed.Remove(stage);}
     }
-    if(!had){FileSystem.revoke("delete");}
     return published;
 }
 pub fn WriteNew(path:string,data:bytes)->bool{

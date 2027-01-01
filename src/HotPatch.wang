@@ -1,0 +1,132 @@
+// A publisher owns this cache. Recycled pages never expose their live
+// pixel buffers, verified PNG bytes or encoder state to a caller.
+import Binary;
+import Image;
+import "./HotPack.wang" as Pack;
+import "./HotSheet.wang" as Sheet;
+
+pub class Canvas {
+    Owner:string; Shape:string; Width:int32; Height:int32;
+    Key:string; Hash:string; BytesUsed:int32; Last:int64; Encoded:int32; Reused:int32; Rgba:bytes; Dirty:bytes;
+    Sources:[string]; private Compressed:bytes;private Codec:[Image.PngAtlas];
+    pub fn Snapshot()->bytes{
+        if(self.Codec.Len()!=0){return self.Codec[0].Snapshot();}
+        return self.Compressed.Slice(0,self.Compressed.Len());
+    }
+    // Check the physical crop, including transparent RGB. Redrawing the
+    // first/last source row also changes the outward extrusion and corners.
+    pub fn Paint(index:int32,pixels:Pack.Pixels,stride:int32,at:Pack.Placement,t:Pack.Tile)->int32{
+        if(self.Key==""){
+            if(self.Rgba.Len()==0){self.Rgba=Bytes.New(self.Width*self.Height*4);}
+            if(!pixels.Blit(self.Rgba,self.Width,stride,at,t)){return -1;}
+            return 1;
+        }
+        // A later tile can still fail to decode. In that case the previous
+        // verified PNG remains usable. Empty signatures and the dirty map
+        // force a repaint before the next patch commits.
+        self.Sources[index]="";
+        const n=t.Width*4;const a=Bytes.New(n);const b=Bytes.New(n);
+        const top=at.Top+t.PadY;var run= -1;var changed=0;
+        for y in 0..t.Height{
+            if(!Binary.copy(a,0,pixels.Rgba,((t.Y+y)*stride+t.X)*4,n)||
+               !Binary.copy(b,0,self.Rgba,((top+y)*self.Width+at.Left+t.PadX)*4,n)){return -1;}
+            if(a!=b){
+                if(run<0){run=y;}
+                self.Dirty[top+y]=1;changed=1;
+                if(y==0){for pad in 0..t.PadY{self.Dirty[at.Top+pad]=1;}}
+                if(y==t.Height-1){for pad in 0..t.PadY{self.Dirty[top+t.Height+pad]=1;}}
+            }else if(run>=0){
+                if(!pixels.BlitRows(self.Rgba,self.Width,stride,at,t,run,y)){return -1;}
+                run= -1;
+            }
+        }
+        if(run>=0&&!pixels.BlitRows(self.Rgba,self.Width,stride,at,t,run,t.Height)){return -1;}
+        return changed;
+    }
+    pub fn DirtyPixels()->bool{
+        for y in 0..self.Height{if(self.Dirty[y]!=0){return true;}}
+        return false;
+    }
+    pub fn Encode()->Sheet.Pixels{
+        if(self.Width*self.Height>=262144){
+            if(self.Codec.Len()==0){
+                self.Codec.Push(Image.NewPngAtlasRgba8(self.Width,self.Height,67108864,33554432,16000000000));
+            }
+            const state=self.Codec[0];
+            if(self.Key==""){
+                const first=state.Encode(self.Rgba);
+                self.Encoded=first.EncodedRows;self.Reused=first.ReusedRows;
+                return new Sheet.Pixels{Ok:first.Ok,Data:first.Data,Width:first.Width,Height:first.Height,Error:first.Error};
+            }
+            const update=state.Update(self.Rgba,self.Dirty);
+            self.Encoded=update.EncodedRows;self.Reused=update.ReusedRows;
+            return new Sheet.Pixels{Ok:update.Ok,Data:update.Data,Width:update.Width,Height:update.Height,Error:update.Error};
+        }
+        self.Encoded=self.Height;self.Reused=0;
+        const png=Sheet.Encode(self.Rgba,self.Width,self.Height);
+        if(!png.Ok){return png;}
+        const error=Sheet.Verify(png.Data,self.Rgba,self.Width,self.Height);
+        if(error!=""){return new Sheet.Pixels{Ok:false,Data:b"",Width:0,Height:0,Error:error};}
+        self.Compressed=png.Data.Slice(0,png.Data.Len());
+        return png;
+    }
+    pub fn Accept(key:string,hash:string,size:int32,sources:[string]){
+        self.Key=key.AsBytes().AsString();self.Hash=hash.AsBytes().AsString();
+        self.Sources=[];
+        for i in 0..sources.Len(){self.Sources.Push(sources[i].AsBytes().AsString());}
+        self.BytesUsed=size;self.Dirty=Bytes.New(self.Height);
+    }
+}
+// LRU across projects in this publisher. One full 8192 square or up to
+// 32 smaller pages. The wire bytes have a separate 32 MiB aggregate cap.
+fn Blank()->Canvas{
+    return new Canvas{Owner:"",Shape:"",Width:0,Height:0,Key:"",Hash:"",BytesUsed:0,Last:0,Encoded:0,Reused:0,
+        Rgba:b"",Dirty:b"",Sources:[],Compressed:b"",Codec:[]};
+}
+pub class Book {
+    Entries:[Canvas];private Area:int64;private Tick:int64;
+    fn Drop(i:int32){
+        self.Area-=self.Entries[i].Width*self.Entries[i].Height;
+        self.Entries[i]=Blank();
+    }
+    fn Evict()->int32{
+        var oldest= -1;
+        for i in 0..self.Entries.Len(){
+            const entry=self.Entries[i];
+            if(entry.Last!=0&&(oldest<0||entry.Last<self.Entries[oldest].Last)){oldest=i;}
+        }
+        self.Drop(oldest);return oldest;
+    }
+    pub fn Open(owner:string,shape:string,width:int32,height:int32)->int32{
+        self.Tick+=1;var slot= -1;
+        for i in 0..self.Entries.Len(){
+            const entry=self.Entries[i];
+            if(entry.Last==0){slot=i;continue;}
+            if(entry.Owner!=owner){continue;}
+            if(entry.Shape==shape){entry.Last=self.Tick;return i;}
+            self.Drop(i);slot=i;break;
+        }
+        while(self.Area+width*height>67108864){slot=self.Evict();}
+        if(slot<0&&self.Entries.Len()>=32){slot=self.Evict();}
+        const page=Blank();page.Owner=owner.AsBytes().AsString();page.Shape=shape.AsBytes().AsString();
+        page.Width=width;page.Height=height;page.Last=self.Tick;page.Dirty=Bytes.New(height);
+        if(slot<0){slot=self.Entries.Len();self.Entries.Push(page);}
+        else{self.Entries[slot]=page;}
+        self.Area+=width*height;return slot;
+    }
+    fn Bytes()->int64{
+        var total:int64=0;
+        for i in 0..self.Entries.Len(){total+=self.Entries[i].BytesUsed;}
+        return total;
+    }
+    pub fn Limit(){while(self.Bytes()>33554432){self.Evict();}}
+    pub fn Memory()->int64{
+        var estimate:int64=self.Area*4+self.Bytes();
+        for i in 0..self.Entries.Len(){
+            const p=self.Entries[i];
+            if(p.Last!=0){estimate+=4096+p.Height*128+(p.Height/128)*p.Width*4+p.Sources.Len()*128;}
+        }
+        return estimate;
+    }
+}
+pub fn New()->Book{return new Book{Entries:[],Area:0,Tick:0};}

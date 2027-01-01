@@ -127,7 +127,7 @@ fn EqualImagesKeepIndependentRegions(){
     Assert(a.X!=b.X||a.Y!=b.Y);
     Paint(d+"/b.png",4,3,79);
     const change=Atlas.BuildPacked(src,m,512);AssertEq(change.Error,"");
-    AssertEq(Atlas.PackedSourceDecodes(),before+3);AssertEq(Atlas.Text(change,"Equal"),text);
+    AssertEq(Atlas.PackedSourceDecodes(),before+2);AssertEq(Atlas.Text(change,"Equal"),text);
     const page=change.Pages[0];
     const decoded=Image.DecodePngRgba8(page.Data,page.Width*page.Height,65536,2000000);
     Assert(decoded.Ok);Verify(decoded.Data,page.Width,a,0,4,77);Verify(decoded.Data,page.Width,b,0,4,79);
@@ -168,4 +168,56 @@ fn ThinLargeEdgesDoNotAllocateSquarePages(){
     AssertEq(crossed.Add(0,0,0,8000,1,"H","h.png"),"");
     AssertEq(crossed.Add(1,0,0,1,8000,"V","v.png"),"");
     const layout=crossed.Arrange();AssertEq(layout.Sheets.Len(),2);AssertEq(layout.Area,80040);
+}
+@Test
+fn CroppedEditsOnlyPaintAffectedRows(){
+    const d=FileSystem.temp_dir("hot-patch-crop");const src=d+"/Rig.spx";const file=d+"/a.png";
+    const m=P.NewSample();m.Slots.Push(Slot("Wing","a.png"));m.Atlas.Push(Frame("Wing",90));
+    const pixels=Bytes.New(4*3*4);const cache=Atlas.NewStore();
+    for step in 0..4{
+        // x=0 is not sampled. The second edit touches both crop corners
+        // but leaves the middle row intact. Last, move the crop itself.
+        if(step==1){pixels[0]=42;}
+        if(step==2){pixels[4]=81;pixels[40]=92;}
+        if(step==3){m.Atlas[0].X=0;}
+        const png=Image.EncodePngRgba8(pixels,4,3,12,1024);Assert(png.Ok);Save(file,png.Data);
+        const result=cache.BuildPacked(src,m,512);AssertEq(result.Error,"");
+        if(step==1){
+            AssertEq(cache.PackedSourceDecodes(),2);AssertEq(cache.PackedReuses(),1);
+            AssertEq(cache.PackedTileBlits(),1);AssertEq(cache.PackedPagePatches(),0);
+        }
+        if(step==2){
+            AssertEq(cache.PackedTileBlits(),2);AssertEq(cache.PackedPagePatches(),1);
+            const p=Image.DecodePngRgba8(result.Pages[0].Data,42,1024,2000000);
+            Assert(p.Ok);AssertEq(p.Width,6);AssertEq(p.Height,7);
+            for x in 0..6{
+                AssertEq(p.Data[(3*6+x)*4],0);
+                for y in 0..3{
+                    if(x<3){AssertEq(p.Data[(y*6+x)*4],81);}
+                    else{AssertEq(p.Data[((y+4)*6+x)*4],92);}
+                }
+            }
+        }
+        if(step==3){
+            AssertEq(cache.PackedPagePatches(),1);
+            const independent=Atlas.NewStore().BuildPacked(src,m,512);AssertEq(independent.Error,"");
+            AssertEq(result.Pages[0].Data,independent.Pages[0].Data);
+        }
+    }
+    Clean(d);
+}
+
+@Test
+fn WorkerStoresEvictTheLeastRecentlyUsedPage(){
+    const d=FileSystem.temp_dir("hot-patch-owners");Paint(d+"/a.png",1,1,181);
+    const m=P.NewSample();m.Slots.Push(Slot("Body","a.png"));
+    const store=Atlas.NewStore();const other=Atlas.NewStore();
+    for i in 0..32{AssertEq(store.BuildPacked(d+"/"+ToString(i)+".spx",m,512).Error,"");}
+    AssertEq(store.PackedSourceDecodes(),32);AssertEq(other.Memory(),0);
+    const occupied=store.Memory();
+    for i in [0,32,0,1]{AssertEq(store.BuildPacked(d+"/"+ToString(i)+".spx",m,512).Error,"");}
+    AssertEq(store.Memory(),occupied);AssertEq(store.PackedReuses(),2);AssertEq(store.PackedSourceDecodes(),34);
+    AssertEq(other.BuildPacked(d+"/0.spx",m,512).Error,"");AssertEq(other.PackedSourceDecodes(),1);
+    other.Reset();AssertEq(other.Memory(),0);AssertEq(store.Memory(),occupied);
+    Clean(d);
 }

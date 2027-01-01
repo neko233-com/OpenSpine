@@ -22,6 +22,8 @@ sh tools/OpenProjects.sh openspine Art/Hero.spx Art/Pet.spx
 
 **Pack** combines referenced images into [texture pages](docs/AtlasPack.md). Pick a maximum edge of 512, 1024, 2048, 4096 or 8192 pixels. Packed mode defaults to 2048 and trims pages to fit. A full 4096² RGBA8 surface takes 64 MiB. An 8192² surface takes 256 MiB. Start with 1024 or 2048 on mobile and compare draw runs, texture switches and decoded bytes.
 
+The editor and `watch-exports` pack in the background. With a stable layout they redraw changed regions and their padded edges. In the [illustration benchmark](docs/HotArtProbe.md), replacing a 252×252 tile on an 8192² page reused 7936 rows at both ends. [A second project](docs/VerifyAsync.md) refreshed in BlackEngine during the first project's initial pack.
+
 To start from layered artwork, run `openspine import-psd-linked Art/Kite.psd Art/Kite 64` and open `Art/Kite/Project.spx` or run `openspine watch-exports 200 Art/Kite/Project.spx`. For layers with stable IDs, the watcher adds new attachments and follows moves and resizes across skins. It keeps bones, topology, weights, deformations and animation. Deleting a layer turns its PNG transparent so restoring the same ID recovers the binding. [Atlas benchmarks](docs/AtlasPack.md) cover first publication and bone-only edits at 4096 and 8192. See [linking an existing rig](docs/PsdSync.md) and the [two-project PSD test](docs/VerifyPsd.md).
 
 In **Export**, enable **Export on save** and **Atlas + PNGs**. Choose JSON, binary or both for each target. Enable **Preview edits** to publish unsaved bone and animation edits after a 350 ms pause. Save the SPX separately.

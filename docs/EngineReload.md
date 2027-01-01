@@ -2,6 +2,12 @@
 
 [Watcher.wang](../tools/HotReload/Watcher.wang) 将编辑器的[提交标志](HotPublish.md)接入 BlackEngine-Spine2D 的 `Rig`。每份订阅独立持有动画时间、解析后的骨架和当前的绘制表面。它能直接读取 Spine 4.3 JSON 和便携 `.bytes`。命令行消费者 `relay` 输出几何数据，可选的 `relay-window` 在一个原生窗口中分格显示引擎实时生成的网格。
 
+## 局部更新大页
+
+[联调适配器](../tools/HotReload/Watcher.wang)对 262,144 像素及以上的页启用独立的 WangImage 行缓存。收到完整标准 PNG 后仍校验文件摘要，再用已验证的行恢复像素。压缩块相同且预测上下文相同才可复用。普通编码按需完整解码，所有页与最终提交文件一致后才切换显示。用 `OPENSPINE_PACK_TRACE=1` 运行 relay 时可看 `decodedRows`、`reusedRows` 和 `pollUs`。见[多工程验收](VerifyAsync.md)。
+
+桌面读取端的历史行保留额外的压缩数据和 RGBA 副本。8192 方页仅这一份像素缓存就占 256 MiB，还需活跃纹理和更新期间的临时像素。移动设备请按实际内存和最大纹理尺寸选择更小的页，内存敏感的单次读取可直接使用无状态解码。
+
 ## 准备
 
 从 OpenSpine 根目录运行，先按[开发手册](AgentGuide.md)配置锁定的 Wang 1.1.0。在相邻目录准备本地 [BlackEngine-Spine2D](https://github.com/neko233-com/BlackEngine-Spine2D/tree/c7a615770033ba399fb0d237142d44730ad70a6d) 仓库，包含所链接提交即可。构建不联网，不切换外部仓库的分支。脚本按提交读取源文件，在临时目录将旧版 Wang 模块别名改为新编译器接受的大小写，结束后清除临时目录。只保留指定目录里的消费者。

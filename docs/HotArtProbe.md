@@ -1,0 +1,69 @@
+# 用角色原画测整页发布和局部换图
+
+[原生探针](../tests/HotArtProbe.wang)使用仓库里的四张公开素材，分别为[月狐](../examples/Atelier/Fox.png)、[星龙](../examples/Atelier/Wyrm.png)、[暮星立绘](../examples/Vesper/Portrait.png)和[暮星拆件图集](../examples/Vesper/Field.png)。四张大图和一张小图共同填充一页。测试只使用这些文件的临时副本。
+
+## 复现
+
+从仓库根目录使用[已核验的 Wang 和依赖锁](AgentGuide.md)。下面的命令在 macOS 上为一轮创建新的私有目录。测 4096 时修改 `edge` 后重新运行整段。
+
+```sh
+(
+  set -eu
+  export CWANG=0
+  edge=8192
+  mkdir -p build
+  work=$(mktemp -d "$PWD/build/art-probe.XXXXXXXX")
+  trap 'rm -r -- "$work"' EXIT
+  wang build tests/HotArtProbe.wang -o "$work/probe"
+  mkdir -m 700 "$work/art"
+  cp examples/Atelier/Fox.png examples/Atelier/Wyrm.png \
+     examples/Vesper/Portrait.png examples/Vesper/Field.png "$work/art/"
+  (
+    cd "$work/art"
+    export PATH=/nonexistent
+    "$work/probe/openspine" "$edge" seed
+    /usr/bin/time -l "$work/probe/openspine" "$edge" bench
+  )
+)
+```
+
+`seed` 在透明画布中央按整数倍率复制原始 RGBA 像素，不做插值。月狐与星龙原图均为 1536×1024，暮星立绘为 1024×1536，拆件图集为 656×656。4096 档前三张用原始分辨率，拆件图放大 2 倍。8192 档前三张放大 2 倍，拆件图放大 6 倍。这样可以保留实绘纹理、透明边缘以及透明像素的 RGB。页尺寸包含透明留白和挤出边，不能按同等数量的独立原画采样点理解。
+
+四张大图在两档的单张大小分别为 2044×1916 和 4092×3964。最下一行另放 252×252 的 `Patch.png`，从月狐中央截取。局部改图时，将它替换为星龙的同尺寸中央区域。含两圈挤出边的改动范围为 256×256，在 8192 页上占约 0.098%。
+
+## 读数与联调
+
+`bench` 只运行一次，依次在同一进程调用三次 `Hot.Now`。输出时间为微秒，分别对应 `coldUs` 首次发布、`patchUs` 替换一张小图后的发布和 `boneUs` 移动一根骨骼后的发布。素材准备、输入文件替换、修改 SPX 和最终独立校验均在这三个计时区间之外。查看[发布回执](HotPublish.md)区分重算与写入。
+
+- 首次生成 `Packed.atlas`、一张方页、JSON、bytes 和热重载记录。
+- 小图变更只需更新页文件及热重载记录，骨架和图集文本写入次数均为零。
+- 骨骼变更应写两份骨架和热重载记录，页文件写入次数为零。检查 `packedSourceDecodes` 和 `packedPageEncodes` 可以发现重复解码和编码。
+- 最后独立读回图集文本、方页及五张输入，按图集区域逐行核对全部 RGBA 字节和两像素挤出边，包括四个角。`/usr/bin/time -l` 的进程耗时和峰值 RSS 包含这次额外校验。
+
+若要在其他进程进行[多工程联调](EngineReload.md)，保留 `seed` 步骤并省略 `bench`。在同一工作目录观察 `Rig.spx`，从引擎订阅 `Packed` 的 `Flap`。首发就绪后调用一次 `probe 8192 change`，等待引擎看到新版本，再调用 `probe 8192 verify`。这里的 `probe` 代指上面构建出的可执行文件。两次调用使用与 `seed` 相同的边长。`change` 检查 `HotArt.seed` 中的边长和两个 PNG 的摘要，不接受已被改写的输入。多路订阅共享像素预算，8192 方页占满单路上限。
+
+## 同步发布实测
+
+Apple ARM64，Wang 1.1.0，`CWANG=0`，WangImage `476005db`。四张实绘原图和第五个局部区域与下方旧版对照一致。每项是一次本机读数，实际耗时受负载与 PNG 可压缩性影响。
+
+| 方页 | 首次发布 | 局部换图 | 骨骼更新 | 重编行 / 复用行 | 进程峰值 RSS |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 4096 | 5.036 秒 | 322 毫秒 | 82 毫秒 | 256 / 3840 | 663.06 MB |
+| 8192 | 9.530 秒 | 448 毫秒 | 153 毫秒 | 256 / 7936 | 1396.49 MB |
+
+两档都只解码并重绘一张变化的散图，骨骼修改时整页复用。8192 探针的进程峰值 RSS 从 3994.53 MB 降至 1396.49 MB。编码后仍要读写和校验完整 PNG。后台监视器使用常驻任务，另一次 [BlackEngine 双工程验收](VerifyAsync.md) 分开记录了合图时间与引擎采样时间。
+
+## 后台合图期间的编辑器逻辑
+
+在上面的 `seed` 步骤之后、首次发布前，可用 [EditorActivityProbe](../tests/EditorActivityProbe.wang) 替代 `bench`。用同一编译器构建，进入上述临时目录后无参数运行。探针实际调用桌面版后台监视器和 30 fps 逻辑步进，每轮休眠 5 毫秒。一次 8192 原画冷发布期间累计 1510 次监视器轮询、306 个逻辑步，轮询加逻辑处理的最大值为 102 微秒，含休眠和调度的最长轮询间隔为 9.77 毫秒。该次使用 WangImage `b3ed915` 的写入端。它不打开窗口，不包含选中贴图的界面解码、绘制、系统输入延迟或屏幕刷新率。
+
+## 优化前对照
+
+Apple ARM64，Wang 1.1.0，`CWANG=0`，OpenSpine `aeb5355` 与 WangImage `1fc3eee`。各一次原生观测，运行时 `PATH=/nonexistent`。当时的图集缓存最多容纳 8 MiB，这两组的页文件均超过限制。三次发布每次都重新解码五张输入并编码一页，即使骨骼变更没有写入页文件。
+
+| 方页 | 首次发布 | 局部换图 | 骨骼更新 | 初始 PNG | 换图后 PNG |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 4096 | 9.261 秒 | 9.702 秒 | 9.881 秒 | 11,847,003 B | 11,879,162 B |
+| 8192 | 14.104 秒 | 14.643 秒 | 16.552 秒 | 17,829,114 B | 17,862,033 B |
+
+以上读数针对本机的同步发布路径。图集内容与[稀疏边界色样](AtlasPack.md)不同。桌面输入响应、引擎收到更新的延迟和移动设备帧耗时需分别测量。

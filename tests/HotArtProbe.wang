@@ -1,0 +1,151 @@
+// Optional native performance probe. Use a private, disposable working
+// directory containing the four public OpenSpine example images. See
+// docs/HotArtProbe.md for commands and interpretation of wall-clock times.
+import Binary;
+import Image;
+import OperatingSystem;
+import "../src/ArtPng.wang" as Art;
+import "../src/AtlasImport.wang" as Atlas;
+import "../src/HotExport.wang" as Hot;
+import "../src/HotPageFile.wang" as Pages;
+import "../src/HotSheet.wang" as Sheet;
+import "../runtime/src/Project.wang" as P;
+
+fn Check(ok:bool,error:string){
+    if(!ok){Io.Println(error);Sys.OsExit(1);}
+}
+fn Original(name:string)->Sheet.Pixels{
+    const source=Pages.Read(name+".png",8388608);Assert(source.ok);
+    var png=Art.View(source.data);if(png.Len()==0){png=source.data;}
+    const art=Sheet.Decode(png,4194304);Check(art.Ok,art.Error);
+    return art;
+}
+fn Add(id:string,pixels:bytes,w:int32,h:int32)->P.RegionSlot{
+    const png=Sheet.Encode(pixels,w,h);Check(png.Ok,png.Error);
+    const file=id+".png";
+    Io.Println(file+" "+ToString(w)+"x"+ToString(h)+" bytes="+ToString(png.Data.Len()));
+    Check(png.Data.Len()<=8388608,"source PNG exceeds 8 MiB");
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufNewAtomic(file,png.Data),"ok")));
+    return new P.RegionSlot{Id:id,Name:id,AssetPath:file,BoneIndex:0,
+        X:0.0,Y:0.0,Rotation:0.0,Width:128.0,Height:128.0};
+}
+// Integer texel replication preserves the original straight RGBA samples,
+// including RGB in transparent pixels. Centre the result on a clear tile.
+fn Tile(name:string,w:int32,h:int32)->P.RegionSlot{
+    const src=Original(name);var scale=w/src.Width;if(h/src.Height<scale){scale=h/src.Height;}
+    Assert(scale>=1&&scale<=6);
+    const left=(w-scale*src.Width)/2;const top=(h-scale*src.Height)/2;
+    const rgba=Bytes.New(w*h*4);
+    if(scale==1){
+        Assert(Binary.copy_rows(rgba,(top*w+left)*4,4*w,src.Data,0,4*src.Width,4*src.Width,src.Height));
+    }else{
+        for y in 0..src.Height{
+            const offset=4*((top+y*scale)*w+left);
+            for x in 0..scale{
+                Assert(Binary.copy_rows(rgba,offset+x*4,scale*4,src.Data,y*src.Width*4,4,4,src.Width));
+            }
+            for row in 1..scale{Assert(Binary.copy(rgba,offset+row*w*4,rgba,offset,src.Width*scale*4));}
+        }
+    }
+    return Add("Tile"+name,rgba,w,h);
+}
+fn Crop(name:string)->bytes{
+    const src=Original(name);
+    const crop=Image.CropRgba8(src.Data,src.Width,src.Height,(src.Width-252)/2,(src.Height-252)/2,252,252,4194304,16777216);
+    Assert(crop.Ok);return crop.Data;
+}
+fn Stamp(edge:int32,old:bytes,next:bytes)->string{
+    const a=Crypto.Sha256Hex(Crypto.HexEncode(old));const b=Crypto.Sha256Hex(Crypto.HexEncode(next));
+    Assert(a.Len()==64&&b.Len()==64&&a!=b);
+    return "HotArtProbe/1 "+ToString(edge)+" "+a+" "+b+"\n";
+}
+fn Seed(edge:int32){
+    const model=P.NewSample();
+    for name in ["Fox","Wyrm","Portrait","Field"]{model.Slots.Push(Tile(name,edge/2-4,(edge-256)/2-4));}
+    model.Slots.Push(Add("Patch",Crop("Fox"),252,252));
+    const next=Sheet.Encode(Crop("Wyrm"),252,252);Assert(next.Ok);
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufNewAtomic("Replacement.png",next.Data),"ok")));
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteTextNewAtomic("Rig.spx",P.Encode(model)),"ok")));
+    AssertEq(Hot.Configure("Rig.spx",["packed-"+ToString(edge),"both","Packed"]).Error,"");
+    const old=Pages.Read("Patch.png",8388608);Assert(old.ok);
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteTextNewAtomic("HotArt.seed",Stamp(edge,old.data,next.Data)),"ok")));
+}
+fn Change(edge:int32,apply:bool){
+    const png=Pages.Read("Replacement.png",8388608);Assert(png.ok);
+    const file="Patch.png";
+    const old=Pages.Read(file,8388608);Assert(old.ok&&old.data!=png.data);
+    const marker=Pages.Read("HotArt.seed",256);
+    Check(marker.ok&&marker.data.AsString()==Stamp(edge,old.data,png.data),"source pair does not match the generated probe");
+    if(apply){Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufAtomic(file,png.data),"ok")));}
+}
+fn Publish(label:string,edge:int32,pages:int32,skeletons:int32){
+    const start=Time.NowUs();const r=Hot.Now("Rig.spx");const elapsed=Time.NowUs()-start;
+    Check(r.Error=="",r.Error);
+    Io.Println(label+"Us="+ToString(elapsed)+" "+r.Text);
+    const doc=Json.Parse(r.Text);
+    AssertEq(Json.AsI64(Json.Get(doc,"rgbaBytes")),edge*edge*4);
+    AssertEq(Json.AsI64(Json.Get(doc,"pages")),1);
+    AssertEq(Json.AsI64(Json.Get(doc,"sourcePngs")),5);
+    AssertEq(Json.AsI64(Json.Get(doc,"pageWrites")),pages);
+    AssertEq(Json.AsI64(Json.Get(doc,"skeletonWrites")),skeletons);
+    if(label!="cold"){AssertEq(Json.AsI64(Json.Get(doc,"atlasWrites")),0);}
+    if(label=="patch"){
+        AssertEq(Json.AsI64(Json.Get(doc,"packedSourceDecodes")),1);
+        AssertEq(Json.AsI64(Json.Get(doc,"packedTileBlits")),1);
+        AssertEq(Json.AsI64(Json.Get(doc,"packedPagePatches")),1);
+        const rows=Json.AsI64(Json.Get(doc,"packedRowEncodes"));
+        Assert(rows>0&&rows<=257);
+        AssertEq(rows+Json.AsI64(Json.Get(doc,"packedRowReuses")),edge);
+    }
+    if(label=="bone"){
+        AssertEq(Json.AsI64(Json.Get(doc,"packedSourceDecodes")),0);
+        AssertEq(Json.AsI64(Json.Get(doc,"packedPageReuses")),1);
+        AssertEq(Json.AsI64(Json.Get(doc,"packedPageEncodes")),0);
+    }
+}
+fn Verify(edge:int32){
+    const atlas=Atlas.Read("Packed.atlas");Assert(atlas.Ok);
+    AssertEq(atlas.Regions.Len(),5);AssertEq(atlas.Pages.Len(),1);
+    const png=Pages.Read("Packed.page-0.png",33554432);Assert(png.ok);
+    const page=Sheet.Decode(png.data,edge*edge);Check(page.Ok,page.Error);
+    AssertEq(page.Width,edge);AssertEq(page.Height,edge);
+    AssertEq(atlas.Pages[0].Width,edge);AssertEq(atlas.Pages[0].Height,edge);
+    const expected=["TileFox.png","TileWyrm.png","TilePortrait.png","TileField.png","Patch.png"];
+    for i in 0..atlas.Regions.Len(){
+        const r=atlas.Regions[i];AssertEq(r.PageIndex,0);AssertEq(r.Rotation,0);
+        AssertEq(r.Name,expected[i]);
+        if(r.Name=="Patch.png"){AssertEq(r.Width,252);AssertEq(r.Height,252);}
+        else{AssertEq(r.Width,edge/2-4);AssertEq(r.Height,(edge-256)/2-4);}
+        Assert(r.X>=2&&r.Y>=2&&r.X+r.Width+2<=edge&&r.Y+r.Height+2<=edge);
+        const input=Pages.Read(r.Name,8388608);Assert(input.ok);
+        const pixels=Sheet.Decode(input.data,r.Width*r.Height);Check(pixels.Ok,pixels.Error);
+        AssertEq(pixels.Width,r.Width);AssertEq(pixels.Height,r.Height);
+        // Check every source byte, the two-pixel extrusion and all four
+        // corners. Reuse row buffers so verification stays row-bounded.
+        const width=r.Width*4;const art=Bytes.New(width+16);const actual=Bytes.New(width+16);
+        for y in 0..r.Height+4{
+            var source=y-2;if(source<0){source=0;}if(source>=r.Height){source=r.Height-1;}
+            const at=((y+r.Y-2)*edge+r.X-2)*4;const row=source*width;
+            Assert(Binary.copy(art,8,pixels.Data,row,width));
+            for pad in 0..2{
+                Assert(Binary.copy(art,4*pad,pixels.Data,row,4));
+                Assert(Binary.copy(art,8+width+4*pad,pixels.Data,row+width-4,4));
+            }
+            Assert(Binary.copy(actual,0,page.Data,at,width+16));AssertEq(actual,art);
+        }
+    }
+    Io.Println("Verified five RGBA regions and two-pixel extrusion.");
+}
+fn main(){
+    const args=OperatingSystem.args();
+    Check(args.Len()==2&&(args[0]=="4096"||args[0]=="8192"),"expected 4096 or 8192 and seed|change|bench|verify");
+    var edge=4096;if(args[0]=="8192"){edge=8192;}
+    if(args[1]=="seed"){Seed(edge);return;}
+    if(args[1]=="change"){Change(edge,true);return;}
+    if(args[1]=="verify"){Verify(edge);return;}
+    Check(args[1]=="bench","expected seed|change|bench|verify");
+    Change(edge,false);Publish("cold",edge,1,2);Change(edge,true);Publish("patch",edge,1,0);
+    const rig=P.Load("Rig.spx");Assert(rig.Ok);rig.Value.Bones[1].X+=3;
+    AssertEq(P.Save(rig.Value,"Rig.spx"),"");
+    Publish("bone",edge,0,2);Verify(edge);
+}

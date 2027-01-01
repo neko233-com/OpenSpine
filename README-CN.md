@@ -18,6 +18,8 @@ sh tools/OpenProjects.sh openspine Art/Hero.spx Art/Pet.spx
 
 **Pack** 把多张散图合成一张或多张[移动端图集](docs/AtlasPack.md)。默认开启时选 2048，可选 512、1024、2048、4096 和 8192。页边长是上限，实际页面会裁到内容边缘。完整的 4096 方页需要 64 MiB RGBA8 内存，8192 方页需要 256 MiB。建议先从 1024 或 2048 开始，用引擎回执比较绘制段和纹理切换次数。
 
+桌面编辑器和 `watch-exports` 在后台合图。布局不变时，仅重绘有变化的区域和边缘。用仓库中的四张[角色原画](docs/HotArtProbe.md)制作 8192 方页，替换 252×252 贴片时，写入端和读取端均复用 7936 行。另一个工程在大页首次打包期间已完成[双格式热重载](docs/VerifyAsync.md)。
+
 从 PSD 新建工程时，运行 `openspine import-psd-linked Art/Kite.psd Art/Kite 64`。打开 `Art/Kite/Project.spx` 或运行 `openspine watch-exports 200 Art/Kite/Project.spx` 即可监听原画。带稳定 ID 的图层新增时自动创建附件，移动和缩放会同步到各皮肤，保留骨骼、网格拓扑、权重、形变和动画。删除时用透明图保留绑定，恢复相同 ID 就能沿用原动画。已有拆层工程可[补建关联](docs/PsdSync.md)。参见 [BlackEngine 双工程验收](docs/VerifyPsd.md)和 [4096、8192 图集实测](docs/AtlasPack.md)。
 
 在工具栏 **Export** 中打开 **Export on save** 和 **Atlas + PNGs**。每个目标可单独选择 **JSON**、**Binary (.bytes)** 或两者。再打开 **Preview edits**，编辑停下 350 毫秒后，当前窗口会发布尚未保存的骨骼和动画改动。SPX 仍由你保存。

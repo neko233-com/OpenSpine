@@ -3,10 +3,11 @@
 import FileSystem;
 import Image;
 import Binary;
+import "./HotPageFile.wang" as Sheets;
 import "./ArtPng.wang" as Art;
 import "./HotConfig.wang" as Config;
 import "./HotPack.wang" as Pack;
-import "./HotSheet.wang" as Sheet;
+import "./HotPatch.wang" as Patch;
 import "../runtime/src/Project.wang" as P;
 pub class Page { Data:bytes; Path:string; Hash:string; Width:int32; Height:int32; Regions:string; }
 pub class Bundle {
@@ -125,67 +126,6 @@ fn Region(m:P.Model,id:string,p:Page,dx:int32,dy:int32)->string{
     }
     return row;
 }
-// Cache only validated digests, never pixels or a path-based assumption.
-// All callers serialize publications on the same Wang loop.
-var checkedPages:[string]=[];
-var nextCheck:int32=0;
-fn Validate(raw:bytes,hash:string,w:int64,h:int64)->string{
-    const key=hash+"/"+ToString(w)+"/"+ToString(h);
-    for i in 0..checkedPages.Len(){if(checkedPages[i]==key){return "";}}
-    var view=Art.View(raw);if(view.Len()==0){view=raw;}
-    const tex=Image.DecodePngRgba8(view,w*h,8388608,2000000000);
-    if(!tex.Ok||tex.Width!=w||tex.Height!=h||tex.Data.Len()!=w*h*4){
-        return "invalid static RGBA8 PNG: "+tex.Error;
-    }
-    if(checkedPages.Len()<128){checkedPages.Push(key);}
-    else{checkedPages[nextCheck]=key;nextCheck=(nextCheck+1)%128;}
-    return "";
-}
-pub fn Build(owner:string,model:P.Model)->Bundle{
-    return Load(owner,model,Pack.New(0));
-}
-fn Load(owner:string,model:P.Model,grid:Pack.Grid)->Bundle{
-    var limit=32;var maxEdge=4096;var maxPixels=4194304;var totalPixels=16777216;
-    if(grid.Edge!=0){limit=256;maxEdge=8192;maxPixels=67108864;totalPixels=67108864;}
-    const files=ListPaths(owner,model,limit);if(files.Error!=""){return Reject(files.Error);}
-    const bundle=new Bundle{Error:"",Pages:[],Aliases:[]};
-    var pixels:int64=0;var encoded:int64=0;
-    var content:Map<string,int32> = Map.New();
-    for i in 0..files.Files.Len(){
-        const file=files.Files[i];
-        // Hash the bounded file reader's original carrier. Identical packed
-        // inputs can share one immutable buffer without changing tile order.
-        const read=Sys.FsReadHexLimitedLarge(file,8388608);
-        if(!Json.AsBool(Json.Get(read,"ok"))){return Reject("missing or unreadable PNG: "+file);}
-        const hex=Json.AsString(Json.Get(read,"value"));
-        if(hex.Len()<114){return Reject("missing or unreadable PNG: "+file);}
-        encoded+=hex.Len()/2;
-        if(encoded>33554432){return Reject("atlas aggregate budget exceeded");}
-        const hash=Crypto.Sha256Hex(hex);if(hash.Len()!=64){return Reject("PNG digest unavailable");}
-        var raw=b"";
-        if(grid.Edge!=0&&content.Has(hash)){
-            raw=bundle.Pages[content.Get(hash)].Data;
-        }else{
-            raw=Crypto.HexDecodeBytes(hex);
-            if(grid.Edge!=0){content.Set(hash,i);}
-        }
-        if(raw.Len()*2!=hex.Len()){return Reject("invalid PNG data: "+file);}
-        const w=Binary.read_be(raw,16,4);const h=Binary.read_be(raw,20,4);
-        if(w<1||h<1||w>maxEdge||h>maxEdge||w*h>maxPixels){return Reject("atlas PNG dimensions out of range: "+file);}
-        pixels+=w*h;if(pixels>totalPixels){return Reject("atlas aggregate budget exceeded");}
-        // Packed sources are decoded once at rasterization. A memo hit
-        // requires an exact content digest of previously decoded input.
-        if(grid.Edge==0){
-            const error=Validate(raw,hash,w,h);
-            if(error!=""){return Reject(file+": "+error);}
-        }
-        bundle.Pages.Push(new Page{Path:file.AsBytes().AsString(),Data:raw,Hash:hash,
-            Width:w as int32,Height:h as int32,Regions:""});
-    }
-    const problem=bundle.Bind(model,Prefix(Config.Normalize(owner)),grid);
-    if(problem!=""){return Reject(problem);}
-    return bundle;
-}
 pub fn Text(bundle:Bundle,stem:string)->string{
     if(bundle.Error!=""||bundle.Pages.Len()==0){return "";}
     const parts=stem.Split("/");const leaf=parts[parts.Len()-1];
@@ -201,106 +141,178 @@ pub fn Text(bundle:Bundle,stem:string)->string{
     return out;
 }
 
-// Same serial loop as Validate. Keep at most 32 verified PNGs and 8 MiB
-// across projects. No source images, names or decoded pixels survive here.
-class CacheEntry { Key:string; Hash:string; Data:bytes; }
-var cache:[CacheEntry]=[];
-var cacheSize:int32=0;
-var oldest:int32=0;
-var entries:int32=0;
-var hits:int64=0;
-var decodes:int64=0;
-pub fn PackedReuses()->int64{return hits;}
-pub fn PackedSourceDecodes()->int64{return decodes;}
-fn Reuse(key:string)->int32{
-    for i in 0..cache.Len(){
-        const entry=cache[i];
-        if(entry.Key==key){hits+=1;return i;}
+// Each worker owns one cache. Only synchronous callers use SharedStore.
+pub class SourceLease {
+    Handle:int64;
+    pub fn Release()->bool{
+        if(self.Handle<0){return true;}
+        const id=self.Handle;self.Handle= -1;
+        return Json.AsBool(Json.Get(Sys.FsUnlock(id),"ok"));
     }
-    return -1;
 }
-fn Remember(key:string,hash:string,png:bytes){
-    if(png.Len()>8388608){return;}
-    while(entries>=32||cacheSize+png.Len()>8388608){
-        const entry=cache[oldest];cacheSize-=entry.Data.Len();
-        entry.Data=b"";entry.Key="";entry.Hash="";oldest=(oldest+1)%32;entries-=1;
+pub class Store {
+    private Checked:[string];private Next:int32;private Book:Patch.Book;
+    private Hits:int64;private Decodes:int64;private Patches:int64;
+    private Blits:int64;private Encoded:int64;private Reused:int64;
+    pub fn PackedReuses()->int64{return self.Hits;}
+    pub fn PackedSourceDecodes()->int64{return self.Decodes;}
+    pub fn PackedPagePatches()->int64{return self.Patches;}
+    pub fn PackedTileBlits()->int64{return self.Blits;}
+    pub fn PackedRowEncodes()->int64{return self.Encoded;}
+    pub fn PackedRowReuses()->int64{return self.Reused;}
+    pub fn Memory()->int64{return self.Book.Memory()+self.Checked.Len()*192;}
+    pub fn Reset(){self.Checked=[];self.Next=0;self.Book=Patch.New();}
+    fn Validate(raw:bytes,hash:string,w:int64,h:int64)->string{
+        const key=hash+"/"+ToString(w)+"/"+ToString(h);
+        for i in 0..self.Checked.Len(){if(self.Checked[i]==key){return "";}}
+        var view=Art.View(raw);if(view.Len()==0){view=raw;}
+        const tex=Image.DecodePngRgba8(view,w*h,8388608,2000000000);
+        if(!tex.Ok||tex.Width!=w||tex.Height!=h||tex.Data.Len()!=w*h*4){
+            return "invalid static RGBA8 PNG: "+tex.Error;
+        }
+        if(self.Checked.Len()<128){self.Checked.Push(key);}
+        else{self.Checked[self.Next]=key;self.Next=(self.Next+1)%128;}
+        return "";
     }
-    const saved=new CacheEntry{Key:key.AsBytes().AsString(),Hash:hash.AsBytes().AsString(),Data:png.Slice(0,png.Len())};
-    const index=(oldest+entries)%32;
-    if(index==cache.Len()){cache.Push(saved);}else{cache[index]=saved;}
-    cacheSize+=png.Len();entries+=1;
-}
-pub fn BuildPacked(owner:string,model:P.Model,edge:int32)->Bundle{
-    if(edge!=512&&edge!=1024&&edge!=2048&&edge!=4096&&edge!=8192){return Reject("invalid packed atlas edge");}
-    const grid=Pack.New(edge);const raw=Load(owner,model,grid);
-    if(raw.Error!=""||raw.Pages.Len()==0){return raw;}
-    const layout=grid.Arrange();
-    if(layout.Sheets.Len()==0){return Reject("packed atlas exceeds page or pixel budget");}
-    const out=new Bundle{Error:"",Pages:[],Aliases:raw.Aliases};
-    // Redirect only the pixel source after placement. The same bytes at
-    // different paths still have independent stable regions and names.
-    var textures:[Pack.Pixels]=[];var first:Map<string,int32> = Map.New();
-    for i in 0..raw.Pages.Len(){
-        const src=raw.Pages[i];
-        if(first.Has(src.Hash)){src.Data=b"";}else{first.Set(src.Hash,i);}
-        textures.Push(new Pack.Pixels{Rgba:b"",Remaining:0});
+    pub fn Build(owner:string,model:P.Model)->Bundle{
+        return self.Load(owner,model,Pack.New(0));
     }
-    for i in 0..grid.Tiles.Len(){
-        const tile=grid.Tiles[i];
-        tile.Source=first.Get(raw.Pages[tile.Source].Hash);
-        textures[tile.Source].Remaining+=1;
-    }
-    var size:int64=0;
-    for i in 0..layout.Sheets.Len(){
-        const sheet=layout.Sheets[i];var rows="";
-        var signature=ToString(sheet.Width)+"/"+ToString(sheet.Height);
-        for j in 0..sheet.Places.Len(){
-            const at=sheet.Places[j];const tile=grid.Tiles[at.TileIndex];const src=raw.Pages[tile.Source];
-            const dx=at.Left+tile.PadX-tile.X;const dy=at.Top+tile.PadY-tile.Y;
-            for n in 0..tile.Names.Len(){
-                const label=tile.Names[n];rows+=label.Name+"\n"+Region(model,label.Id,src,dx,dy);
+    fn Load(owner:string,model:P.Model,grid:Pack.Grid)->Bundle{
+        var limit=32;var maxEdge=4096;var maxPixels=4194304;var totalPixels=16777216;
+        if(grid.Edge!=0){limit=256;maxEdge=8192;maxPixels=67108864;totalPixels=67108864;}
+        const files=ListPaths(owner,model,limit);if(files.Error!=""){return Reject(files.Error);}
+        const bundle=new Bundle{Error:"",Pages:[],Aliases:[]};
+        var pixels:int64=0;var encoded:int64=0;
+        var content:Map<string,int32> = Map.New();
+        for i in 0..files.Files.Len(){
+            const file=files.Files[i];
+            const read=Sheets.Read(file,8388608);
+            if(!read.ok||read.data.Len()<57){return Reject("missing or unreadable PNG: "+file);}
+            encoded+=read.data.Len();
+            if(encoded>33554432){return Reject("atlas aggregate budget exceeded");}
+            const hash=Sheets.Digest(read.data);if(hash.Len()!=64){return Reject("PNG digest unavailable");}
+            var raw=read.data;
+            if(grid.Edge!=0){
+                if(content.Has(hash)){raw=bundle.Pages[content.Get(hash)].Data;}
+                else{content.Set(hash,i);}
             }
-            signature+="\n"+src.Hash+"/"+ToString(tile.X)+"/"+ToString(tile.Y)+"/"+ToString(tile.Width)+"/"+ToString(tile.Height)
-                +"/"+ToString(tile.PadX)+"/"+ToString(at.Left)+"/"+ToString(at.Top)+"/"+ToString(tile.PadY);
-        }
-        const key=Crypto.Sha256(signature);if(key.Len()!=64){return Reject("sheet digest unavailable");}
-        const cached=Reuse(key);var data=b"";var hash="";var canvas=b"";
-        if(cached>=0){
-            const hit=cache[cached];
-            data=hit.Data.Slice(0,hit.Data.Len());hash=hit.Hash.AsBytes().AsString();
-        }
-        for j in 0..sheet.Places.Len(){
-            const at=sheet.Places[j];const tile=grid.Tiles[at.TileIndex];const src=raw.Pages[tile.Source];
-            const pixels=textures[tile.Source];
-            if(cached<0){
-                if(pixels.Rgba.Len()==0){
-                    if(!pixels.Load(src.Data,src.Width,src.Height)){return Reject("invalid static RGBA8 PNG: "+src.Path);}
-                    decodes+=1;src.Data=b"";
-                }
-                // A source covering the entire unpadded page is already
-                // the desired canvas. Keep the same encode and pixel check.
-                if(sheet.Places.Len()==1&&tile.Width==src.Width&&tile.Height==src.Height&&
-                   tile.Width==sheet.Width&&tile.Height==sheet.Height){
-                    canvas=pixels.Rgba;
-                }else{
-                    if(canvas.Len()==0){canvas=Bytes.New(sheet.Width*sheet.Height*4);}
-                    if(!pixels.Blit(canvas,sheet.Width,src.Width,at,tile)){return Reject("invalid atlas placement");}
-                }
+            const w=Binary.read_be(raw,16,4);const h=Binary.read_be(raw,20,4);
+            if(w<1||h<1||w>maxEdge||h>maxEdge||w*h>maxPixels){return Reject("atlas PNG dimensions out of range: "+file);}
+            pixels+=w*h;if(pixels>totalPixels){return Reject("atlas aggregate budget exceeded");}
+            // Packed sources are decoded once at rasterization. A memo hit
+            // requires an exact content digest of previously decoded input.
+            if(grid.Edge==0){
+                const error=self.Validate(raw,hash,w,h);
+                if(error!=""){return Reject(file+": "+error);}
             }
-            pixels.Remaining-=1;
-            if(pixels.Remaining==0){pixels.Rgba=b"";src.Data=b"";}
+            bundle.Pages.Push(new Page{Path:file.AsBytes().AsString(),Data:raw,Hash:hash,
+                Width:w as int32,Height:h as int32,Regions:""});
         }
-        if(cached<0){
-            const png=Sheet.Encode(canvas,sheet.Width,sheet.Height);
-            if(!png.Ok){return Reject("packed PNG encode failed: "+png.Error);}
-            const issue=Sheet.Verify(png.Data,canvas,sheet.Width,sheet.Height);
-            if(issue!=""){return Reject("packed PNG verification failed: "+issue);}
-            canvas=b"";data=png.Data;
-            hash=Crypto.Sha256Hex(Crypto.HexEncode(data));if(hash.Len()!=64){return Reject("packed PNG digest unavailable");}
-            Remember(key,hash,data);
-        }
-        size+=data.Len();if(size>33554432){return Reject("packed PNG aggregate budget exceeded");}
-        out.Pages.Push(new Page{Path:"",Hash:hash,Data:data,Width:sheet.Width,Height:sheet.Height,Regions:rows});
+        const problem=bundle.Bind(model,Prefix(Config.Normalize(owner)),grid);
+        if(problem!=""){return Reject(problem);}
+        return bundle;
     }
-    return out;
+    pub fn BuildPacked(owner:string,model:P.Model,edge:int32)->Bundle{
+        if(edge!=512&&edge!=1024&&edge!=2048&&edge!=4096&&edge!=8192){return Reject("invalid packed atlas edge");}
+        const lease=new SourceLease{Handle: -1};
+        return self.PackSnapshot(owner,model,edge,lease);
+    }
+    pub fn PackSnapshot(owner:string,model:P.Model,edge:int32,lease:SourceLease)->Bundle{
+        if(!Config.ValidPack(edge)||edge==0){return Reject("invalid packed atlas edge");}
+        const grid=Pack.New(edge);const raw=self.Load(owner,model,grid);
+        // All input bytes are now private. Do not hold the linked SPX
+        // writer's lock through PNG decoding, encoding or verification.
+        if(!lease.Release()){return Reject("PSD snapshot unlock failed");}
+        if(raw.Error!=""||raw.Pages.Len()==0){return raw;}
+        const layout=grid.Arrange();
+        if(layout.Sheets.Len()==0){return Reject("packed atlas exceeds page or pixel budget");}
+        const out=new Bundle{Error:"",Pages:[],Aliases:raw.Aliases};
+        // Redirect only the pixel source after placement. The same bytes at
+        // different paths still have independent stable regions and names.
+        var textures:[Pack.Pixels]=[];var first:Map<string,int32> = Map.New();
+        for i in 0..raw.Pages.Len(){
+            const src=raw.Pages[i];
+            if(first.Has(src.Hash)){src.Data=b"";}else{first.Set(src.Hash,i);}
+            textures.Push(new Pack.Pixels{Rgba:b"",Remaining:0});
+        }
+        for i in 0..grid.Tiles.Len(){
+            const tile=grid.Tiles[i];
+            tile.Source=first.Get(raw.Pages[tile.Source].Hash);
+            textures[tile.Source].Remaining+=1;
+        }
+        var size:int64=0;
+        for i in 0..layout.Sheets.Len(){
+            const sheet=layout.Sheets[i];var rows="";
+            var geometry=ToString(sheet.Width)+"/"+ToString(sheet.Height);
+            var signature="";var sources:[string]=[];
+            for j in 0..sheet.Places.Len(){
+                const at=sheet.Places[j];const tile=grid.Tiles[at.TileIndex];const src=raw.Pages[tile.Source];
+                const dx=at.Left+tile.PadX-tile.X;const dy=at.Top+tile.PadY-tile.Y;
+                for n in 0..tile.Names.Len(){
+                    const label=tile.Names[n];rows+=label.Name+"\n"+Region(model,label.Id,src,dx,dy);
+                }
+                sources.Push(src.Hash.AsBytes().AsString());signature+=src.Hash;
+                geometry+="\n"+ToString(tile.X)+"/"+ToString(tile.Y)+"/"+ToString(tile.Width)+"/"+ToString(tile.Height)
+                    +"/"+ToString(tile.PadX)+"/"+ToString(at.Left)+"/"+ToString(at.Top)+"/"+ToString(tile.PadY);
+            }
+            const shape=Crypto.Sha256(geometry);const key=Crypto.Sha256(signature);
+            if(shape.Len()!=64||key.Len()!=64){return Reject("sheet digest unavailable");}
+            const slot=self.Book.Open(Config.Normalize(owner)+"#"+ToString(i),shape,sheet.Width,sheet.Height);
+            const page=self.Book.Entries[slot];
+            const cold=page.Key=="";const hit=page.Key==key;
+            for j in 0..sheet.Places.Len(){
+                const at=sheet.Places[j];const tile=grid.Tiles[at.TileIndex];const src=raw.Pages[tile.Source];
+                const pixels=textures[tile.Source];
+                if(!hit&&(cold||page.Sources[j]!=src.Hash)){
+                    if(pixels.Rgba.Len()==0){
+                        if(!pixels.Load(src.Data,src.Width,src.Height)){return Reject("invalid static RGBA8 PNG: "+src.Path);}
+                        self.Decodes+=1;src.Data=b"";
+                    }
+                    // Adopt the source buffer only at its final placement.
+                    // No other page can alias the cached mutable canvas.
+                    if(cold&&pixels.Remaining==1&&sheet.Places.Len()==1&&tile.Width==src.Width&&
+                       tile.Height==src.Height&&tile.Width==sheet.Width&&tile.Height==sheet.Height){
+                        page.Rgba=pixels.Rgba;self.Blits+=1;
+                    }else{
+                        const changed=page.Paint(j,pixels,src.Width,at,tile);
+                        if(changed<0){return Reject("invalid atlas placement");}
+                        self.Blits+=changed;
+                    }
+                }
+                pixels.Remaining-=1;
+                if(pixels.Remaining==0){pixels.Rgba=b"";src.Data=b"";}
+            }
+            var data=b"";var hash="";
+            // A source can change outside the physical crop. Advance
+            // its digest but leave the entire verified page untouched.
+            if(hit||(!cold&&!page.DirtyPixels())){
+                self.Hits+=1;data=page.Snapshot();hash=page.Hash.AsBytes().AsString();
+                if(data.Len()!=page.BytesUsed||data.Len()==0){return Reject("invalid cached atlas page");}
+                if(!hit){page.Accept(key,hash,data.Len(),sources);}
+            }else{
+                const png=page.Encode();
+                if(!png.Ok){return Reject("packed PNG encode failed: "+png.Error);}
+                data=png.Data;
+                hash=Sheets.Digest(data);if(hash.Len()!=64){return Reject("packed PNG digest unavailable");}
+                page.Accept(key,hash,data.Len(),sources);self.Book.Limit();
+                if(!cold){self.Patches+=1;}
+                self.Encoded+=page.Encoded;self.Reused+=page.Reused;
+            }
+            size+=data.Len();if(size>33554432){return Reject("packed PNG aggregate budget exceeded");}
+            out.Pages.Push(new Page{Path:"",Hash:hash,Data:data,Width:sheet.Width,Height:sheet.Height,Regions:rows});
+        }
+        return out;
+    }
 }
+pub fn NewStore()->Store{
+    return new Store{Checked:[],Next:0,Book:Patch.New(),Hits:0,Decodes:0,Patches:0,Blits:0,Encoded:0,Reused:0};
+}
+var shared:[Store]=[];
+pub fn SharedStore()->Store{
+    if(shared.Len()==0){shared.Push(NewStore());}
+    return shared[0];
+}
+pub fn Build(owner:string,model:P.Model)->Bundle{return SharedStore().Build(owner,model);}
+pub fn BuildPacked(owner:string,model:P.Model,edge:int32)->Bundle{return SharedStore().BuildPacked(owner,model,edge);}
+pub fn PackedReuses()->int64{return SharedStore().PackedReuses();}
+pub fn PackedSourceDecodes()->int64{return SharedStore().PackedSourceDecodes();}

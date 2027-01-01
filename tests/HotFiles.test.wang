@@ -1,0 +1,59 @@
+import FileSystem;
+import Sync;
+import "../src/HotFiles.wang" as Managed;
+
+fn HasDelete()->bool{
+    const caps=FileSystem.caps();
+    for i in 0..caps.Len(){if(caps.Get(i)=="delete"){return true;}}
+    return false;
+}
+fn CheckGate(handle:int64,reply:Channel<bool>){
+    Managed.Attach(handle);
+    const gate=new Sync.Mutex{handle:Managed.Gate()};
+    const acquired=gate.lock(0);
+    if(acquired){gate.unlock();}
+    reply.Send(acquired);
+}
+fn Sweep(handle:int64,base:string,reply:Channel<bool>){
+    Managed.Attach(handle);
+    for i in 0..12{
+        const path=base+ToString(i);
+        if(!Json.AsBool(Json.Get(Sys.FsWriteTextNewAtomic(path,"owned"),"ok"))||
+           !Managed.Remove(path)||FileSystem.exists(path)){
+            reply.Send(false);return;
+        }
+    }
+    reply.Send(true);
+}
+fn Exercise(dir:string,grant:bool){
+    if(grant){FileSystem.grant("delete");}else{FileSystem.revoke("delete");}
+    AssertEq(HasDelete(),grant);
+    const done:Channel<bool> = Channel.Create(2);
+    const a=Task.Launch(Sweep,Managed.Gate(),dir+"/a",done);
+    const b=Task.Launch(Sweep,Managed.Gate(),dir+"/b",done);
+    Assert(a.Join());Assert(b.Join());AssertEq(done.Len(),2);
+    Assert(done.Receive());Assert(done.Receive());done.Close();
+    AssertEq(HasDelete(),grant);
+    const stage=dir+"/stage";const existing=dir+"/existing";
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteTextNewAtomic(stage,"new"),"ok")));
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteTextNewAtomic(existing,"old"),"ok")));
+    Assert(!Managed.RenameNew(stage,existing));AssertEq(HasDelete(),grant);
+    AssertEq(FileSystem.read_text(stage),"new");AssertEq(FileSystem.read_text(existing),"old");
+    Assert(!Managed.Remove(dir));AssertEq(HasDelete(),grant);
+    Assert(Managed.Remove(existing));Assert(Managed.Remove(stage));AssertEq(HasDelete(),grant);
+}
+@Test
+fn ConcurrentWritersKeepTheOriginalDeleteCapability(){
+    const had=HasDelete();
+    const dir=FileSystem.temp_dir("hot-files");
+    const handle=Managed.Gate();const gate=new Sync.Mutex{handle:handle};
+    const result:Channel<bool> = Channel.Create(1);
+    Assert(gate.lock(1000));
+    const probe=Task.Launch(CheckGate,handle,result);
+    const joined=probe.Join();gate.unlock();
+    Assert(joined);AssertEq(result.Len(),1);Assert(!result.Receive());result.Close();
+    Exercise(dir,false);Exercise(dir,true);
+    Assert(Managed.Remove(dir));
+    if(!had){FileSystem.revoke("delete");}
+    AssertEq(HasDelete(),had);
+}

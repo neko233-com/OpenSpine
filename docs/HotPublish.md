@@ -36,11 +36,12 @@ openspine watch-exports 200 art/Bird.spx
 
 只编辑图集框时，若各附件的区域名保持不变，可只写图集和提交文件。多个附件共用一张图但框选不同区域时，在临时导出模型内为不同区域生成名称，必要时同步更新骨架路径。SPX 原始路径和资产目录不变。
 
-使用 [`packed-2048` 等合图配置](AtlasPack.md)时，`pack` 表示最长边限制。逐图模式为 0。`sourcePngs` 是引用的源文件数，`pages` 是输出页数，`rgbaBytes` 和 `pngBytes` 分别统计一套纹理的解码和编码字节。合图模式下，`packedSourceDecodes` 表示本次实际解码的不同源 PNG 数。路径不同但文件内容相同的散图可共享一次解码。缓存命中时该值可以为零。`packedPageEncodes` 和 `packedPageReuses` 分别表示当次实际编码和从内存复用的图集页数。只换像素时可核对 `skeletonReused`，再看 `pageWrites`、`pageRemovals`、`atlasWrites` 和 `skeletonWrites`。存在[关联原画](PsdSync.md)时，观察器会把本次拆层报告放在与 `result` 同级的 `psd` 字段，含实际写入的文件、`extracted`、`added`、`moved`、`resized`、`removed`、`restored` 和 `rigChanged`。移动图层可能只改变骨架。
+使用 [`packed-2048` 等合图配置](AtlasPack.md)时，`pack` 表示最长边限制。逐图模式为 0。`sourcePngs` 是引用的源文件数，`pages` 是输出页数，`rgbaBytes` 和 `pngBytes` 分别统计一套纹理的解码和编码字节。合图模式下，`packedSourceDecodes` 表示本次实际解码的不同源 PNG 数。路径不同但文件内容相同的散图可共享一次解码。缓存命中时该值可以为零。`packedPageEncodes` 和 `packedPageReuses` 分别表示当次实际编码和从内存复用的图集页数。`packedPagePatches` 统计编码页中基于旧画布局部重绘的页数。`packedTileBlits` 统计实际复制的图块数。`packedRowEncodes`、`packedRowReuses` 分别统计重新编码和复用的行数，整页命中单独计入 `packedPageReuses`。只换像素时可核对 `skeletonReused`，再看 `pageWrites`、`pageRemovals`、`atlasWrites` 和 `skeletonWrites`。存在[关联原画](PsdSync.md)时，观察器会把本次拆层报告放在与 `result` 同级的 `psd` 字段，含实际写入的文件、`extracted`、`added`、`moved`、`resized`、`removed`、`restored` 和 `rigChanged`。移动图层可能只改变骨架。
 
 ## 处理冲突与失败
 
 - 每个目标由一个 SPX 独占。避免把生成的页当成原画。发布器检查本次所有输入 PNG 与输出页的路径冲突。目标旁的 `.openspine-hot.lock` 是零字节文件，系统锁在写入结束时释放。请勿在发布时移动目录或删除锁文件。
 - 所有目标先通过检查，再开始写入。目录不存在、目标正忙、来源不符、提交文件损坏、已有输出不受管理或被外部修改时会拒绝更新。保留手工变更并选择新目标名。请勿直接修改提交文件或让其他工具同时写入受管理文件。
+- 超过 256 KiB 的载荷按块计算 SHA-256。覆盖前以已核验的旧快照为准，写完以待发布数据为准，分块逐字节比对磁盘内容，短读、长度差异或单个字节不同都会拒绝提交。局部重绘仍会原子替换完整的标准 PNG。引擎可以直接读 PNG，不需要额外差分文件。
 - 每种骨架格式每次只编码一次，单份上限 4 MiB。最多 8 个目标共享本次读入的 PNG 页。对变化或缺失的载荷逐文件原子写入并回读，最后发布提交文件。发生正常写入错误时，对仍符合本次写入结果的文件尝试逆序恢复。回滚内容只存在内存中，旧载荷总量上限 32 MiB。此机制不保证跨目录原子性或断电恢复。
 - 按需执行 `CWANG=0 wang test tests/HotPublish.test.wang --strict -j 1`，原生验证另加 `--native`。核对两个目标中的页、图集和骨架，覆盖重复、暂停、恢复、缩页、源路径碰撞和外部修改拒绝。

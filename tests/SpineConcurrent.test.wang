@@ -1,0 +1,42 @@
+import "../src/SpineBinary.wang" as Bin;
+import "../src/EditorImport.wang" as Legacy;
+
+fn Encode(actor:string)->string{
+    const fixture=r#"{"format":"spine-editor-x-project","version":1,"skeletons":[{"name":"Actor","document":{
+        "skeleton":{"spine":"4.3"},"bones":[{"name":"Root"}],
+        "slots":[{"name":"Body","bone":"Root","attachment":"Idle"}],
+        "skins":[{"name":"default","attachments":{"Body":{"Idle":{"type":"region","path":"Actor.png","width":16,"height":16},"Hidden":{"type":"region","path":"Actor-alt.png","width":12,"height":12}}}},
+        {"name":"Alternate","attachments":{"Body":{"Idle":{"type":"mesh","path":"Actor2.png","uvs":[0,0,1,0,0,1],"triangles":[0,1,2],"vertices":[-8,-8,8,-8,0,8]}}}}],
+        "animations":{"Move":{"slots":{"Body":{"attachment":[{"time":0.5,"name":"Hidden"},{"time":1,"name":"Idle"}]}},
+        "attachments":{"Alternate":{"Body":{"Idle":{"deform":[{"time":0.25},{"time":1,"vertices":[2,0]}]}}}}}}
+    }}]}"#;
+    const parsed=Legacy.ConvertLegacy(fixture.Replace("Actor",actor).Replace("Idle",actor+"Idle").Replace("Hidden",actor+"Hidden"));
+    if(!parsed.Ok){return parsed.Error;}
+    const encoded=Bin.EncodeForPath(parsed.Value,"4.3.26","Packed.bytes");
+    if(!encoded.Ok){return encoded.Error;}
+    const decoded=Bin.DecodeCore(encoded.Data,actor);
+    if(!decoded.Ok){return decoded.Error;}
+    if(decoded.Value.SkinKeys.Len()!=2||decoded.Value.DeformKeys.Len()!=2){return "expected two skin and deform keys";}
+    return Crypto.Sha256Hex(Crypto.HexEncode(encoded.Data));
+}
+// Each worker owns a different table. Both the skin attachment names and
+// the deform track reference entries from that same table.
+fn Worker(actor:string,results:Channel<string>){
+    const a=Encode(actor);
+    const b=Encode(actor);
+    if(a!=b){results.Send("non-deterministic "+actor);return;}
+    results.Send(a);
+}
+
+@Test
+fn ConcurrentPortableStringTables(){
+    const hero:Channel<string> = Channel.Create(1);
+    const pet:Channel<string> = Channel.Create(1);
+    const left=Task.Launch(Worker,"Hero",hero);
+    const right=Task.Launch(Worker,"Pet",pet);
+    Assert(left.Join());Assert(right.Join());
+    // Frozen portable outputs of the original serial writer.
+    AssertEq(hero.ReceiveOr(""),"1c43ef3cc8f5f0c4c8c80a357f26eea4e30c85770b8ed952762f4bcfc937e03a");
+    AssertEq(pet.ReceiveOr(""),"0de3ea11f40331d3e208d0d2cd83583322b056a0469c12e7f0311771d4c2c04a");
+    hero.Close();pet.Close();
+}

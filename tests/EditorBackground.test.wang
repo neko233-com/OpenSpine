@@ -1,0 +1,64 @@
+import FileSystem;
+import Image;
+import "../src/EditorBackground.wang" as Async;
+import "../src/EditorExport.wang" as UI;
+import "../src/EditorState.wang" as Editor;
+import "../src/HotExport.wang" as Hot;
+import "../src/HotConfig.wang" as Config;
+import "../src/HotPublish.wang" as Publish;
+import "../runtime/src/Project.wang" as P;
+
+fn Finish(bg:Async.Background,panel:UI.Panel,state:Editor.State,now:int64){
+    for i in 0..5000{
+        bg.Step(panel,state,now);
+        if(!bg.Jobs[0].Busy&&!state.SavedForExport){return;}
+        Time.SleepMs(2);
+    }
+    Assert(false);
+}
+fn Clear(dir:string){
+    FileSystem.grant("delete");FileSystem.remove_all(dir);FileSystem.revoke("delete");
+}
+fn Published(dir:string)->string{
+    const doc=Json.Parse(Sys.FsReadByteBuf(dir+"/Actor.openspine-hot.json").AsString());
+    return Json.AsString(Json.Get(doc,"sourceSha256"));
+}
+@Test
+fn SaveAndPreviewOwnSeparateRevisions(){
+    const dir=FileSystem.temp_dir("async-edit");const path=dir+"/Rig.spx";
+    const state=Editor.Create();state.Save(path);
+    AssertEq(Hot.Configure(path,["both","Actor"]).Error,"");
+    const panel=UI.Create();const bg=Async.Open(path,state);
+    state.Model.Bones[1].X+=1;state.EditRevision+=1;state.Save(path);
+    Assert(state.SavedForExport);Assert(!FileSystem.exists(dir+"/Actor.json"));
+    bg.Step(panel,state,0);Assert(bg.Jobs[0].Busy);
+    Assert(!bg.Jobs[0].Request("save","","",""));
+    state.Model.Bones[1].X+=3;state.EditRevision+=1;state.Save(path);
+    const saved=Crypto.Sha256(state.SavedSnapshot);
+    Finish(bg,panel,state,50);AssertEq(Published(dir),saved);
+    panel.Open(path);panel.Change("exportPreview");Assert(panel.Apply(path));
+    state.Model.Bones[1].X+=5;state.EditRevision+=1;state.Dirty=true;
+    bg.Step(panel,state,300);AssertEq(Published(dir),saved);
+    Finish(bg,panel,state,700);
+    AssertEq(Published(dir),Crypto.Sha256(P.Encode(state.Model)));
+    Assert(state.Dirty);AssertEq(Crypto.Sha256(Sys.FsReadByteBuf(path).AsString()),saved);
+    AssertEq(Hot.Configure(path,["json","Other"]).Error,"");
+    bg.Step(panel,state,1100);Assert(!panel.PreviewEdits);
+    Assert(!FileSystem.exists(dir+"/Other.json"));Assert(bg.Close(state));Clear(dir);
+}
+@Test
+fn StaleConsentAndSavedRevisionsCannotCommit(){
+    const dir=FileSystem.temp_dir("async-guard");const path=dir+"/Rig.spx";
+    const model=P.NewSample();AssertEq(P.Save(model,path),"");
+    AssertEq(Hot.Configure(path,["both","Actor"]).Error,"");
+    const cache=Publish.NewCache(true);cache.Settings=Config.Revision(path);
+    const c=Config.ReadBound(path,cache.Settings);const text=P.Encode(model);
+    cache.CheckDisk=true;model.Bones[0].X+=1;AssertEq(P.Save(model,path),"");
+    Assert(Publish.PublishCached(path,text,c.Targets,false,0,cache).Error!="");
+    cache.CheckDisk=false;cache.Cancel.Send(1);
+    Assert(Publish.PublishCached(path,text,c.Targets,false,0,cache).Error!="");
+    cache.Cancel.Receive();AssertEq(Hot.Configure(path,["off"]).Error,"");
+    Assert(Publish.PublishCached(path,text,c.Targets,false,0,cache).Error!="");
+    Assert(!FileSystem.exists(dir+"/Actor.json"));Assert(!FileSystem.exists(dir+"/Actor.openspine-hot.json"));
+    Clear(dir);
+}

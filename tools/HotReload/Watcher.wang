@@ -6,6 +6,7 @@ import "./src/HotSheet.wang" as Sheet;
 import "./src/HotPageFile.wang" as PageFile;
 import "./runtime/src/TextureLimits.wang" as Limits;
 import Binary;
+import Image;
 import "./src/ArtPng.wang" as Art;
 import JsonWire;
 import "./engine/Spine.wang" as Spine;
@@ -21,7 +22,7 @@ pub fn Read(path:string,budget:int64)->bytes{
     if(!result.ok){return b"";}
     return result.data;
 }
-fn Digest(b:bytes)->string{return Crypto.Sha256Hex(Crypto.HexEncode(b));}
+fn Digest(b:bytes)->string{return PageFile.Digest(b);}
 fn Hex(value:string)->bool{
     const raw=value.AsBytes();if(raw.Len()!=64){return false;}
     for i in 0..64{
@@ -70,8 +71,8 @@ class Candidate {
     // Stage newly decoded pages only. Keep old pages in the current rig
     // until every digest and the final marker have been checked.
     Pages:[Page];Indices:[int32];Count:int32;Changed:bool;PixelBudget:int64;
-    Reused:int32;
-    fn Load(stem:string,actor:Spine.Rig,expected:json,old:[Page],peer:[Page])->string{
+    Reused:int32;DecodedRows:int32;ReusedRows:int32;
+    fn Load(stem:string,actor:Spine.Rig,expected:json,old:[Page],peer:[Page],readers:[Image.PngAtlasReader])->string{
         const specs=actor.sheet.pages;
         if(Json.Len(expected)!=specs.Len()){return "atlas page count mismatch";}
         const parts=stem.Split("/");const leaf=parts[parts.Len()-1];
@@ -107,6 +108,19 @@ class Candidate {
                 self.Changed=true;self.Indices.Push(i);self.Reused+=1;continue;
             }
             var view=Art.View(raw);if(view.Len()==0){view=raw;}
+            // The reader owns a private history. Never patch the active
+            // pose's pixels before all pages and the final marker pass.
+            if(area>=262144){
+                const reader=readers[i];
+                const update=reader.Decode(view,area,33554432,16000000000);
+                if(!update.Ok||update.Width!=spec.w||update.Height!=spec.h||update.Data.Len()!=4*area){
+                    return "PNG decode failed: "+spec.name;
+                }
+                self.DecodedRows+=reader.DecodedRows();self.ReusedRows+=reader.ReusedRows();
+                self.Changed=true;self.Indices.Push(i);
+                self.Pages.Push(new Page{Width:spec.w,Height:spec.h,Hash:hash,Pixels:update.Data});
+                continue;
+            }
             const decoded=Sheet.Decode(view,area as int32);
             if(!decoded.Ok||decoded.Width!=spec.w||decoded.Height!=spec.h||decoded.Data.Len()!=4*area){
                 return "PNG decode failed: "+spec.name;
@@ -121,7 +135,13 @@ pub class Watch {
     Stem:string;Format:string;Clip:string;Owner:string;Last:bytes;
     Current:[Spine.Rig];Generation:int32;Error:string;SourceHash:string;AssetHash:string;
     Pages:[Page];PixelBudget:int64;AtlasHash:string;TexturesOnly:bool;
-    PageDecodes:int32;ReusedDecodes:int32;
+    PageDecodes:int32;ReusedDecodes:int32;DecodedRows:int32;ReusedRows:int32;
+    private Readers:[Image.PngAtlasReader];private Layout:string;
+    fn PrepareReaders(layout:string,count:int32){
+        if(self.Layout==layout&&self.Readers.Len()==count){return;}
+        self.Readers=[];self.Layout=layout.AsBytes().AsString();
+        for i in 0..count{self.Readers.Push(Image.NewPngAtlasReader());}
+    }
     pub fn Metrics()->PoseStats{
         const m=new PoseStats{AtlasPages:0,Regions:0,DecodedBytes:0,Surfaces:0,TextureSwitches:0,DrawRuns:0};
         if(self.Current.Len()==0){return m;}
@@ -139,7 +159,7 @@ pub class Watch {
         return m;
     }
     pub fn Close(){
-        self.PageDecodes=0;self.ReusedDecodes=0;
+        self.PageDecodes=0;self.ReusedDecodes=0;self.DecodedRows=0;self.ReusedRows=0;self.Readers=[];self.Layout="";
         if(self.Current.Len()>0){self.Current[0].Close();}
         self.Current=[];self.Last=b"";self.Owner="";self.SourceHash="";self.AssetHash="";self.Pages=[];self.AtlasHash="";self.TexturesOnly=false;
     }
@@ -168,8 +188,10 @@ pub class Watch {
         if(automatic&&Json.AsString(Json.Get(doc,"atlasSha256"))!=atlasHash){
             return self.Reject("atlas does not match commit");
         }
-        const candidate=new Candidate{Pages:[],Indices:[],Count:0,Changed:false,Reused:0,PixelBudget:self.PixelBudget};
+        const candidate=new Candidate{Pages:[],Indices:[],Count:0,Changed:false,Reused:0,DecodedRows:0,ReusedRows:0,PixelBudget:self.PixelBudget};
         const expected=Json.Get(doc,"pageSha256");
+        if(automatic){self.PrepareReaders(atlasHash,Json.Len(expected));}
+        else{self.PrepareReaders("",0);}
         var peer:[Page]=[];
         for i in 0..watches.Len(){
             const other=watches[i];
@@ -179,13 +201,13 @@ pub class Watch {
         }
         // Preserve playback, skins and physics on an artwork-only refresh.
         if(automatic&&self.Pages.Len()>0&&self.Current.Len()>0&&self.AssetHash==hash&&self.AtlasHash==atlasHash){
-            const error=candidate.Load(self.Stem,self.Current[0],expected,self.Pages,peer);
+            const error=candidate.Load(self.Stem,self.Current[0],expected,self.Pages,peer,self.Readers);
             if(error!=""){return self.Reject(error);}
             if(Read(path,32768)!=marker){return self.Reject("commit advanced during load");}
             self.Last=marker;self.SourceHash=Json.AsString(Json.Get(doc,"sourceSha256"));
             if(!candidate.Changed){return false;}
             for i in 0..candidate.Indices.Len(){self.Pages[candidate.Indices[i]]=candidate.Pages[i];}
-            self.ReusedDecodes=candidate.Reused;self.PageDecodes=candidate.Pages.Len()-candidate.Reused;
+            self.DecodedRows=candidate.DecodedRows;self.ReusedRows=candidate.ReusedRows;self.ReusedDecodes=candidate.Reused;self.PageDecodes=candidate.Pages.Len()-candidate.Reused;
             self.Generation+=1;self.TexturesOnly=true;return true;
         }
         // Gate unsupported data (including sound metadata) before engine parsing.
@@ -200,7 +222,7 @@ pub class Watch {
         const next=Spine.Parse(bytesIn,kind,atlas.AsString());
         if(!next.ok){const reason=next.error.AsBytes().AsString();next.Close();return self.Reject("engine rejected: "+reason);}
         if(automatic){
-            const problem=candidate.Load(self.Stem,next,expected,self.Pages,peer);
+            const problem=candidate.Load(self.Stem,next,expected,self.Pages,peer,self.Readers);
             if(problem!=""){next.Close();return self.Reject(problem);}
         }
         var t=0.0;if(self.Current.Len()>0){t=self.Current[0].time;}
@@ -215,7 +237,7 @@ pub class Watch {
             if(slot==self.Pages.Len()){self.Pages.Push(candidate.Pages[i]);}
             else{self.Pages[slot]=candidate.Pages[i];}
         }
-        self.ReusedDecodes=candidate.Reused;self.PageDecodes=candidate.Pages.Len()-candidate.Reused;
+        self.DecodedRows=candidate.DecodedRows;self.ReusedRows=candidate.ReusedRows;self.ReusedDecodes=candidate.Reused;self.PageDecodes=candidate.Pages.Len()-candidate.Reused;
         self.AtlasHash=atlasHash;self.TexturesOnly=false;
         self.Current=[next];self.Last=marker;self.Owner=owner;self.Generation+=1;
         self.AssetHash=hash;self.SourceHash=Json.AsString(Json.Get(doc,"sourceSha256"));return true;
@@ -238,5 +260,5 @@ pub fn Open(stem:string,format:string,clip:string)->Watch{
         path=normalized.value.AsBytes().AsString();
     }
     return new Watch{Stem:path,Format:format.AsBytes().AsString(),Clip:clip.AsBytes().AsString(),
-        Owner:"",Last:b"",Current:[],Generation:0,Error:"",PageDecodes:0,ReusedDecodes:0,Pages:[],PixelBudget:Limits.LivePixelBudget(),AtlasHash:"",TexturesOnly:false,SourceHash:"",AssetHash:""};
+        Owner:"",Last:b"",Current:[],Generation:0,Error:"",PageDecodes:0,ReusedDecodes:0,DecodedRows:0,ReusedRows:0,Readers:[],Layout:"",Pages:[],PixelBudget:Limits.LivePixelBudget(),AtlasHash:"",TexturesOnly:false,SourceHash:"",AssetHash:""};
 }

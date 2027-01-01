@@ -1,0 +1,33 @@
+// The delete capability belongs to the process, even when tasks have
+// separate module state. Share one gate for the short privileged operations.
+import FileSystem;
+import Sync;
+
+var shared:int64=0;
+// Initialize on the owner before launching any workers. Pass the numeric
+// mutex handle explicitly because the VM reinitializes globals per task.
+pub fn Gate()->int64{
+    if(shared==0){shared=Sync.mutex().handle;}
+    return shared;
+}
+pub fn Attach(handle:int64){
+    Assert(handle>0);
+    if(shared==0){shared=handle;}
+    AssertEq(shared,handle);
+}
+fn Change(path:string,target:string,rename:bool)->bool{
+    const mutex=new Sync.Mutex{handle:Gate()};
+    if(!mutex.lock(1000)){return false;}
+    const caps=FileSystem.caps();var had=false;
+    for i in 0..caps.Len(){if(caps.Get(i)=="delete"){had=true;break;}}
+    if(!had){FileSystem.grant("delete");}
+    var ok=false;
+    if(rename){ok=Json.AsBool(Json.Get(FileSystem.rename_new_atomic_result(path,target),"ok"));}
+    else{ok=Json.AsBool(Json.Get(Sys.FsRemove(path),"ok"));}
+    if(!had){FileSystem.revoke("delete");}
+    mutex.unlock();
+    return ok;
+}
+// The caller must establish ownership of each path before invoking these.
+pub fn Remove(path:string)->bool{return Change(path,"",false);}
+pub fn RenameNew(path:string,target:string)->bool{return Change(path,target,true);}

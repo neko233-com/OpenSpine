@@ -1,0 +1,33 @@
+// Run only inside a private HotArtProbe seed directory without outputs.
+// Exercise the editor-side monitor and logic clock while its native worker
+// builds a real atlas. This is not a display or GPU timing measurement.
+import FileSystem;
+import OperatingSystem;
+import "../src/EditorBackground.wang" as Async;
+import "../src/EditorExport.wang" as UI;
+import "../src/EditorState.wang" as Editor;
+fn main(){
+    Assert(FileSystem.exists("HotArt.seed")&&!FileSystem.exists("Packed.openspine-hot.json"));
+    const state=Editor.Create();state.Reload("Rig.spx");
+    AssertEq(state.Model.Slots.Len(),5);state.Playing=true;
+    const panel=UI.Create();const bg=Async.Open("Rig.spx",state);
+    const started=Time.NowUs();var next=started;var ticks=0;var turns=0;
+    var peak:int64=0;var longest:int64=0;var previous=started;
+    for i in 0..30000{
+        const t=Time.NowUs();const now=OperatingSystem.monotonic_ms();
+        if(t-previous>longest){longest=t-previous;}previous=t;
+        bg.Step(panel,state,now);
+        if(t>=next){state.Tick(1.0/30.0);ticks+=1;next+=33333;}
+        const elapsed=Time.NowUs()-t;
+        if(elapsed>peak){peak=elapsed;}
+        if(!bg.Jobs[0].Busy){
+            if(FileSystem.exists("Packed.openspine-hot.json")){break;}
+            Io.Println(state.Status);Assert(false);
+        }
+        turns+=1;Time.SleepMs(5);
+    }
+    Assert(bg.Close(state));
+    Io.Println("monitorTurns="+ToString(turns)+" logicTicks="+ToString(ticks)+" worstStepUs="+ToString(peak)+
+        " longestGapUs="+ToString(longest)+" totalUs="+ToString(Time.NowUs()-started));
+    Assert(ticks>1&&turns>2&&FileSystem.exists("Packed.openspine-hot.json"));
+}
