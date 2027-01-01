@@ -191,6 +191,14 @@ cases passed 2/2 including a cross-page review. The real native stock0 CLI
 local stdio plans matched exact direct original/reversed selection receipts,
 refusing stale/duplicate/absent apply without changing any fixture entry.
 See [MCP multi-row review](docs/AgentBatch.md#mcp-read-only-indexed-multi-row-review).
+Saved timeline marker discovery now has a bounded exact-SHA read-only
+CLI/MCP page for the existing ten marker kinds, exact ID/time bits and
+source/sampled-endpoint flags, with no edit route or persistent-index
+claim. Stock Mac Wang 1.1.0 ownership passed (204 modules, 6103 functions,
+817 structs), two selected Source cases passed over three canonical
+snapshots, and one actual native Main local stdio page matched the direct
+receipt, rejecting stale/extra arguments without changing the fixture.
+See [timeline marker inventory](docs/AgentBatch.md#bounded-saved-timeline-marker-inventory).
 The larger storage, scalable manifest/index paging and general
 multi-entity transactions remain open. See the [scoped inventory receipt](docs/TypedProjectStorage.md#bounded-bone-inventory-pagination)
 and [multi-row receipt](docs/TypedProjectStorage.md#one-generation-indexed-multi-row-transaction).

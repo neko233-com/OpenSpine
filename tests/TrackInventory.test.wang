@@ -1,0 +1,109 @@
+import FileSystem;
+import "../runtime/src/Project.wang" as Project;
+import "../src/Edit.wang" as Edit;
+import "../src/TrackInventory.wang" as Tracks;
+import "../src/Mcp.wang" as Mcp;
+fn Good(result:Edit.EditResult)->Project.Model{Assert(result.Ok);return result.Value;}
+fn WithEvents(m:Project.Model)->Project.Model{
+    var v=Good(Edit.SetEventDefinition(m,"Hit",17,0.0,""));
+    v=Good(Edit.SetEventKey(v,"First",0,0.25,"Hit",0,0,0.0,""));
+    v=Good(Edit.SetEventKey(v,"Middle",0,0.25,"Hit",0,0,0.0,""));
+    return Good(Edit.SetEventKey(v,"Last",0,0.5,"Hit",0,0,0.0,""));
+}
+fn Geometry()->Project.Model{
+    var m=Good(Edit.SetRegion(Project.NewSample(),"Region","Region",0,"Art/R.png",0.0,0.0,0.0,40.0,40.0));
+    m=Good(Edit.NewMeshTriangle(m,"Mesh","Mesh","Art/M.png",0,[0.0,0.0,80.0,0.0,40.0,80.0]));
+    m=Good(Edit.SetSlotGroup(m,"Body","Region",["Region","Mesh"]));
+    m=Good(Edit.SetAttachmentKey(m,0,0.5,"Body","Mesh"));
+    m=Good(Edit.SetAttachmentKey(m,0,0.75,"Body",""));
+    m=Good(Edit.SetDeformKey(m,0,"Mesh",0.25,0,false,[10.0,0.0,0.0,0.0,0.0,0.0]));
+    m=Good(Edit.SetRegion(m,"Layer","Layer",0,"Art/L.png",100.0,0.0,0.0,20.0,20.0));
+    return Good(Edit.SetDrawKey(m,0,0.5,["Layer","Region","Mesh"]));
+}
+fn Fixture()->Project.Model{
+    var m=WithEvents(Geometry());
+    m=Good(Edit.SetTintKey(m,0,0,"Layer",0.5,2,false,true,new Project.TintColor{R:0.0,G:0.0,B:0.0,A:0.5}));
+    m=Good(Edit.SetScaleKey(m,0,0,0,0.5,1.25,false,true));m=Good(Edit.SetShearKey(m,0,0,0,0.5,10.0,false,true));
+    m=Good(Edit.SetDeformKey(m,0,"Mesh",0.75,0,false,[20.0,0.0,0.0,0.0,0.0,0.0]));
+    m=Good(Edit.SetDeformCurve(m,0,"Mesh",0.25,0.75,0.375,0.0,0.625,1.0));
+    m=Good(Edit.EnableBoneGuids(m));
+    m=Good(Edit.AddClip(m,"Other",1.0));m=Good(Edit.SetKey(m,1,1,0.0,0.0,0.0,0.0));return m;
+}
+fn Args(path:string,sha:string,clip:string,kind:string,offset:int64,limit:int64)->json{
+    const a=Json.Object();Json.Set(a,"path",Json.FromString(path));Json.Set(a,"sourceSha256",Json.FromString(sha));Json.Set(a,"clip",Json.FromString(clip));
+    Json.Set(a,"kind",Json.FromString(kind));Json.Set(a,"offset",Json.FromI64(offset));Json.Set(a,"limit",Json.FromI64(limit));return a;
+}
+fn Request(args:json)->string{
+    const p=Json.Object();Json.Set(p,"name",Json.FromString("openspine_inspect_track_page"));Json.Set(p,"arguments",args);
+    const r=Json.Object();Json.Set(r,"jsonrpc",Json.FromString("2.0"));Json.Set(r,"id",Json.FromI64(7));Json.Set(r,"method",Json.FromString("tools/call"));Json.Set(r,"params",p);return Json.Stringify(r);
+}
+fn Result(req:string)->json{return Json.Get(Json.Parse(Mcp.Dispatch(req)),"result");}
+fn Text(r:json)->string{return Json.AsString(Json.Get(Json.Get(Json.Get(r,"content"),"[0]"),"text"));}
+fn OK(r:json)->bool{return Json.Type(r)=="object"&&Json.Type(Json.Get(r,"isError"))=="bool"&&!Json.AsBool(Json.Get(r,"isError"));}
+fn Refused(req:string)->bool{
+    const parsed=Json.Parse(Mcp.Dispatch(req));const r=Json.Get(parsed,"result");
+    return Json.Type(Json.Get(parsed,"error"))=="object"||(Json.Type(r)=="object"&&Json.Type(Json.Get(r,"isError"))=="bool"&&Json.AsBool(Json.Get(r,"isError")));
+}
+fn Clean(dir:string){FileSystem.grant("delete");FileSystem.remove_all(dir);FileSystem.revoke("delete");}
+@Test
+fn ExactTrackInventoryAllKindsAndPageParity(){
+    const m=Fixture();const dir=FileSystem.temp_dir("track-inventory");const path=dir+"/Rig.spx";const wire=Project.Encode(m);
+    AssertEq(Project.Save(m,path),"");const sha=Crypto.Sha256(wire);
+    const all=Tracks.Page(path,sha,"Flap","all",0,64);Assert(all.Ok);const doc=Json.Parse(all.Text);const rows=Json.Get(doc,"rows");
+    AssertEq(Json.AsString(Json.Get(doc,"sourceSha256")),sha);AssertEq(Json.Len(rows),Json.AsI64(Json.Get(doc,"total")));
+    AssertEq(Json.Type(Json.Get(doc,"nextOffset")),"null");var seen:Map<int32,bool> = Map.New();var protected:int32=0;var last:int32= -1;
+    for i in 0..Json.Len(rows){
+        const row=Json.Get(rows,"["+ToString(i)+"]");const kind=Json.AsI64(Json.Get(row,"kind")) as int32;
+        Assert(kind>=last);last=kind;seen.Set(kind,true);
+        const key=Edit.FindTrackKey(m,Json.AsString(Json.Get(row,"id")));Assert(key.Ok&&key.Clip==0);
+        AssertEq(key.Kind,kind);AssertEq(key.Index,Json.AsI64(Json.Get(row,"modelIndex")));AssertEq(Project.FloatHex(key.Time),Json.AsString(Json.Get(row,"timeHex")));
+        AssertEq(Edit.TrackScope(m,key),Json.AsString(Json.Get(row,"scope")));AssertEq(key.Source,Json.AsBool(Json.Get(row,"source")));
+        const sampled=Edit.SampledEndpoint(m,key);AssertEq(sampled,Json.AsBool(Json.Get(row,"sampledEndpoint")));if(sampled){protected+=1;}
+    }
+    AssertEq(seen.Len(),8);Assert(!seen.Has(3));Assert(!seen.Has(8));AssertEq(protected,2);
+    // Native skin conversion intentionally replaces legacy attachment keys.
+    // Exercise the tenth kind in a separate saved canonical snapshot.
+    const skin=Good(Edit.EnableNativeSkins(m));const skinPath=dir+"/NativeSkin.spx";const skinWire=Project.Encode(skin);
+    AssertEq(Project.Save(skin,skinPath),"");const skinSha=Crypto.Sha256(skinWire);
+    const skinReport=Tracks.Page(skinPath,skinSha,"Flap","3",0,64);Assert(skinReport.Ok);
+    const skinRows=Json.Get(Json.Parse(skinReport.Text),"rows");Assert(Json.Len(skinRows)>0);
+    for i in 0..Json.Len(skinRows){
+        const row=Json.Get(skinRows,"["+ToString(i)+"]");const key=Edit.FindTrackKey(skin,Json.AsString(Json.Get(row,"id")));
+        Assert(key.Ok&&key.Kind==3&&key.Clip==0);AssertEq(Project.FloatHex(key.Time),Json.AsString(Json.Get(row,"timeHex")));
+    }
+    const nativeAttachments=Tracks.Page(skinPath,skinSha,"Flap","2",0,64);Assert(nativeAttachments.Ok);
+    AssertEq(Json.AsI64(Json.Get(Json.Parse(nativeAttachments.Text),"total")),0);AssertEq(Sys.FsReadByteBuf(skinPath).AsString(),skinWire);
+    // Affine scale/shear and rigid IK cannot coexist. Use a separate valid contiguous chain.
+    var ik=Project.NewEmpty("IK");
+    ik.Bones.Push(new Project.Bone{Name:"Root",Parent:-1,X:0.0,Y:0.0,Rotation:0.0,Length:10.0});
+    ik.Bones.Push(new Project.Bone{Name:"Child",Parent:0,X:10.0,Y:0.0,Rotation:0.0,Length:10.0});
+    ik=Good(Edit.AddClip(ik,"Move",1.0));ik=Good(Edit.SetIk(ik,"Aim",0,1,10.0,10.0,1));
+    ik=Good(Edit.SetIkKey(ik,0,"Aim",2,0.5,0.5,false));const ikPath=dir+"/Ik.spx";const ikWire=Project.Encode(ik);
+    AssertEq(Project.Save(ik,ikPath),"");const ikReport=Tracks.Page(ikPath,Crypto.Sha256(ikWire),"Move","8",0,64);Assert(ikReport.Ok);
+    const ikRows=Json.Get(Json.Parse(ikReport.Text),"rows");AssertEq(Json.Len(ikRows),1);const ikRow=Json.Get(ikRows,"[0]");
+    const ikKey=Edit.FindTrackKey(ik,Json.AsString(Json.Get(ikRow,"id")));Assert(ikKey.Ok&&ikKey.Kind==8&&ikKey.Clip==0);
+    AssertEq(Project.FloatHex(ikKey.Time),Json.AsString(Json.Get(ikRow,"timeHex")));AssertEq(Sys.FsReadByteBuf(ikPath).AsString(),ikWire);
+    const event=Tracks.Page(path,sha,"Flap","0",0,1);Assert(event.Ok);const first=Json.Parse(event.Text);AssertEq(Json.AsI64(Json.Get(first,"total")),3);AssertEq(Json.AsI64(Json.Get(first,"nextOffset")),1);
+    const firstId=Json.AsString(Json.Get(Json.Get(Json.Get(first,"rows"),"[0]"),"id"));AssertEq(firstId,"eventKey:First");
+    const next=Tracks.Page(path,sha,"Flap","0",1,1);Assert(next.Ok);const second=Json.Get(Json.Get(Json.Parse(next.Text),"rows"),"[0]");
+    AssertEq(Json.AsString(Json.Get(second,"id")),"eventKey:Middle");
+    AssertEq(Json.AsString(Json.Get(second,"timeHex")),Project.FloatHex(0.25));
+    const page=Tracks.Page(path,sha,"Flap","all",4,3);Assert(page.Ok);
+    const mcp=Result(Request(Args(path,sha,"Flap","all",4,3)));Assert(OK(mcp));AssertEq(Text(mcp),page.Text);
+    const other=Tracks.Page(path,sha,"Other","all",0,64);Assert(other.Ok);AssertEq(Json.AsI64(Json.Get(Json.Parse(other.Text),"total")),1);
+    const end=Tracks.Page(path,sha,"Flap","all",Json.Len(rows),1);Assert(end.Ok);AssertEq(Json.Len(Json.Get(Json.Parse(end.Text),"rows")),0);
+    AssertEq(Sys.FsReadByteBuf(path).AsString(),wire);Clean(dir);
+}
+@Test
+fn TrackInventoryStaleBoundsAndRedirectedSourceRefuseReadOnly(){
+    const m=Project.NewSample();const dir=FileSystem.temp_dir("track-inventory-red");const path=dir+"/Rig.spx";const wire=Project.Encode(m);
+    AssertEq(Project.Save(m,path),"");const sha=Crypto.Sha256(wire);
+    Assert(!Tracks.Page(path,Crypto.Sha256("stale"),"Flap","all",0,1).Ok);
+    Assert(!Tracks.Page(path,sha,"Absent","all",0,1).Ok);Assert(!Tracks.Page(path,sha,"Flap","10",0,1).Ok);
+    Assert(!Tracks.Page(path,sha,"Flap","all",0,65).Ok);Assert(!Tracks.Page(path,sha,"Flap","all",16385,1).Ok);
+    Assert(!Tracks.Page(path,sha,"Flap","9",4,1).Ok);
+    const link=FileSystem.symlink_result("Rig.spx",dir+"/Alias.spx");Assert(Json.AsBool(Json.Get(link,"ok")));Assert(!Tracks.Page(dir+"/Alias.spx",sha,"Flap","all",0,1).Ok);
+    const request=Request(Args(path,sha,"Flap","all",0,1));
+    for bad in [request.Replace(r#""offset":0"#,r#""offset":0.0"#),request.Replace(r#""offset":0"#,r#""offset":0,"offset":0"#),request.Replace(r#""arguments":{"#,r#""arguments":{"output":"x","#)]{Assert(bad!=request);Assert(Refused(bad));}
+    Assert(Refused(Request(Args(path,Crypto.Sha256("stale"),"Flap","all",0,1))));AssertEq(Sys.FsReadByteBuf(path).AsString(),wire);Clean(dir);
+}

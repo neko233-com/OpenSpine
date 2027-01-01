@@ -1114,3 +1114,43 @@ GUID, stale request digest and the absent apply tool refused; all nine
 owned fixture file/directory entries remained unchanged after initial index
 creation. Owned binary/fixture cleanup completed. No native test harness
 rerun, listener/network, visible editor, installer or other-platform claim.
+
+
+## Bounded saved timeline marker inventory
+
+`inspect-track-page INPUT.spx SOURCE_SHA256 CLIP all|0..9 OFFSET LIMIT`
+and `openspine_inspect_track_page` expose the same read-only page. The MCP
+tool takes exactly `path`, `sourceSha256`, `clip`, `kind` (the string
+`all` or canonical `0`–`9`), `offset` and `limit`. The reader requires
+a canonical regular nonredirected saved SPX within the working root,
+at most 1 MiB, exact source SHA and an existing clip. It bounds the
+selected kind scan to 16,384 rows and each page to 1–64 rows. It orders
+rows by marker kind and existing model array order, returns total and
+next offset (null at end), and verifies each returned marker against
+the existing editor identity resolver. Rows include the existing ID,
+kind/label, model index, numeric time and exact float64 time bits, scope,
+source and sampled-endpoint flags. The original bytes are reread before
+return. This is a bounded whole-canonical-document read, not persistent
+index paging, a concurrent snapshot guarantee, or a promise that each
+marker is independently editable; it adds no write route or permissions.
+
+Actual official Wang 1.1.0 macOS ARM64 `CWANG=0` CLI ownership passed
+(204 modules, 6103 functions, 817 structs); selected direct Source VM
+tests passed 2/2. The three canonical fixtures cover all ten kinds:
+the existing affine/legacy markers, converted native skin markers, and
+a separate contiguous rigid IK chain. The first fixture-only attempt
+was refused by existing IK constraints; the corrected fixture separates
+incompatible affine and rigid IK state without changing product code.
+Pagination, same-time event identity, sampled endpoints, exact marker
+identity/time and MCP/direct receipt parity passed. Stale digest,
+invalid bounds/kind/clip, malformed/extra/duplicate fields and redirect
+refused; source bytes remained unchanged.
+
+A separate real native stock CLI `src/Main.wang --mode server --no-plugins`
+build succeeded (5,435,120 bytes; SHA-256
+`250b55ff67a25a99ef91e0aa4bb2e8add5348de3c2d8605016df33fde6391bfc`).
+The tiny three-bone fixture returned two exact direct/native local stdio
+MCP page rows with total 3 and next offset 2; stale source SHA and an
+extra apply field refused, and the original fixture stayed unchanged.
+Owned binary/fixture cleanup completed. No native unit harness rerun,
+visible editor, listener/network, installer or other-platform claim.
