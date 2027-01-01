@@ -262,6 +262,18 @@ plan/apply then created two owned new sibling snapshots with exact reviewed
 result hashes, refused wrong/altered plans and overwrites, and preserved
 initial source/packet. No native test harness or release claim.
 
+Exact selected timeline deletion now joins the reviewed Agent batch
+workflow as a standalone single-operation canonical source profile,
+closed read-only prepare CLI/MCP and existing separately invoked
+new-only same-directory publish only. Mixed, protected, stale and
+ambiguous selections refuse; no direct writer or overwrite. Actual
+official Wang 1.1.0 stock strict and two selected Source plus two
+directly affected old translate/paste controls passed (4/4). Separate
+real native Main local stdio prepare matched direct preview, and
+existing plan/apply produced one exact new sibling and refused wrong
+plan/overwrite/altered or mixed requests, original unchanged. No
+native unit harness or release claim.
+
 The larger storage, scalable manifest/index paging and general
 multi-entity transactions remain open. See the [scoped inventory receipt](docs/TypedProjectStorage.md#bounded-bone-inventory-pagination)
 and [multi-row receipt](docs/TypedProjectStorage.md#one-generation-indexed-multi-row-transaction).

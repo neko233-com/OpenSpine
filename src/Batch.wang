@@ -298,7 +298,38 @@ fn Setup(candidate:Edit.EditCandidate,scan:JsonWire.Scan,f:Strictjson.Fields,op:
     }
     return BadSetup("unsupported setup operation");
 }
+// Exact selected deletion is a standalone reviewed batch operation. Bound
+// the existing identity scan and curve checks before the atomic edit copy.
+fn DeleteMarkerCount(m:Project.Model)->int32{
+    var count:int32=0;
+    for k in 0..9{const n=Edit.TrackKeyCount(m,k);if(n<0||n>4096-count){return -1;}count+=n;}
+    for i in 0..m.Clips.Len(){const n=m.Clips[i].Keys.Len();if(n<0||n>4096-count){return -1;}count+=n;}
+    return count;
+}
+fn DeleteSelection(m:Project.Model,scan:JsonWire.Scan,f:Strictjson.Fields)->Attempt{
+    if(!Exact(f,"op|clip|ids")){return Bad("delete-track-keys exact fields");}
+    const clipName=Str(scan,f,"clip");const clip=Edit.FindClip(m,clipName);const start=Strictjson.FieldAt(f,"ids");
+    if(clipName==""||clipName.AsBytes().Len()>256||clip<0||Strictjson.Kind(scan,start)!="array_start"){return Bad("invalid deletion clip or selection");}
+    var ids:[string]=[];var seen:Map<string,bool> = Map.New();var at=start+1;
+    while(Strictjson.Kind(scan,at)!="array_end"){
+        if(Strictjson.Kind(scan,at)!="string"||ids.Len()>=64){return Bad("deletion selection limit");}
+        const id=Strictjson.Text(scan,at);if(id==""||id.AsBytes().Len()>256||seen.Has(id)){return Bad("unknown or duplicate deletion identity");}
+        seen.Set(id,true);ids.Push(id);at+=1;
+        if(Strictjson.Kind(scan,at)=="comma"){at+=1;}else if(Strictjson.Kind(scan,at)!="array_end"){return Bad("invalid deletion identity list");}
+    }
+    if(ids.Len()<1){return Bad("empty deletion selection");}
+    const count=DeleteMarkerCount(m);
+    const curves=(m.Curves.Len() as int64)+(m.TintCurves.Len() as int64)+(m.DeformCurves.Len() as int64)+(m.ScaleCurves.Len() as int64)+(m.ShearCurves.Len() as int64);
+    if(count<0||curves>1024){return Bad("deletion work budget exceeded");}
+    const changed=Edit.DeleteTrackKeys(m,clip,ids);
+    if(changed.Ok){
+        if(DeleteMarkerCount(changed.Value)!=count-ids.Len()){return Bad("deletion candidate marker count mismatch");}
+        for i in 0..ids.Len(){if(Edit.FindTrackKey(changed.Value,ids[i]).Ok){return Bad("deletion candidate retained selected key");}}
+    }
+    return new Attempt{Edit:changed,Operation:"delete "+ToString(ids.Len())+" exact keys from "+clipName};
+}
 fn Operation(m:Project.Model,scan:JsonWire.Scan,f:Strictjson.Fields,op:string)->Attempt{
+    if(op=="delete-track-keys"){return DeleteSelection(m,scan,f);}
     if(op=="enable-bone-guids"){if(!Exact(f,"op")){return Bad("enable bone GUID fields");}return new Attempt{Edit:Edit.EnableBoneGuids(m),Operation:"enable bone GUID catalog"};}
     if(op=="reparent-bone-world"){
         if(!Exact(f,"op|guid|oldParentGuid|newParentGuid")){return Bad("reparent-bone-world fields");}
@@ -340,6 +371,12 @@ pub fn Plan(source:string,request:string)->PlanResult{
         count+=1;probe=Strictjson.Next(scan,probe);if(Strictjson.Kind(scan,probe)=="comma"){probe+=1;}else if(Strictjson.Kind(scan,probe)!="array_end"){return Failure("invalid operation array",count);}
     }
     if(count==0){return Failure("empty batch",-1);}
+    // The new delete profile is standalone and requires canonical source.
+    // Reject mixed requests before any candidate operation is executed.
+    for n in 0..count{
+        const fields=Strictjson.Object(scan,offsets[n],"*");
+        if(fields.Ok&&Str(scan,fields,"op")=="delete-track-keys"&&(count!=1||initial!=source)){return Failure("deletion requires one operation and canonical source",n);}
+    }
     var inRun=false;var privateBatch=false;var brushRoom=false;
     var modelOps=0;var operations:[string]=[];
     for n in 0..count{

@@ -1,0 +1,65 @@
+import FileSystem;
+import "../runtime/src/Project.wang" as P;
+import "../src/Edit.wang" as Edit;
+import "../src/TrackInventory.wang" as Tracks;
+import "../src/Mcp.wang" as Mcp;
+import "../src/TimelineBatchPrepare.wang" as Prepare;
+import "../src/Batch.wang" as Batch;
+fn Good(r:Edit.EditResult)->P.Model{Assert(r.Ok);return r.Value;}
+fn WithEvents(m:P.Model)->P.Model{
+    var v=Good(Edit.SetEventDefinition(m,"Hit",17,0.0,""));
+    v=Good(Edit.SetEventKey(v,"First",0,0.25,"Hit",0,0,0.0,""));
+    v=Good(Edit.SetEventKey(v,"Middle",0,0.25,"Hit",0,0,0.0,""));
+    return Good(Edit.SetEventKey(v,"Last",0,0.5,"Hit",0,0,0.0,""));
+}
+fn Request(path:string,sha:string,clip:string,ids:[string])->string{
+    const a=Json.Object();const keys=Json.Array();for i in 0..ids.Len(){Json.Push(keys,Json.FromString(ids[i]));}
+    Json.Set(a,"path",Json.FromString(path));Json.Set(a,"sourceSha256",Json.FromString(sha));Json.Set(a,"clip",Json.FromString(clip));Json.Set(a,"ids",keys);
+    const p=Json.Object();Json.Set(p,"name",Json.FromString("openspine_prepare_delete_track_batch"));Json.Set(p,"arguments",a);
+    const r=Json.Object();Json.Set(r,"jsonrpc",Json.FromString("2.0"));Json.Set(r,"id",Json.FromI64(7));Json.Set(r,"method",Json.FromString("tools/call"));Json.Set(r,"params",p);return Json.Stringify(r);
+}
+fn Refused(req:string)->bool{
+    const parsed=Json.Parse(Mcp.Dispatch(req));const r=Json.Get(parsed,"result");
+    return Json.Type(Json.Get(parsed,"error"))=="object"||(Json.Type(r)=="object"&&Json.Type(Json.Get(r,"isError"))=="bool"&&Json.AsBool(Json.Get(r,"isError")));
+}
+fn Clean(dir:string){FileSystem.grant("delete");FileSystem.remove_all(dir);FileSystem.revoke("delete");}
+fn Write(path:string,text:string){Assert(Json.AsBool(Json.Get(Sys.FsWriteTextNewAtomic(path,text),"ok")));}
+fn RequestText(sha:string,clip:string,ids:[string],mixed:bool)->string{
+    const request=Json.Object();Json.Set(request,"schema",Json.FromString("openspine-agent-batch/v1"));Json.Set(request,"expectedSourceSha256",Json.FromString(sha));
+    const op=Json.Object();Json.Set(op,"op",Json.FromString("delete-track-keys"));Json.Set(op,"clip",Json.FromString(clip));
+    const rows=Json.Array();for i in 0..ids.Len(){Json.Push(rows,Json.FromString(ids[i]));}Json.Set(op,"ids",rows);
+    const ops=Json.Array();if(mixed){Json.Push(ops,Json.Parse(r#"{"op":"add-clip","name":"Extra","duration":1}"#));}
+    Json.Push(ops,op);Json.Set(request,"operations",ops);return Json.Stringify(request);
+}
+@Test
+fn PreparedMixedDeletionPublishesExactNewSibling(){
+    var m=WithEvents(P.NewSample());m=Good(Edit.AddClip(m,"Other",1.0));m=Good(Edit.SetKey(m,1,1,0.0,0.0,0.0,0.0));m=Good(Edit.EnableBoneGuids(m));
+    const dir=FileSystem.temp_dir("prepare-delete");const path=dir+"/Rig.spx";const wire=P.Encode(m);AssertEq(P.Save(m,path),"");const sha=Crypto.Sha256(wire);
+    const bone=Edit.BoneTrackKeyAt(m,0,2).Id;const ids=[bone,"eventKey:Last","eventKey:First"];const direct=Edit.DeleteTrackKeys(m,0,ids);Assert(direct.Ok);const final=P.Encode(direct.Value);
+    const prepared=Prepare.Delete(path,sha,"Flap",ids);if(!prepared.Ok){Io.Println(prepared.Error);}Assert(prepared.Ok);const r=Json.Parse(prepared.Text);
+    const preview=Tracks.DeleteReview(path,sha,"Flap",ids);Assert(preview.Ok);AssertEq(Json.Stringify(Json.Get(r,"preview")),preview.Text);Assert(!Json.AsBool(Json.Get(r,"applied")));
+    const rpc=Json.Get(Json.Parse(Mcp.Dispatch(Request(path,sha,"Flap",[ids[2],ids[1],ids[0]]))),"result");
+    Assert(!Json.AsBool(Json.Get(rpc,"isError")));AssertEq(Json.AsString(Json.Get(Json.Get(Json.Get(rpc,"content"),"[0]"),"text")),prepared.Text);
+    const request=Json.AsString(Json.Get(r,"request"));const planJson=Json.Get(r,"plan");const req=dir+"/Request.json";const dest=dir+"/New.spx";Write(req,request);
+    const plan=Batch.PlanFile(path,req);Assert(plan.Ok);AssertEq(Json.Stringify(Batch.Report(plan)),Json.Stringify(planJson));AssertEq(plan.ResultSha256,Crypto.Sha256(final));
+    AssertEq(plan.BatchSha256,Json.AsString(Json.Get(r,"requestSha256")));AssertEq(plan.ModelText,final);
+    Assert(!Batch.Publish(path,req,dest,Crypto.Sha256("wrong plan")).Ok);const applied=Batch.Publish(path,req,dest,plan.PlanSha256);Assert(applied.Ok);
+    AssertEq(Sys.FsReadByteBuf(dest).AsString(),final);Assert(!Batch.Publish(path,req,dest,plan.PlanSha256).Ok);
+    const altered=dir+"/Altered.json";Write(altered,request+" ");Assert(!Batch.Publish(path,altered,dir+"/Bad.spx",plan.PlanSha256).Ok);
+    AssertEq(Sys.FsReadByteBuf(path).AsString(),wire);AssertEq(Sys.FsReadByteBuf(dest).AsString(),final);Clean(dir);
+}
+@Test
+fn DeletionBatchRefusesProtectedForeignAndMixedRequests(){
+    var m=WithEvents(P.NewSample());m=Good(Edit.AddClip(m,"Other",1.0));m=Good(Edit.SetKey(m,1,1,0.0,0.0,0.0,0.0));m=Good(Edit.SetCurve(m,0,1,0.0,0,0.2,1.0,0.8,9.0));
+    const dir=FileSystem.temp_dir("prepare-delete-red");const path=dir+"/Rig.spx";const wire=P.Encode(m);AssertEq(P.Save(m,path),"");const sha=Crypto.Sha256(wire);
+    const first="eventKey:First";const endpoint=Edit.BoneTrackKeyAt(m,0,0).Id;const foreign=Edit.BoneTrackKeyAt(m,1,0).Id;
+    for ids in [[first,endpoint],[first,foreign],[first,first],[first,"eventKey:Missing"]]{
+        Assert(!Prepare.Delete(path,sha,"Flap",ids).Ok);
+        const denied=Batch.Plan(wire,RequestText(sha,"Flap",ids,false));Assert(!denied.Ok&&denied.ModelText=="");
+    }
+    Assert(!Prepare.Delete(path,Crypto.Sha256("stale"),"Flap",[first]).Ok);Assert(!Batch.Plan(wire,RequestText(Crypto.Sha256("stale"),"Flap",[first],false)).Ok);
+    const mixed=Batch.Plan(wire,RequestText(sha,"Flap",[first],true));Assert(!mixed.Ok&&mixed.ModelText==""&&mixed.Error.Contains("one operation"));
+    const req=Request(path,sha,"Flap",[first]);Assert(Refused(req.Replace(r#""arguments":{"#,r#""arguments":{"apply":true,"#)));
+    Assert(Refused(Request(path,sha,"Flap",[first,first])));
+    AssertEq(Sys.FsReadByteBuf(path).AsString(),wire);Clean(dir);
+}

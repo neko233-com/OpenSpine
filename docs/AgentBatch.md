@@ -59,6 +59,7 @@ Supported exact op fields (besides `op`):
 | move-key | clip, bone, time, to |
 | move-track-key | id, to or toHex |
 | translate-track-keys | ids, delta or deltaHex |
+| delete-track-keys | clip, ids; standalone one-operation canonical-source request only |
 | paste-track-keys | clip, anchor or anchorHex, packet |
 | set-step | clip, bone, time, mask (0..7) |
 | set-curve | clip, bone, time, channel (x/y/rotation), x1, y1, x2, y2 |
@@ -1480,3 +1481,52 @@ each refused on both paths. Original source and packet were unchanged;
 owned test scratch and native binary cleanup passed. No native unit
 harness rerun, user files, listener/network, UI, installer or
 other-platform qualification.
+
+
+## Standalone exact selected deletion review and existing Batch publish
+
+`prepare-delete-track-batch INPUT.spx SOURCE_SHA256 CLIP KEY_ID...`
+and closed `openspine_prepare_delete_track_batch` MCP (exact fields
+`path,sourceSha256,clip,ids`) bridge the existing read-only selected
+marker deletion review to one explicit new v1 Batch operation. They
+prepare the exact request text/digest and existing plan receipt only;
+no file is created by preparation and the result remains
+`applied:false`. The previous review's canonical source digest, clip,
+ordered existing IDs and candidate result digest must match, and the
+source is reread before success.
+
+The added `delete-track-keys` Batch profile accepts exactly
+`op,clip,ids`, one operation only on a canonical SPX with the exact
+existing v1 source SHA. Mixed requests refuse before edit candidates,
+and no legacy delete/retime/paste semantics are changed. Clip and
+1–64 distinct exact IDs are mandatory, with ≤4,096 total markers,
+≤1,024 native/affine curve rows and existing 1 MiB source/result and
+64 KiB batch budget. The existing atomic `Edit.DeleteTrackKeys`
+validates all IDs/clip/sampled endpoints/retained curve constraints;
+the result count and absence of all selected marker identities are
+rechecked. No cursor inference or implicit curve deletion. A caller
+can separately save the exact request, review the existing
+`plan-batch` report and explicitly invoke the existing new-only
+same-directory `apply-batch` with the reviewed plan SHA. No source
+overwrite, direct delete writer, new permission or index/HEAD
+operation is added. No concurrent snapshot claim.
+
+Actual official Wang 1.1.0 Apple ARM64 `CWANG=0` strict ownership
+passed (209 modules, 6155 functions, 822 structs). Two new selected
+Source cases passed (mixed same-time events/bone and exact candidate/
+receipt, protected curve endpoint, foreign, duplicate, stale,
+unknown and mixed-operation refusals), plus the two directly affected
+prior translate/paste preparation Source controls (4/4 total). The
+separate real stock Main native CLI build passed (5,550,704 bytes;
+SHA-256 `77e2067a3ac8b1f4ea041454024a83a060889b19c4dcb6acf3d7c4d68601757f`).
+An owned tiny saved two-marker fixture matched reversed-selection
+local stdio preparation against direct CLI, refusing duplicate,
+stale and extra apply arguments without writing. A separate caller
+saved the returned request, verified the existing plan and invoked
+the existing new-only publish, producing the exact reviewed result
+SHA-256 `f87ec261c21c0c5e6230a2e73792b8bd56de0fce95534cebd3808f4afba136fd`.
+Wrong plan, existing output, altered request and mixed operations
+refused. Original source and all preparation entries remained
+unchanged, owned scratch and binary cleanup completed. No native
+unit harness rerun, user files, listener/network, GUI, installer or
+other platform qualification.
