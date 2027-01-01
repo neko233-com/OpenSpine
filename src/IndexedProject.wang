@@ -493,3 +493,88 @@ pub fn ReviewBoneClipArgs(dir:string,generation:string,root:string,boneGuid:stri
     requestPath:string,apply:bool,expected:string)->Report{
     return ReviewBoneClip(dir,Manifest.ParseNat(generation),root,boneGuid,boneToken,Manifest.ParseNat(clipOrdinal),clipToken,requestPath,apply,expected);
 }
+
+// Read-only opaque data chunk review. The logical window alone is hashed;
+ // no materialization, SPX interpretation, output path or publication.
+fn WindowMax(a:int64,b:int64)->int64{if(a>b){return a;}return b;}
+fn WindowMin(a:int64,b:int64)->int64{if(a<b){return a;}return b;}
+fn HashChunkWindow(store:Store.Store,chunk:Manifest.Chunk,offset:int64,length:int64,hash:int64)->bool{
+    const end=offset+length;var position:int64=0;var accepted:int64=0;const zero=Bytes.New(4096);
+    for i in 0..chunk.Segments.Len(){
+        const seg=chunk.Segments[i];const next=position+seg.Length;
+        const first=WindowMax(position,offset);const last=WindowMin(next,end);
+        if(first<last){
+            if(seg.Kind==Manifest.HoleKind()){
+                var remaining=last-first;
+                while(remaining>0){
+                    const n=WindowMin(remaining,4096);const block=zero.Slice(0,n as int32);
+                    if(Result.UnwrapOr(Crypto.Sha256Append(hash,accepted,block),-1 as int64)!=accepted+n){return false;}
+                    accepted+=n;remaining-=n;
+                }
+            }else{
+                const page=store.LoadPage(seg.Sha);
+                if(!page.Ok||seg.Start as int64+seg.Length>page.Data.Len() as int64){return false;}
+                const start=seg.Start as int64+(first-position);const stop=start+(last-first);
+                const block=page.Data.Slice(start as int32,stop as int32);
+                const n=last-first;
+                if(Result.UnwrapOr(Crypto.Sha256Append(hash,accepted,block),-1 as int64)!=accepted+n){return false;}
+                accepted+=n;
+            }
+        }
+        position=next;
+    }
+    return accepted==length;
+}
+pub fn ReviewChunkWindow(dir:string,generation:int64,root:string,id:string,chunkRoot:string,offset:int64,length:int64)->Report{
+    const canonical=CanonicalExportStore(dir);
+    if(canonical==""||generation<1||!Manifest.ValidHex64(root)||!Manifest.ValidToken(id,128)||!Manifest.ValidHex64(chunkRoot)||
+        offset<0||length<0||length>16777216||!Manifest.CheckedAdd(offset,length)){return Reject("invalid opaque chunk window identity or bounds");}
+    const store=Store.BindBoundedPages(canonical,4194304,16384);
+    const hp=Store.HeadPath(store);const mp=Store.GenPath(store,generation,root);
+    if(!ExactExportFile(hp)||!SameHead(store,generation,root)||!ExactExportFile(hp)){return Reject("stale or invalid chunk head");}
+    if(!ExactExportFile(mp)){return Reject("invalid chunk manifest path");}
+    const raw=FileSystem.read_byte_buf_limited(mp,524288);
+    if(!raw.ok||!BoundedManifest(raw.data)||!ExactExportFile(mp)){return Reject("chunk manifest exceeds window review bounds or is unreadable");}
+    const head=Manifest.Decode(raw.data.AsString());
+    if(!head.Ok||head.M.Generation!=generation||head.M.Root!=root||head.M.PageSize>16384){return Reject("invalid chunk manifest");}
+    const found=Manifest.FindChunk(head.M,id);if(found<0){return Reject("unknown opaque chunk");}
+    const chunk=head.M.Chunks[found];
+    if(chunk.Kind!="data"||chunk.Root!=chunkRoot||offset>chunk.Length||length>chunk.Length-offset||chunk.Segments.Len()>4096){return Reject("unsupported chunk or stale window");}
+    var seen:Map<string,bool> = Map.New();var paths:[string]=[];var position:int64=0;
+    const end=offset+length;var selected:int64=0;
+    for i in 0..chunk.Segments.Len(){
+        const seg=chunk.Segments[i];const next=position+seg.Length;
+        if(seg.Kind==Manifest.DataKind()){
+            if(seg.Start<0||seg.Length<1||seg.Length>16384||seg.Start as int64>16384-seg.Length){return Reject("invalid chunk data segment");}
+            if(WindowMax(position,offset)<WindowMin(next,end)&&!seen.Has(seg.Sha)){
+                if(paths.Len()>=256){return Reject("opaque chunk distinct page budget");}
+                const path=Store.PagePath(store,seg.Sha);if(!ExactExportFile(path)){return Reject("invalid chunk page path");}
+                seen.Set(seg.Sha,true);paths.Push(path);
+            }
+        }
+        if(WindowMax(position,offset)<WindowMin(next,end)){selected+=1;}
+        position=next;
+    }
+    const hash=Result.UnwrapOr(Crypto.Sha256Begin(length),0 as int64);
+    if(hash<=0){return Reject("incremental SHA-256 unavailable");}
+    if(!HashChunkWindow(store,chunk,offset,length,hash)||store.Loads!=paths.Len() as int64){
+        Crypto.Sha256Abort(hash);return Reject("invalid chunk window bytes");
+    }
+    const digest=Result.UnwrapOr(Crypto.Sha256Finish(hash),"");
+    if(!Manifest.ValidHex64(digest)){return Reject("incremental SHA-256 finish failed");}
+    for i in 0..paths.Len(){if(!ExactExportFile(paths[i])){return Reject("chunk page path changed during review");}}
+    if(!ExactExportFile(mp)){return Reject("chunk manifest changed during review");}
+    const again=FileSystem.read_byte_buf_limited(mp,524288);
+    if(!again.ok||again.data!=raw.data||!ExactExportFile(mp)||!ExactExportFile(hp)||!SameHead(store,generation,root)||!ExactExportFile(hp)){return Reject("chunk generation changed during review");}
+    const value=Json.Object();Json.Set(value,"schema",Json.FromString("openspine-opaque-chunk-window-review/v1"));
+    Json.Set(value,"generation",Json.FromI64(generation));Json.Set(value,"rootSha256",Json.FromString(root));
+    Json.Set(value,"manifestSha256",Json.FromString(Crypto.Sha256(raw.data.AsString())));
+    Json.Set(value,"chunkId",Json.FromString(id));Json.Set(value,"chunkRootSha256",Json.FromString(chunkRoot));
+    Json.Set(value,"logicalBytes",Json.FromI64(chunk.Length));Json.Set(value,"offset",Json.FromI64(offset));Json.Set(value,"length",Json.FromI64(length));
+    Json.Set(value,"windowSha256",Json.FromString(digest));Json.Set(value,"selectedSegments",Json.FromI64(selected));
+    Json.Set(value,"distinctPages",Json.FromI64(paths.Len()));Json.Set(value,"pagesRead",Json.FromI64(store.Loads));
+    Json.Set(value,"peakCacheBytes",Json.FromI64(store.Peak));Json.Set(value,"applied",Json.FromBool(false));return Success(value);
+}
+pub fn ReviewChunkWindowArgs(dir:string,generation:string,root:string,id:string,chunkRoot:string,offset:string,length:string)->Report{
+    return ReviewChunkWindow(dir,Manifest.ParseNat(generation),root,id,chunkRoot,Manifest.ParseNat(offset),Manifest.ParseNat(length));
+}

@@ -1,0 +1,55 @@
+import FileSystem;
+import "../src/IndexedProject.wang" as Index;
+import "../storage/src/Manifest.wang" as Mf;
+import "../storage/src/Store.wang" as Store;
+class Fixture{Folder:string;Dir:string;Root:string;Generation:int64;ChunkRoot:string;Other:string;Tail:string;}
+fn Make()->Fixture{
+    const folder=FileSystem.temp_dir("opaque-chunk-window");const dir=folder+"/Opaque.spxstore";
+    const store=Store.Open(dir,64);const hole:int64=1099511627776;const tail=Crypto.Sha256("TAIL");const other=Crypto.Sha256("HEAD");
+    var segs:[Mf.Segment]=[];segs.Push(new Mf.Segment{Kind:0,Sha:other,Start:0,Length:4});
+    segs.Push(new Mf.Segment{Kind:1,Sha:"-",Start:0,Length:hole});
+    segs.Push(new Mf.Segment{Kind:0,Sha:tail,Start:0,Length:4});
+    var blobs:[Store.PageData]=[];blobs.Push(new Store.PageData{Sha:other,Data:b"HEAD"});blobs.Push(new Store.PageData{Sha:tail,Data:b"TAIL"});
+    var draft=store.DraftBuilder(256);Assert(draft.PutChunkRaw("huge","data",hole+8,segs,blobs));
+    var small:[Mf.Segment]=[];small.Push(new Mf.Segment{Kind:0,Sha:other,Start:0,Length:4});small.Push(new Mf.Segment{Kind:1,Sha:"-",Start:0,Length:1048576});small.Push(new Mf.Segment{Kind:0,Sha:tail,Start:0,Length:4});
+    Assert(draft.PutChunkRaw("small","data",1048584,small,blobs));Assert(draft.PutText("spx","spx","not opaque"));const p=store.Publish(draft,0,"");Assert(p.Ok);
+    return new Fixture{Folder:folder,Dir:dir,Root:p.RootSha,Generation:p.Generation,
+        ChunkRoot:Mf.ChunkRoot("data",hole+8,segs),Other:other,Tail:tail};
+}
+fn Clean(f:Fixture){FileSystem.grant("delete");FileSystem.remove_all(f.Folder);FileSystem.revoke("delete");}
+fn Write(path:string,data:bytes){Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufAtomic(path,data),"ok")));}
+fn Review(f:Fixture,offset:int64,length:int64)->Index.Report{return Index.ReviewChunkWindow(f.Dir,f.Generation,f.Root,"huge",f.ChunkRoot,offset,length);}
+@Test
+fn OpaqueChunkWindowCrossesVirtualTiBAndHashesFixedBlocks(){
+    const f=Make();const st=Store.Bind(f.Dir,0);const hp=Store.HeadPath(st);const mp=Store.GenPath(st,f.Generation,f.Root);
+    const jp=Store.JournalPath(st);const first=Store.PagePath(st,f.Other);const tail=Store.PagePath(st,f.Tail);
+    const head=Sys.FsReadByteBuf(hp);const manifest=Sys.FsReadByteBuf(mp);const journal=Sys.FsReadByteBuf(jp);
+    const hole:int64=1099511627776;
+    Write(first,b"unselected corrupt page"); // selected window must not read it
+    const got=Review(f,hole+2,6);if(!got.Ok){Io.Println(got.Error);}Assert(got.Ok);
+    const r=Json.Parse(got.Text);AssertEq(Json.AsString(Json.Get(r,"windowSha256")),"3f5c01e030274d521ed60170b7af550f646dc6113328ca33565dd03d8a5838cd");
+    AssertEq(Json.AsI64(Json.Get(r,"logicalBytes")),hole+8);AssertEq(Json.AsI64(Json.Get(r,"offset")),hole+2);
+    AssertEq(Json.AsI64(Json.Get(r,"pagesRead")),1);AssertEq(Json.AsI64(Json.Get(r,"selectedSegments")),2);Assert(!Json.AsBool(Json.Get(r,"applied")));
+    const zeros=Review(f,4,1048577);Assert(zeros.Ok);const z=Json.Parse(zeros.Text);
+    AssertEq(Json.AsString(Json.Get(z,"windowSha256")),"2cb74edba754a81d121c9db6833704a8e7d417e5b13d1a19f4a52f007d644264");AssertEq(Json.AsI64(Json.Get(z,"pagesRead")),0);
+    const empty=Review(f,hole+8,0);Assert(empty.Ok);AssertEq(Json.AsString(Json.Get(Json.Parse(empty.Text),"windowSha256")),Crypto.Sha256(""));
+    Write(first,b"HEAD");const current=Store.LoadHead(st);Assert(current.Ok);const small=Mf.FindChunk(current.M,"small");Assert(small>=0);
+    const mixed=Index.ReviewChunkWindow(f.Dir,f.Generation,f.Root,"small",current.M.Chunks[small].Root,0,1048584);Assert(mixed.Ok);
+    const mx=Json.Parse(mixed.Text);AssertEq(Json.AsString(Json.Get(mx,"windowSha256")),"c4c69a4b8885dfe1598e11f2a41a6d4bbb80f39803de3d44e7c0011ca569769d");AssertEq(Json.AsI64(Json.Get(mx,"pagesRead")),2);
+    AssertEq(Sys.FsReadByteBuf(tail),b"TAIL");AssertEq(Sys.FsReadByteBuf(hp),head);AssertEq(Sys.FsReadByteBuf(mp),manifest);AssertEq(Sys.FsReadByteBuf(jp),journal);Clean(f);
+}
+@Test
+fn OpaqueChunkWindowRejectsUnsafeIdentityRangeAndSelectedCorruption(){
+    const f=Make();const st=Store.Bind(f.Dir,0);const head=Store.LoadHead(st);Assert(head.Ok);
+    const hp=Store.HeadPath(st);const mp=Store.GenPath(st,f.Generation,f.Root);const tail=Store.PagePath(st,f.Tail);const hole:int64=1099511627776;
+    const h=Sys.FsReadByteBuf(hp);const manifest=Sys.FsReadByteBuf(mp);
+    Assert(!Review(f,-1,1).Ok);Assert(!Review(f,9223372036854775807,1).Ok);Assert(!Review(f,0,16777217).Ok);Assert(!Review(f,hole+7,2).Ok);
+    Assert(!Index.ReviewChunkWindow(f.Dir,f.Generation+1,f.Root,"huge",f.ChunkRoot,0,4).Ok);
+    Assert(!Index.ReviewChunkWindow(f.Dir,f.Generation,f.Root,"huge",Crypto.Sha256("wrong"),0,4).Ok);
+    const typed=Mf.FindChunk(head.M,"spx");Assert(typed>=0);Assert(!Index.ReviewChunkWindow(f.Dir,f.Generation,f.Root,"spx",head.M.Chunks[typed].Root,0,1).Ok);
+    Write(tail,b"FAIL");Assert(!Review(f,hole+2,6).Ok);Write(tail,b"TAIL");
+    Write(mp,Bytes.New(524289));Assert(!Review(f,hole+2,6).Ok);Write(mp,manifest);
+    const alias=f.Folder+"/Alias.spxstore";Assert(Json.AsBool(Json.Get(FileSystem.symlink_result("Opaque.spxstore",alias),"ok")));
+    Assert(!Index.ReviewChunkWindow(alias,f.Generation,f.Root,"huge",f.ChunkRoot,0,4).Ok);
+    AssertEq(Sys.FsReadByteBuf(hp),h);AssertEq(Sys.FsReadByteBuf(mp),manifest);AssertEq(Sys.FsReadByteBuf(tail),b"TAIL");Clean(f);
+}

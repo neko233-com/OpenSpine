@@ -296,6 +296,15 @@ strict and selected Source2/2 passed; real native Main published one
 unsafe/overwrite refusals and unchanged original store. No new MCP
 writer, concurrent lock, >1 MiB streaming or release claim.
 
+The opt-in S1 opaque segmented window review now verifies exact current
+manifest/chunk identities and bounded checked 64-bit logical ranges via
+stock incremental SHA-256, with fixed 4 KiB zero blocks and bounded page
+reads. Actual stock Apple ARM64 selected Source 2/2 and separate native
+CLI verified a virtual 1 TiB+4 chunk with only four actual page bytes, a
+1 MiB+1 zero window, stale/corrupt/overflow refusals and no store writes.
+No typed SPX cap/format change, MCP writer or complete export claim.
+Streaming publication and typed segmented authoring remain separate.
+
 The larger storage, scalable manifest/index paging and general
 multi-entity transactions remain open. See the [scoped inventory receipt](docs/TypedProjectStorage.md#bounded-bone-inventory-pagination)
 and [multi-row receipt](docs/TypedProjectStorage.md#one-generation-indexed-multi-row-transaction).

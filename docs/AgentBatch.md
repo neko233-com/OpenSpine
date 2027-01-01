@@ -1643,3 +1643,49 @@ preexisting store/fixture entry remained unchanged; owned scratch
 and binary cleanup passed. No native unit harness rerun, native MCP
 writer, user file, GUI, installer, other platform or general streaming
 publication qualification.
+
+### Opaque segmented chunk window review (S1)
+
+`review-opaque-chunk-window STORE GENERATION ROOT_SHA256 CHUNK_ID CHUNK_ROOT_SHA256 OFFSET LENGTH`
+is an opt-in CLI-only read-only receipt for an opaque `data` chunk in
+the existing manifest/1 store. The explicit identities pin current HEAD,
+exact canonical manifest and chunk root. Signed 64-bit nonnegative
+offset/length and checked end must fit the logical chunk, with length
+at most 16 MiB. HEAD is bounded to 128 bytes; canonical manifest to
+512 KiB, 4096 lines and 512 bytes per line; the declared page extent
+and each data segment are bounded to 16 KiB. A window reads at most
+256 selected unique content-addressed pages using the existing 4 MiB
+bounded cache, verifies their exact SHA and selected segment slices, and
+does not read preceding or unrelated pages. Holes supply zero bytes in
+4 KiB blocks; preceding logical holes are skipped by checked extents.
+The stock root-owned incremental SHA-256 session accepts exact sequential
+offsets, aborts on invalid bytes and finishes only the requested window.
+
+The `openspine-opaque-chunk-window-review/v1` receipt identifies
+generation/root/manifest/chunk root, exact logical chunk bytes, window
+offset and length, window SHA, selected segments and pages/cache counters,
+with `applied:false`. An empty in-range window hashes the empty byte
+sequence without page reads. No typed SPX decoding, new format, larger SPX
+admission, output, writer, MCP route or full-chunk digest claim. Canonical
+root-relative and nonredirected path checks plus exact metadata reread are
+cooperative, not concurrent snapshot or hostile same-UID guarantees.
+The earlier legacy export and bounded SPX review/publication are unchanged.
+
+Actual official Wang 1.1.0 Apple ARM64 `CWANG=0` strict ownership
+passed (209 modules, 6169 functions, 823 structs), and the two selected
+Source cases passed 2/2. Independent byte goldens matched the virtual
+1 TiB hole/tail, 1 MiB+1 zero-only window, and mixed data/hole/data
+window; selected corrupt and oversized metadata, overflow, stale,
+typed and redirected inputs refuse. The unselected corrupt page was
+not read. A separate real stock Main CLI native build passed
+(5,583,728 bytes; SHA-256
+`69f44fdd5f9e7baacccde455077f109f1e66e1b5b4a9b375164db17b40b51ae4`).
+An owned virtual 1 TiB+4 logical chunk contained only four actual page
+bytes. At offset 1099511627774, length 6, the actual SHA-256 was
+`3f5c01e030274d521ed60170b7af550f646dc6113328ca33565dd03d8a5838cd`,
+one page read and four peak cached bytes. The 1 MiB+1 zero window
+matched `2cb74edba754a81d121c9db6833704a8e7d417e5b13d1a19f4a52f007d644264`
+without any page read. Four native refusal controls passed, every
+fixture entry remained unchanged, and owned scratch cleanup passed.
+No large actual file, general streaming publication, other platform,
+native unit harness, installation or release qualification.
