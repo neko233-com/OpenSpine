@@ -1,0 +1,58 @@
+import FileSystem;
+import "../runtime/src/Project.wang" as P;
+import "../src/Edit.wang" as Edit;
+import "../src/EditorImport.wang" as Legacy;
+import "../src/TrackInventory.wang" as Tracks;
+import "../src/Mcp.wang" as Mcp;
+fn Good(r:Edit.EditResult)->P.Model{Assert(r.Ok);return r.Value;}
+fn WithEvents(m:P.Model)->P.Model{
+    var v=Good(Edit.SetEventDefinition(m,"Hit",17,0.0,""));
+    v=Good(Edit.SetEventKey(v,"First",0,0.25,"Hit",0,0,0.0,""));
+    v=Good(Edit.SetEventKey(v,"Middle",0,0.25,"Hit",0,0,0.0,""));
+    return Good(Edit.SetEventKey(v,"Last",0,0.5,"Hit",0,0,0.0,""));
+}
+fn Request(path:string,sha:string,clip:string,ids:[string])->string{
+    const a=Json.Object();const keys=Json.Array();for i in 0..ids.Len(){Json.Push(keys,Json.FromString(ids[i]));}
+    Json.Set(a,"path",Json.FromString(path));Json.Set(a,"sourceSha256",Json.FromString(sha));Json.Set(a,"clip",Json.FromString(clip));Json.Set(a,"ids",keys);
+    const p=Json.Object();Json.Set(p,"name",Json.FromString("openspine_review_delete_track_keys"));Json.Set(p,"arguments",a);
+    const r=Json.Object();Json.Set(r,"jsonrpc",Json.FromString("2.0"));Json.Set(r,"id",Json.FromI64(7));Json.Set(r,"method",Json.FromString("tools/call"));Json.Set(r,"params",p);return Json.Stringify(r);
+}
+fn Refused(req:string)->bool{
+    const parsed=Json.Parse(Mcp.Dispatch(req));const r=Json.Get(parsed,"result");
+    return Json.Type(Json.Get(parsed,"error"))=="object"||(Json.Type(r)=="object"&&Json.Type(Json.Get(r,"isError"))=="bool"&&Json.AsBool(Json.Get(r,"isError")));
+}
+fn Clean(dir:string){FileSystem.grant("delete");FileSystem.remove_all(dir);FileSystem.revoke("delete");}
+@Test
+fn ExactMixedDeletionReviewIsReadOnlyAndOrderIndependent(){
+    var m=WithEvents(P.NewSample());m=Good(Edit.AddClip(m,"Other",1.0));m=Good(Edit.SetKey(m,1,1,0.0,0.0,0.0,0.0));m=Good(Edit.EnableBoneGuids(m));
+    const dir=FileSystem.temp_dir("track-delete-preview");const path=dir+"/Rig.spx";const wire=P.Encode(m);AssertEq(P.Save(m,path),"");const sha=Crypto.Sha256(wire);
+    const bone=Edit.BoneTrackKeyAt(m,0,2).Id;const ids=[bone,"eventKey:Last","eventKey:First"];
+    const direct=Edit.DeleteTrackKeys(m,0,ids);Assert(direct.Ok);const final=P.Encode(direct.Value);
+    AssertEq(direct.Value.EventKeys.Len(),1);AssertEq(direct.Value.EventKeys[0].Id,"Middle");AssertEq(direct.Value.Clips[0].Keys.Len(),2);AssertEq(direct.Value.Clips[1].Keys.Len(),1);
+    const review=Tracks.DeleteReview(path,sha,"Flap",ids);Assert(review.Ok);const receipt=Json.Parse(review.Text);
+    AssertEq(Json.AsString(Json.Get(receipt,"resultSha256")),Crypto.Sha256(final));AssertEq(Json.AsI64(Json.Get(receipt,"removedCount")),3);Assert(!Json.AsBool(Json.Get(receipt,"applied")));
+    const removed=Json.Get(receipt,"removedIds");AssertEq(Json.Len(removed),3);
+    AssertEq(Json.AsString(Json.Get(removed,"[0]")),"eventKey:First");AssertEq(Json.AsString(Json.Get(removed,"[1]")),"eventKey:Last");AssertEq(Json.AsString(Json.Get(removed,"[2]")),bone);
+    const r=Json.Get(Json.Parse(Mcp.Dispatch(Request(path,sha,"Flap",[ids[2],ids[1],ids[0]]))),"result");
+    AssertEq(Json.Type(Json.Get(r,"isError")),"bool");Assert(!Json.AsBool(Json.Get(r,"isError")));
+    AssertEq(Json.AsString(Json.Get(Json.Get(Json.Get(r,"content"),"[0]"),"text")),review.Text);
+    AssertEq(Sys.FsReadByteBuf(path).AsString(),wire);Clean(dir);
+}
+@Test
+fn DeletionReviewRefusalsKeepOriginalSource(){
+    var m=WithEvents(P.NewSample());m=Good(Edit.AddClip(m,"Other",1.0));m=Good(Edit.SetKey(m,1,1,0.0,0.0,0.0,0.0));
+    m=Good(Edit.SetCurve(m,0,1,0.0,0,0.2,1.0,0.8,9.0));
+    const dir=FileSystem.temp_dir("track-delete-preview-red");const path=dir+"/Rig.spx";const wire=P.Encode(m);AssertEq(P.Save(m,path),"");const sha=Crypto.Sha256(wire);
+    const first="eventKey:First";const endpoint=Edit.BoneTrackKeyAt(m,0,0).Id;const foreign=Edit.BoneTrackKeyAt(m,1,0).Id;
+    Assert(!Tracks.DeleteReview(path,sha,"Flap",[first,endpoint]).Ok);Assert(!Tracks.DeleteReview(path,sha,"Flap",[first,foreign]).Ok);
+    Assert(!Tracks.DeleteReview(path,sha,"Flap",[first,first]).Ok);Assert(!Tracks.DeleteReview(path,sha,"Flap",[first,"eventKey:Missing"]).Ok);
+    Assert(!Tracks.DeleteReview(path,Crypto.Sha256("stale"),"Flap",[first]).Ok);
+    const raw=r#"{"format":"spine-editor-x-project","version":1,"skeletons":[{"name":"Source","document":{"skeleton":{"spine":"4.3"},"bones":[{"name":"Root"}],"animations":{"Move":{"bones":{"Root":{"translate":[{"x":0,"y":0,"curve":[0.2,0,0.8,10,0.2,0,0.8,0]},{"time":1,"x":10,"y":0}]}}}}}}]}"#;
+    const imported=Legacy.ConvertLegacy(raw);Assert(imported.Ok);const model=WithEvents(imported.Value);const sampledPath=dir+"/Sampled.spx";const sampledWire=P.Encode(model);AssertEq(P.Save(model,sampledPath),"");
+    const sampled=Tracks.DeleteReview(sampledPath,Crypto.Sha256(sampledWire),"Move",[first,Edit.BoneTrackKeyAt(model,0,0).Id]);
+    Assert(!sampled.Ok);Assert(sampled.Error.Contains("sampled"));
+    const link=FileSystem.symlink_result("Rig.spx",dir+"/Alias.spx");Assert(Json.AsBool(Json.Get(link,"ok")));Assert(!Tracks.DeleteReview(dir+"/Alias.spx",sha,"Flap",[first]).Ok);
+    const req=Request(path,sha,"Flap",[first]);const bad=req.Replace(r#""arguments":{"#,r#""arguments":{"apply":true,"#);Assert(bad!=req);Assert(Refused(bad));
+    Assert(Refused(Request(path,sha,"Flap",[first,first])));Assert(Refused(Request(path,sha,"Flap",[first,foreign])));
+    AssertEq(Sys.FsReadByteBuf(path).AsString(),wire);AssertEq(Sys.FsReadByteBuf(sampledPath).AsString(),sampledWire);Clean(dir);
+}

@@ -216,6 +216,15 @@ Stock Mac Wang 1.1.0 ownership passed (206 modules, 6121 functions,
 local stdio packet/placement review matched direct receipts with four
 refusals and unchanged fixture. See
 [clipboard review](docs/AgentBatch.md#read-only-exact-animation-clipboard-review).
+Exact selected timeline deletion can now be reviewed through a bounded
+read-only CLI/MCP route, reusing existing atomic DeleteTrackKeys only
+in memory, reporting deterministic removed IDs and proposed result SHA
+without any apply route or source write. Stock Mac Wang 1.1.0 ownership
+passed (206 modules, 6123 functions, 819 structs), selected Source 2/2,
+and separate real native Main local stdio reversed-selection receipt
+matched direct review, refusing duplicate/stale/extra apply while the
+fixture remained unchanged. See
+[deletion review](docs/AgentBatch.md#read-only-exact-timeline-deletion-review).
 The larger storage, scalable manifest/index paging and general
 multi-entity transactions remain open. See the [scoped inventory receipt](docs/TypedProjectStorage.md#bounded-bone-inventory-pagination)
 and [multi-row receipt](docs/TypedProjectStorage.md#one-generation-indexed-multi-row-transaction).

@@ -78,3 +78,53 @@ pub fn Page(path:string,expected:string,clipName:string,kindText:string,offset:i
 pub fn PageArgs(path:string,expected:string,clip:string,kind:string,offset:string,limit:string)->Report{
     return Page(path,expected,clip,kind,Manifest.ParseNat(offset),Manifest.ParseNat(limit));
 }
+
+// Exact selected deletion preview only. Reuse the existing atomic edit
+// candidate, never publish its result or alter the saved source.
+fn ReviewMarkerCount(m:P.Model)->int32{
+    var count:int32=0;for k in 0..9{
+        const n=Edit.TrackKeyCount(m,k);if(n<0||n>4096-count){return -1;}count+=n;
+    }
+    for i in 0..m.Clips.Len(){
+        const n=m.Clips[i].Keys.Len();if(n<0||n>4096-count){return -1;}count+=n;
+    }return count;
+}
+pub fn DeleteReview(path:string,expected:string,clipName:string,ids:[string])->Report{
+    const src=Canonical(path);
+    if(src==""||Config.Normalize(src)!=src||src.AsBytes().Len()>4096||!Manifest.ValidHex64(expected)||
+       clipName==""||clipName.AsBytes().Len()>256||ids.Len()<1||ids.Len()>64){return Fail("invalid deletion review identity or bounds");}
+    var selected:Map<string,bool> = Map.New();
+    for i in 0..ids.Len(){
+        const id=ids[i];if(id==""||id.AsBytes().Len()>256||selected.Has(id)){return Fail("unknown or duplicate deletion identity");}
+        selected.Set(id,true);
+    }
+    const raw=Read(src);if(raw.Len()==0||Utf8.first_error(raw)>=0){return Fail("invalid bounded saved SPX");}
+    const wire=raw.AsString();if(Crypto.Sha256(wire)!=expected){return Fail("stale saved SPX digest");}
+    const decoded=P.Decode(wire);if(!decoded.Ok||P.Encode(decoded.Value)!=wire){return Fail("expected canonical SPX");}
+    const m=decoded.Value;const clip=Edit.FindClip(m,clipName);if(clip<0){return Fail("unknown clip");}
+    const count=ReviewMarkerCount(m);const curves=(m.Curves.Len() as int64)+(m.TintCurves.Len() as int64)+(m.DeformCurves.Len() as int64)+(m.ScaleCurves.Len() as int64)+(m.ShearCurves.Len() as int64);
+    if(count<0||curves>1024){return Fail("deletion review work budget exceeded");}
+    for i in 0..ids.Len(){const key=Edit.FindTrackKey(m,ids[i]);if(!key.Ok||key.Clip!=clip){return Fail("unknown selected key or different clip");}}
+    // Canonical report order is the existing kind/array order, independent
+    // of request ordering. The delegate owns exact deletion semantics.
+    var ordered:[string]=[];
+    for k in 0..10{
+        var n=Edit.TrackKeyCount(m,k);if(k==9){n=m.Clips[clip].Keys.Len();}
+        for i in 0..n{const key=KeyAt(m,clip,k,i);if(key.Clip==clip&&selected.Has(key.Id)){ordered.Push(key.Id.AsBytes().AsString());}}
+    }
+    if(ordered.Len()!=ids.Len()){return Fail("deletion selection identity mismatch");}
+    const removed=Edit.DeleteTrackKeys(m,clip,ordered);if(!removed.Ok){return Fail(removed.Error);}
+    if(ReviewMarkerCount(removed.Value)!=count-ordered.Len()){return Fail("deletion proposal marker count mismatch");}
+    const removedIds=Json.Array();
+    for i in 0..ordered.Len(){
+        if(Edit.FindTrackKey(removed.Value,ordered[i]).Ok){return Fail("deletion proposal retained selected key");}
+        Json.Push(removedIds,Json.FromString(ordered[i]));
+    }
+    const final=P.Encode(removed.Value);if(final==""||final.AsBytes().Len()>1048576){return Fail("deletion proposal size");}
+    if(Read(src)!=raw){return Fail("saved SPX changed during deletion review");}
+    const receipt=Json.Object();Json.Set(receipt,"schema",Json.FromString("openspine-delete-track-review/v1"));
+    Json.Set(receipt,"sourceSha256",Json.FromString(expected));Json.Set(receipt,"clip",Json.FromString(clipName));
+    Json.Set(receipt,"resultSha256",Json.FromString(Crypto.Sha256(final)));Json.Set(receipt,"removedIds",removedIds);
+    Json.Set(receipt,"removedCount",Json.FromI64(ordered.Len()));Json.Set(receipt,"applied",Json.FromBool(false));
+    return new Report{Ok:true,Error:"",Text:Json.Stringify(receipt)};
+}

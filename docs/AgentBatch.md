@@ -1245,3 +1245,46 @@ source, packet and fixture directory entries stayed unchanged after
 fixture preparation. The owned binary and fixture were removed. No
 native unit harness rerun, listener/network, visible editor, installer
 or other-platform claim.
+
+
+## Read-only exact timeline deletion review
+
+`review-delete-track-keys INPUT.spx SOURCE_SHA256 CLIP KEY_ID...` and
+`openspine_review_delete_track_keys` review an explicit selection of
+1–64 distinct existing marker IDs in one exact saved clip. The MCP shape
+is exactly `path`, `sourceSha256`, `clip`, `ids`. The source must be a
+regular nonredirected canonical SPX within the working root, at most
+1 MiB, with exact SHA; this review additionally caps all existing marker
+rows at 4,096 and combined curve rows at 1,024. Selection is put into
+canonical existing kind and array order independent of request order.
+
+The existing atomic `Edit.DeleteTrackKeys` runs only on an in-memory
+candidate. Unknown/foreign keys, duplicates, protected sampled endpoints
+and orphaned native curve endpoints refuse the whole review. Successful
+receipt `openspine-delete-track-review/v1` includes source/clip, proposed
+canonical result SHA (≤1 MiB), exact removed IDs/count and `applied:false`.
+The resulting marker count difference and absence of every removed
+identity are checked, and exact source bytes are reread. No file, index,
+history, editor state or batch apply route is written; the existing
+editor delete and Batch semantics are unchanged. This is not a
+concurrent snapshot guarantee.
+
+Actual official Wang 1.1.0 macOS ARM64 `CWANG=0` strict ownership passed
+(206 modules, 6123 functions, 819 structs); two selected Source VM cases
+passed (2/2). Mixed event/bone selection with same-time event occurrences
+matched the exact direct in-memory candidate, reversed MCP selection and
+canonical removal order, preserving unselected events and the other clip.
+Protected native and sampled endpoints, foreign/missing/duplicate IDs,
+stale digest, redirected source and extra apply argument refused without
+changing original source bytes.
+
+A separate real stock native CLI `src/Main.wang --mode server --no-plugins`
+build passed (5,468,144 bytes; SHA-256
+`4293d5f524839261be54f333f898ed80efa7f17bd383bd428718534aa606c64e`).
+One owned tiny fixture selected two existing bone markers and the local
+stdio MCP reversed-order proposal matched the direct native CLI exact
+receipt, including proposed digest and ordered IDs. Duplicate selection,
+stale source SHA and extra apply field refused; source and fixture
+directory entries stayed unchanged. The owned binary and fixture were
+removed. No native unit harness rerun, listener/network, visible editor,
+installer or other-platform claim.
