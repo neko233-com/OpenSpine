@@ -1,0 +1,100 @@
+import FileSystem;
+import Image;
+import "../runtime/src/Project.wang" as Project;
+import "../src/Edit.wang" as Edit;
+import "../src/AssetAudit.wang" as Audit;
+import "../src/Mcp.wang" as Mcp;
+fn Good(r:Edit.EditResult)->Project.Model{Assert(r.Ok);return r.Value;}
+fn Body(r:Audit.Report)->json{AssertEq(r.Error,"");Assert(r.Ok);return Json.Parse(r.Text);}
+fn Clean(dir:string){FileSystem.grant("delete");FileSystem.remove_all(dir);FileSystem.revoke("delete");}
+fn Write(path:string,data:bytes){Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufAtomic(path,data),"ok")));}
+fn Paint(path:string)->bytes{
+    const pixels=Bytes.New(48);for i in 0..12{pixels[i*4]=i*11;pixels[i*4+3]=255;}
+    const image=Image.EncodePngRgba8(pixels,4,3,12,4096);Assert(image.Ok);Write(path,image.Data);return image.Data;
+}
+fn Register(m:Project.Model,guid:string,path:string)->Project.Model{return Good(Edit.RegisterAsset(m,guid,path,m.AssetRevision));}
+fn Row(doc:json,path:string)->json{
+    const rows=Json.Get(doc,"rows");for i in 0..Json.Len(rows){const row=Json.Get(rows,"["+ToString(i)+"]");if(Json.AsString(Json.Get(row,"path"))==path){return row;}}
+    return Json.Null();
+}
+fn Status(row:json)->string{return Json.AsString(Json.Get(row,"status"));}
+@Test
+fn SharedAtlasSavedCatalogStatAndStreamingDigestPages(){
+    const dir=FileSystem.temp_dir("asset-audit");FileSystem.mkdir_all(dir+"/Art");const project=dir+"/Rig.spx";
+    const picture=Paint(dir+"/Art/Atlas.png");Write(dir+"/Empty.png",b"");Write(dir+"/Bad.png",b"bad png");
+    var m=Good(Edit.SetRegion(Project.NewSample(),"A","A",0,"Art/Atlas.png",0.0,0.0,0.0,4.0,3.0));
+    m=Good(Edit.SetRegion(m,"B","B",0,"Art/Atlas.png",0.0,0.0,0.0,4.0,3.0));
+    m=Good(Edit.SetRegion(m,"C","C",0,"Missing.png",0.0,0.0,0.0,4.0,3.0));
+    m=Good(Edit.EnableAssetCatalog(m));
+    m=Register(m,"11111111111111111111111111111111","Empty.png");
+    m=Register(m,"22222222222222222222222222222222","Bad.png");
+    m=Register(m,"33333333333333333333333333333333","NonPng.svg");
+    AssertEq(Project.Save(m,project),"");const wire=Project.Encode(m);const hash=Crypto.Sha256(wire);
+    const first=Body(Audit.Page(project,hash,m.AssetRevision,0,2,"stat"));
+    AssertEq(Json.AsI64(Json.Get(first,"total")),5);AssertEq(Json.AsI64(Json.Get(first,"nextOffset")),2);
+    const shared=Row(first,"Art/Atlas.png");AssertEq(Status(shared),"regular");AssertEq(Json.Len(Json.Get(shared,"bindings")),2);
+    AssertEq(Json.Type(Json.Get(shared,"sha256")),"null");AssertEq(Json.Type(Json.Get(shared,"header")),"null");
+    AssertEq(Status(Row(first,"Missing.png")),"missing");AssertEq(Json.AsI64(Json.Get(first,"bytesCharged")),0);
+    const observed=Body(Audit.Page(project,hash,m.AssetRevision,0,2,"digest"));
+    const row=Row(observed,"Art/Atlas.png");AssertEq(Status(row),"observed");
+    AssertEq(Json.AsString(Json.Get(row,"sha256")),Crypto.Sha256Hex(Crypto.HexEncode(picture)));
+    AssertEq(Json.AsI64(Json.Get(row,"size")),picture.Len());AssertEq(Json.AsI64(Json.Get(Json.Get(row,"header"),"width")),4);
+    AssertEq(Json.AsI64(Json.Get(Json.Get(row,"header"),"height")),3);
+    AssertEq(Json.AsI64(Json.Get(observed,"bytesCharged")),picture.Len());AssertEq(Json.AsI64(Json.Get(observed,"bytesObserved")),picture.Len());
+    const next=Body(Audit.Page(project,hash,m.AssetRevision,2,3,"digest"));
+    AssertEq(Json.Type(Json.Get(next,"nextOffset")),"null");AssertEq(Status(Row(next,"Empty.png")),"empty");
+    const bad=Row(next,"Bad.png");AssertEq(Status(bad),"invalid_png_header");
+    AssertEq(Json.AsString(Json.Get(bad,"sha256")),Crypto.Sha256("bad png"));AssertEq(Json.Type(Json.Get(bad,"header")),"null");
+    Assert(Json.AsBool(Json.Get(bad,"orphan")));AssertEq(Status(Row(next,"NonPng.svg")),"unsupported_png_path");
+    const end=Body(Audit.Page(project,hash,m.AssetRevision,5,1,"digest"));AssertEq(Json.Len(Json.Get(end,"rows")),0);
+    AssertEq(Json.AsI64(Json.Get(end,"bytesCharged")),0);AssertEq(Json.Type(Json.Get(end,"nextOffset")),"null");
+    Assert(!Audit.Page(project,hash,m.AssetRevision,6,1,"stat").Ok);Assert(!Audit.Page(project,hash,m.AssetRevision,0,17,"stat").Ok);
+    AssertEq(FileSystem.read_byte_buf_limited(project,1048576).data.AsString(),wire);
+    AssertEq(Sys.FsReadByteBuf(dir+"/Art/Atlas.png"),picture);
+    Assert(!FileSystem.exists(dir+"/Missing.png"));Clean(dir);
+}
+@Test
+fn UnsafeLocalAliasesAndOversizeDoNotReadFileContent(){
+    const dir=FileSystem.temp_dir("asset-audit-path");FileSystem.mkdir_all(dir+"/Art");const project=dir+"/Rig.spx";
+    const png=Paint(dir+"/Art/Real.png");Write(dir+"/notdir",b"x");
+    // All links point only to synthetic paths within this isolated fixture.
+    const leaf=FileSystem.symlink_result("Art/Real.png",dir+"/Link.png");
+    Assert(Json.AsBool(Json.Get(leaf,"ok")));
+    const parent=FileSystem.symlink_result("Art",dir+"/Alias");Assert(Json.AsBool(Json.Get(parent,"ok")));
+    // Write the exact oversize boundary with a single reusable tiny window.
+    const w=FileSystem.open_writer(dir+"/Big.png");const window=Bytes.New(262144).AsString();
+    for i in 0..32{AssertEq(w.write_chunk(window),262144);}
+    AssertEq(w.write_chunk("x"),1);w.close();
+    var m=Good(Edit.EnableAssetCatalog(Project.NewSample()));
+    m=Register(m,"11111111111111111111111111111111","Link.png");m=Register(m,"22222222222222222222222222222222","Alias/Real.png");
+    m=Register(m,"33333333333333333333333333333333","notdir/X.png");m=Register(m,"44444444444444444444444444444444","Big.png");
+    AssertEq(Project.Save(m,project),"");const hash=Crypto.Sha256(Project.Encode(m));
+    const result=Body(Audit.Page(project,hash,m.AssetRevision,0,4,"digest"));
+    AssertEq(Status(Row(result,"Link.png")),"unsafe_path");AssertEq(Status(Row(result,"Alias/Real.png")),"unsafe_path");
+    AssertEq(Status(Row(result,"notdir/X.png")),"unsafe_path");AssertEq(Status(Row(result,"Big.png")),"oversize");
+    AssertEq(Json.AsI64(Json.Get(Row(result,"Big.png"),"size")),8388609);
+    AssertEq(Json.AsI64(Json.Get(result,"bytesCharged")),0);AssertEq(Json.AsI64(Json.Get(result,"bytesObserved")),0);
+    AssertEq(Sys.FsReadByteBuf(dir+"/Art/Real.png"),png);Clean(dir);
+}
+fn Request(path:string,sha:string,rev:string,limit:string)->string{
+    const args=Json.Object();Json.Set(args,"path",Json.FromString(path));Json.Set(args,"sourceSha256",Json.FromString(sha));
+    Json.Set(args,"revision",Json.Parse(rev));Json.Set(args,"offset",Json.FromI64(0));Json.Set(args,"limit",Json.Parse(limit));Json.Set(args,"mode",Json.FromString("stat"));
+    return r#"{"jsonrpc":"2.0","method":"tools/call","id":2,"params":{"name":"openspine_audit_asset_page","arguments":"#+Json.Stringify(args)+"}}";
+}
+@Test
+fn ExactSavedIdentityAndMcpArgsFailClosed(){
+    const dir=FileSystem.temp_dir("asset-audit-stale");const project=dir+"/Rig.spx";
+    var m=Good(Edit.EnableAssetCatalog(Project.NewSample()));m=Register(m,"11111111111111111111111111111111","Missing.png");
+    AssertEq(Project.Save(m,project),"");const wire=Project.Encode(m);const hash=Crypto.Sha256(wire);const rev=m.AssetRevision;
+    Assert(Mcp.Dispatch(r#"{"jsonrpc":"2.0","method":"tools/list","id":1}"#).Contains("openspine_audit_asset_page"));
+    const request=Request(project,hash,ToString(rev),"1");Assert(Mcp.Dispatch(request).Contains("openspine-asset-audit/v1"));
+    Assert(Mcp.Dispatch(Request(project,hash,"1.5","1")).Contains("expected exact"));
+    Assert(Mcp.Dispatch(Request(project,hash,ToString(rev),"17")).Contains("invalid asset audit"));
+    Assert(!Audit.PageArgs(project,hash,"01","0","1","stat").Ok);Assert(!Audit.Page(project,hash,rev,0,1,"unknown").Ok);
+    m=Register(m,"22222222222222222222222222222222","Other.png");AssertEq(Project.Save(m,project),"");
+    Assert(!Audit.Page(project,hash,rev,0,1,"stat").Ok);
+    const next=Project.Encode(m);Assert(!Audit.Page(project,Crypto.Sha256(next),rev,0,1,"stat").Ok);
+    Assert(Audit.Page(project,Crypto.Sha256(next),m.AssetRevision,0,2,"stat").Ok);
+    Assert(Mcp.Dispatch(request).Contains("stale SPX SHA-256"));AssertEq(FileSystem.read_byte_buf_limited(project,1048576).data.AsString(),next);
+    Clean(dir);
+}

@@ -277,3 +277,14 @@ the exact reviewed predecessor. It uses a temporary HOME. Check that the
 prior and current canonical manifest digests in install.sh match the two
 deliveries and that release matches the new DMG. Check the executable pin
 in the update probe. Do not retain a copy of the prior application.
+
+### Saved catalog readiness
+
+Before relocating or exporting saved assets, use
+`audit-asset-page INPUT.spx SOURCE_SHA256 REVISION OFFSET LIMIT stat|digest`
+or MCP `openspine_audit_asset_page`. Follow nextOffset with the exact
+saved identity, inspect status and bindings, and do not interpret a
+header-only observation as decoded PNG validity. The route never writes
+assets, is limited to 16 entries, 8 MiB per file and 32 MiB charged per
+page, and does not claim concurrent filesystem snapshot semantics.
+See docs/AgentBatch.md#saved-asset-readiness-audit.

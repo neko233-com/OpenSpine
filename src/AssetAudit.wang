@@ -1,0 +1,122 @@
+// Explicit page of saved project-local PNG readiness; no directory walk,
+// image decode, source modification or implicit import. Asset content is
+// an observation, not part of the saved catalog's persisted identity.
+import FileSystem;
+import Utf8;
+import Binary;
+import "./VerifiedImage.wang" as Verified;
+import "./PngPreview.wang" as Preview;
+import "../runtime/src/Project.wang" as Project;
+import "../storage/src/Manifest.wang" as Manifest;
+pub class Report{Ok:bool;Error:string;Text:string;}
+fn Reject(error:string)->Report{return new Report{Ok:false,Error:error,Text:""};}
+class Fact{Status:string;Path:string;Size:int64;Modified:int64;Permissions:int64;}
+fn BadFact(status:string)->Fact{return new Fact{Status:status,Path:"",Size:-1,Modified:0,Permissions:0};}
+fn MissingOrError(stat:json)->string{
+    if(Json.AsString(Json.Get(stat,"kind"))=="NotFound"){return "missing";}
+    if(Json.AsString(Json.Get(stat,"kind"))=="SandboxViolation"){return "unsafe_path";}
+    return "stat_error";
+}
+fn FileFact(projectPath:string,path:string)->Fact{
+    if(!Verified.ValidPath(path)){return BadFact("unsupported_png_path");}
+    const full=Preview.ResolvePath(projectPath,path);if(full==""){return BadFact("unsafe_path");}
+    const parts=path.Split("/");var parent=Verified.RootPrefix(projectPath);
+    // The caller identifies the project directory; refuse redirected
+    // descendants before touching a leaf, including an intermediate link.
+    for i in 0..parts.Len()-1{
+        parent+=parts[i];const stat=Sys.FsStat(parent,false);
+        if(!Json.AsBool(Json.Get(stat,"ok"))){return BadFact(MissingOrError(stat));}
+        if(Json.AsBool(Json.Get(stat,"value.is_symlink"))||!Json.AsBool(Json.Get(stat,"value.is_dir"))){return BadFact("unsafe_path");}
+        parent+="/";
+    }
+    const stat=Sys.FsStat(full,false);
+    if(!Json.AsBool(Json.Get(stat,"ok"))){return BadFact(MissingOrError(stat));}
+    if(Json.AsBool(Json.Get(stat,"value.is_symlink"))||!Json.AsBool(Json.Get(stat,"value.is_file"))){return BadFact("unsafe_path");}
+    const size=Json.AsI64(Json.Get(stat,"value.size"));if(size<0){return BadFact("stat_error");}
+    var status="regular";if(size==0){status="empty";}else if(size>8388608){status="oversize";}
+    return new Fact{Status:status,Path:full,Size:size,Modified:Json.AsI64(Json.Get(stat,"value.modified")),Permissions:Json.AsI64(Json.Get(stat,"value.permissions"))};
+}
+class Observation{Ok:bool;Sha:string;Header:bytes;}
+fn BadObservation()->Observation{return new Observation{Ok:false,Sha:"",Header:b""};}
+// Hash in at most 256KiB byte-reader windows, retaining only the first
+// 33 bytes from the very same stream passed to the hasher.
+fn Observe(path:string,size:int64)->Observation{
+    if(size<1||size>8388608){return BadObservation();}
+    const handle=Result.UnwrapOr(FileSystem.open_byte_reader(path),0 as int64);
+    if(handle<=0){return BadObservation();}
+    if(Result.UnwrapOr(FileSystem.byte_reader_size(handle),-1 as int64)!=size){
+        FileSystem.close_byte_reader(handle);return BadObservation();
+    }
+    const hash=Result.UnwrapOr(Crypto.Sha256Begin(size),0 as int64);var at:int64=0;var prefix=b"";
+    while(hash>0&&at<size){
+        const take=Math.Imin(262144,size-at);const read=Sys.FsReadByteReaderRange(handle,at,take);
+        if(!Result.IsOk(read)){break;}
+        const block=Result.UnwrapOr(read,b"");
+        if(block.Len() as int64!=take){break;}
+        if(at==0){prefix=block.Slice(0,Math.Imin(33,take) as int32);}
+        if(Result.UnwrapOr(Crypto.Sha256Append(hash,at,block),-1 as int64)!=at+take){break;}
+        at+=take;
+    }
+    const after=Result.UnwrapOr(FileSystem.byte_reader_size(handle),-1 as int64);
+    const closed=Result.UnwrapOr(FileSystem.close_byte_reader(handle),false);
+    if(at!=size||after!=size||!closed){if(hash>0){Crypto.Sha256Abort(hash);}return BadObservation();}
+    const sha=Result.UnwrapOr(Crypto.Sha256Finish(hash),"");
+    if(!Manifest.ValidHex64(sha)){return BadObservation();}
+    return new Observation{Ok:true,Sha:sha,Header:prefix};
+}
+fn Header(raw:bytes)->json{
+    // IHDR observation only. No CRC, chunks, compression, pixels, or
+    // downstream preview/import compatibility is inferred from this.
+    if(raw.Len()!=33||raw[0]!=137||raw[1]!=80||raw[2]!=78||raw[3]!=71||raw[4]!=13||raw[5]!=10||raw[6]!=26||raw[7]!=10||
+        Binary.read_be(raw,8,4)!=13||raw.Slice(12,16).AsString()!="IHDR"){return Json.Null();}
+    const w=Binary.read_be(raw,16,4);const h=Binary.read_be(raw,20,4);
+    if(w<1||h<1||w>2147483647||h>2147483647){return Json.Null();}
+    const info=Json.Object();Json.Set(info,"width",Json.FromI64(w));Json.Set(info,"height",Json.FromI64(h));
+    Json.Set(info,"bitDepth",Json.FromI64(raw[24]));Json.Set(info,"colorType",Json.FromI64(raw[25]));
+    Json.Set(info,"interlace",Json.FromI64(raw[28]));return info;
+}
+pub fn Page(path:string,expected:string,revision:int64,offset:int64,limit:int64,mode:string)->Report{
+    if(!path.EndsWith(".spx")||path.AsBytes().Len()>4096||!Manifest.ValidHex64(expected)||revision<1||revision>2147483646||
+        offset<0||offset>4096||limit<1||limit>16||(mode!="stat"&&mode!="digest")){return Reject("invalid asset audit identity, bounds or mode");}
+    const source=FileSystem.read_byte_buf_limited(path,1048576);
+    if(!source.ok||Utf8.first_error(source.data)>=0){return Reject("saved SPX read failed");}
+    const text=source.data.AsString();if(Crypto.Sha256(text)!=expected){return Reject("stale SPX SHA-256");}
+    const decoded=Project.Decode(text);
+    if(!decoded.Ok||Project.Encode(decoded.Value)!=text||decoded.Value.AssetRevision!=revision){return Reject("invalid canonical SPX or stale asset revision");}
+    const m=decoded.Value;const total=m.Assets.Len() as int64;if(offset>total){return Reject("asset audit offset beyond end");}
+    const end=Math.Imin(offset+limit,total);const rows=Json.Array();var charged:int64=0;var observed:int64=0;
+    for i in (offset as int32)..(end as int32){
+        const asset=m.Assets[i];const bindings=Json.Array();
+        for j in 0..m.AssetBindings.Len(){const b=m.AssetBindings[j];if(b.Guid==asset.Guid){Json.Push(bindings,Json.FromString(b.AttachmentId));}}
+        const fact=FileFact(path,asset.Path);var status=fact.Status.AsBytes().AsString();
+        var digest=Json.Null();var header=Json.Null();
+        if(mode=="digest"&&status=="regular"){
+            if(fact.Size>33554432-charged){status="page_byte_budget";}
+            else{
+                charged+=fact.Size;const read=Observe(fact.Path,fact.Size);
+                const after=FileFact(path,asset.Path);
+                if(after.Status!="regular"||after.Size!=fact.Size||after.Modified!=fact.Modified||after.Permissions!=fact.Permissions){status="changed_during_read";}
+                else if(!read.Ok){status="read_error";}
+                else{
+                    observed+=fact.Size;digest=Json.FromString(read.Sha);header=Header(read.Header);
+                    status="observed";if(Json.Type(header)=="null"){status="invalid_png_header";}
+                }
+            }
+        }
+        const item=Json.Object();Json.Set(item,"guid",Json.FromString(asset.Guid));Json.Set(item,"path",Json.FromString(asset.Path));
+        Json.Set(item,"bindings",bindings);Json.Set(item,"orphan",Json.FromBool(Json.Len(bindings)==0));Json.Set(item,"status",Json.FromString(status));
+        if(fact.Size>=0){Json.Set(item,"size",Json.FromI64(fact.Size));Json.Set(item,"modified",Json.FromI64(fact.Modified));}
+        else{Json.Set(item,"size",Json.Null());Json.Set(item,"modified",Json.Null());}
+        Json.Set(item,"sha256",digest);Json.Set(item,"header",header);Json.Push(rows,item);
+    }
+    const again=FileSystem.read_byte_buf_limited(path,1048576);
+    if(!again.ok||again.data!=source.data){return Reject("saved SPX changed during asset audit");}
+    const value=Json.Object();Json.Set(value,"schema",Json.FromString("openspine-asset-audit/v1"));Json.Set(value,"sourceSha256",Json.FromString(expected));
+    Json.Set(value,"revision",Json.FromI64(revision));Json.Set(value,"mode",Json.FromString(mode));Json.Set(value,"total",Json.FromI64(total));
+    Json.Set(value,"offset",Json.FromI64(offset));if(end<total){Json.Set(value,"nextOffset",Json.FromI64(end));}else{Json.Set(value,"nextOffset",Json.Null());}
+    Json.Set(value,"bytesCharged",Json.FromI64(charged));Json.Set(value,"bytesObserved",Json.FromI64(observed));Json.Set(value,"rows",rows);
+    return new Report{Ok:true,Error:"",Text:Json.Stringify(value)};
+}
+pub fn PageArgs(path:string,expected:string,revision:string,offset:string,limit:string,mode:string)->Report{
+    return Page(path,expected,Manifest.ParseNat(revision),Manifest.ParseNat(offset),Manifest.ParseNat(limit),mode);
+}

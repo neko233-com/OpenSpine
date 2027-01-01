@@ -10,6 +10,7 @@ import "./HotExport.wang" as Hot;
 import FileSystem;
 import "./Batch.wang" as Batch;
 import "./IndexedProject.wang" as Indexed;
+import "./AssetAudit.wang" as AssetAudit;
 import "./AgentMeshes.wang" as AgentMeshes;
 import "./MeshObservation.wang" as MeshObservation;
 import "./GenerateMesh.wang" as GenerateMesh;
@@ -48,6 +49,7 @@ fn Tool(name:string,description:string,properties:string)->json {
     else if(name=="openspine_session_wait"){required=r#"["path","client","cursor","waitMs"]"#;}
     else if(name=="openspine_query_triangles"){required=r#"["path","mesh"]"#;}
     else if(name=="openspine_inspect_index_page"){required=r#"["path","generation","rootSha256","offset","limit"]"#;}
+    else if(name=="openspine_audit_asset_page"){required=r#"["path","sourceSha256","revision","offset","limit","mode"]"#;}
     else if(name=="openspine_mesh_worksheet"){required=r#"["path","output","sourceSha256"]"#;}
     else if(name=="openspine_observe_mesh"){required=r#"["path","output","sourceSha256","mesh","clip","time"]"#;}
     else if(name=="openspine_auto_weight"){required=r#"["path","request","output"]"#;}
@@ -65,7 +67,7 @@ fn Tool(name:string,description:string,properties:string)->json {
     else if(name=="openspine_export_vector"){required=r#"["path","art","output","clip","time","scale"]"#;}
     else if(name=="openspine_export_workspace"){required=r#"["path","output","font","mode"]"#;}
     const schema=Json.Parse(r#"{"type":"object","properties":"#+properties+r#","required":"#+required+r#"}"#);
-    if(name=="openspine_inspect_index_page"){Json.Set(schema,"additionalProperties",Json.FromBool(false));}
+    if(name=="openspine_inspect_index_page"||name=="openspine_audit_asset_page"){Json.Set(schema,"additionalProperties",Json.FromBool(false));}
     Json.Set(t,"inputSchema",schema);return t;
 }
 fn ToolsResult()->json {
@@ -89,6 +91,7 @@ fn ToolsResult()->json {
     Json.Push(list,Tool("openspine_session_call","Submit a JSON request file to a local .spx.session host.",r#"{"path":{"type":"string"},"request":{"type":"string"}}"#));
     Json.Push(list,Tool("openspine_session_wait","Poll for changes after cursor for at most 30000 ms.",r#"{"path":{"type":"string"},"client":{"type":"string"},"cursor":{"type":"integer"},"waitMs":{"type":"integer"}}"#));
     Json.Push(list,Tool("openspine_query_triangles","Page triangle indices and inspect topology locks on an SPX mesh.",r#"{"path":{"type":"string"},"mesh":{"type":"string"},"offset":{"type":"integer"},"limit":{"type":"integer"},"sourceSha256":{"type":"string"}}"#));
+    Json.Push(list,Tool("openspine_audit_asset_page","Observe a bounded page of saved catalog PNG references, file metadata and optional streaming SHA-256/IHDR.",r#"{"path":{"type":"string"},"sourceSha256":{"type":"string"},"revision":{"type":"integer","minimum":1},"offset":{"type":"integer","minimum":0,"maximum":4096},"limit":{"type":"integer","minimum":1,"maximum":16},"mode":{"type":"string","enum":["stat","digest"]}}"#));
     Json.Push(list,Tool("openspine_inspect_index_page","Read a bounded page of exact bone GUID rows from the current indexed store generation and root.",r#"{"path":{"type":"string"},"generation":{"type":"integer","minimum":1},"rootSha256":{"type":"string"},"offset":{"type":"integer","minimum":0,"maximum":256},"limit":{"type":"integer","minimum":1,"maximum":64}}"#));
     Json.Push(list,Tool("openspine_query_meshes","Page SPX mesh bounds, or specify a mesh ID for sampled vertices. Pass sourceSha256 for continuation.",r#"{"path":{"type":"string"},"mesh":{"type":"string"},"clip":{"type":"string"},"time":{"type":"number"},"offset":{"type":"integer"},"limit":{"type":"integer"},"sourceSha256":{"type":"string"}}"#));
     Json.Push(list,Tool("openspine_mesh_worksheet","Write a batch worksheet with blank mesh names for this SPX digest.",r#"{"path":{"type":"string"},"output":{"type":"string"},"sourceSha256":{"type":"string"}}"#));
@@ -270,6 +273,15 @@ fn CallResult(name:string,args:json)->json {
         if(ArgString(args,"client")==""||!Json.Has(args,"cursor")||!Json.Has(args,"waitMs")){return TextResult("expected path client cursor waitMs",true);}
         const result=Local.Wait(path,ArgString(args,"client"),ArgInt(args,"cursor"),ArgInt(args,"waitMs"));
         return TextResult(result.Text,!result.Ok);
+    }
+    if(name=="openspine_audit_asset_page"){
+        if(Json.Type(args)!="object"||Json.Len(args)!=6||Json.Type(Json.Get(args,"revision"))!="int"||
+           Json.Type(Json.Get(args,"offset"))!="int"||Json.Type(Json.Get(args,"limit"))!="int"){
+            return TextResult("expected exact path sourceSha256 revision offset limit mode",true);
+        }
+        const result=AssetAudit.Page(path,ArgString(args,"sourceSha256"),Json.AsI64(Json.Get(args,"revision")),
+            Json.AsI64(Json.Get(args,"offset")),Json.AsI64(Json.Get(args,"limit")),ArgString(args,"mode"));
+        if(!result.Ok){return TextResult(result.Error,true);}return TextResult(result.Text,false);
     }
     if(name=="openspine_inspect_index_page"){
         if(Json.Type(args)!="object"||Json.Len(args)!=5||Json.Type(Json.Get(args,"generation"))!="int"||

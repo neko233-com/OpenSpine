@@ -490,3 +490,46 @@ leave unpublished immutable orphans under the existing store policy.
 There is no multiwriter CAS, crash-durability or automatic rollback claim,
 and the original SPX stays unchanged. This remains a bounded setup-bone
 pilot, not a general large-document or cross-entity transaction.
+
+## Saved asset readiness audit
+
+Audit the persisted project catalog before an import, relocation, or
+export. The command admits a canonical saved SPX up to 1 MiB and an exact
+lowercase SHA-256 and asset revision. No implicit imports or files are
+written; the unsaved editor draft is not substituted.
+
+```sh
+openspine audit-asset-page Rig.spx "$SOURCE_SHA" "$REVISION" 0 16 stat
+openspine audit-asset-page Rig.spx "$SOURCE_SHA" "$REVISION" 0 16 digest
+```
+
+MCP `openspine_audit_asset_page` accepts the same required fields:
+`path`, `sourceSha256`, integer `revision`, integer `offset`,
+integer `limit` and `mode`. The result schema is
+`openspine-asset-audit/v1`. Catalog order is the saved order; use its
+`nextOffset` until null. Limit is 1–16 and offset is at most 4096.
+Rows contain GUID, relative path, attachment bindings, orphan status,
+size/modified observation, optional digest and optional header. A shared
+asset is one catalog row with its bindings.
+
+The `stat` mode opens no asset content. `digest` reads only canonical
+project-relative PNG paths (maximum 256 bytes), refuses observed symlink
+descendants and nonregular leaves, and streams each admitted file in
+windows of at most 256 KiB. Each asset is limited to 8 MiB and each page
+to 32 MiB of charged logical file bytes; a denied or skipped row is not
+silently decoded or retried. Check the row status, including
+`missing`, `stat_error`, `unsafe_path`, `unsupported_png_path`,
+`empty`, `oversize`, `page_byte_budget`, `read_error`,
+`changed_during_read`, `regular`, `observed` and
+`invalid_png_header`. A digest covers the same byte stream as the
+first 33-byte PNG header observation. Even `observed` does not
+certify CRCs, compressed chunks, pixel content or preview compatibility.
+
+The command compares the saved SPX bytes before and after the page and
+rechecks asset metadata after each read. A chosen project directory is
+the caller's boundary. These checks are observations, not a filesystem
+snapshot, descriptor-relative security sandbox, or concurrent-write
+guarantee. A changed saved SPX requires new exact inputs. Stock Wang
+1.1.0 macOS ARM64 strict CLI ownership and the three new synthetic
+AssetAudit tests passed in both VM and native modes. No image decode,
+real asset migration, other target or installer is claimed.

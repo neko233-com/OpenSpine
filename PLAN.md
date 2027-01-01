@@ -70,6 +70,14 @@ reused unchanged segments and one immutable generation publication
 under externally serialized single-writer ownership. Stock CLI ownership
 passed (197 modules, 6008 functions, 797 structs), and selected VM/native
 tests passed 3/3 each with exact old generation and new export.
+The read-only saved-asset catalog audit now returns bounded pages with
+exact SPX SHA/revision, attachment references, orphan status and optional
+streamed SHA-256 and PNG IHDR observations (not a decoder). Stock Wang
+1.1.0 macOS CLI ownership passed (198 modules, 6017 functions, 800
+structs), and all three new AssetAudit cases passed VM and native (6/6).
+See [the asset audit contract](docs/AgentBatch.md#saved-asset-readiness-audit).
+Concurrent filesystem modification, full image validation, physical GUI
+and other target/installer acceptance remain outside this evidence.
 The larger storage, scalable manifest/index paging and general
 multi-entity transactions remain open. See the [scoped inventory receipt](docs/TypedProjectStorage.md#bounded-bone-inventory-pagination)
 and [multi-row receipt](docs/TypedProjectStorage.md#one-generation-indexed-multi-row-transaction).
