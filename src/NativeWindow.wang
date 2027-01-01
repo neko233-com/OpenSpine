@@ -44,6 +44,9 @@ pub class Host {
     cancelled:bool; preedit:string; dirtyTiles:int32; revision:int64;
 
     shift:bool; markStart:int32; markLength:int32;
+    // A dedicated non-repeating physical forward Delete pulse. Ordinary
+    // text editing still receives code 46 including host key repeats.
+    deletePress:bool;private DeleteHeld:bool;inputModifiers:bool;pointerDown:bool;
     private nextAnchor:int64;private activeAnchor:int64;
     // WGCP/3 commits the visible insertion bar and owner with its
     // pixels. Zero disables the input method outside actual text fields.
@@ -73,7 +76,7 @@ pub class Host {
 
     fn CancelInput() {
         self.cancelled=true;self.changed=true;self.ctrl=false;
-        self.code=0;self.input="";self.wheel=0;
+        self.code=0;self.input="";self.wheel=0;self.deletePress=false;self.DeleteHeld=false;self.inputModifiers=false;self.pointerDown=false;
         self.x= -1;self.y= -1;self.WheelQ8=0;self.ClearMark();self.shift=false;
     }
     fn Fail(reason:string)->bool {
@@ -168,6 +171,7 @@ pub class Host {
         if (e.Kind==9) { self.ClearMark();return; }
         if (!self.Visible || self.width<1 || self.height<1) { return; }
         self.ctrl=(e.Modifiers/2)%2==1;self.shift=e.Modifiers%2==1;
+        self.inputModifiers=e.Modifiers!=0;self.pointerDown=e.Kind==2;
         if (e.Kind<=4) {
             if (self.At<=self.LastResize) { return; }
             self.x=Pixel(e.XQ8);self.y=Pixel(e.YQ8);
@@ -185,13 +189,20 @@ pub class Host {
             return;
         }
         if (!self.focused) { return; }
-        if (e.Kind==5) { self.code=EditorKey(e.A); }
+        if (e.Kind==5) {
+            self.code=EditorKey(e.A);
+            if(e.A==76){
+                self.deletePress=e.Flags==0&&e.Modifiers==0&&!self.DeleteHeld;
+                self.DeleteHeld=true;
+            }
+        }
+        if(e.Kind==6&&e.A==76){self.DeleteHeld=false;}
         if (e.Kind==7) { self.input=e.Text.AsBytes().AsString();self.ClearMark();self.code=258; }
         if (e.Kind==8) { self.preedit=e.Text.AsBytes().AsString();self.markStart=e.A;self.markLength=e.B;self.changed=true; }
     }
     fn ResetEvent() {
         self.code=0;self.ctrl=false;self.shift=false;self.input="";self.wheel=0;
-        self.changed=false;self.cancelled=false;
+        self.changed=false;self.cancelled=false;self.deletePress=false;self.inputModifiers=false;self.pointerDown=false;
     }
     // Keep OS entry points unreachable from the explicit portable replay.
     pub fn PollReplay()->bool {
@@ -340,7 +351,7 @@ fn Create(memory:bool)->Host {
         ResetRequired:false,Events:List.New()};
     return new Host{width:0,height:0,extent:128,x:0,y:0,code:0,ctrl:false,input:"",wheel:0,
         closed:false,changed:true,focused:memory,error:"",pending:false,cancelled:false,preedit:"",
-        dirtyTiles:0,revision:0,shift:false,markStart:0,markLength:0,nextAnchor:0,activeAnchor:0,Handle:0,MemoryOnly:memory,Visible:memory,Epoch:0,Issued:0,
+        dirtyTiles:0,revision:0,shift:false,markStart:0,markLength:0,deletePress:false,DeleteHeld:false,inputModifiers:false,pointerDown:false,nextAnchor:0,activeAnchor:0,Handle:0,MemoryOnly:memory,Visible:memory,Epoch:0,Issued:0,
         WheelQ8:0,Cursor:Input.CreateCursor(1),Batch:empty,At:0,LastResize: -1,Previous:List.New()};
 }
 

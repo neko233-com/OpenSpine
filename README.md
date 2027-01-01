@@ -949,6 +949,17 @@ project, selection and history remain intact on invalid/stale or duplicate
 IDs, cross-clip selections, protected sampled endpoints or orphaned curves.
 Resolve the protected curve explicitly first; deletion never silently
 rewrites curves. Single-key Delete retains its ordinary behavior outside Multi.
+
+With Multi active, click a timeline marker first to explicitly focus the
+selection, then press physical forward **Delete** (not Backspace).
+Only its first unmodified down event is accepted; held, repeated, or
+duplicate-down input cannot delete again. Other pointer-downs, modifiers,
+text/IME, modal panels, capture, playback, armed drag and focus loss
+retire that intent. An unfocused selection never becomes a global Delete
+target. Existing text-field and non-Multi behavior stay unchanged.
+[WGIE memory replay](tests/MultiDeleteShortcut.test.wang) passed three
+VM and three native cases with the pinned font in an isolated directory;
+no real OS keyboard or visible window was used.
 The [focused regression](tests/MultiDelete.test.wang) passed four VM and
 four macOS native cases using the documented stock Wang 1.1.0 compiler;
 the desktop entry passed strict ownership checking. Visible-window click

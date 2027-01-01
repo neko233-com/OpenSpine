@@ -1,0 +1,105 @@
+// The memory host consumes explicit WGIE only; never inject desktop input.
+import Input;
+import "../runtime/src/Project.wang" as Project;
+import "../src/Edit.wang" as Edit;
+import "../src/Desktop.wang" as Desktop;
+import "../src/Editor.wang" as Editor;
+import "../src/EditorState.wang" as State;
+fn Good(r:Edit.EditResult)->Project.Model{Assert(r.Ok);return r.Value;}
+class Probe{
+    View:Desktop.Ui; State:State.State; Preview:Editor.PreviewSession; Sequence:int64;
+    fn Send(kind:int32,usage:int32,flags:int32,mods:int32,x:int32,y:int32,value:string)->int32{
+        const at=self.Sequence+1;
+        const events:List<Input.InputEvent> = [new Input.InputEvent{Kind:kind,Flags:flags,Modifiers:mods,Sequence:at,TimeMicros:at,
+            XQ8:x*256,YQ8:y*256,A:usage,B:0,C:0,D:0,Text:value}];
+        const packet=Input.Encode(1,self.Sequence,self.Sequence,events);Assert(packet.Ok);
+        Assert(self.View.host.Replay(packet.Data));Assert(self.View.PollReplay());self.Sequence=at;
+        return Editor.DispatchInput(self.View,self.State,"",self.Preview);
+    }
+    fn Key(usage:int32,flags:int32,mods:int32)->int32{return self.Send(5,usage,flags,mods,0,0,"");}
+    fn Release(usage:int32){Assert(self.Send(6,usage,0,0,0,0,"")>=0);}
+    fn Click(x:int32){Assert(self.Send(2,1,0,0,x,20,"")>=0);Assert(self.Send(3,1,0,0,x,20,"")>=0);}
+    fn Focus(active:bool){var value=0;if(active){value=1;}Assert(self.Send(10,value,0,0,0,0,"")>=0);}
+    fn End(){self.Preview.Clear(self.View);self.View.CloseMemory();}
+}
+fn Make()->Probe{
+    var state=State.Create();var m=Good(Edit.SetEventDefinition(Project.NewSample(),"Hit",1,0.0,""));
+    m=Good(Edit.SetEventKey(m,"A",0,0.25,"Hit",0,0,0.0,""));m=Good(Edit.SetEventKey(m,"B",0,0.5,"Hit",0,0,0.0,""));
+    state.Model=m;state.Clip=0;state.ResetHistory();Assert(state.SetWorkspace(3));Assert(state.SelectBone(1));Assert(state.Scrub(0.5));Assert(state.ToggleMultiMode());
+    const view=Desktop.Memory(800,480);Assert(!view.close);
+    // Register real marker IDs as bounded fixture hits. No rendering,
+    // actual window, input injection or observer of the user's desktop.
+    view.hits.Push(new Desktop.Hit{id:"eventKey:A",x:10,y:10,w:20,h:20});
+    view.hits.Push(new Desktop.Hit{id:"eventKey:B",x:40,y:10,w:20,h:20});
+    view.hits.Push(new Desktop.Hit{id:"fixtureOutside",x:70,y:10,w:20,h:20});
+    return new Probe{View:view,State:state,Preview:Editor.NewPreview(),Sequence:0};
+}
+@Test
+fn FreshPhysicalForwardDeleteOnlyAfterMarkerFocus(){
+    const p=Make();const s=p.State;const original=Project.Encode(s.Model);
+    Assert(s.ToggleMultiKey(Edit.BoneTrackKeyAt(s.Model,0,2).Id));Assert(s.HasCurrentKey());
+    AssertEq(p.Key(76,0,0),0);AssertEq(Project.Encode(s.Model),original);p.Release(76);
+    p.Click(16);AssertEq(s.MultiKeys.Len(),2);
+    AssertEq(p.Key(76,1,0),0);AssertEq(Project.Encode(s.Model),original);p.Release(76);
+    AssertEq(p.Key(76,0,0),1);const after=Project.Encode(s.Model);
+    AssertEq(s.Model.EventKeys.Len(),1);AssertEq(s.Model.EventKeys[0].Id,"B");
+    AssertEq(s.Model.Clips[0].Keys.Len(),2);Assert(s.HasCurrentKey());AssertEq(s.History.Snapshots.Len(),2);
+    AssertEq(p.Key(76,1,0),0);AssertEq(p.Key(76,0,0),0);p.Release(76);
+    AssertEq(Project.Encode(s.Model),after);AssertEq(s.History.Snapshots.Len(),2);
+    Assert(s.Undo());AssertEq(Project.Encode(s.Model),original);p.End();
+}
+@Test
+fn OtherPanelTextFocusModifiersAndProviderFocusRetireMarkerIntent(){
+    const p=Make();const s=p.State;const original=Project.Encode(s.Model);
+    p.Click(16);AssertEq(s.MultiKeys.Len(),1);p.Click(76);
+    AssertEq(p.Key(76,0,0),0);p.Release(76);
+    p.Click(46);AssertEq(s.MultiKeys.Len(),2);
+    AssertEq(p.Key(9,0,2),1);p.Release(9); // Ctrl+F: search owns editing.
+    Assert(p.Preview.Hierarchy.Searching);
+    AssertEq(p.Send(7,0,0,0,0,0,"AB"),1);AssertEq(p.Preview.Hierarchy.Query,"AB");
+    AssertEq(p.Key(80,0,0),1);p.Release(80); // Left.
+    AssertEq(p.Key(76,0,0),1);p.Release(76);
+    AssertEq(p.Preview.Hierarchy.Query,"A");AssertEq(Project.Encode(s.Model),original);
+    AssertEq(p.Key(40,0,0),1);p.Release(40);Assert(!p.Preview.Hierarchy.Searching);
+    AssertEq(p.Key(76,0,0),0);p.Release(76);
+    // Re-select a marker, then lose window focus. A later focus gain
+    // alone is never permission to delete.
+    p.Click(16);AssertEq(s.MultiKeys.Len(),1);p.Focus(false);p.Focus(true);
+    AssertEq(p.Key(76,0,0),0);p.Release(76);p.Click(16);
+    AssertEq(p.Key(76,0,2),0);p.Release(76); // Modified Delete.
+    AssertEq(p.Key(76,0,0),0);p.Release(76);
+    // Every remaining modifier bit must also retire intent, not just
+    // suppress that particular modified Delete. Reacquire a marker first.
+    for mods in [4,8,16]{
+        p.Click(46);Assert(s.MultiKeys.Len()>0);
+        AssertEq(p.Key(76,0,mods),0);p.Release(76);
+        AssertEq(p.Key(76,0,0),0);p.Release(76);
+    }
+    // Buttons four and five are still not routed as editor actions;
+    // nevertheless a real pointer-down must retire destructive intent.
+    for button in [4,5]{
+        p.Click(46);Assert(s.MultiKeys.Len()>0);
+        AssertEq(p.Send(2,button,0,0,76,20,""),0);
+        AssertEq(p.Send(3,button,0,0,76,20,""),0);
+        AssertEq(p.Key(76,0,0),0);p.Release(76);
+    }
+    // An Alt-modified click can keep the old multi-selection semantics,
+    // but cannot establish a new destructive keyboard focus.
+    Assert(p.Send(2,1,0,4,46,20,"")>=0);Assert(p.Send(3,1,0,4,46,20,"")>=0);
+    Assert(s.MultiKeys.Len()>0);AssertEq(p.Key(76,0,0),0);p.Release(76);
+    AssertEq(Project.Encode(s.Model),original);AssertEq(s.History.Snapshots.Len(),1);p.End();
+}
+@Test
+fn ArmedPlayingAndCompositionCannotDeleteAndNeedNewMarkerFocus(){
+    const p=Make();const s=p.State;const original=Project.Encode(s.Model);
+    p.Click(16);Assert(s.ArmMultiMove());AssertEq(p.Key(76,0,0),0);p.Release(76);Assert(s.ArmMultiMove());
+    AssertEq(p.Key(76,0,0),0);p.Release(76);p.Click(46);
+    Assert(s.TogglePlay());AssertEq(p.Key(76,0,0),0);p.Release(76);Assert(s.TogglePlay());
+    AssertEq(p.Key(76,0,0),0);p.Release(76);p.Click(16);
+    // A preedit update (exact zero-length selected range) must clear the
+    // destructive shortcut even without any focused text control.
+    Assert(p.Send(8,0,0,0,0,0,"x")>=0);
+    AssertEq(p.Key(76,0,0),0);p.Release(76);Assert(p.Send(9,0,0,0,0,0,"")>=0);
+    AssertEq(p.Key(76,0,0),0);p.Release(76);
+    AssertEq(Project.Encode(s.Model),original);AssertEq(s.History.Snapshots.Len(),1);p.End();
+}

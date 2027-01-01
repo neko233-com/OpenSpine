@@ -50,6 +50,13 @@ and records one Undo. Wang 1.1.0 stock macOS desktop-entry ownership
 check passed (198 modules, 5998 functions, 796 structs); the four new
 [MultiDelete tests](tests/MultiDelete.test.wang) passed in both VM and
 native modes. No window-click or installer acceptance is claimed.
+The next keyboard increment admits physical forward Delete only after
+explicit Multi marker focus, with release/held/repeat, all modifier and
+pointer-down revocation, text/IME and playback guards. Stock ownership
+passed for the 198-module, 6000-function, 796-struct desktop entry.
+The three new WGIE memory-host cases passed VM and native (6/6)
+with the pinned font in an isolated source copy; no physical keyboard,
+visible window or installer claim.
 The synchronous packing lane and each background worker retain their own
 inactive PNG storage per large output page, with the active revision reserved
 for rollback. Keep a single canonical SPX decode and ordered layout while
