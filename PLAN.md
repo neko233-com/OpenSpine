@@ -233,6 +233,14 @@ ownership passed (207 modules, 6131 functions, 820 structs), selected
 Source 2/2 and a separate real native Main local stdio bone/clip page
 matched direct receipts with stale/extra refusal and unchanged fixture.
 See [rig inventory](docs/AgentBatch.md#bounded-saved-rig-bone-and-clip-inventory).
+Exact simultaneous selected marker retiming now has a bounded read-only
+CLI/MCP preview with exact delta/from/to bits, old/new identities and
+proposed canonical SHA, using existing in-memory delegates only with
+`applied:false`. Stock Mac Wang 1.1.0 ownership passed (207 modules,
+6132 functions, 820 structs), selected Source 2/2 and separate real native
+Main local stdio reversed-selection receipt matched direct preview
+with five refusal controls and unchanged source. See
+[retiming review](docs/AgentBatch.md#read-only-exact-selected-timeline-translation-review).
 The larger storage, scalable manifest/index paging and general
 multi-entity transactions remain open. See the [scoped inventory receipt](docs/TypedProjectStorage.md#bounded-bone-inventory-pagination)
 and [multi-row receipt](docs/TypedProjectStorage.md#one-generation-indexed-multi-row-transaction).

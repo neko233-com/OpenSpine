@@ -128,3 +128,55 @@ pub fn DeleteReview(path:string,expected:string,clipName:string,ids:[string])->R
     Json.Set(receipt,"removedCount",Json.FromI64(ordered.Len()));Json.Set(receipt,"applied",Json.FromBool(false));
     return new Report{Ok:true,Error:"",Text:Json.Stringify(receipt)};
 }
+
+// Exact read-only selected retiming preview, including every final identity
+// and the delegate's normalized time. No publication or editor mutation.
+pub fn TranslateReview(path:string,expected:string,clipName:string,deltaHex:string,ids:[string])->Report{
+    const src=Canonical(path);
+    if(src==""||Config.Normalize(src)!=src||src.AsBytes().Len()>4096||!Manifest.ValidHex64(expected)||
+       clipName==""||clipName.AsBytes().Len()>256||deltaHex.AsBytes().Len()!=16||ids.Len()<1||ids.Len()>64){return Fail("invalid translation review identity or bounds");}
+    const delta=P.ParseFloatHex(deltaHex);
+    if(P.FloatHex(delta)!=deltaHex||delta!=delta||delta==0.0||Math.Abs(delta)>1000000.0){return Fail("invalid exact nonzero translation offset");}
+    var selected:Map<string,bool> = Map.New();
+    for i in 0..ids.Len(){
+        const id=ids[i];if(id==""||id.AsBytes().Len()>256||selected.Has(id)){return Fail("unknown or duplicate translation identity");}
+        selected.Set(id,true);
+    }
+    const raw=Read(src);if(raw.Len()==0||Utf8.first_error(raw)>=0){return Fail("invalid bounded saved SPX");}
+    const wire=raw.AsString();if(Crypto.Sha256(wire)!=expected){return Fail("stale saved SPX digest");}
+    const decoded=P.Decode(wire);if(!decoded.Ok||P.Encode(decoded.Value)!=wire){return Fail("expected canonical SPX");}
+    const m=decoded.Value;const clip=Edit.FindClip(m,clipName);if(clip<0){return Fail("unknown clip");}
+    const count=ReviewMarkerCount(m);const curves=(m.Curves.Len() as int64)+(m.TintCurves.Len() as int64)+(m.DeformCurves.Len() as int64)+(m.ScaleCurves.Len() as int64)+(m.ShearCurves.Len() as int64);
+    if(count<0||curves>1024){return Fail("translation review work budget exceeded");}
+    for i in 0..ids.Len(){const key=Edit.FindTrackKey(m,ids[i]);if(!key.Ok||key.Clip!=clip){return Fail("unknown selected key or different clip");}}
+    var ordered:[string]=[];
+    for k in 0..10{
+        var n=Edit.TrackKeyCount(m,k);if(k==9){n=m.Clips[clip].Keys.Len();}
+        for i in 0..n{const key=KeyAt(m,clip,k,i);if(key.Clip==clip&&selected.Has(key.Id)){ordered.Push(key.Id.AsBytes().AsString());}}
+    }
+    if(ordered.Len()!=ids.Len()){return Fail("translation selection identity mismatch");}
+    const plan=Edit.PlanTrackTranslation(m,ordered,delta);if(!plan.Ok){return Fail(plan.Error);}
+    if(plan.Clip!=clip||plan.Moves.Len()!=ordered.Len()){return Fail("translation plan identity mismatch");}
+    const changed=Edit.TranslateTrackKeys(m,ordered,delta);if(!changed.Ok){return Fail(changed.Error);}
+    if(ReviewMarkerCount(changed.Value)!=count){return Fail("translation proposal marker count mismatch");}
+    const next=Edit.TranslatedSelection(m,changed.Value,ordered,delta);
+    if(next.Len()!=ordered.Len()){return Fail("translation proposal identity count mismatch");}
+    const rows=Json.Array();var seen:Map<string,bool> = Map.New();
+    for i in 0..ordered.Len(){
+        const move=plan.Moves[i];const old=move.Key;const id=next[i];
+        if(old.Id!=ordered[i]||id==""||id.AsBytes().Len()>256||seen.Has(id)){return Fail("translation identity mismatch");}
+        seen.Set(id,true);const key=Edit.FindTrackKey(changed.Value,id);
+        const scope=Edit.TrackScope(m,old);
+        if(!key.Ok||key.Clip!=clip||key.Kind!=old.Kind||key.Source!=old.Source||P.FloatHex(key.Time)!=P.FloatHex(move.To)||
+           Edit.TrackScope(changed.Value,key)!=scope){return Fail("translation result identity mismatch");}
+        const row=Json.Object();Json.Set(row,"oldId",Json.FromString(old.Id));Json.Set(row,"newId",Json.FromString(id));
+        Json.Set(row,"kind",Json.FromI64(old.Kind));Json.Set(row,"scope",Json.FromString(scope));Json.Set(row,"source",Json.FromBool(old.Source));
+        Json.Set(row,"fromHex",Json.FromString(P.FloatHex(old.Time)));Json.Set(row,"toHex",Json.FromString(P.FloatHex(key.Time)));Json.Push(rows,row);
+    }
+    const final=P.Encode(changed.Value);if(final==""||final.AsBytes().Len()>1048576){return Fail("translation proposal size");}
+    if(Read(src)!=raw){return Fail("saved SPX changed during translation review");}
+    const receipt=Json.Object();Json.Set(receipt,"schema",Json.FromString("openspine-translate-track-review/v1"));
+    Json.Set(receipt,"sourceSha256",Json.FromString(expected));Json.Set(receipt,"clip",Json.FromString(clipName));Json.Set(receipt,"deltaHex",Json.FromString(deltaHex));
+    Json.Set(receipt,"resultSha256",Json.FromString(Crypto.Sha256(final)));Json.Set(receipt,"movedCount",Json.FromI64(ordered.Len()));Json.Set(receipt,"moves",rows);Json.Set(receipt,"applied",Json.FromBool(false));
+    return new Report{Ok:true,Error:"",Text:Json.Stringify(receipt)};
+}

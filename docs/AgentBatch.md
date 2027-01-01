@@ -1331,3 +1331,51 @@ extra apply field refused, source and fixture directory entries unchanged.
 Owned fixture and binary cleanup completed. No native unit harness rerun,
 pose evaluation, index creation, listener/network, editor, installer or
 other-platform claim.
+
+
+## Read-only exact selected timeline translation review
+
+`review-translate-track-keys INPUT.spx SOURCE_SHA256 CLIP DELTA_HEX
+KEY_ID...` and `openspine_review_translate_track_keys` review simultaneous
+timing translation of 1–64 distinct existing markers in one exact saved
+clip. The MCP shape is exactly `path`, `sourceSha256`, `clip`,
+`deltaHex`, `ids` with the finite nonzero delta's canonical float64
+bits, not decimal approximation. Source must be a canonical regular
+nonredirected SPX within the working root, ≤1 MiB, at the exact SHA.
+This review caps all existing markers at 4,096 and combined curve
+rows at 1,024, and orders the selection by existing kind and array
+order independent of request order.
+
+The existing `PlanTrackTranslation`, `TranslateTrackKeys` and
+`TranslatedSelection` run on in-memory data only. Successful
+`openspine-translate-track-review/v1` receipts return each original and
+proposed exact marker ID, kind, semantic scope, source flag and both
+original and final exact time bits (including existing source float32
+normalization), exact candidate SHA (≤1 MiB), count and `applied:false`.
+The proposed marker count and each resulting identity, scope, source
+flag and normalized time are checked. The original bytes are reread.
+Existing simultaneous vacancy, collision, curve and protected sampled
+endpoint rules stay intact; no file, history, editor state, index,
+Batch apply route or permission is added. This is not a concurrent
+snapshot guarantee.
+
+Actual official Wang 1.1.0 macOS ARM64 `CWANG=0` strict ownership passed
+(207 modules, 6132 functions, 820 structs); selected Source VM tests
+passed 2/2. A simultaneous vacated native curve pair and same-time event
+selection produced exact direct candidate digest, old/new marker IDs and
+raw times, and reversed MCP input returned the same receipt. A source
+scale key produced the existing float32-normalized final time; occupied,
+foreign/duplicate, sampled endpoint, out-of-range, malformed delta,
+stale source and extra apply arguments refused. Original source bytes
+stayed unchanged.
+
+A separate real stock native CLI `src/Main.wang --mode server --no-plugins`
+build passed (5,517,680 bytes; SHA-256
+`89167224974c6096ac012ff7561afac546dcea3ea84b824d9ca62b5beec21b9e`).
+One tiny owned two-marker saved fixture checked exact reversed-order
+local stdio MCP proposal against direct native CLI, including both old
+and new IDs and exact from/to times. Duplicate selection, stale SHA,
+extra apply field, malformed delta and occupied destination refused;
+original source and fixture directory entries stayed unchanged. Owned
+fixture and binary cleanup completed. No native unit harness rerun,
+listener/network, visible editor, installer or other-platform claim.
