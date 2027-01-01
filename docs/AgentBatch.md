@@ -953,3 +953,46 @@ output, notification, duplicate/extra/wrong-type args and existing output
 refused without additional publication. Owned fixtures were cleaned.
 No external stdio client session, physical editor, full suite, installer or
 other-platform claim.
+
+## MCP reviewed mesh file operations
+
+The two existing deterministic mesh-edit file workflows are also available
+through MCP:
+
+- `openspine_smooth_mesh_weights`
+- `openspine_transfer_mesh_deform`
+
+Each takes exactly the three string fields `path` (saved SPX), `request`
+(the corresponding reviewed JSON file described above), and `output`
+(new sibling SPX). The same closed raw JSON-RPC envelope and 32 KiB request
+limit used by the verified interchange tools apply, plus the 4096-byte
+individual path bound. The existing delegates validate the explicit
+expected source SHA-256 inside the request, bounded source/request bytes,
+selection, geometry and timeline constraints and canonical output; they
+recheck source and request bytes before an atomic new-only publication.
+No extra filesystem permission, external command, new geometry algorithm
+or new file format is introduced. The previous MCP interchange routes retain
+their original schemas and behavior.
+
+Actual official Wang 1.1.0 macOS ARM64 `CWANG=0` CLI ownership passed
+(203 modules, 6090 functions, 816 structs). Two new direct JSON-RPC Source
+VM cases and one affected prior linked-mesh envelope case passed (3/3).
+The weight test matched direct and planned canonical SPX bytes with integer
+weights 888889/111111; transfer matched both direct and planned bytes with
+three appended relative keys and the copied curve. Stale, duplicate/extra,
+notification, redirected paths, another output directory and existing output
+refused as applicable. The first selected native test harness exceeded the
+stock Apple Mach-O 4 MiB per-slot capacity before execution; subsequent
+native test harness cases were not run.
+
+A separate actual production `src/Main.wang` native CLI build with
+`--mode server --no-plugins` succeeded using the same verified compiler
+(5,369,072 bytes; SHA-256
+`d329f37274fea3d627a6e62e6767a13a7e426796f829d43912fcb263aec1f07e`).
+On one small synthetic three-mesh rig, the real native CLI's local stdio MCP
+responses for both mesh edits produced bytes identical to the respective
+native direct CLI output. Two extra-argument refusal calls produced no
+output files; source and request bytes remained unchanged. The isolated
+native binary and fixture directory were removed. This is native product
+CLI/stdio evidence, not a passed native test harness, native editor window,
+installer, multi-platform qualification or changed compiler capacity.

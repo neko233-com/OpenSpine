@@ -148,6 +148,15 @@ Stock Mac Wang 1.1.0 CLI ownership passed (203 modules, 6089 functions,
 including portable export parity, canonical fresh-GUID-aware import parity,
 and exact materialized mesh link output. See
 [MCP interchange scope](docs/AgentBatch.md#mcp-verified-spine-interchange).
+The reviewed mesh smoothing and deform transfer file operations also expose
+closed three-string MCP schemas with the existing exact source/request
+checks and new-only sibling publication. Stock Mac Wang 1.1.0 CLI ownership
+passed (203 modules, 6090 functions, 816 structs); two new and one affected
+prior direct JSON-RPC Source tests passed 3/3. A native test harness refused
+on the stock 4 MiB slot limit before execution, but the distinct real
+stock0 CLI native build succeeded and both local stdio MCP outputs matched
+direct native CLI bytes, with two refusal controls. See
+[MCP mesh file evidence](docs/AgentBatch.md#mcp-reviewed-mesh-file-operations).
 The indexed pilot now also reviews one existing setup bone row and one
 clip row together, bound to the generation/root and their exact token
 digests. Clip inspection is bounded canonical document read, not a new

@@ -33,6 +33,8 @@ import "./SpineProjectMesh.wang" as NativeMesh;
 import "./SpineJson.wang" as Spinejson;
 import "./SpineBundle.wang" as SpineBundle;
 import "./LinkedMeshImport.wang" as LinkedMeshImport;
+import "./WeightSmooth.wang" as WeightSmooth;
+import "./DeformTransfer.wang" as DeformTransfer;
 import "./JsonFields.wang" as Strict;
 import "./Edit.wang" as Edit;
 
@@ -74,12 +76,15 @@ fn Tool(name:string,description:string,properties:string)->json {
     if(name=="openspine_export_spine_bundle"){required=r#"["path","sourceSha256","output","mode"]"#;}
     else if(name=="openspine_import_spine_bundle"){required=r#"["path","manifestSha256","mode","output"]"#;}
     else if(name=="openspine_import_spine_materialized_links"){required=r#"["path","sourceSha256","output"]"#;}
+    if(IsReviewedMeshFileTool(name)){required=r#"["path","request","output"]"#;}
     const schema=Json.Parse(r#"{"type":"object","properties":"#+properties+r#","required":"#+required+r#"}"#);
-    if(name=="openspine_inspect_index_page"||name=="openspine_audit_asset_page"||name=="openspine_plan_missing_asset_relink"||name=="openspine_apply_missing_asset_relink"||IsBundleInterchange(name)){Json.Set(schema,"additionalProperties",Json.FromBool(false));}
+    if(name=="openspine_inspect_index_page"||name=="openspine_audit_asset_page"||name=="openspine_plan_missing_asset_relink"||name=="openspine_apply_missing_asset_relink"||IsVerifiedFileTool(name)){Json.Set(schema,"additionalProperties",Json.FromBool(false));}
     Json.Set(t,"inputSchema",schema);return t;
 }
 fn ToolsResult()->json {
     const list=Json.Array();
+    Json.Push(list,Tool("openspine_smooth_mesh_weights","Apply a bounded selected weight-smoothing request with exact source SPX digest to a new sibling SPX.",r#"{"path":{"type":"string"},"request":{"type":"string"},"output":{"type":"string"}}"#));
+    Json.Push(list,Tool("openspine_transfer_mesh_deform","Transfer one compatible mesh deform track using a reviewed source-digest request to a new sibling SPX.",r#"{"path":{"type":"string"},"request":{"type":"string"},"output":{"type":"string"}}"#));
     Json.Push(list,Tool("openspine_export_spine_bundle","Export a reviewed canonical SPX to an exclusive new portable Spine bundle directory.",r#"{"path":{"type":"string"},"sourceSha256":{"type":"string","minLength":64,"maxLength":64},"output":{"type":"string"},"mode":{"type":"string","enum":["json","binary","both"]}}"#));
     Json.Push(list,Tool("openspine_import_spine_bundle","Reopen the exact verified own v1 bundle as a new SPX inside that directory.",r#"{"path":{"type":"string"},"manifestSha256":{"type":"string","minLength":64,"maxLength":64},"mode":{"type":"string","enum":["json","binary"]},"output":{"type":"string"}}"#));
     Json.Push(list,Tool("openspine_import_spine_materialized_links","Import explicit same-slot Spine 4.3.26 mesh links with disabled timeline inheritance as a new sibling SPX.",r#"{"path":{"type":"string"},"sourceSha256":{"type":"string","minLength":64,"maxLength":64},"output":{"type":"string"}}"#));
@@ -206,12 +211,15 @@ fn SaveEdited(model:Project.Model,args:json)->json {
     const written=Sys.FsWriteTextNewAtomic(output,encoded);if(!Json.AsBool(Json.Get(written,"ok"))){return TextResult("write failed",true);}
     return TextResult("saved -> "+output,false);
 }
-fn IsBundleInterchange(name:string)->bool{
-    return name=="openspine_export_spine_bundle"||name=="openspine_import_spine_bundle"||name=="openspine_import_spine_materialized_links";
+fn IsReviewedMeshFileTool(name:string)->bool{
+    return name=="openspine_smooth_mesh_weights"||name=="openspine_transfer_mesh_deform";
+}
+fn IsVerifiedFileTool(name:string)->bool{
+    return name=="openspine_export_spine_bundle"||name=="openspine_import_spine_bundle"||name=="openspine_import_spine_materialized_links"||IsReviewedMeshFileTool(name);
 }
 // This new write-capable route requires an unambiguous raw request and a
 // closed string-only argument object. Existing MCP routes remain unchanged.
-fn ExactBundleRequest(scan:JsonWire.Scan,name:string)->bool{
+fn ExactVerifiedFileRequest(scan:JsonWire.Scan,name:string)->bool{
     if(scan.data.Len()>32768){return false;}
     const envelope=Strict.Object(scan,0,"jsonrpc|id|method|params");
     if(!envelope.Ok||envelope.Value.Len()!=4){return false;}
@@ -220,13 +228,24 @@ fn ExactBundleRequest(scan:JsonWire.Scan,name:string)->bool{
     var keys="path|sourceSha256|output";var count:int32=3;
     if(name=="openspine_export_spine_bundle"){keys+="|mode";count=4;}
     if(name=="openspine_import_spine_bundle"){keys="path|manifestSha256|mode|output";count=4;}
+    if(IsReviewedMeshFileTool(name)){keys="path|request|output";count=3;}
     const args=Strict.Object(scan,Strict.FieldAt(params,"arguments"),keys);
     if(!args.Ok||args.Value.Len()!=count){return false;}
     for i in 0..args.Value.Len(){if(Strict.Kind(scan,args.Value[i].Value)!="string"){return false;}}
     return true;
 }
-fn BundleInterchange(name:string,args:json)->json{
+fn VerifiedFileTool(name:string,args:json)->json{
     const path=ArgString(args,"path");const output=ArgString(args,"output");const mode=ArgString(args,"mode");
+    if(IsReviewedMeshFileTool(name)){
+        const request=ArgString(args,"request");
+        if(path==""||request==""||output==""||path.AsBytes().Len()>4096||request.AsBytes().Len()>4096||output.AsBytes().Len()>4096){
+            return TextResult("expected exact bounded source, request and new output paths",true);
+        }
+        var error="";
+        if(name=="openspine_smooth_mesh_weights"){error=WeightSmooth.Run(path,request,output);}
+        else{error=DeformTransfer.Run(path,request,output);}
+        if(error!=""){return TextResult(error,true);}return TextResult("saved -> "+output,false);
+    }
     var digest=ArgString(args,"sourceSha256");
     if(name=="openspine_import_spine_bundle"){digest=ArgString(args,"manifestSha256");}
     if(path==""||output==""||path.AsBytes().Len()>4096||output.AsBytes().Len()>4096||digest.AsBytes().Len()!=64){
@@ -605,9 +624,13 @@ pub fn Dispatch(request:string)->string {
     }
     if(method=="prompts/list"){const r=Json.Object();Json.Set(r,"prompts",Json.Array());return Json.Stringify(Success(id,r));}
     if(method=="tools/list"){return Json.Stringify(Success(id,ToolsResult()));}
-    if(method=="tools/call"){const params=Json.Get(req,"params");const name=ArgString(params,"name");if(name==""){return Json.Stringify(Failure(id,-32602,"missing tool name"));}if(IsBundleInterchange(name)){
-            if(!ExactBundleRequest(scan,name)){return Json.Stringify(Success(id,TextResult("expected exact unambiguous interchange arguments",true)));}
-            const result=BundleInterchange(name,Json.Get(params,"arguments"));return Json.Stringify(Success(id,result));
+    if(method=="tools/call"){const params=Json.Get(req,"params");const name=ArgString(params,"name");if(name==""){return Json.Stringify(Failure(id,-32602,"missing tool name"));}if(IsVerifiedFileTool(name)){
+            if(!ExactVerifiedFileRequest(scan,name)){
+                var message="expected exact unambiguous interchange arguments";
+                if(IsReviewedMeshFileTool(name)){message="expected exact unambiguous mesh file arguments";}
+                return Json.Stringify(Success(id,TextResult(message,true)));
+            }
+            const result=VerifiedFileTool(name,Json.Get(params,"arguments"));return Json.Stringify(Success(id,result));
         }
         const result=CallResult(name,Json.Get(params,"arguments"));return Json.Stringify(Success(id,result));}
     return Json.Stringify(Failure(id,-32601,"method not found: "+method));

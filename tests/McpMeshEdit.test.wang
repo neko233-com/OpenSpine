@@ -1,0 +1,99 @@
+import FileSystem;
+import "../src/Mcp.wang" as Mcp;
+import "../src/WeightSmooth.wang" as Smooth;
+import "../src/DeformTransfer.wang" as Transfer;
+import "../src/Edit.wang" as Edit;
+import "../runtime/src/Project.wang" as P;
+fn Good(r:Edit.EditResult)->P.Model{Assert(r.Ok);return r.Value;}
+fn Clean(dir:string){FileSystem.grant("delete");FileSystem.remove_all(dir);FileSystem.revoke("delete");}
+fn Call(name:string,path:string,request:string,output:string)->string{
+    const args=Json.Object();Json.Set(args,"path",Json.FromString(path));Json.Set(args,"request",Json.FromString(request));Json.Set(args,"output",Json.FromString(output));
+    const params=Json.Object();Json.Set(params,"name",Json.FromString(name));Json.Set(params,"arguments",args);
+    const req=Json.Object();Json.Set(req,"jsonrpc",Json.FromString("2.0"));Json.Set(req,"id",Json.FromI64(18));Json.Set(req,"method",Json.FromString("tools/call"));Json.Set(req,"params",params);
+    return Json.Stringify(req);
+}
+fn Failed(result:json)->bool{return Json.Type(result)=="object"&&Json.Type(Json.Get(result,"isError"))=="bool"&&Json.AsBool(Json.Get(result,"isError"));}
+fn OK(result:json)->bool{return Json.Type(result)=="object"&&Json.Type(Json.Get(result,"isError"))=="bool"&&!Json.AsBool(Json.Get(result,"isError"));}
+fn Result(req:string)->json{return Json.Get(Json.Parse(Mcp.Dispatch(req)),"result");}
+fn Refused(req:string)->bool{const reply=Json.Parse(Mcp.Dispatch(req));return Json.Type(Json.Get(reply,"error"))=="object"||Failed(Json.Get(reply,"result"));}
+fn Schema(name:string){
+    const listed=Json.Parse(Mcp.Dispatch(r#"{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}"#));
+    const tools=Json.Get(Json.Get(listed,"result"),"tools");var count:int32=0;
+    for i in 0..Json.Len(tools){
+        const row=Json.Get(tools,"["+ToString(i)+"]");if(Json.AsString(Json.Get(row,"name"))!=name){continue;}
+        count+=1;const schema=Json.Get(row,"inputSchema");const props=Json.Get(schema,"properties");const required=Json.Get(schema,"required");
+        AssertEq(Json.Type(Json.Get(schema,"additionalProperties")),"bool");Assert(!Json.AsBool(Json.Get(schema,"additionalProperties")));
+        AssertEq(Json.Len(props),3);AssertEq(Json.Len(required),3);
+        for key in ["path","request","output"]{AssertEq(Json.AsString(Json.Get(Json.Get(props,key),"type")),"string");}
+    }
+    AssertEq(count,1);
+}
+fn SmoothFixture()->P.Model{
+    var m=Good(Edit.NewMeshTriangle(P.NewSample(),"M","Mesh","Art.png",0,[0.0,0.0,4.0,0.0,0.0,3.0]));
+    m=Good(Edit.AppendMeshVertex(m,"M",4.0,3.0,1.0,1.0,0));
+    m=Good(Edit.SetMeshTriangle(m,"M",1,1,3,2));
+    m=Good(Edit.SetVertexWeights(m,"M",1,[1],[1000000]));
+    m=Good(Edit.SetVertexWeights(m,"M",2,[2],[1000000]));
+    return Good(Edit.SetBoneScale(m,1,-1.5,0.7));
+}
+fn SmoothRequest(source:string,vertices:string,iterations:int32,strength:int32,cap:int32)->string{
+    return r#"{"schema":"openspine-smooth-mesh-weights/v1","expectedSourceSha256":""#+Crypto.Sha256(source)+r#"","mesh":"M","vertices":"#+vertices+
+        r#","iterations":"#+ToString(iterations)+r#","strengthPermille":"#+ToString(strength)+r#","maxInfluences":"#+ToString(cap)+"}";
+}
+fn Fixture(weighted:bool)->P.Model{
+    var m=Good(Edit.NewMeshTriangle(P.NewSample(),"A","Front","A.png",0,[0.0,0.0,4.0,0.0,0.0,3.0]));
+    m=Good(Edit.NewMeshTriangle(m,"B","Variant","B.png",0,[2.0,1.0,6.0,1.0,2.0,4.0]));
+    if(weighted){for i in 0..3{
+        m=Good(Edit.SetVertexWeights(m,"A",i,[0,1],[700000,300000]));
+        m=Good(Edit.SetVertexWeights(m,"B",i,[0,1],[700000,300000]));
+    }}
+    return m;
+}
+fn TransferRequest(source:string)->string{return r#"{"schema":"openspine-transfer-mesh-deform/v1","expectedSourceSha256":""#+Crypto.Sha256(source)+r#"","sourceMesh":"A","targetMesh":"B","clip":"Flap"}"#;}
+fn RelativeRig()->P.Model{
+    var m=Fixture(true);
+    m=Good(Edit.SetDeformKey(m,0,"A",0.25,0,false,[1.0,0.0,0.0,2.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0]));
+    m=Good(Edit.SetDeformKey(m,0,"A",0.75,0,true,[3.0,0.0,0.0,4.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0]));
+    m=Good(Edit.SetDeformKey(m,0,"A",1.0,0,false,[0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0]));
+    return Good(Edit.SetDeformCurve(m,0,"A",0.25,0.75,0.375,0.0,0.625,1.0));
+}
+@Test
+fn McpWeightSmoothingMatchesReviewedSavedResult(){
+    const name="openspine_smooth_mesh_weights";Schema(name);
+    const dir=FileSystem.temp_dir("mcp-smooth");const src=dir+"/Rig.spx";const reqPath=dir+"/Smooth.json";const dest=dir+"/Mcp.spx";const direct=dir+"/Direct.spx";
+    const m=SmoothFixture();const wire=P.Encode(m);AssertEq(P.Save(m,src),"");
+    const req=SmoothRequest(wire,"[1,2]",2,1000,4);const stale=SmoothRequest(wire+" ","[1,2]",2,1000,4);
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteTextNewAtomic(reqPath,req),"ok")));
+    const stalePath=dir+"/Stale.json";Assert(Json.AsBool(Json.Get(Sys.FsWriteTextNewAtomic(stalePath,stale),"ok")));
+    const call=Call(name,src,reqPath,dest);
+    const extra=call.Replace(r#""arguments":{"#,r#""arguments":{"extra":"x","#);
+    const duplicate=call.Replace(r#""arguments":{"#,r#""arguments":{"request":"x","#);
+    Assert(extra!=call&&duplicate!=call);Assert(Refused(extra));Assert(Refused(duplicate));
+    Assert(Failed(Result(Call(name,src,stalePath,dest))));Assert(!FileSystem.exists(dest));
+    const oracle=Smooth.Plan(wire,req);AssertEq(oracle.Error,"");
+    AssertEq(Smooth.Run(src,reqPath,direct),"");Assert(OK(Result(call)));
+    const saved=Sys.FsReadByteBuf(dest).AsString();AssertEq(saved,oracle.Text);AssertEq(saved,Sys.FsReadByteBuf(direct).AsString());
+    const loaded=P.Decode(saved);Assert(loaded.Ok);
+    AssertEq(loaded.Value.Meshes[0].Vertices[1].Influences[0].WeightUnits,888889);
+    AssertEq(loaded.Value.Meshes[0].Vertices[1].Influences[1].WeightUnits,111111);
+    Assert(Failed(Result(call)));Assert(Failed(Result(Call(name,src,reqPath,src))));
+    AssertEq(Sys.FsReadByteBuf(src).AsString(),wire);AssertEq(Sys.FsReadByteBuf(reqPath).AsString(),req);AssertEq(Sys.FsReadByteBuf(dest).AsString(),saved);Clean(dir);
+}
+@Test
+fn McpDeformTransferMatchesExactSiblingAndRefusals(){
+    const name="openspine_transfer_mesh_deform";Schema(name);
+    const dir=FileSystem.temp_dir("mcp-transfer");const src=dir+"/Rig.spx";const reqPath=dir+"/Transfer.json";const dest=dir+"/Mcp.spx";
+    const m=RelativeRig();const wire=P.Encode(m);AssertEq(P.Save(m,src),"");
+    const req=TransferRequest(wire);Assert(Json.AsBool(Json.Get(Sys.FsWriteTextNewAtomic(reqPath,req),"ok")));
+    const call=Call(name,src,reqPath,dest);const original=Json.Parse(call);const notice=Json.Object();
+    Json.Set(notice,"jsonrpc",Json.FromString("2.0"));Json.Set(notice,"method",Json.FromString("tools/call"));Json.Set(notice,"params",Json.Get(original,"params"));
+    AssertEq(Mcp.Dispatch(Json.Stringify(notice)),"");Assert(!FileSystem.exists(dest));
+    const redirected=dir+"/Alias.json";const link=FileSystem.symlink_result("Transfer.json",redirected);Assert(Json.AsBool(Json.Get(link,"ok")));
+    Assert(Failed(Result(Call(name,src,redirected,dest))));Assert(!FileSystem.exists(dest));
+    const nested=dir+"/Nested";FileSystem.mkdir_all(nested);Assert(Failed(Result(Call(name,src,reqPath,nested+"/Wrong.spx"))));Assert(!FileSystem.exists(nested+"/Wrong.spx"));
+    const oracle=Transfer.Plan(wire,req);AssertEq(oracle.Error,"");AssertEq(Transfer.Run(src,reqPath,dir+"/Direct.spx"),"");
+    Assert(OK(Result(call)));const saved=Sys.FsReadByteBuf(dest).AsString();AssertEq(saved,oracle.Text);AssertEq(saved,Sys.FsReadByteBuf(dir+"/Direct.spx").AsString());
+    const loaded=P.Decode(saved);Assert(loaded.Ok);AssertEq(loaded.Value.DeformKeys.Len(),6);AssertEq(loaded.Value.DeformCurves.Len(),2);
+    for i in 0..3{AssertEq(loaded.Value.DeformKeys[i+3].MeshId,"B");AssertEq(loaded.Value.DeformKeys[i+3].Values,loaded.Value.DeformKeys[i].Values);}
+    Assert(Failed(Result(call)));AssertEq(Sys.FsReadByteBuf(src).AsString(),wire);AssertEq(Sys.FsReadByteBuf(reqPath).AsString(),req);AssertEq(Sys.FsReadByteBuf(dest).AsString(),saved);Clean(dir);
+}
