@@ -8,23 +8,31 @@ import "./Raster.wang" as Raster;
 pub class Texture {
     width:int64; height:int64; Bilinear:bool;
     private Owner:int64;
+    private LiveAtlas:bool;
     private Stride:int64;
     private Pixels:bytes;
 
     fn Clear(){
-        self.Pixels=Bytes.New(0);self.Owner=0;self.Stride=0;
+        self.Pixels=Bytes.New(0);self.Owner=0;self.LiveAtlas=false;self.Stride=0;
         self.width=0;self.height=0;
     }
 }
 
 pub fn Blank()->Texture {
-    return new Texture{Bilinear:false,width:0,height:0,Owner:0,Stride:0,Pixels:Bytes.New(0)};
+    return new Texture{Bilinear:false,LiveAtlas:false,width:0,height:0,Owner:0,Stride:0,Pixels:Bytes.New(0)};
 }
 
 // Accept a validated straight RGBA8 snapshot without reopening the source.
 pub fn FromRgba(owner:int64,width:int64,height:int64,pixels:bytes)->Texture{
     if(owner<=0||!Limits.DimensionsAllowed(width,height)||pixels.Len()!=width*height*4){return Blank();}
-    return new Texture{Bilinear:false,width:width,height:height,Owner:owner,Stride:width*4,Pixels:pixels.Slice(0,pixels.Len())};
+    return new Texture{Bilinear:false,LiveAtlas:false,width:width,height:height,Owner:owner,Stride:width*4,Pixels:pixels.Slice(0,pixels.Len())};
+}
+
+// The live subscriber has already validated and decoded the committed page.
+// This entry does not relax Decode or FromRgba for untrusted editor images.
+pub fn FromLiveAtlas(owner:int64,width:int64,height:int64,pixels:bytes)->Texture{
+    if(owner<=0||!Limits.LiveAtlasAllowed(width,height)||pixels.Len()!=width*height*4){return Blank();}
+    return new Texture{Bilinear:false,LiveAtlas:true,width:width,height:height,Owner:owner,Stride:width*4,Pixels:pixels.Slice(0,pixels.Len())};
 }
 
 pub fn Decode(owner:int64,data:bytes)->Texture {
@@ -43,11 +51,13 @@ fn DecodeView(owner:int64,data:bytes)->Texture {
     const work=65536+(data.Len() as int64)*32+output*16;
     const decoded=PngCompressed.decode_rgba8(data,0,data.Len(),Limits.MaxEncodedBytes(),output as int32,work);
     if(!decoded.ok||decoded.width!=width||decoded.height!=height||decoded.data.Len()!=output){return Blank();}
-    return new Texture{Bilinear:false,width:width,height:height,Owner:owner,Stride:width*4,Pixels:decoded.data};
+    return new Texture{Bilinear:false,LiveAtlas:false,width:width,height:height,Owner:owner,Stride:width*4,Pixels:decoded.data};
 }
 
 pub fn Owns(owner:int64,t:Texture)->bool {
-    return owner>0&&owner==t.Owner&&Limits.DimensionsAllowed(t.width,t.height)&&
+    var valid=Limits.DimensionsAllowed(t.width,t.height);
+    if(t.LiveAtlas){valid=Limits.LiveAtlasAllowed(t.width,t.height);}
+    return owner>0&&owner==t.Owner&&valid&&
         t.Stride==t.width*4&&t.Pixels.Len()==t.Stride*t.height;
 }
 

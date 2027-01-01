@@ -4,6 +4,7 @@ import Binary;
 import FileSystem;
 import Image;
 import Deflate;
+import Utf8;
 import "./Psd.wang" as Psd;
 import "./GenerateMesh.wang" as Mesh;
 import "../runtime/src/Project.wang" as P;
@@ -82,8 +83,49 @@ fn Composite(data:bytes,d:Psd.PsdDocument)->bool{
     return body==data.Len();
 }
 
+// Each layer keeps its explicit identity separately from the fallback
+// record index. A reused layer has no PNG payload.
+pub class SliceLayer {
+    Id:int32;Stable:bool;Name:string;
+    Left:int32;Top:int32;Width:int32;Height:int32;Opacity:int32;Visible:bool;
+    Fingerprint:string;Png:bytes;
+}
+pub class Batch {Error:string;Width:int32;Height:int32;Layers:[SliceLayer];}
+fn Fail(error:string)->Batch{return new Batch{Error:error.AsBytes().AsString(),Width:0,Height:0,Layers:[]};}
+fn Hash(data:bytes,start:int32,end:int32)->string{
+    return Crypto.Sha256Hex(Crypto.HexEncode(data.Slice(start,end)));
+}
+
 class Export {
     Budget:int32;VertexCount:int32;Dir:string;Files:[string];Pos:int32;Pixels:int32;Doc:Psd.PsdDocument;Model:P.Model;
+    Layers:[SliceLayer];PngBytes:int32;
+    // Hash the raw record, including channel lengths/order, mask geometry
+    // and metadata, plus the corresponding compressed channel range. Ignore
+    // the record's absolute file offset so an earlier edit cannot invalidate
+    // all subsequent layers. Parent visibility and path are inherited.
+    fn Describe(data:bytes,l:Psd.PsdLayer)->string{
+        if(self.Layers.Len()>=256){return "PSD layer count limit";}
+        var name=l.Name;if(name==""){name="layer_"+ToString(l.Id);}
+        const path=l.Group+name;const raw=path.AsBytes();
+        if(raw.Len()>128||Utf8.first_error(raw)>=0){return "Invalid PSD layer path";}
+        for i in 0..raw.Len(){if(raw[i]<32||raw[i]==127){return "Invalid PSD layer name";}}
+        var end=self.Pos;
+        for j in 0..l.Channels{
+            const n=Signed(data,l.Table+j*6+2);
+            if(n<2||n>self.Doc.DataEnd-end){return "Invalid PSD channel extent";}
+            end+=n;
+        }
+        const header=Hash(data,l.RecordStart,l.RecordEnd);
+        const channels=Hash(data,self.Pos,end);
+        if(header.Len()!=64||channels.Len()!=64){return "PSD layer digest unavailable";}
+        var shown="0";if(l.Visible){shown="1";}
+        const fingerprint=Crypto.Sha256("PSD-LAYER/1/"+ToString(l.Id)+"/"+shown+header+channels+path);
+        if(fingerprint.Len()!=64){return "PSD layer fingerprint unavailable";}
+        self.Layers.Push(new SliceLayer{Id:l.Id,Stable:l.HasId,Name:path,Left:l.Left,Top:l.Top,
+            Width:l.Right-l.Left,Height:l.Bottom-l.Top,Opacity:l.Opacity,Visible:l.Visible,
+            Fingerprint:fingerprint,Png:b""});
+        return "";
+    }
     // Group dividers precede children on disk. Resolve the parent path from
     // the far end, then emit attachments in bottom-to-top record order.
     fn Groups()->string{
@@ -136,13 +178,13 @@ class Export {
         return "";
     }
 
-    fn Layer(data:bytes,l:Psd.PsdLayer)->string{
+    fn Layer(data:bytes,l:Psd.PsdLayer,known:Map<string,string>)->string{
         const d=self.Doc;const m=self.Model;
         const w=l.Right-l.Left;const h=l.Bottom-l.Top;
         const empty=l.Section!=0||w==0||h==0;
         if(w>16384||h>16384||w*h>2090000||(!empty&&m.Slots.Len()>=256)){return "PSD layer geometry or count limit";}
         self.Pixels+=w*h;if(self.Pixels>8388608){return "PSD pixel budget exceeded";}
-        const rgba=Bytes.New(w*h*4);var mask=b"";var mx=0;var my=0;var mw=0;var mh=0;
+        var mask=b"";var mx=0;var my=0;var mw=0;var mh=0;
         if(l.MaskLength!=0){
             if(empty||l.MaskLength!=20||data[l.Mask+17]>3){return "Unsupported PSD mask layout";}
             const top=Signed(data,l.Mask);const left=Signed(data,l.Mask+4);
@@ -154,6 +196,13 @@ class Export {
             if(mw>16384||mh>16384||mw*mh>2090000){return "PSD mask geometry limit";}
             self.Pixels+=mw*mh;if(self.Pixels>8388608){return "PSD mask budget exceeded";}
         }
+        var reuse=false;
+        if(self.Dir==""&&!empty){
+            const error=self.Describe(data,l);if(error!=""){return error;}
+            const key=ToString(l.Id);
+            reuse=known.Has(key)&&known.Get(key)==self.Layers[self.Layers.Len()-1].Fingerprint;
+        }
+        var rgba=b"";if(!reuse&&!empty){rgba=Bytes.New(w*h*4);}
         const seen=Bytes.New(5);
         for j in 0..l.Channels{
             const table=l.Table+j*6;var c=Binary.read_signed_be(data,table,2) as int32;
@@ -164,8 +213,9 @@ class Export {
             if(c< -2||c>2){return "Unsupported PSD channel";}
             if(c<0){c=2-c;}
             if(seen[c]!=0){return "Repeated PSD channel";}seen[c]=1;
+            if(c==4&&mw==0){return "Missing PSD mask record";}
+            if(reuse){continue;}
             if(c==4){
-                if(mw==0){return "Missing PSD mask record";}
                 mask=Plane(data,p,size,mw,mh);if(mask.Len()!=mw*mh){return "Invalid PSD mask";}
             }else{
                 const plane=Plane(data,p,size,w,h);
@@ -175,6 +225,7 @@ class Export {
         }
         if(empty){return "";}
         if(seen[0]==0||seen[1]==0||seen[2]==0||(mw!=0&&seen[4]==0)){return "Missing PSD pixel channels";}
+        if(reuse){return "";}
         if(seen[3]==0){for k in 0..w*h{rgba[k*4+3]=255;}}
         if(mw!=0&&data[l.Mask+17]<2){
             for y in 0..h{for x in 0..w{
@@ -184,26 +235,38 @@ class Export {
                 rgba[offset]=((rgba[offset] as int32)*coverage+127)/255;
             }}
         }
-        const error=self.AddLayer(l,rgba);if(error!=""){return error;}
+        if(self.Dir!=""){const error=self.AddLayer(l,rgba);if(error!=""){return error;}}
         const name="layer_"+ToString(l.Id)+".png";
         const png=Image.EncodePngRgba8(rgba,w,h,2090000,8388608);
         if(!png.Ok){return "PSD layer PNG failed: "+png.Error;}
         const check=Image.DecodePngRgba8(png.Data,2090000,8388608,500000000);
         if(!check.Ok||check.Width!=w||check.Height!=h||check.Data!=rgba){return "PSD layer PNG pixel verification failed";}
+        if(self.Dir==""){
+            self.PngBytes+=png.Data.Len();if(self.PngBytes>37748736){return "PSD PNG output budget exceeded";}
+            self.Layers[self.Layers.Len()-1].Png=png.Data;return "";
+        }
         const path=FileSystem.join(self.Dir,name);
         if(!Json.AsBool(Json.Get(Sys.FsWriteByteBufNewAtomic(path,png.Data),"ok"))){return "PSD duplicate ID or layer write failed";}
         self.Files.Push(path);return "";
     }
-    fn Write(data:bytes)->string{
+    fn Write(data:bytes,known:Map<string,string>)->string{
         const d=self.Doc;const m=self.Model;
-        m.Bones.Push(new P.Bone{Name:"Root",Parent:-1,X:0.0,Y:0.0,Rotation:0.0,Length:32.0});
+        if(self.Dir!=""){m.Bones.Push(new P.Bone{Name:"Root",Parent:-1,X:0.0,Y:0.0,Rotation:0.0,Length:32.0});}
+        var ids:Map<string,bool> = Map.New();
         for i in 0..d.Layers.Len(){
-            const error=self.Layer(data,d.Layers[i]);
+            const l=d.Layers[i];
+            if(self.Dir==""&&(l.HasId||(l.Section==0&&l.Right>l.Left&&l.Bottom>l.Top))){
+                const key=ToString(l.Id);
+                if(l.AmbiguousId||ids.Has(key)){return "Ambiguous PSD layer ID: "+key;}
+                ids.Set(key,true);
+            }
+            const error=self.Layer(data,l,known);
             if(error!=""){return "Layer "+ToString(i)+" - "+error;}
         }
-        if(m.DrawOrder.Len()==0){return "PSD has no drawable layers";}
+        if(m.DrawOrder.Len()==0&&self.Layers.Len()==0){return "PSD has no drawable layers";}
         if(self.Pos>d.DataEnd||d.DataEnd-self.Pos>3){return "Unexpected PSD layer data";}
         for i in self.Pos..d.DataEnd{if(data[i]!=0){return "Invalid PSD layer padding";}}
+        if(self.Dir==""){return "";}
         const encoded=P.Encode(m);if(encoded==""||!P.Decode(encoded).Ok){return "PSD model failed validation: "+P.Validate(m);}
         if(!Json.AsBool(Json.Get(Sys.FsWriteTextNewAtomic(FileSystem.join(self.Dir,"Project.spx"),encoded),"ok"))){return "PSD project publication failed";}
         return "";
@@ -217,6 +280,20 @@ class Export {
         if(!had){FileSystem.revoke("delete");}
         return Json.AsBool(Json.Get(removed,"ok"));
     }
+}
+
+// known is the caller's previously verified layer-ID to fingerprint map.
+// Errors return an empty batch, never a partially refreshed set of layers.
+pub fn Extract(data:bytes,known:Map<string,string>)->Batch{
+    if(data.Len()>8388608){return Fail("PSD source exceeds 8 MiB");}
+    const doc=Psd.PixelLayout(data);if(!doc.Ok){return Fail(doc.Error);}
+    const globalError=Global(data,doc);if(globalError!=""){return Fail(globalError);}
+    if(doc.Layers.Len()==0||!Composite(data,doc)){return Fail("Missing layers or invalid PSD composite");}
+    const job=new Export{Budget:0,VertexCount:0,Dir:"",Files:[],Pos:doc.DataStart,Pixels:0,Doc:doc,
+        Model:P.NewEmpty("PSD"),Layers:[],PngBytes:0};
+    const error=job.Groups();if(error!=""){return Fail(error);}
+    const reason=job.Write(data,known);if(reason!=""){return Fail(reason);}
+    return new Batch{Error:"",Width:doc.Width,Height:doc.Height,Layers:job.Layers};
 }
 
 // Reserve the directory exclusively and publish Project.spx last. Never
@@ -233,10 +310,12 @@ fn Publish(path:string,output:string,budget:int32)->string{
     const doc=Psd.PixelLayout(src.data);if(!doc.Ok){return doc.Error;}
     const globalError=Global(src.data,doc);if(globalError!=""){return globalError;}
     if(doc.Layers.Len()==0||!Composite(src.data,doc)){return "Missing layers or invalid PSD composite";}
-    const job=new Export{Budget:budget,VertexCount:0,Dir:output,Files:[],Pos:doc.DataStart,Pixels:0,Doc:doc,Model:P.NewEmpty("PSD")};
+    const job=new Export{Budget:budget,VertexCount:0,Dir:output,Files:[],Pos:doc.DataStart,Pixels:0,Doc:doc,
+        Model:P.NewEmpty("PSD"),Layers:[],PngBytes:0};
     const error=job.Groups();if(error!=""){return error;}
     if(!Json.AsBool(Json.Get(Sys.FsMkdir(output),"ok"))){return "Expected new PSD output directory";}
-    const reason=job.Write(src.data);
+    const known:Map<string,string> = Map.New();
+    const reason=job.Write(src.data,known);
     if(reason!=""&&!job.Cleanup()){return reason+" (check output directory for incomplete files)";}
     return reason;
 }

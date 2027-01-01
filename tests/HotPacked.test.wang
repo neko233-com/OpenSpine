@@ -1,0 +1,58 @@
+import FileSystem;
+import Image;
+import "../src/HotExport.wang" as Hot;
+import "../src/HotPageFile.wang" as Sheets;
+import "../runtime/src/Project.wang" as P;
+fn Paint(path:string,hex:string){
+    const png=Image.EncodePngRgba8(Crypto.HexDecodeBytes(hex),1,1,1,1024);
+    Assert(png.Ok);Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufAtomic(path,png.Data),"ok")));
+}
+fn Count(line:string,key:string)->int64{
+    const obj=Json.Parse(line);Assert(Json.AsBool(Json.Get(obj,"ok")));
+    const r=Json.Get(obj,"result");Assert(Json.Has(r,key));return Json.AsI64(Json.Get(r,key));
+}
+@Test
+fn RepackKeepsOutputAndSourceSeparate(){
+    const dir=FileSystem.temp_dir("pack-hot");const path=dir+"/Rig.spx";
+    const m=P.NewSample();
+    for id in ["a","b"]{
+        m.Slots.Push(new P.RegionSlot{Id:id,Name:id,BoneIndex:1,AssetPath:id+".png",
+            X:0.0,Y:0.0,Rotation:0.0,Width:1.0,Height:1.0});
+    }
+    AssertEq(P.Save(m,path),"");Paint(dir+"/a.png","05aaccfe");Paint(dir+"/b.png","00eeff80");
+    const watch=Hot.NewWatch(path);
+    AssertEq(Hot.Configure(path,["assets","both","Game"]).Error,"");
+    AssertEq(Count(watch.Tick(0),"pages"),2);
+    const extra=dir+"/Game.page-1.png";Assert(FileSystem.exists(extra));
+    AssertEq(Hot.Configure(path,["packed-4096","both","Game"]).Error,"");
+    const one=watch.Tick(1100000);
+    AssertEq(Count(one,"pages"),1);AssertEq(Count(one,"sourcePngs"),2);
+    AssertEq(Count(one,"pageRemovals"),1);Assert(!FileSystem.exists(extra));
+    AssertEq(Count(one,"pack"),4096);AssertEq(Count(one,"rgbaBytes"),200);
+    AssertEq(Hot.Configure(path,["packed-8192","both","Game"]).Error,"");
+    const warm=watch.Tick(2200000);
+    AssertEq(Count(warm,"changed"),0);AssertEq(Count(warm,"packedPageReuses"),1);
+    AssertEq(Count(warm,"packedPageEncodes"),0);
+    for invalid in ["packed-8193","packed-16384","packed-0512","packed-0","packed-","packed-abc"]{
+        Assert(Hot.Configure(path,[invalid,"json","Other"]).Error!="");
+    }
+    Paint(dir+"/a.png","ffaaccfe");
+    const update=watch.Tick(3300000);
+    AssertEq(Count(update,"pageWrites"),1);AssertEq(Count(update,"skeletonWrites"),0);
+    AssertEq(Count(update,"atlasWrites"),0);AssertEq(Count(update,"packedPageEncodes"),1);
+    m.Bones[1].X+=12;AssertEq(P.Save(m,path),"");
+    const bones=watch.Tick(4400000);
+    AssertEq(Count(bones,"packedPageReuses"),1);AssertEq(Count(bones,"pageWrites"),0);
+    AssertEq(Count(bones,"skeletonWrites"),2);
+    const page=dir+"/Game.page-0.png";const data=Sheets.Read(page,33554432);
+    Assert(data.ok);Assert(!Sheets.Read(page,33554433).ok);
+    Assert(!Sheets.WriteNew(page,b"collision"));
+    m.Slots[m.Slots.Len()-1].AssetPath="Game.page-0.png";
+    AssertEq(P.Save(m,path),"");Assert(Hot.Now(path).Error.Contains("overlaps source"));
+    AssertEq(Sys.FsReadByteBuf(page),data.data);
+    AssertEq(Hot.Configure(path,["pack-off"]).Error,"");
+    Assert(Hot.Settings(path).Text.Contains(r#""pack":0"#));
+    AssertEq(Hot.Configure(path,["pack-on"]).Error,"");
+    Assert(Hot.Settings(path).Text.Contains(r#""pack":2048"#));
+    FileSystem.grant("delete");FileSystem.remove_all(dir);FileSystem.revoke("delete");
+}

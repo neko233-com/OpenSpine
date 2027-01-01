@@ -7,6 +7,10 @@ import "../runtime/src/Project.wang" as Project;
 
 pub class PsdLayer {
     Id:int32;
+    HasId:bool;
+    AmbiguousId:bool;
+    RecordStart:int32;
+    RecordEnd:int32;
     Name:string;
     Group:string;
     Section:int32;
@@ -99,6 +103,7 @@ fn ParseLayout(data:bytes,strict:bool)->PsdDocument {
     var layers:[PsdLayer]=[];
     var groupStack:[string]=[];
     for index in 0..layerCount {
+        const recordStart=pos;
         if(pos+16>layerEnd){return Reject("Truncated PSD layer record");}
         const top=Binary.read_signed_be(data,pos,4) as int32;const left=Binary.read_signed_be(data,pos+4,4) as int32;
         const bottom=Binary.read_signed_be(data,pos+8,4) as int32;const right=Binary.read_signed_be(data,pos+12,4) as int32;pos+=16;
@@ -133,7 +138,7 @@ fn ParseLayout(data:bytes,strict:bool)->PsdDocument {
         const nameBlock=(1+nameLen+3)/4*4;
         pos+=nameBlock;
         if(pos>extraEnd){if(strict){return Reject("Truncated Pascal padding");}pos=extraEnd;}
-        var layerId=index;var section=0;
+        var layerId=index;var hasId=false;var ambiguousId=false;var section=0;
         var tags=0;while(pos+12<=extraEnd){
             tags+=1;if(tags>512){return Reject("Too many PSD layer tags");}
             const sig=FourCC(data,pos);
@@ -143,7 +148,11 @@ fn ParseLayout(data:bytes,strict:bool)->PsdDocument {
             if(strict&&key=="Anno"){return Reject("PSD annotations and sound data are unsupported");}
             if(key=="luni"){const candidate=UnicodeName(data,pos,size);if(candidate!=""){name=candidate;}else if(strict&&(size<4||U32(data,pos)!=0)){return Reject("Invalid Unicode layer name");}}
             else if((key=="lsct"||key=="lsdk")&&size>=4){section=U32(data,pos);}
-            else if(key=="lyid"&&size>=4){const id=U32(data,pos);if(id>=0){layerId=id;}else if(strict){return Reject("Unsupported PSD layer ID");}}
+            else if(key=="lyid"&&size>=4){
+                if(size!=4||hasId){ambiguousId=true;}
+                hasId=true;
+                const id=U32(data,pos);if(id>=0){layerId=id;}else if(strict){return Reject("Unsupported PSD layer ID");}
+            }
             else if(strict&&key=="iOpa"){if(size<1||data[pos]!=255){return Reject("Unsupported layer fill opacity");}}
             else if(strict&&key!="lspf"&&key!="lclr"&&key!="fxrp"&&key!="shmd"&&key!="lyvr"&&key!="lnsr"&&key!="clbl"&&key!="infx"&&key!="knko"&&key!="lmgm"&&key!="vmgm"&&key!="brst"){
                 return Reject("Unsupported additional PSD layer information");
@@ -156,7 +165,8 @@ fn ParseLayout(data:bytes,strict:bool)->PsdDocument {
         }
         pos=extraEnd;
         var group="";if(groupStack.Len()>0){group=groupStack[groupStack.Len()-1].AsBytes().AsString();}
-        const layer=new PsdLayer{Id:layerId,Name:name,Group:group,Section:section,Left:left,Top:top,Right:right,Bottom:bottom,Opacity:opacity,Visible:((flags/2)%2)==0,Blend:blend,Channels:layerChannels,Table:table,Mask:mask,MaskLength:maskLen};
+        const layer=new PsdLayer{Id:layerId,HasId:hasId,AmbiguousId:ambiguousId,RecordStart:recordStart,RecordEnd:extraEnd,
+            Name:name,Group:group,Section:section,Left:left,Top:top,Right:right,Bottom:bottom,Opacity:opacity,Visible:((flags/2)%2)==0,Blend:blend,Channels:layerChannels,Table:table,Mask:mask,MaskLength:maskLen};
         layers.Push(layer);
         if(section==1||section==2){groupStack.Push(name.AsBytes().AsString());}
         else if(section==3&&groupStack.Len()>0){groupStack.Pop();}

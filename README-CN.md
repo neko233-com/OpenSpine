@@ -11,10 +11,14 @@ OpenSpine 用 Wang 实现二维动画编辑、运行和命令行工具。源工�
 ```sh
 export CWANG=0
 mkdir -p Game/Assets Preview
-openspine configure-export Art/Hero.spx assets both ../Game/Assets/Hero json ../Preview/Hero
-openspine configure-export Art/Pet.spx assets binary ../Game/Assets/Pet
+openspine configure-export Art/Hero.spx packed both ../Game/Assets/Hero json ../Preview/Hero
+openspine configure-export Art/Pet.spx packed-1024 binary ../Game/Assets/Pet
 sh tools/OpenProjects.sh openspine Art/Hero.spx Art/Pet.spx
 ```
+
+**Pack** 把多张散图合成一张或多张[移动端图集](docs/AtlasPack.md)。默认开启时选 2048，可选 512、1024、2048、4096 和 8192。页边长是上限，实际页面会裁到内容边缘。完整的 4096 方页需要 64 MiB RGBA8 内存，8192 方页需要 256 MiB。建议先从 1024 或 2048 开始，用引擎回执比较绘制段和纹理切换次数。
+
+从 PSD 新建工程时，运行 `openspine import-psd-linked Art/Kite.psd Art/Kite 64`。打开 `Art/Kite/Project.spx` 或运行 `openspine watch-exports 200 Art/Kite/Project.spx` 即可监听原画。修改像素后只更新受影响的 PNG，现有骨骼、网格、权重和动画保留。已有拆层工程可[补建关联](docs/PsdSync.md)。[双工程验收](docs/VerifyPsd.md)演示单层换色、损坏隔离和恢复。
 
 在工具栏 **Export** 中打开 **Export on save** 和 **Atlas + PNGs**。每个目标可单独选择 **JSON**、**Binary (.bytes)** 或两者。再打开 **Preview edits**，编辑停下 350 毫秒后，当前窗口会发布尚未保存的骨骼和动画改动。SPX 仍由你保存。
 

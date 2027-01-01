@@ -8,6 +8,7 @@
 
 | 任务 | 入口和约束 | 首选验证 |
 | --- | --- | --- |
+| 关联 PSD 和自动合图 | [按图层 ID 增量刷新](PsdSync.md)、[合图上限与实测](AtlasPack.md)、[两工程联调](VerifyPsd.md) | PsdIncremental、PsdSync、PsdWatch、HotPack、HotPacked。核对受影响 PNG、SPX 原始字节和引擎 UV |
 | 多窗口和引擎联调 | [桌面开关](EditorExport.md)、[相对路径和 MCP](HotConfig.md)、[自动图集](HotAtlas.md)、[提交标志](HotPublish.md)、[BlackEngine 实例](EngineReload.md) | HotConfig、HotAtlas、HotPublish、HotInputs、HotExport、EditorExport、EditorWatch。用[多工程验收](VerifyAssets.md)核对独立换图与共享原画 |
 | PSD 与 Cubism 输入 | [逐层 PNG 和网格](PsdLayers.md)、[清单和组合导入](CubismModel.md)、[MOC3 局部修改](Moc3.md) | PsdLayers、CubismModel、Moc3。核对透明通道、引用摘要、顶点与局部形变 |
 | 同机协作 | [会话协议](SharedSession.md)、[桌面审阅](EditorLive.md)。连接文件含密钥 | SharedSession、LocalSession、EditorLive。分开验证版本冲突、事件和完成保存 |
@@ -51,7 +52,7 @@ wang get . --reachable \
   --install Presentation --commit cb86c5af4fd1cae878ac7fc9d0466a6e9d8be2cd \
   --install ByteCodec --commit e5fda831df8bcdfb8f518cdf58fb2223ad042fce \
   --install WangJson --commit 773cb30ac82968053c8108b3193bffce6f522b84 \
-  --install Image --commit e179bb0109c19c95d1ebdc62e0e94d5dfe4c0118 \
+  --install Image --commit 1ad87a701353b04ddbd53e51781bfc832195be7d \
   --install Av --commit 4cac3997b17d9862e779b0392f14752e440ae10b
 ```
 

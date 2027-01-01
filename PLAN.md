@@ -7,15 +7,23 @@ fixtures are original synthetic bounded data.
 
 ## Current source verification
 
+The root, Dev and isolated Media locks pin WangImage 1ad87a70. The
+[optional square probe](docs/AtlasPack.md) packed four synthetic source
+images into a complete 4096² page and a separate 8192² page. The pinned
+BlackEngine reader loaded both. Its decoded pixel budget is divided among
+subscriptions. Use one subscription for a full 8192² page.
+
 [Automatic atlas publication](docs/HotAtlas.md) now follows PNG references
 from the saved SPX, an approved desktop draft or a local session. A [v2
 receipt](docs/HotPublish.md) binds the skeleton to its atlas and individual
 pages. The BlackEngine-Spine2D consumer keeps playback state when only the
 pixels change. The [incremental acceptance runs](docs/VerifyAssets.md)
 covered three subscriptions to two independent projects and a separate pair
-of macOS windows editing rigs that share one source PNG. Original layered
-PSD reimport and repacking separate images into fewer pages remain outside
-this path. Older sidecars keep their external atlases.
+of macOS windows editing rigs that share one source PNG. [Linked PSD updates](docs/PsdSync.md) preserve the authored SPX. Opt into
+[packed pages](docs/AtlasPack.md) for separate images, including shared crops
+and two-pixel extrusion. The [PSD integration test](docs/VerifyPsd.md) checks
+two independent rigs and recovery after a truncated save. Older sidecars
+retain their original export mode.
 
 [Agent modeling](docs/AgentModeling.md) adds alpha-based meshes, sampled
 vertex and triangle pages, rendered inspection, binding and brush edits,
@@ -138,7 +146,7 @@ tooling. The compiler and provider source match this release.
 See [the agent guide](docs/AgentGuide.md) and [transaction protocol](docs/AgentBatch.md).
 OpenSpine is visual only. Audio is outside the product scope. This revision
 removes the sound commands and rejects sound metadata on semantic import.
-The root, Dev and isolated Media locks use WangImage e179bb01 and WangAV
+At that checkpoint the root, Dev and isolated Media locks used WangImage e179bb01 and WangAV
 4cac3997. Stock Wang 1.1.0 cbc0c2f8 on Apple ARM64 passed **256/256 VM**
 and **256/256 native** across 73 test files. CLI and MCP produced identical
 bytes in ten formats with an empty tool search path. The runtime consumer,

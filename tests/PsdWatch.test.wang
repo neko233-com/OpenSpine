@@ -1,0 +1,69 @@
+import FileSystem;
+import "./PsdSample.wang" as Sample;
+import "../src/HotExport.wang" as Hot;
+import "../src/Mcp.wang" as Mcp;
+import "../src/EditorWatch.wang" as Monitor;
+import "../src/EditorExport.wang" as UI;
+import "../src/EditorState.wang" as Editor;
+
+fn Tool(name:string,path:string,source:string,output:string)->json{
+    const args=Json.Object();Json.Set(args,"path",Json.FromString(path));
+    if(source!=""){Json.Set(args,"source",Json.FromString(source));}
+    if(output!=""){Json.Set(args,"output",Json.FromString(output));Json.Set(args,"budget",Json.FromI64(16));}
+    const req=Json.Parse(r#"{"jsonrpc":"2.0","method":"tools/call","id":1,"params":{}}"#);
+    const params=Json.Get(req,"params");Json.Set(params,"name",Json.FromString("openspine_"+name));
+    Json.Set(params,"arguments",args);Json.Set(req,"params",params);
+    const result=Json.Get(Json.Parse(Mcp.Dispatch(Json.Stringify(req))),"result");
+    const content=Json.Get(Json.Get(result,"content"),"[0]");const text=Json.AsString(Json.Get(content,"text"));
+    AssertEq(Json.AsBool(Json.Get(result,"isError")),false);Assert(text!="");
+    return Json.Parse(text);
+}
+fn Paint(file:string,red:string){
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufAtomic(file,Sample.Example(red,"")),"ok")));
+}
+
+@Test
+fn LinkedLayersRefreshWithoutExport(){
+    const dir=FileSystem.temp_dir("psd-watch");const src=dir+"/Art.psd";
+    const out=dir+"/Art";const path=out+"/Project.spx";
+    Paint(src,"7788");
+    const imported=Tool("import_psd_linked",src,"",out);
+    AssertEq(Json.AsString(Json.Get(imported,"action")),"link");
+    const layer=out+"/layer_22.png";const before=Sys.FsReadByteBuf(layer);
+    const rig=Sys.FsReadByteBuf(path);
+    const ui=Monitor.Open(path);const panel=UI.Create();const state=Editor.Create();
+    Assert(!ui.Step(panel,state,0));
+    Paint(src,"2233");Assert(ui.Step(panel,state,1200));
+    AssertEq(ui.Changed.Len(),1);Assert(ui.Changed[0].EndsWith("/layer_22.png"));
+    Assert(Sys.FsReadByteBuf(layer)!=before);Assert(!ui.Step(panel,state,1500));
+    Assert(ui.Close());Assert(!FileSystem.exists(path+".export.json"));
+    const status=Tool("psd_status",path,"","");
+    AssertEq(Json.AsString(Json.Get(status,"action")),"inspect");
+    Tool("unlink_psd",path,"","");Assert(!FileSystem.exists(path+".psd.json"));
+    Tool("link_psd",path,src,"");
+    Paint(src,"aacc");AssertEq(Json.AsI64(Json.Get(Tool("sync_psd",path,"",""),"changed")),1);
+    AssertEq(Sys.FsReadByteBuf(path),rig);
+    FileSystem.grant("delete");FileSystem.remove_all(dir);FileSystem.revoke("delete");
+}
+
+@Test
+fn DraftWaitsForAValidLayerRevision(){
+    const dir=FileSystem.temp_dir("psd-draft");const src=dir+"/Art.psd";
+    const out=dir+"/Art";const path=out+"/Project.spx";
+    Paint(src,"1133");Tool("import_psd_linked",src,"",out);
+    AssertEq(Hot.Configure(path,["packed","both","Game"]).Error,"");
+    const ui=Monitor.Open(path);const state=Editor.Create();state.Reload(path);
+    const panel=UI.Create();panel.Open(path);panel.Change("exportPreview");Assert(panel.Apply(path));
+    Assert(ui.Step(panel,state,0));const rig=Sys.FsReadByteBuf(path);
+    const mark=out+"/Game.openspine-hot.json";const old=Sys.FsReadByteBuf(mark);
+    const png=out+"/Game.page-0.png";const before=Sys.FsReadByteBuf(png);
+    Assert(old.Len()>0&&before.Len()>0);
+    state.Model.Bones[1].X+=4;state.EditRevision+=1;state.Dirty=true;
+    Assert(!ui.Step(panel,state,20));Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufAtomic(src,b"8BPS"),"ok")));
+    Assert(ui.Step(panel,state,400));Assert(state.Status.Contains("PSD refresh failed"));
+    AssertEq(Sys.FsReadByteBuf(mark),old);AssertEq(Sys.FsReadByteBuf(png),before);
+    Paint(src,"99ff");Assert(!ui.Step(panel,state,550));Assert(ui.Step(panel,state,1410));
+    AssertEq(ui.Changed.Len(),1);Assert(Sys.FsReadByteBuf(mark)!=old);
+    Assert(Sys.FsReadByteBuf(png)!=before);AssertEq(Sys.FsReadByteBuf(path),rig);Assert(state.Dirty);
+    Assert(ui.Close());FileSystem.grant("delete");FileSystem.remove_all(dir);FileSystem.revoke("delete");
+}

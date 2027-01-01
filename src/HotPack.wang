@@ -1,0 +1,149 @@
+// Geometry is determined only by source rectangles and the edge limit.
+// Keeping equal-height ties in attachment order stabilizes art-only edits.
+import Binary;
+import "./HotSheet.wang" as Codec;
+import "./ArtPng.wang" as Art;
+
+pub class Label { Id:string; Name:string; }
+pub class Tile {
+    Source:int32;X:int32;Y:int32;Width:int32;Height:int32;
+    PadX:int32;PadY:int32;Names:[Label];
+    fn W()->int32{return self.Width+2*self.PadX;}
+    fn H()->int32{return self.Height+2*self.PadY;}
+}
+pub class Placement { TileIndex:int32; Left:int32; Top:int32; }
+class Shelf { Y:int32; Height:int32; Used:int32; }
+pub class Sheet {
+    Width:int32;Height:int32;Places:[Placement];private Rows:[Shelf];
+    fn Place(tile:Tile,index:int32,limit:int32,edge:int32,areaLimit:int64)->bool{
+        const w=tile.W();const h=tile.H();
+        // First fit, decreasing height. Shelves on each page never intersect.
+        for j in 0..self.Rows.Len(){
+            const row=self.Rows[j];
+            if(h>row.Height||row.Used+w>limit||(row.Used+w)*self.Height>areaLimit){continue;}
+            self.Places.Push(new Placement{TileIndex:index,Left:row.Used,Top:row.Y});
+            row.Used+=w;if(row.Used>self.Width){self.Width=row.Used;}
+            return true;
+        }
+        var width=self.Width;if(w>width){width=w;}
+        if(self.Height+h>edge||width*(self.Height+h)>areaLimit){return false;}
+        self.Rows.Push(new Shelf{Y:self.Height,Height:h,Used:w});
+        self.Places.Push(new Placement{TileIndex:index,Left:0,Top:self.Height});
+        self.Height+=h;if(w>self.Width){self.Width=w;}
+        return true;
+    }
+}
+pub class Layout {
+    Sheets:[Sheet]; Area:int64; Perimeter:int32;
+    fn Try(tiles:[Tile],order:[int32],limit:int32,edge:int32,areaLimit:int64)->bool{
+        for i in 0..order.Len(){
+            const index=order[i];const t=tiles[index];var placed=false;
+            for j in 0..self.Sheets.Len(){
+                if(self.Sheets[j].Place(t,index,limit,edge,areaLimit)){placed=true;break;}
+            }
+            if(!placed){
+                if(self.Sheets.Len()==32){return false;}
+                const sheet=new Sheet{Width:0,Height:0,Places:[],Rows:[]};
+                if(!sheet.Place(t,index,limit,edge,areaLimit)){return false;}
+                self.Sheets.Push(sheet);
+            }
+        }
+        for i in 0..self.Sheets.Len(){
+            const page=self.Sheets[i];
+            self.Area+=page.Width*page.Height;
+            self.Perimeter+=page.Width+page.Height;
+        }
+        return self.Area<=67108864;
+    }
+    fn Beats(other:Layout)->bool{
+        if(self.Sheets.Len()!=other.Sheets.Len()){return self.Sheets.Len()<other.Sheets.Len();}
+        if(self.Area!=other.Area){return self.Area<other.Area;}
+        return self.Perimeter<other.Perimeter;
+    }
+}
+fn Empty()->Layout{return new Layout{Sheets:[],Area:0,Perimeter:0};}
+fn Pad(n:int32,edge:int32)->int32{
+    // A near-full span has no neighbouring tile along this axis. Let it
+    // touch the clamp-to-edge boundary instead of shrinking the art.
+    if(n+4<=edge){return 2;}return (edge-n)/2;
+}
+pub class Grid {
+    Edge:int32;Tiles:[Tile];private Keys:Map<string,int32>;private Area:int64;
+    pub fn Add(source:int32,x:int32,y:int32,width:int32,height:int32,id:string,name:string)->string{
+        if(source<0||source>=256||x<0||y<0||width<1||height<1||self.Edge>8192||width>self.Edge||height>self.Edge){
+            return "atlas region exceeds selected page edge: "+id;
+        }
+        const key=ToString(source)+"/"+ToString(x)+"/"+ToString(y)+"/"+ToString(width)+"/"+ToString(height);
+        if(!self.Keys.Has(key)){
+            if(self.Tiles.Len()>=288){return "atlas tile count exceeded";}
+            const tile=new Tile{Source:source,X:x,Y:y,Width:width,Height:height,
+                PadX:Pad(width,self.Edge),PadY:Pad(height,self.Edge),Names:[]};
+            if(self.Area+tile.W()*tile.H()>67108864){return "atlas pixel budget exceeded with padding";}
+            self.Area+=tile.W()*tile.H();
+            self.Keys.Set(key,self.Tiles.Len());self.Tiles.Push(tile);
+        }
+        self.Tiles[self.Keys.Get(key)].Names.Push(new Label{Id:id.AsBytes().AsString(),Name:name.AsBytes().AsString()});
+        return "";
+    }
+    pub fn Arrange()->Layout{
+        var order:[int32]=[];var widest=0;
+        for i in 0..self.Tiles.Len(){
+            const tile=self.Tiles[i];if(tile.W()>widest){widest=tile.W();}
+            var pos=order.Len();
+            while(pos>0){
+                const prev=self.Tiles[order[pos-1]];
+                if(prev.H()>tile.H()||(prev.H()==tile.H()&&prev.W()>=tile.W())){break;}
+                pos-=1;
+            }
+            order.Insert(pos,i);
+        }
+        // Try tight, intermediate and full widths. Output dimensions are
+        // cropped to the last occupied pixel including extruded borders.
+        // Crossed long horizontal and vertical strips could otherwise
+        // inflate a few thousand texels into a nearly empty 8192² page.
+        const tight=self.Search(order,widest,2*self.Area+65536);
+        if(tight.Sheets.Len()!=0){return tight;}
+        return self.Search(order,widest,67108864);
+    }
+    fn Search(order:[int32],widest:int32,areaLimit:int64)->Layout{
+        var best=Empty();var previous= -1;
+        for trial in 0..9{
+            const width=widest+(self.Edge-widest)*trial/8;
+            if(width==previous){continue;}previous=width;
+            const attempt=Empty();
+            if(attempt.Try(self.Tiles,order,width,self.Edge,areaLimit)&&(best.Sheets.Len()==0||attempt.Beats(best))){
+                best=attempt;
+            }
+        }
+        return best;
+    }
+}
+pub fn New(edge:int32)->Grid{return new Grid{Edge:edge,Tiles:[],Keys:Map.New(),Area:0};}
+
+// The decode lifetime is one publication. A source with several regions is
+// expanded only once even if those regions land on different output pages.
+pub class Pixels {
+    Rgba:bytes;LastSheet:int32;
+    pub fn Load(raw:bytes,width:int32,height:int32)->bool{
+        if(self.Rgba.Len()!=0){return true;}
+        var view=Art.View(raw);if(view.Len()==0){view=raw;}
+        const out=Codec.Decode(view,width*height);
+        if(!out.Ok||out.Width!=width||out.Height!=height||out.Data.Len()!=width*height*4){return false;}
+        self.Rgba=out.Data;return true;
+    }
+    pub fn Blit(canvas:bytes,stride:int32,sourceWidth:int32,place:Placement,t:Tile)->bool{
+        const count=4*t.Width;
+        for y in 0..t.H(){
+            var row=y-t.PadY;if(row<0){row=0;}if(row>=t.Height){row=t.Height-1;}
+            const from=4*((row+t.Y)*sourceWidth+t.X);
+            const to=4*((y+place.Top)*stride+place.Left+t.PadX);
+            if(!Binary.copy(canvas,to,self.Rgba,from,count)){return false;}
+            // Replicate RGBA unmodified, even the RGB under zero alpha.
+            for x in 0..t.PadX{
+                if(!Binary.copy(canvas,to-4*(1+x),self.Rgba,from,4)||
+                   !Binary.copy(canvas,to+count+4*x,self.Rgba,from+count-4,4)){return false;}
+            }
+        }
+        return true;
+    }
+}

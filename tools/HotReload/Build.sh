@@ -41,10 +41,10 @@ done
 cp tools/HotReload/Args.wang tools/HotReload/Main.wang tools/HotReload/Watcher.wang tools/HotReload/wang.toml "$stage/"
 cp wang.lock "$stage/"
 sed -n '/^\[dependencies\]/,$p' wang.toml >>"$stage/wang.toml"
-for f in ArtPng JsonFields SpineJson SpineBinaryCore EditorImport; do cp "src/$f.wang" "$stage/src/"; done
+for f in ArtPng HotSheet HotPageFile JsonFields SpineJson SpineBinaryCore EditorImport; do cp "src/$f.wang" "$stage/src/"; done
 for f in Project ColorSpace IkSolver TextureLimits ClipGeometry; do cp "runtime/src/$f.wang" "$stage/runtime/src/"; done
 if [ "$dest" = --verify ]; then
-    for f in HotConfig HotPublish HotAtlas Interchange SpineBinary Raster CanvasTexture; do cp "src/$f.wang" "$stage/src/"; done
+    for f in HotConfig HotPublish HotAtlas HotPack Interchange SpineBinary Raster CanvasTexture; do cp "src/$f.wang" "$stage/src/"; done
     cp tools/HotReload/Probe.wang examples/ClockworkBirdMesh.spx "$stage/"
     (cd "$stage"; "$compiler" check Probe.wang; "$compiler" build Probe.wang -o runner; PATH=/nonexistent runner/relay)
 elif [ "${3-}" = --window ]; then

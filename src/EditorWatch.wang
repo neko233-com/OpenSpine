@@ -33,6 +33,17 @@ pub class Monitor {
         }
         // The debounce clock runs on each UI tick. Source file I/O is paced
         // separately and does not poll project paths on every redraw.
+        if(panel.PreviewEdits&&panel.Due!=0&&now>=panel.Due&&!panel.Active&&
+           state.CanAgentBatch()&&panel.Seen==state.EditRevision&&!FileSystem.exists(path+".session")){
+            const issue=self.Source.Layers.Check(path,now*1000);
+            if(issue!=""){
+                panel.RetryPreview(now);state.ReportStatus("PSD refresh failed: "+issue);return true;
+            }
+            self.Source.Inputs.Invalidate(self.Source.Layers.Files);
+            for i in 0..self.Source.Layers.Files.Len(){
+                self.Changed.Push(self.Source.Layers.Files[i].AsBytes().AsString());
+            }
+        }
         const submitted=panel.Step(path,state,now);
         if(submitted){self.Due=now+200;return true;}
         if(now<self.Due||panel.Active||(panel.PreviewEdits&&panel.Due!=0)){return false;}
@@ -44,7 +55,7 @@ pub class Monitor {
                 panel.PausePreview();self.Close();
                 state.ReportStatus("Preview paused. Check live session or export settings.");return true;
             }
-            if(!panel.ReviewedAssets){return false;}
+            if(!panel.ReviewedAssets&&!FileSystem.exists(path+".psd.json")){return false;}
             if(self.Revision!=state.EditRevision||self.Text==""){
                 if(!state.CanAgentBatch()){return false;}
                 self.Text=Project.Encode(state.Model);self.Revision=state.EditRevision;
@@ -53,14 +64,22 @@ pub class Monitor {
         }else{
             line=self.Source.Poll(now*1000,"editor","","");
         }
-        if(line==""){return false;}
+        for i in 0..self.Source.Layers.Files.Len(){
+            self.Changed.Push(self.Source.Layers.Files[i].AsBytes().AsString());
+        }
+        if(line==""){return self.Changed.Len()>0;}
         if(self.Source.LastError!=""){
             state.ReportStatus("Asset export failed: "+self.Source.LastError);return true;
         }
         const result=Json.Get(Json.Parse(line),"result");
-        if(Json.Has(result,"status")){return false;}
+        if(Json.Has(result,"status")){
+            if(self.Changed.Len()>0){state.ReportStatus("Linked PSD updated.");return true;}
+            return false;
+        }
         for i in 0..self.Source.Inputs.Invalidated.Len(){
-            self.Changed.Push(self.Source.Inputs.Invalidated[i].AsBytes().AsString());
+            const file=self.Source.Inputs.Invalidated[i];var seen=false;
+            for j in 0..self.Changed.Len(){if(self.Changed[j]==file){seen=true;break;}}
+            if(!seen){self.Changed.Push(file.AsBytes().AsString());}
         }
         if(Json.AsI64(Json.Get(result,"changed"))>0){
             state.ReportStatus("Engine assets updated.");return true;

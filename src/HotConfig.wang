@@ -6,19 +6,19 @@ import Utf8;
 import "./JsonFields.wang" as F;
 
 pub class Target { Stem:string; RawStem:string; JsonEnabled:bool; BinaryEnabled:bool; }
-pub class Config { Error:string; Present:bool; Enabled:bool; Assets:bool; Targets:[Target]; }
+pub class Config { Error:string; Present:bool; Enabled:bool; Assets:bool; Pack:int32; Targets:[Target]; }
 
 fn Inactive(problem:string,present:bool)->Config{
-    return new Config{Error:problem,Present:present,Enabled:false,Assets:false,Targets:[]};
+    return new Config{Error:problem,Present:present,Enabled:false,Assets:false,Pack:0,Targets:[]};
 }
-fn Parent(path:string)->string{
+pub fn Parent(path:string)->string{
     const b=path.AsBytes();var end=0;
     for i in 0..b.Len(){if(b[i]==47){end=i+1;}}
     return b.Slice(0,end).AsString();
 }
 // Canonical Wang-root relative path. Only a complete absolute root prefix
 // may be discarded. Lexical parent traversal must remain inside that root.
-fn Resolve(dir:string,path:string)->string{
+pub fn Resolve(dir:string,path:string)->string{
     const b=path.AsBytes();
     if(b.Len()==0||b.Len()>4096||Utf8.first_error(b)>=0){return "";}
     const p=path.Replace("\\","/");
@@ -50,7 +50,7 @@ pub fn Normalize(path:string)->string{
 }
 // Check ancestors without following symlinks. A missing output directory is
 // allowed while editing settings. Publication validates the actual destination.
-fn ParentsSafe(path:string)->bool{
+pub fn ParentsSafe(path:string)->bool{
     const parts=path.Split("/");var name="";
     for i in 0..parts.Len()-1{
         name+=parts[i];const info=Sys.FsStat(name,false);
@@ -61,7 +61,7 @@ fn ParentsSafe(path:string)->bool{
     }
     return true;
 }
-fn FileState(path:string)->int32{
+pub fn FileState(path:string)->int32{
     const info=Sys.FsStat(path,false);
     if(!Json.AsBool(Json.Get(info,"ok"))){
         if(Json.AsString(Json.Get(info,"kind"))=="NotFound"){return 0;}return -1;
@@ -79,7 +79,7 @@ pub fn ResolveStem(project:string,raw:string)->string{
        leaf.EndsWith(".atlas")||leaf.EndsWith(".png")||
        leaf.EndsWith(".bytes")||leaf.EndsWith(".spx")||leaf.EndsWith(".spine")||
        leaf.EndsWith(".openspine-hot")||leaf.EndsWith(".spx.export")||leaf.EndsWith(".spx.agent")||
-       leaf.EndsWith(".spx.spineeditorx")||!ParentsSafe(stem)){return "";}
+       leaf.EndsWith(".spx.psd")||leaf.EndsWith(".spx.spineeditorx")||!ParentsSafe(stem)){return "";}
     return stem.AsBytes().AsString();
 }
 // A currently absent output directory cannot later be a managed payload.
@@ -104,16 +104,38 @@ fn Bool(s:JsonWire.Scan,f:F.Fields,key:string)->int32{
     if(raw=="true"){return 1;}if(raw=="false"){return 0;}return -1;
 }
 
+pub fn ValidPack(edge:int32)->bool{
+    return edge==0||edge==512||edge==1024||edge==2048||edge==4096||edge==8192;
+}
+// Accept a canonical base-ten integer only, including in CLI suffixes.
+pub fn ParsePack(raw:string)->int32{
+    const b=raw.AsBytes();
+    if(b.Len()==0||b.Len()>4||(b.Len()>1&&b[0]==48)){return -1;}
+    var edge=0;
+    for i in 0..b.Len(){
+        const c=b[i] as int32;if(c<48||c>57){return -1;}
+        edge=edge*10+c-48;
+    }
+    if(!ValidPack(edge)){return -1;}
+    return edge;
+}
 fn Decode(project:string,data:bytes)->Config{
     if(data.Len()==0||data.Len()>16384||Utf8.first_error(data)>=0){return Inactive("invalid export settings size or UTF-8",true);}
     const s=JsonWire.scan_window(data,0,data.Len(),16384,4,256);
     if(!s.ok){return Inactive("invalid export settings JSON",true);}
-    const root=F.Object(s,0,"schema|enabled|assets|targets");
+    const root=F.Object(s,0,"schema|enabled|assets|pack|targets");
     const enabled=Bool(s,root,"enabled");const start=F.FieldAt(root,"targets");
     var assets=0;
     if(F.FieldAt(root,"assets")>=0){assets=Bool(s,root,"assets");}
     if(!root.Ok||F.Text(s,F.FieldAt(root,"schema"))!="openspine-auto-export/v1"||
        enabled<0||assets<0||F.Kind(s,start)!="array_start"){return Inactive("invalid export settings schema or fields",true);}
+    var pack=0;
+    const edge=F.FieldAt(root,"pack");
+    if(edge>=0){
+        pack=ParsePack(F.Raw(s,edge));
+        if(pack<0){return Inactive("expected pack edge 0, 512, 1024, 2048, 4096 or 8192",true);}
+        if(pack>0&&assets!=1){return Inactive("atlas packing requires assets",true);}
+    }
     var list:[Target]=[];var pos=start+1;
     while(F.Kind(s,pos)!="array_end"){
         if(list.Len()>=8){return Inactive("at most eight export targets",true);}
@@ -128,7 +150,7 @@ fn Decode(project:string,data:bytes)->Config{
         pos=F.Next(s,pos);if(F.Kind(s,pos)=="comma"){pos+=1;}
     }
     if(list.Len()==0){return Inactive("expected one or more export targets",true);}
-    return new Config{Error:"",Present:true,Enabled:enabled==1,Assets:assets==1,Targets:list};
+    return new Config{Error:"",Present:true,Enabled:enabled==1,Assets:assets==1,Pack:pack,Targets:list};
 }
 
 pub fn Read(sourcePath:string)->Config{return ReadBound(sourcePath,"");}
@@ -151,7 +173,7 @@ pub fn ReadBound(sourcePath:string,reviewed:string)->Config{
 
 // Save portable relative paths even when the caller supplied an absolute
 // path inside the current Wang root. Compare directory components exactly.
-fn Relative(project:string,stem:string)->string{
+pub fn Relative(project:string,stem:string)->string{
     const from=project.Split("/");const to=stem.Split("/");var common=0;
     while(common<from.Len()-1&&common<to.Len()-1&&from[common]==to[common]){common+=1;}
     var result="";
@@ -160,24 +182,30 @@ fn Relative(project:string,stem:string)->string{
     return result;
 }
 pub fn Write(sourcePath:string,enabled:bool,targets:[Target])->string{
-    return Save(sourcePath,enabled,targets,false,true);
+    return Save(sourcePath,enabled,targets,false,true,0,true);
 }
 pub fn WriteWithAssets(sourcePath:string,enabled:bool,targets:[Target],assets:bool)->string{
-    return Save(sourcePath,enabled,targets,assets,false);
+    return Save(sourcePath,enabled,targets,assets,false,0,true);
 }
-fn Save(sourcePath:string,enabled:bool,targets:[Target],assets:bool,keepAssets:bool)->string{
+pub fn WritePacked(sourcePath:string,enabled:bool,targets:[Target],assets:bool,pack:int32)->string{
+    if(!ValidPack(pack)){return "expected pack edge 0, 512, 1024, 2048, 4096 or 8192";}
+    if(pack>0&&!assets){return "atlas packing requires assets";}
+    return Save(sourcePath,enabled,targets,assets,false,pack,false);
+}
+fn Save(sourcePath:string,enabled:bool,targets:[Target],assets:bool,keepAssets:bool,pack:int32,keepPack:bool)->string{
     const project=Normalize(sourcePath);
     if(project==""||!ParentsSafe(project)||FileState(project)!=1){return "expected existing regular SPX under the Wang root";}
     if(targets.Len()<1||targets.Len()>8){return "expected one to eight export targets";}
     const path=project+".export.json";const state=FileState(path);
     if(state<0){return "unsafe export settings destination";}
-    var prior=b"";var includeAssets=assets;
+    var prior=b"";var includeAssets=assets;var edge=pack;
     if(state==1){
         const old=FileSystem.read_byte_buf_limited(path,16384);
         if(!old.ok){return "unreadable export configuration";}
         const decoded=Decode(project,old.data);
         if(decoded.Error!=""){return "existing file is not a valid export configuration";}
         if(keepAssets){includeAssets=decoded.Assets;}
+        if(keepPack&&includeAssets){edge=decoded.Pack;}
         prior=old.data;
     }
     const doc=Json.Object();const items=Json.Array();
@@ -185,6 +213,7 @@ fn Save(sourcePath:string,enabled:bool,targets:[Target],assets:bool,keepAssets:b
     Json.Set(doc,"enabled",Json.FromBool(enabled));
     // Keep skeleton-only configurations readable by previous v1 clients.
     if(includeAssets){Json.Set(doc,"assets",Json.FromBool(true));}
+    if(edge>0){Json.Set(doc,"pack",Json.FromI64(edge));}
     for i in 0..targets.Len(){
         const input=targets[i];const stem=ResolveStem(project,input.Stem);
         if(stem==""){return "invalid export stem at index "+ToString(i);}

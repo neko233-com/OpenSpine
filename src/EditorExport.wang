@@ -20,13 +20,14 @@ fn InitialStem(path:string)->string{
     return data.Slice(begin,data.Len()-4).AsString()+".spine-data";
 }
 pub class Panel {
-    Active:bool;Ready:bool;Enabled:bool;Assets:bool;Editing:bool;
+    Active:bool;Ready:bool;Enabled:bool;Assets:bool;Pack:int32;Editing:bool;
     Path:string;Source:string;Message:string;Index:int32;
     Rows:[Config.Target];
     // Consent to publish unsaved work is per window and bound to the reviewed settings.
     DraftPreview:bool;PreviewEdits:bool;PreviewSource:string;PreviewPath:string;
-    Seen:int64;Due:int64;Armed:bool;Reviewed:[Config.Target];ReviewedAssets:bool;
+    Seen:int64;Due:int64;Armed:bool;Reviewed:[Config.Target];ReviewedAssets:bool;ReviewedPack:int32;
 
+    pub fn RetryPreview(now:int64){self.Due=now+1000;}
     pub fn PausePreview(){self.PreviewEdits=false;self.Due=0;self.Armed=false;}
     pub fn Step(path:string,state:Editor.State,now:int64)->bool{
         if(!self.PreviewEdits){return false;}
@@ -43,7 +44,7 @@ pub class Panel {
             return true;
         }
         // Publish only the exact targets reviewed in this window.
-        const problem=Publish.PublishWithAssets(Config.Normalize(path),Project.Encode(state.Model),self.Reviewed,self.ReviewedAssets).Error;
+        const problem=Publish.PublishPacked(Config.Normalize(path),Project.Encode(state.Model),self.Reviewed,self.ReviewedAssets,self.ReviewedPack).Error;
         if(problem!=""){state.ReportStatus("Preview export failed: "+problem);}
         else if(state.Dirty){state.ReportStatus("Exported preview. SPX still has unsaved edits.");}
         else{state.ReportStatus("Exported preview.");}
@@ -51,7 +52,7 @@ pub class Panel {
     }
 
     pub fn Open(path:string){
-        self.Active=true;self.Ready=false;self.Editing=false;self.Enabled=false;self.Assets=false;
+        self.Active=true;self.Ready=false;self.Editing=false;self.Enabled=false;self.Assets=false;self.Pack=0;
         self.Path=path.AsBytes().AsString();self.Rows=[];self.Index=0;self.Message="";
         if(!path.EndsWith(".spx")||path.AsBytes().Len()>4084){
             self.Message="Select a project with a .spx path first.";return;
@@ -63,7 +64,7 @@ pub class Panel {
         if(self.Source==""||Snapshot(path)!=self.Source){
             self.Message="Settings changed while loading. Reload to check them.";return;
         }
-        self.Enabled=config.Enabled;self.Assets=!config.Present||config.Assets;
+        self.Enabled=config.Enabled;self.Assets=!config.Present||config.Assets;self.Pack=config.Pack;
         for i in 0..config.Targets.Len(){
             const row=config.Targets[i];
             self.Rows.Push(new Config.Target{Stem:row.RawStem.AsBytes().AsString(),RawStem:"",
@@ -95,7 +96,17 @@ pub class Panel {
         self.Message="";self.Editing=false;
         const row=self.Rows[self.Index];
         if(id=="exportEnabled"){self.Enabled=!self.Enabled;}
-        else if(id=="exportAssets"){self.Assets=!self.Assets;}
+        else if(id=="exportAssets"){
+            self.Assets=!self.Assets;if(!self.Assets){self.Pack=0;}
+        }else if(id=="exportPack"){
+            self.Assets=true;
+            if(self.Pack==0){self.Pack=2048;}
+            else if(self.Pack==2048){self.Pack=1024;}
+            else if(self.Pack==1024){self.Pack=512;}
+            else if(self.Pack==512){self.Pack=8192;}
+            else if(self.Pack==8192){self.Pack=4096;}
+            else{self.Pack=0;}
+        }
         else if(id=="exportPreview"){self.DraftPreview=!self.DraftPreview;}
         else if(id=="exportJson"){row.JsonEnabled=!row.JsonEnabled;}
         else if(id=="exportBinary"){row.BinaryEnabled=!row.BinaryEnabled;}
@@ -125,11 +136,11 @@ pub class Panel {
         for i in 0..self.Rows.Len(){
             if(self.Rows[i].Stem.Trim()==""){self.Index=i;self.Message="Enter an output stem for this target.";return false;}
         }
-        const error=Config.WriteWithAssets(path,self.Enabled,self.Rows,self.Assets);
+        const error=Config.WritePacked(path,self.Enabled,self.Rows,self.Assets,self.Pack);
         if(error!=""){self.Message=error.AsBytes().AsString();return false;}
         self.PreviewSource=Snapshot(path);self.PreviewPath=path.AsBytes().AsString();
         self.PreviewEdits=self.Enabled&&self.DraftPreview&&self.PreviewSource!="";
-        self.Reviewed=[];self.ReviewedAssets=self.Assets;var selected=false;
+        self.Reviewed=[];self.ReviewedAssets=self.Assets;self.ReviewedPack=self.Pack;var selected=false;
         if(self.PreviewEdits){
             for i in 0..self.Rows.Len(){
                 const item=self.Rows[i];
@@ -146,6 +157,6 @@ pub class Panel {
     }
 }
 pub fn Create()->Panel{
-    return new Panel{Active:false,Ready:false,Enabled:false,Assets:false,Editing:false,Path:"",Source:"",Message:"",Index:0,Rows:[],
-        DraftPreview:false,PreviewEdits:false,PreviewSource:"",PreviewPath:"",Seen:0,Due:0,Armed:false,Reviewed:[],ReviewedAssets:false};
+    return new Panel{Active:false,Ready:false,Enabled:false,Assets:false,Pack:0,Editing:false,Path:"",Source:"",Message:"",Index:0,Rows:[],
+        DraftPreview:false,PreviewEdits:false,PreviewSource:"",PreviewPath:"",Seen:0,Due:0,Armed:false,Reviewed:[],ReviewedAssets:false,ReviewedPack:0};
 }

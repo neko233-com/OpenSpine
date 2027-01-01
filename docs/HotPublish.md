@@ -36,6 +36,8 @@ openspine watch-exports 200 art/Bird.spx
 
 只编辑图集框时，若各附件的区域名保持不变，可只写图集和提交文件。多个附件共用一张图但框选不同区域时，在临时导出模型内为不同区域生成名称，必要时同步更新骨架路径。SPX 原始路径和资产目录不变。
 
+使用 [`packed-2048` 等合图配置](AtlasPack.md)时，`pack` 表示最长边限制。逐图模式为 0。`sourcePngs` 是引用的源文件数，`pages` 是输出页数，`rgbaBytes` 和 `pngBytes` 分别统计一套纹理的解码和编码字节。合图模式下，`packedPageEncodes` 和 `packedPageReuses` 分别表示当次实际编码和从内存复用的图集页数。只换像素时可核对 `skeletonReused`，再看 `pageWrites`、`pageRemovals`、`atlasWrites` 和 `skeletonWrites`。存在[关联原画](PsdSync.md)时，观察器会把本次拆层报告放在与 `result` 同级的 `psd` 字段，含变化文件与待绑定 ID。
+
 ## 处理冲突与失败
 
 - 每个目标由一个 SPX 独占。避免把生成的页当成原画。发布器检查本次所有输入 PNG 与输出页的路径冲突。目标旁的 `.openspine-hot.lock` 是零字节文件，系统锁在写入结束时释放。请勿在发布时移动目录或删除锁文件。

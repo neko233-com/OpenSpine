@@ -1,0 +1,51 @@
+// Cache path hints only. Audit even if size and time remain unchanged.
+import "./PsdSync.wang" as Sync;
+import "./HotInputs.wang" as Art;
+import "./HotConfig.wang" as Paths;
+
+pub fn Run(action:string,path:string,source:string)->Sync.Report{
+    if(action=="link-psd"){return Sync.Link(path,source);}
+    if(action=="sync-psd"){return Sync.Sync(path);}
+    if(action=="unlink-psd"){return Sync.Unlink(path);}
+    return Sync.Inspect(path);
+}
+
+pub class Monitor {
+    Path:string; Source:string; Mark:string; Stamp:string; Next:int64;
+    Text:string; Files:[string];
+    pub fn Check(path:string,now:int64)->string{
+        self.Files=[];self.Text="";
+        const side=path+".psd.json";const stamp=Art.Stamp(side);
+        if(stamp=="-"&&Paths.FileState(side)==0){
+            self.Path="";self.Source="";self.Next=0;return "";
+        }
+        if(self.Path==path&&stamp==self.Mark&&now<self.Next&&Art.Stamp(self.Source)==self.Stamp){return "";}
+        self.Path="";
+        const info=Sync.Inspect(path);if(info.Error!=""){return info.Error;}
+        const before=Art.Stamp(info.Source);
+        if(before=="-"||before=="!"){return "missing or unsafe PSD source";}
+        const raw=Sys.FsReadHexLimitedLarge(info.Source,8388608);
+        if(!Json.AsBool(Json.Get(raw,"ok"))){return "PSD source unreadable or over 8 MiB";}
+        const hash=Crypto.Sha256Hex(Json.AsString(Json.Get(raw,"value")));
+        if(hash.Len()!=64||Art.Stamp(info.Source)!=before||Art.Stamp(side)!=stamp){return "unstable PSD source or link";}
+        if(hash!=info.PsdSha256){
+            const r=Sync.Sync(path);
+            if(r.Error!=""){return r.Error;}
+            self.Text=r.Text.AsBytes().AsString();
+            const files=Json.Get(Json.Parse(r.Text),"files");
+            const dir=Paths.Parent(Paths.Normalize(path));
+            for i in 0..Json.Len(files){
+                self.Files.Push(dir+Json.AsString(Json.Get(files,"["+ToString(i)+"]")));
+            }
+        }
+        self.Path=path.AsBytes().AsString();self.Source=info.Source.AsBytes().AsString();
+        self.Stamp=before;self.Mark=Art.Stamp(side);self.Next=now+1000000;
+        return "";
+    }
+}
+pub fn Create()->Monitor{
+    return new Monitor{Path:"",Source:"",Mark:"",Stamp:"",Next:0,Text:"",Files:[]};
+}
+pub fn Refresh(path:string)->string{
+    const check=Create();return check.Check(path,Time.NowUs());
+}

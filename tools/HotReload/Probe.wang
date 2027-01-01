@@ -6,10 +6,13 @@ import "./src/CanvasTexture.wang" as Texture;
 import "./src/HotConfig.wang" as Config;
 import "./src/HotPublish.wang" as Publication;
 import "./Watcher.wang" as Watcher;
+import "./runtime/src/Project.wang" as Project;
+import "./runtime/src/TextureLimits.wang" as Limits;
 
 fn Emit(stem:string,source:string,enableBinary:bool){
     const target=new Config.Target{Stem:stem,RawStem:stem,JsonEnabled:true,BinaryEnabled:enableBinary};
     const report=Publication.Publish(stem+".SPX",source,[target]);
+    if(report.Error!=""){Io.Println(stem+" publish failed "+report.Error);}
     AssertEq(report.Error,"");
 }
 fn Initial(w:Watcher.Watch)->float64{
@@ -55,7 +58,7 @@ fn main(){
     Assert(!two.Poll()&&two.Error.Contains("commit marker"));AssertEq(two.Generation,2);
     Overwrite("Second.openspine-hot.json",marker.AsBytes());
     Assert(!two.Poll()&&two.Error=="");
-    CheckPages(a);one.Close();two.Close();twin.Close();
+    CheckPages(a);one.Close();two.Close();twin.Close();CheckPacked();
     Io.Println("BlackEngine-Spine2D JSON + bytes at 30 ticks, vertex 1 x "+ToString(x)+" -> "+ToString(y));
 }
 fn Sha(raw:bytes)->string{return Crypto.Sha256Hex(Crypto.HexEncode(raw));}
@@ -115,6 +118,134 @@ fn CheckPages(source:string){
     Assert(w.Poll()&&!w.TexturesOnly);AssertEq(w.Pages.Len(),1);CheckTexture(w,0x00ff00);
     CommitPages(base,atlas,green.Data,red.Data);
     Assert(w.Poll()&&!w.TexturesOnly);AssertEq(w.Pages.Len(),2);AssertEq(w.Pages[1].Hash,Sha(red.Data));
-    w.Close();AssertEq(w.Pages.Len(),0);
+    w.Close();AssertEq(w.Pages.Len(),0);CheckEdge(base);
     Io.Println("BlackEngine v2 two pages, pinned RGBA + alpha, stale page, bad geometry and texture-only refresh passed");
+}
+
+// A-B-A forces two switches without packing. Each texel carries its own
+// coordinates, source colour and alpha so flipped or shifted UVs fail.
+fn Paint(path:string,red:int32){
+    const pixels=Bytes.New(48);
+    for i in 0..12{
+        pixels[i*4]=red;pixels[i*4+1]=i%4;pixels[i*4+2]=i/4;pixels[i*4+3]=i*19;
+    }
+    const output=Image.EncodePngRgba8(pixels,4,3,12,4096);Assert(output.Ok);
+    Overwrite(path,output.Data);
+}
+fn Slot(id:string,path:string)->Project.RegionSlot{
+    return new Project.RegionSlot{Id:id,Name:id,AssetPath:path,BoneIndex:0,
+        X:0.0,Y:0.0,Rotation:0.0,Width:4.0,Height:3.0};
+}
+fn Send(stem:string,source:string,edge:int32){
+    const target=new Config.Target{Stem:stem,RawStem:stem,JsonEnabled:true,BinaryEnabled:true};
+    const result=Publication.PublishPacked("Rig.spx",source,[target],true,edge);
+    if(result.Error!=""){Io.Println(stem+" publish failed "+result.Error);}
+    AssertEq(result.Error,"");
+}
+fn VerifyPose(w:Watcher.Watch,pages:int32,switches:int32,middle:int32){
+    const a=w.Current[0];const m=w.Metrics();
+    AssertEq(m.Surfaces,3);AssertEq(m.Regions,2);AssertEq(m.AtlasPages,pages);
+    AssertEq(m.TextureSwitches,switches);AssertEq(m.DrawRuns,switches+1);
+    // Ask BlackEngine itself to prepare the indexed packet, then emit the
+    // CPU surfaces from exactly that pose without advancing time twice.
+    Assert(a.UpdateGpu(0)&&a.gpu.ready);
+    AssertEq(a.gpu.runs.Len(),m.DrawRuns);AssertEq(a.gpu.indices.Len(),18);
+    AssertEq(a.gpu.vertices.Len(),96);
+    var uv:[float64]=[];
+    for i in 0..12{uv.Push(a.gpu.vertices.Get(i*8+2));uv.Push(a.gpu.vertices.Get(i*8+3));}
+    Assert(a.CpuMesh());AssertEq(a.count,3);
+    for i in 0..3{
+        const s=a.surfaces.Get(i);const v=s.xyuv;
+        AssertEq(v.Len(),16);
+        for k in 0..4{
+            AssertEq(v.Get(k*4+2),uv[i*8+k*2]);AssertEq(v.Get(k*4+3),uv[i*8+k*2+1]);
+        }
+        const p=w.Pages[s.page];var red=75;if(i==1){red=middle;}
+        for j in 0..12{
+            const u=v.Get(2)+(v.Get(10)-v.Get(2))*((j%4) as float64+0.5)/4.0;
+            const t=v.Get(11)+(v.Get(3)-v.Get(11))*((j/4) as float64+0.5)/3.0;
+            Assert(u>=0.0&&u<1.0&&t>=0.0&&t<1.0);
+            const x=(u*(p.Width as float64)) as int32;const y=(t*(p.Height as float64)) as int32;
+            const offset=(y*p.Width+x)*4;
+            AssertEq(p.Pixels[offset],red);AssertEq(p.Pixels[offset+1],j%4);
+            AssertEq(p.Pixels[offset+2],j/4);AssertEq(p.Pixels[offset+3],j*19);
+        }
+    }
+}
+fn CheckPacked(){
+    Paint("Left.png",75);Paint("Right.png",140);
+    const model=Project.NewSample();
+    model.Slots.Push(Slot("Back","Left.png"));model.Slots.Push(Slot("Front","Right.png"));
+    model.Slots.Push(Slot("Echo","Left.png"));
+    const source=Project.Encode(model);
+    Send("Loose",source,0);Send("Packed",source,512);
+    const loose=Watcher.Open("Loose","json","Flap");
+    const one=Watcher.Open("Packed","json","Flap");const two=Watcher.Open("./Packed","bytes","Flap");
+    const watches=[loose,one,two];
+    for i in 0..3{
+        const changed=Watcher.PollAt(watches,i);AssertEq(watches[i].Error,"");Assert(changed);
+        Assert(watches[i].Tick(30));
+    }
+    AssertEq(loose.PageDecodes,2);AssertEq(one.PageDecodes,1);
+    AssertEq(two.PageDecodes,0);AssertEq(two.ReusedDecodes,1);
+    VerifyPose(loose,2,2,140);VerifyPose(one,1,0,140);VerifyPose(two,1,0,140);
+    AssertEq(loose.Metrics().DecodedBytes,96);
+    const page=one.Pages[0];AssertEq(one.Metrics().DecodedBytes,4*page.Width*page.Height);
+    Io.Println("BlackEngine A-B-A: pages 2 -> 1, packet runs 3 -> 1, switches 2 -> 0, RGBA bytes 96 -> "+ToString(one.Metrics().DecodedBytes));
+    Paint("Right.png",220);Send("Packed",source,512);
+    Assert(Watcher.PollAt(watches,1)&&one.TexturesOnly);
+    const saved=Sys.FsReadByteBuf("Packed.page-0.png");
+    Overwrite("Packed.page-0.png",b"truncated");
+    Assert(!Watcher.PollAt(watches,2)&&two.Error.Contains("PNG"));AssertEq(two.Generation,1);
+    VerifyPose(two,1,0,140);
+    Overwrite("Packed.page-0.png",saved);
+    Assert(Watcher.PollAt(watches,2)&&two.TexturesOnly);
+    AssertEq(one.PageDecodes,1);AssertEq(two.PageDecodes,0);AssertEq(two.ReusedDecodes,1);
+    Assert(Math.Abs(two.Current[0].time-0.5)<0.00001);
+    Assert(!Watcher.PollAt(watches,0)&&loose.Error=="");AssertEq(loose.Generation,1);
+    one.Close();VerifyPose(two,1,0,220);
+    // Subscription order can reverse if a commit lands mid-poll.
+    Assert(Watcher.PollAt(watches,1));AssertEq(one.PageDecodes,0);AssertEq(one.ReusedDecodes,1);
+    VerifyPose(one,1,0,220);one.Close();
+    model.Bones[1].X=55.0;Send("Packed",Project.Encode(model),512);
+    Assert(Watcher.PollAt(watches,2)&&!two.TexturesOnly);AssertEq(two.Generation,3);
+    AssertEq(two.PageDecodes,0);AssertEq(two.ReusedDecodes,0);
+    VerifyPose(two,1,0,220);two.Close();loose.Close();
+}
+
+// Exercise the exact side limit using a narrow page, never an 8192² fixture.
+fn CheckEdge(base:string){
+    const w=Watcher.Open("Art","json","Flap");Assert(w.Poll());
+    Assert(Limits.LiveAtlasAllowed(8192,8192)&&Limits.LiveAtlasAllowed(4096,4096));
+    Assert(!Limits.LiveAtlasAllowed(8193,1)&&!Limits.LiveAtlasAllowed(0,8192));
+    const pixels=Bytes.New(8192*4);pixels[32764]=77;pixels[32767]=255;
+    const png=Image.EncodePngRgba8(pixels,8192,1,8192,65536);Assert(png.Ok);
+    const atlas="Art.page-0.png\nsize: 8192,1\nArt/Triangle.png\nbounds: 0,0,8192,1\n";
+    CommitPages(base,atlas,png.Data,b"");
+    w.PixelBudget=8191;Assert(!w.Poll()&&w.Error.Contains("size"));AssertEq(w.Pages.Len(),2);
+    w.PixelBudget=8192;const ok=w.Poll();AssertEq(w.Error,"");Assert(ok);
+    AssertEq(w.Pages[0].Pixels,pixels);AssertEq(w.Metrics().DecodedBytes,32768);
+    AssertEq(Texture.FromRgba(1,8192,1,pixels).width,0);
+    const t=Texture.FromLiveAtlas(1,8192,1,w.Pages[0].Pixels);Assert(Texture.Owns(1,t));
+    const r=Raster.Create(4,4,128,1);
+    Assert(Texture.Region(r,t,8191,0,1,1,0.0,0.0,1.0,4.0,0.0,1.0,4.0,4.0,1.0,0.0,4.0,1.0,0xffffff,255));
+    AssertEq(r.Rgb(1,1),0x4d0000);Assert(Texture.Release(1,t));
+    CommitPages(base,atlas.Replace("8192","8193"),png.Data,b"");
+    Assert(!w.Poll()&&w.Error!="");AssertEq(w.Pages[0].Pixels,pixels);w.Close();
+
+    // Also exercise the producer with this full-width row. Its vertical
+    // padding must leave the content's far edge reachable through engine UVs.
+    Overwrite("Stripe.png",png.Data);
+    const model=Project.NewSample();model.Slots.Push(Slot("Bar","Stripe.png"));
+    Send("Wide",Project.Encode(model),8192);
+    const wide=Watcher.Open("Wide","bytes","Flap");
+    const loaded=wide.Poll();AssertEq(wide.Error,"");Assert(loaded);
+    const page=wide.Pages[0];AssertEq(page.Width,8192);
+    const v=wide.Current[0].surfaces.Get(0).xyuv;
+    AssertEq(v.Get(2),0.0);AssertEq(v.Get(10),1.0);
+    const row=((v.Get(11)+v.Get(3))*0.5*(page.Height as float64)) as int32;
+    const first=row*page.Width*4;
+    AssertEq(page.Pixels.Slice(first,first+pixels.Len()),pixels);
+    Io.Println("BlackEngine packed strip "+ToString(page.Width)+"x"+ToString(page.Height)+", far pixel and over-budget refusal passed");
+    wide.Close();
 }

@@ -1,0 +1,102 @@
+import FileSystem;
+import Binary;
+import OperatingSystem;
+
+fn Failure(path:string,kind:string)->FileSystem.BoundedByteRead{
+    return new FileSystem.BoundedByteRead{ok:false,kind:kind.AsBytes().AsString(),path:path.AsBytes().AsString(),data:b""};
+}
+// A held regular file prevents each range from resolving a different path.
+// In-place writes of the same length still require the caller's SHA check.
+fn ReadHeld(path:string,limit:int64,window:int32)->FileSystem.BoundedByteRead{
+    const h=Result.UnwrapOr(FileSystem.open_byte_reader(path),0 as int64);
+    if(h<=0){return Failure(path,"OpenFailed");}
+    const size=Result.UnwrapOr(FileSystem.byte_reader_size(h),-1 as int64);
+    if(size<0||size>limit){
+        FileSystem.close_byte_reader(h);
+        if(size>limit){return Failure(path,"LimitExceeded");}
+        return Failure(path,"SizeFailed");
+    }
+    const count=size as int32;const data=Bytes.New(count);var at=0;
+    while(at<count){
+        var n=count-at;if(n>window){n=window;}
+        const block=Result.UnwrapOr(FileSystem.read_byte_reader_range(h,at as int64,n as int64),b"");
+        if(block.Len()!=n||!Binary.copy(data,at,block,0,n)){
+            FileSystem.close_byte_reader(h);return Failure(path,"ShortRead");
+        }
+        at+=n;
+    }
+    const after=Result.UnwrapOr(FileSystem.byte_reader_size(h),-1 as int64);
+    const closed=Result.UnwrapOr(FileSystem.close_byte_reader(h),false);
+    if(after!=size||!closed){return Failure(path,"FileChanged");}
+    return new FileSystem.BoundedByteRead{ok:true,kind:"",path:"",data:data};
+}
+pub fn Read(path:string,limit:int64)->FileSystem.BoundedByteRead{
+    if(limit<0||limit>33554432){return Failure(path,"InvalidLimit");}
+    if(limit>8388608){
+        const stat=Sys.FsStat(path,false);
+        if(!Ok(stat)){return Failure(path,"StatFailed");}
+        const info=Json.Get(stat,"value");
+        if(!Json.AsBool(Json.Get(info,"is_file"))||Json.AsBool(Json.Get(info,"is_symlink"))){return Failure(path,"UnsafePage");}
+        if(Json.AsI64(Json.Get(info,"size"))<=8388608){return FileSystem.read_byte_buf_limited_large(path,8388608);}
+    }
+    if(limit<=8388608){return FileSystem.read_byte_buf_limited_large(path,limit);}
+    return ReadHeld(path,limit,1048576);
+}
+
+fn Ok(r:json)->bool{return Json.AsBool(Json.Get(r,"ok"));}
+// No retry after commit. A failed or ambiguous receipt cannot authorize a
+// subsequent overwrite. Apple requires an existing private parent directory.
+fn WriteHeld(path:string,data:bytes,window:int32)->bool{
+    const total=data.Len() as int64;var h:int64=0;
+    if(OperatingSystem.platform()=="macos"){
+        h=Result.UnwrapOr(FileSystem.open_cooperating_byte_writer(path,total),0 as int64);
+    }else{
+        h=Result.UnwrapOr(FileSystem.open_new_byte_writer(path,total),0 as int64);
+    }
+    if(h<=0){return false;}
+    var at=0;
+    while(at<data.Len()){
+        var n=data.Len()-at;if(n>window){n=window;}
+        const block=data.Slice(at,at+n);
+        const next=Result.UnwrapOr(FileSystem.append_byte_writer(h,at as int64,block),-1 as int64);
+        // A rejected append already consumes the writer.
+        if(next<0){return false;}
+        at+=n;
+        if(next!=at){FileSystem.abort_byte_writer(h);return false;}
+    }
+    const r=FileSystem.commit_byte_writer(h);if(!Ok(r)){return false;}
+    const v=Json.Get(r,"value");
+    return Json.AsBool(Json.Get(v,"committed"))&&Json.AsBool(Json.Get(v,"visibilityKnown"))&&
+        Json.AsBool(Json.Get(v,"pathStable"))&&Json.AsString(Json.Get(v,"acceptedBytes"))==ToString(total);
+}
+// Native Win64 supports exclusive publication by same-parent NTFS rename.
+// Reserve a unique sibling first. Never use the replacing API on the target.
+fn WriteWindows(path:string,data:bytes)->bool{
+    const token=Result.UnwrapOr(Crypto.SecureRandomBytes(16),b"");
+    if(token.Len()!=16){return false;}
+    const names=path.Split("/");var parent="";
+    for i in 0..names.Len()-1{parent+=names[i]+"/";}
+    const stage=parent+".openspine-stage-"+Crypto.HexEncode(token);
+    if(stage.ToLower()==path.ToLower()||!Ok(Sys.FsWriteByteBufNewAtomic(stage,token))){return false;}
+    const written=Ok(Sys.FsWriteByteBufAtomic(stage,data));
+    const check=Read(stage,33554432);
+    if(!check.ok||(written&&check.data!=data)||(!written&&check.data!=token)){return false;}
+    const caps=FileSystem.caps();var had=false;
+    for i in 0..caps.Len(){if(caps.Get(i)=="delete"){had=true;}}
+    if(!had){FileSystem.grant("delete");}
+    const published=written&&Ok(FileSystem.rename_new_atomic_result(stage,path));
+    if(!published){
+        const own=Read(stage,33554432);
+        if(own.ok&&own.data==check.data){Sys.FsRemove(stage);}
+    }
+    if(!had){FileSystem.revoke("delete");}
+    return published;
+}
+pub fn WriteNew(path:string,data:bytes)->bool{
+    if(data.Len()<=8388608){return Ok(Sys.FsWriteByteBufNewAtomic(path,data));}
+    if(data.Len()>33554432){return false;}
+    const relative=FileSystem.virtual_path(path);
+    if(!relative.ok||relative.value!=path){return false;}
+    if(OperatingSystem.platform()=="windows"){return WriteWindows(path,data);}
+    return WriteHeld(path,data,1048576);
+}

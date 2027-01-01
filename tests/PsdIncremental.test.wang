@@ -1,0 +1,92 @@
+import Binary;
+import Image;
+import "../src/PsdLayers.wang" as Layers;
+
+// Two 1x1 layers on a 2x1 canvas. Vary record lengths, channel encodings
+// and ordering independently to catch accidental index/offset-based reuse.
+fn Word(n:int32)->string{
+    const b=Bytes.New(4);Binary.write_be(b,0,4,n);return Crypto.HexEncode(b);
+}
+fn Block(hex:string)->string{return Word(hex.Len()/2)+hex;}
+fn Tag(id:int32)->string{return "3842494d6c796964"+Block(Word(id));}
+fn Record(tags:string,red:string,mask:string,front:bool)->string{
+    var x=0;var name="03426163";var flags="ff000200";
+    if(front){x=1;name="03546970";flags="80000000";}
+    const bounds=Word(0)+Word(x)+Word(1)+Word(x+1);
+    var count="0004";var mono="";
+    if(mask!=""){count="0005";mono="fffe00000003";}
+    const table="0000"+Word(red.Len()/2)+"000100000003000200000003ffff00000003"+mono;
+    return bounds+count+table+"3842494d6e6f726d"+flags+Block(Block(mask)+"00000000"+name+tags);
+}
+fn Group(section:int32,hidden:bool)->string{
+    var flags="ff000000";if(hidden){flags="ff000200";}
+    return "0000000000000000000000000000000000003842494d70617373"+flags+
+        Block("0000000000000000035269673842494d6c736374"+Block(Word(section)));
+}
+fn Doc(red:string,tag:string,mask:string,reverse:bool,group:int32)->bytes{
+    const header="38425053000100000000000000030000000100000002000800030000000000000000";
+    const left=Record(tag,red,"",false);const right=Record(Tag(22),"000077",mask,true);
+    const a=red+"0000220000330000ff";var b="000077000088000099000080";
+    if(mask!=""){b+="000080";}
+    var info="0002"+left+right+a+b;
+    if(reverse){info="0002"+right+left+b+a;}
+    if(group>0){info="0004"+left+Group(3,false)+right+Group(1,group==2)+a+b;}
+    if(info.Len()%4!=0){info+="00";}
+    return Crypto.HexDecodeBytes(header+Block(Block(info)+"00000000")+"0000000000000000");
+}
+fn Remember(base:Layers.Batch)->Map<string,string>{
+    var known:Map<string,string> = Map.New();
+    for i in 0..base.Layers.Len(){
+        const l=base.Layers[i];known.Set(ToString(l.Id),l.Fingerprint.AsBytes().AsString());
+    }
+    return known;
+}
+fn Pixel(png:bytes,color:string){
+    const p=Image.DecodePngRgba8(png,1,1024,100000);Assert(p.Ok);
+    AssertEq(p.Width,1);AssertEq(p.Height,1);AssertEq(Crypto.HexEncode(p.Data),color);
+}
+@Test
+fn IncrementalReuseSurvivesReorderAndChangedOffsets(){
+    const none:Map<string,string> = Map.New();
+    const base=Layers.Extract(Doc("000011",Tag(11),"",false,0),none);
+    AssertEq(base.Error,"");AssertEq(base.Width,2);AssertEq(base.Height,1);AssertEq(base.Layers.Len(),2);
+    const a=base.Layers[0];const b=base.Layers[1];
+    Assert(a.Stable&&b.Stable&&!a.Visible&&b.Visible);AssertEq(a.Id,11);AssertEq(b.Id,22);
+    AssertEq(b.Opacity,128);AssertEq(b.Name,"Tip");AssertEq(b.Left,1);AssertEq(b.Top,0);
+    AssertEq(a.Fingerprint.Len(),64);Pixel(a.Png,"112233ff");Pixel(b.Png,"77889980");
+    const previous=Remember(base);
+    const swapped=Layers.Extract(Doc("000011",Tag(11),"",true,0),previous);
+    AssertEq(swapped.Error,"");AssertEq(swapped.Layers[0].Id,22);
+    AssertEq(swapped.Layers[0].Png.Len(),0);AssertEq(swapped.Layers[1].Png.Len(),0);
+    const changed=Layers.Extract(Doc("0001000200aa",Tag(11),"",false,0),previous);
+    AssertEq(changed.Error,"");Assert(changed.Layers[0].Fingerprint!=a.Fingerprint);
+    Pixel(changed.Layers[0].Png,"aa2233ff");
+    AssertEq(changed.Layers[1].Fingerprint,b.Fingerprint);AssertEq(changed.Layers[1].Png.Len(),0);
+}
+@Test
+fn MaskAndInheritedVisibilityAreBound(){
+    const none:Map<string,string> = Map.New();
+    const bounds="00000000000000010000000100000002";
+    const base=Layers.Extract(Doc("000011","",bounds+"00000000",false,1),none);
+    AssertEq(base.Error,"");AssertEq(base.Layers[0].Id,0);Assert(!base.Layers[0].Stable);
+    AssertEq(base.Layers[1].Name,"Rig/Tip");Pixel(base.Layers[1].Png,"77889940");
+    const cache=Remember(base);
+    const disabled=Layers.Extract(Doc("000011","",bounds+"00020000",false,1),cache);
+    AssertEq(disabled.Error,"");AssertEq(disabled.Layers[0].Png.Len(),0);
+    Pixel(disabled.Layers[1].Png,"77889980");
+    const hidden=Layers.Extract(Doc("000011","",bounds+"00000000",false,2),cache);
+    AssertEq(hidden.Error,"");Assert(!hidden.Layers[1].Visible);AssertEq(hidden.Layers[0].Png.Len(),0);
+    Assert(hidden.Layers[1].Fingerprint!=base.Layers[1].Fingerprint);
+}
+@Test
+fn CorruptChannelsAndAmbiguousIdsReturnNoPartialBatch(){
+    const none:Map<string,string> = Map.New();
+    const data=Doc("000011",Tag(11),"",false,0);const cache=Remember(Layers.Extract(data,none));
+    const bad=[Doc("000011",Tag(22),"",false,0),Doc("000011",Tag(11)+Tag(11),"",false,0),
+        Doc("000011","3842494d6c796964000000060000000b0000","",false,0),
+        Doc("0001000201aa",Tag(11),"",true,0),data.Slice(0,data.Len()-1)];
+    for i in 0..bad.Len(){
+        const result=Layers.Extract(bad[i],cache);
+        Assert(result.Error!="");AssertEq(result.Layers.Len(),0);
+    }
+}

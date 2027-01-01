@@ -37,7 +37,7 @@ fn BadTargetsAndCollisionsLeaveSettingsIntact(){
     const dir=FileSystem.temp_dir("hot-scope");const doc=dir+"/A.spx";Write(doc,"project");
     const target=Target("Game/A",true,true);AssertEq(C.Write(doc,true,[target]),"");
     const before=Sys.FsReadByteBuf(doc+".export.json");
-    for stem in ["","../../../../../../../../../../Other","https://sample/Actor","//server/Actor","../CON","a/..","a/.","A.spx.export","A.spx.agent","a.json","b.bytes","a.openspine-hot","bad/","../.git/hooks/actor","../NUL.data","A.spx/Other","a\nfile"]{
+    for stem in ["","../../../../../../../../../../Other","https://sample/Actor","//server/Actor","../CON","a/..","a/.","A.spx.export","A.spx.agent","A.spx.psd","A.Spx.PSD","a.json","b.bytes","a.openspine-hot","bad/","../.git/hooks/actor","../NUL.data","A.spx/Other","a\nfile"]{
         Assert(C.Write(doc,true,[Target(stem,true,false)])!="");
     }
     Assert(C.Write(doc,true,[target,Target("game/sub/../a",false,true)])!="");
@@ -106,4 +106,43 @@ fn EightIndependentTargetsAndPortableNames(){
     AssertEq(C.Normalize(dir+"/.SPX"),"");AssertEq(C.Normalize("../../outside.spx"),"");
     const other=dir+"/Other.spx";Write(other,"project");Assert(!C.Read(other).Present);
     Clear(dir);
+}
+
+@Test
+fn PackingSelectionAndStrictLimits(){
+    const dir=FileSystem.temp_dir("pack-setting");const path=dir+"/Mobile.spx";
+    Write(path,"opaque");const settings=path+".export.json";
+    const targets=[Target("Actor",true,true)];
+    AssertEq(C.Read(path).Pack,0);
+    Assert(C.ValidPack(0));AssertEq(C.ParsePack("0"),0);
+    for limit in [512,1024,4096,8192,2048]{
+        Assert(C.ValidPack(limit));AssertEq(C.ParsePack(ToString(limit)),limit);
+        AssertEq(C.WritePacked(path,true,targets,true,limit),"");
+        const packed=C.Read(path);Assert(packed.Assets);AssertEq(packed.Pack,limit);
+        const raw=Sys.FsReadByteBuf(settings);
+        AssertEq(C.ReadBound(path,Crypto.Sha256(raw.AsString())).Pack,limit);
+        AssertEq(C.Write(path,false,targets),"");AssertEq(C.Read(path).Pack,limit);
+        AssertEq(C.WriteWithAssets(path,true,targets,true),"");AssertEq(Sys.FsReadByteBuf(settings),raw);
+        Assert(C.WritePacked(path,true,targets,false,limit)!="");
+        AssertEq(Sys.FsReadByteBuf(settings),raw);
+    }
+    Assert(C.WritePacked(path,true,targets,true,-1)!="");
+    Assert(C.WritePacked(path,true,targets,true,16384)!="");AssertEq(C.Read(path).Pack,2048);
+    AssertEq(C.WriteWithAssets(path,true,targets,false),"");
+    Assert(!C.Read(path).Assets);AssertEq(C.Read(path).Pack,0);
+    Assert(!Sys.FsReadByteBuf(settings).AsString().Contains("pack"));
+    AssertEq(C.WritePacked(path,true,targets,true,0),"");
+    const base=Sys.FsReadByteBuf(settings).AsString();Assert(!base.Contains("pack"));
+    for bad in ["-1","128","4097","16384","-0","1024.0","2.048e3","true","null","[]",r#""512""#,r#"512,"pack":512"#]{
+        const raw=base.Replace(r#""assets":true"#,r#""assets":true,"pack":"#+bad);
+        Assert(raw!=base);Assert(Json.AsBool(Json.Get(Sys.FsWriteTextAtomic(settings,raw),"ok")));
+        Assert(C.Read(path).Error!="");Assert(C.WritePacked(path,true,targets,true,512)!="");
+        AssertEq(Sys.FsReadByteBuf(settings).AsString(),raw);
+    }
+    const zero=base.Replace(r#""assets":true"#,r#""pack":0"#);
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteTextAtomic(settings,zero),"ok")));
+    AssertEq(C.Read(path).Error,"");AssertEq(C.Read(path).Pack,0);
+    const noAssets=base.Replace(r#""assets":true"#,r#""pack":512"#);
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteTextAtomic(settings,noAssets),"ok")));
+    Assert(C.Read(path).Error!="");Clear(dir);
 }

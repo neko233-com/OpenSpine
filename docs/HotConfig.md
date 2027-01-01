@@ -38,16 +38,30 @@ echo "$work"
 
 ## 检测变化
 
-观察器只跟踪当前 SPX、相邻配置、协作状态和项目引用的源图。普通修改根据文件大小和修改时间触发。为识别同大小、同时间戳的替换，观察器还会每秒复查 SPX 和配置，并轮流核对各页内容摘要。每个工程每轮最多额外核对一页，核对间隔取 125 毫秒和 1000 毫秒除以页数两者中的较大值。实际延迟受轮询间隔、页数和解码耗时影响。没有修改时不会反复生成输出。
+观察器按工程跟踪 SPX、相邻配置、协作状态和工程引用的源图。普通修改根据文件大小和修改时间触发。为识别同大小、同时间戳的替换，观察器还会每秒复查 SPX 和配置，并轮流核对源图内容摘要。每次轮查从下一张开始，最多核对源图数量的八分之一（向上取整）。先核对一张，再在本轮 512 KiB 内继续。间隔取 125 毫秒与 1000 毫秒除以源图数量中的较大值。已[关联的 PSD](PsdSync.md) 另按秒核对内容，即使关闭引擎导出也会更新受管散图。实际延迟受轮询间隔、页数和解码耗时影响。没有修改时不会反复生成输出。
 
-原画变化时观察器复用已验证的 PNG 尺寸。每个工程只缓存当前一版、合计不超过 512 KiB 的骨架输出，超出时仍可正常导出。SPX、图集别名或格式组合改变会让缓存失效。监视器回执 `skeletonReused=true` 表示复用了序列化结果。实际文件写入数量请查看[发布回执](HotPublish.md)。示例中的多个目标共用这一份内存结果。
+原画变化时，逐图导出模式可复用已验证的 PNG 尺寸。每个工程只缓存当前一版、合计不超过 512 KiB 的骨架输出，超出时仍可正常导出。SPX、图集别名或格式组合改变会让缓存失效。监视器回执 `skeletonReused=true` 表示复用了序列化结果。实际文件写入数量请查看[发布回执](HotPublish.md)。示例中的多个目标共用这一份内存结果。
 
 ## 修改开关
 
-在上面的 shell 退出观察后，可直接替换全部目标，或只暂停和恢复整个工程。`assets` 作为目标列表的前缀会启用图集和 PNG，`skeleton` 只发布骨架。省略前缀时保留已有设置，命令行首次创建默认只发布骨架。已有配置可用 `assets-on` 或 `assets-off` 单独切换，不修改总开关和目标列表。
+在上面的 shell 退出观察后，可替换全部目标，或只暂停和恢复整个工程。设置新目标列表时会开启总开关。可在首个目标之前指定资源模式，省略时保留已有设置。命令行首次创建配置且未指定模式时，只发布骨架。
+
+| 模式 | 所有已启用目标的输出 |
+| --- | --- |
+| `skeleton` | 只发布选择的骨架格式 |
+| `assets` | 同时发布图集，一个源 PNG 对应一页 |
+| `packed` 或 `packed-2048` | 将工程引用的多张散图合并为图集页，每边最多 2048 像素 |
+| `packed-1024` 或 `packed-512` | 合并散图，每边最多 1024 或 512 像素 |
+| `packed-4096` 或 `packed-8192` | 合并散图，每边最多 4096 或 8192 像素，须同时满足像素预算 |
+
+已有配置可用单个开关调整资源模式，保留总开关和目标列表。`pack-on` 开启图集并沿用已配置的合并尺寸，未合并时选用 2048。`pack-off` 停止合并，保留图集开关。`assets-off` 关闭图集并清除合并尺寸，随后 `assets-on` 恢复逐图输出。
 
 ```sh
 "$cli" configure-export "$hero" binary ../Game/Assets/Hero json ../Preview/Hero
+"$cli" configure-export "$hero" packed-1024 binary ../Game/Assets/Hero json ../Preview/Hero
+"$cli" export-now "$hero"
+"$cli" configure-export "$hero" pack-off
+"$cli" configure-export "$hero" pack-on
 "$cli" configure-export "$hero" assets-off
 "$cli" configure-export "$hero" assets-on
 "$cli" configure-export "$hero" off
@@ -56,7 +70,11 @@ echo "$work"
 "$cli" export-now "$hero"
 ```
 
-MCP 工具 `openspine_configure_export` 的参数为 `path` 和 `options`。后者是字符串数组，示例为 `["assets","binary","../Game/Assets/Hero","json","../Preview/Hero"]` 或 `["assets-off"]`。用 `openspine_export_settings` 查询配置、`openspine_export_now` 立即导出，均传入 SPX 的 `path`。接收新工程前先检查其配置与解析后的全部目标，再启用观察或保存。
+在[桌面 Export 面板](EditorExport.md)点 **Pack**，依次切换 Off → 2048 → 1024 → 512 → 8192 → 4096 → Off。选中尺寸会同时开启 **Atlas + PNGs**，关掉 **Atlas + PNGs** 会将 Pack 复位为 Off。点 **Apply settings** 后，保存、原画更新和已授权的未保存修改预览使用同一合并尺寸。点 **Cancel** 不会改变上次确认的预览设置。
+
+选尺寸时用 `export-now` 回执中的 `sourcePngs`、`pages`、`rgbaBytes` 和 `pngBytes` 对比源图数量、输出页数、解码后 RGBA8 字节数和 PNG 文件字节数。这些统计按同一工程的一套图集页计算，不重复计入多个目标。先选能容纳最大图块及其边缘留白的尺寸，再用目标设备验证页切换和显存占用。详见[移动图集](AtlasPack.md)。
+
+MCP 工具 `openspine_configure_export` 的参数为 `path` 和 `options`。后者是字符串数组，示例为 `["packed-1024","binary","../Game/Assets/Hero","json","../Preview/Hero"]` 或 `["pack-off"]`。用 `openspine_export_settings` 查询配置、`openspine_export_now` 立即导出，均传入 SPX 的 `path`。接收新工程前先检查其配置与解析后的全部目标，再启用观察或保存。
 
 ## 文件格式与路径
 
@@ -65,6 +83,7 @@ MCP 工具 `openspine_configure_export` 的参数为 `path` 和 `options`。后�
   "schema": "openspine-auto-export/v1",
   "enabled": true,
   "assets": true,
+  "pack": 1024,
   "targets": [
     {"stem": "../Game/Assets/Hero", "json": false, "binary": true},
     {"stem": "../Preview/Hero", "json": true, "binary": false}
@@ -74,8 +93,9 @@ MCP 工具 `openspine_configure_export` 的参数为 `path` 和 `options`。后�
 
 - `enabled` 为总开关。每个目标可分别开启 JSON、二进制或两者。两项均关闭时保留目标但停止更新。关掉导出不会删除原来的文件。
 - `assets` 是整个工程的可选布尔开关。启用后各个生效的目标同时发布[图集和 PNG 页](HotAtlas.md)，同一目标上的两种格式共用一份图集。省略时按 `false` 处理，旧工程照常使用外部图集。关闭时写入器省略此字段，方便旧版客户端继续读取。首次打开[桌面 Export 面板](EditorExport.md)且尚无配置时，预选 **Atlas + PNGs**，总开关保持关闭。
+- `pack` 是工程级整数，表示合并图集每页的最大边长。值为 512、1024、2048、4096 或 8192 时必须同时设置 `"assets": true`。省略或写 0 表示不合并，写入器会省略零值。所有目标共享这项设置。需要与只识别旧版字段的客户端共用配置时，先用 `pack-off` 关闭合并。
 - `stem` 为不含输出扩展名的文件路径，追加 `.json` 或 `.bytes`。两个格式使用同一名称时请写成一个 `both` 目标。设置中的相对路径以 SPX 目录为基准。查询结果的 `resolved` 相对于 Wang 工作根。
-- 推荐从源工程和游戏目录的共同父目录运行。允许用 `../` 在工作根内定位其他目录。根内绝对路径重新保存后转为相对路径。先建好目标目录。拒绝越根、网络地址、符号链接目录、保留设备名、带输出扩展名的 stem 和大小写折叠后冲突的目标。不要把不同工程设置成同一个输出名称。
+- 推荐从源工程和游戏目录的共同父目录运行。允许用 `../` 在工作根内定位其他目录。根内绝对路径重新保存后转为相对路径。先建好目标目录。拒绝越根、网络地址、符号链接目录、保留设备名、带输出扩展名的 stem 和大小写折叠后冲突的目标。为保护 PSD 联动配置，`.spx.psd` 结尾的 stem 也会被拒绝。不要把不同工程设置成同一个输出名称。
 - 配置是最多 16 KiB 的 UTF-8 严格 JSON。需要 1–8 个目标，每个 stem 最多 1024 字节。缺字段、重复字段、未知字段、非布尔开关或不可读的配置都会停止导出并返回错误。配置命令不会替换无效文件。有效设置采用单文件原子更新，多人修改同一份设置时请协调写入顺序。
 - 原画路径按 SPX 附件记录定位。引擎端的 `.atlas` 通过同目录页名引用 PNG，可整体移动。不要将输出页设为输入原画，也不要把一个目标的 `.atlas`、`.page-0.png` 等文件路径用作另一个目标的目录。
 - SPX 仍是可编辑源，`.opfx`、SVG、原画等配套资源独立维护。自动导出使用 [Spine 4.3 交换子集](SpineProject.md)。配置、协作历史和原生扩展不会写入便携二进制。

@@ -3,6 +3,7 @@ import "../runtime/src/Project.wang" as Project;
 import "./CubismModel.wang" as Model3;
 import "./Moc3.wang" as Moc3;
 import "./PsdLayers.wang" as Layers;
+import "./PsdWatch.wang" as Links;
 import "./WebGpuObservation.wang" as WebGpu;
 import "./LocalSession.wang" as Local;
 import "./HotExport.wang" as Hot;
@@ -38,7 +39,8 @@ fn Tool(name:string,description:string,properties:string)->json {
     else if(name=="openspine_edit_cubism"){required=r#"["path","request","output"]"#;}
     else if(name=="openspine_import_moc3"){required=r#"["path","request","output"]"#;}
     else if(name=="openspine_patch_moc3"){required=r#"["path","request","output"]"#;}
-    else if(name=="openspine_import_psd_layers"){required=r#"["path","output"]"#;}
+    else if(name=="openspine_link_psd"){required=r#"["path","source"]"#;}
+    else if(name=="openspine_import_psd_layers"||name=="openspine_import_psd_linked"){required=r#"["path","output"]"#;}
     else if(name=="openspine_observe_webgpu"){required=r#"["path","output","sourceSha256","mesh","clip","time"]"#;}
     else if(name=="openspine_configure_export"){required=r#"["path","options"]"#;}
     else if(name=="openspine_session_call"){required=r#"["path","request"]"#;}
@@ -71,11 +73,16 @@ fn ToolsResult()->json {
     Json.Push(list,Tool("openspine_import_moc3","Read one MOC3 ArtMesh and optional keyforms into SPX.",r#"{"path":{"type":"string"},"request":{"type":"string"},"output":{"type":"string"}}"#));
     Json.Push(list,Tool("openspine_patch_moc3","Patch selected MOC3 vertices into a new binary.",r#"{"path":{"type":"string"},"request":{"type":"string"},"output":{"type":"string"}}"#));
     Json.Push(list,Tool("openspine_import_psd_layers","Create a new folder with Project.spx and layer PNGs. Optional budget creates a bone and mesh per layer.",r#"{"path":{"type":"string"},"output":{"type":"string"},"budget":{"type":"integer","minimum":16,"maximum":1024}}"#));
+    Json.Push(list,Tool("openspine_import_psd_linked","Create a new folder with Project.spx and layer PNGs linked to the PSD for incremental updates. Optional budget creates a bone and mesh per layer.",r#"{"path":{"type":"string"},"output":{"type":"string"},"budget":{"type":"integer","minimum":16,"maximum":1024}}"#));
+    Json.Push(list,Tool("openspine_link_psd","Connect an imported SPX to a matching PSD under the working root.",r#"{"path":{"type":"string"},"source":{"type":"string"}}"#));
+    Json.Push(list,Tool("openspine_sync_psd","Refresh changed linked layer PNGs while preserving the SPX.",r#"{"path":{"type":"string"}}"#));
+    Json.Push(list,Tool("openspine_unlink_psd","Remove only the SPX link. Keep art and rig.",r#"{"path":{"type":"string"}}"#));
+    Json.Push(list,Tool("openspine_psd_status","Read the accepted PSD revision and layer bindings.",r#"{"path":{"type":"string"}}"#));
     Json.Push(list,Tool("openspine_observe_webgpu","Export a sampled textured mesh to a new WebGPU page.",r#"{"path":{"type":"string"},"output":{"type":"string"},"sourceSha256":{"type":"string"},"mesh":{"type":"string"},"clip":{"type":"string"},"time":{"type":"number"}}"#));
     Json.Push(list,Tool("openspine_inspect_moc3","Inspect MOC3 meshes, pin sourceSha256 for continuation.",r#"{"path":{"type":"string"},"offset":{"type":"integer"},"limit":{"type":"integer"},"sourceSha256":{"type":"string"}}"#));
     Json.Push(list,Tool("openspine_export_settings","Inspect relative paths and per-target toggles for an SPX.",r#"{"path":{"type":"string"}}"#));
     Json.Push(list,Tool("openspine_export_now","Publish enabled Spine JSON or binary targets in the project settings.",r#"{"path":{"type":"string"}}"#));
-    Json.Push(list,Tool("openspine_configure_export","Set SPX auto-export options. Supply on, off, assets-on or assets-off. Or prefix mode and SPX-relative stem pairs with assets (PNG pages and atlas) or skeleton. Modes are json, binary, both, off.",r#"{"path":{"type":"string"},"options":{"type":"array","minItems":1,"maxItems":17,"items":{"type":"string"}}}"#));
+    Json.Push(list,Tool("openspine_configure_export","Set SPX auto-export options. Supply on, off, assets-on, assets-off, pack-on or pack-off. Prefix mode and SPX-relative stem pairs with packed (2048), packed-512, packed-1024, packed-2048, packed-4096, packed-8192, assets (one page per file) or skeleton. Modes are json, binary, both, off.",r#"{"path":{"type":"string"},"options":{"type":"array","minItems":1,"maxItems":17,"items":{"type":"string"}}}"#));
     Json.Push(list,Tool("openspine_session_call","Submit a JSON request file to a local .spx.session host.",r#"{"path":{"type":"string"},"request":{"type":"string"}}"#));
     Json.Push(list,Tool("openspine_session_wait","Poll for changes after cursor for at most 30000 ms.",r#"{"path":{"type":"string"},"client":{"type":"string"},"cursor":{"type":"integer"},"waitMs":{"type":"integer"}}"#));
     Json.Push(list,Tool("openspine_query_triangles","Page triangle indices and inspect topology locks on an SPX mesh.",r#"{"path":{"type":"string"},"mesh":{"type":"string"},"offset":{"type":"integer"},"limit":{"type":"integer"},"sourceSha256":{"type":"string"}}"#));
@@ -140,7 +147,7 @@ fn ArgString(args:json,key:string)->string {
     const value=Json.Get(args,key);if(Json.Type(value)=="string"){return Json.AsString(value);}return "";
 }
 // Validate all supplied scalar carriers before opening or editing a document.
-fn CheckNumbers(args:json)->string {
+fn CheckNumbers(name:string,args:json)->string {
     for key in ["index","parent","axis","int","mask","offset","limit","budget","fps","cursor","waitMs"] {
         if(Json.Has(args,key)){
             const value=Json.Get(args,key);
@@ -155,7 +162,9 @@ fn CheckNumbers(args:json)->string {
             if(Json.Type(value)!="float"&&Json.Type(value)!="int"){return "expected numeric "+key;}
         }
     }
+    if(name=="openspine_link_psd"&&ArgString(args,"source")==""){return "expected PSD source path";}
     for key in ["step","source"]{
+        if(key=="source"&&name=="openspine_link_psd"){continue;}
         if(Json.Has(args,key)&&Json.Type(Json.Get(args,key))!="bool"){return "expected boolean "+key;}
     }
     return "";
@@ -183,7 +192,7 @@ fn CallResult(name:string,args:json)->json {
         return TextResult(Production.ReportText(report),!report.Ok);
     }
     const path=ArgString(args,"path");if(path==""){return TextResult("missing path",true);}
-    const invalid=CheckNumbers(args);if(invalid!=""){return TextResult(invalid,true);}
+    const invalid=CheckNumbers(name,args);if(invalid!=""){return TextResult(invalid,true);}
     if(name=="openspine_inspect_cubism"){
         const result=Model3.Inspect(path);
         if(result.Error!=""){return TextResult(result.Error,true);}return TextResult(result.Text,false);
@@ -208,11 +217,22 @@ fn CallResult(name:string,args:json)->json {
         const result=Moc3.Patch(path,ArgString(args,"request"),ArgString(args,"output"));
         if(result.Error!=""){return TextResult(result.Error,true);}return TextResult(result.Text,false);
     }
-    if(name=="openspine_import_psd_layers"){
+    if(name=="openspine_link_psd"||name=="openspine_sync_psd"||name=="openspine_unlink_psd"||name=="openspine_psd_status"){
+        const action=name.Substr(10,name.Len()-10).Replace("_","-");
+        const info=Links.Run(action,path,ArgString(args,"source"));
+        if(info.Error!=""){return TextResult(info.Error,true);}return TextResult(info.Text,false);
+    }
+    if(name=="openspine_import_psd_layers"||name=="openspine_import_psd_linked"){
         if(ArgString(args,"output")==""){return TextResult("expected path output",true);}
         var result="";
         if(Json.Has(args,"budget")){result=Layers.ImportMeshes(path,ArgString(args,"output"),ArgInt(args,"budget"));}
         else{result=Layers.Import(path,ArgString(args,"output"));}
+        if(result==""&&name=="openspine_import_psd_linked"){
+            const project=FileSystem.join(ArgString(args,"output"),"Project.spx");
+            const link=Links.Run("link-psd",project,path);
+            if(link.Error!=""){return TextResult("offline import saved in "+project+", link failed: "+link.Error,true);}
+            return TextResult(link.Text,false);
+        }
         if(result!=""){return TextResult(result,true);}return TextResult("saved -> "+ArgString(args,"output"),false);
     }
     if(name=="openspine_observe_webgpu"){

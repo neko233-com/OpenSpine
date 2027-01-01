@@ -1,0 +1,96 @@
+import "./PsdSample.wang" as Sample;
+import FileSystem;
+import Image;
+import "../src/HotConfig.wang" as Paths;
+import "../src/PsdLayers.wang" as Layers;
+import "../src/PsdSync.wang" as Sync;
+import "../src/Edit.wang" as Edit;
+import "../runtime/src/Project.wang" as P;
+
+fn Write(path:string,raw:bytes){Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufAtomic(path,raw),"ok")));}
+fn Read(path:string)->bytes{return FileSystem.read_byte_buf_limited(path,1048576).data;}
+fn Clean(dir:string){
+    FileSystem.grant("delete");FileSystem.remove_all(dir);FileSystem.revoke("delete");
+}
+fn Check(r:Sync.Report,changed:int32,extracted:int32){
+    AssertEq(r.Error,"");const doc=Json.Parse(r.Text);AssertEq(Json.AsI64(Json.Get(doc,"changed")),changed);
+    AssertEq(Json.AsI64(Json.Get(doc,"extracted")),extracted);
+    AssertEq(Json.Len(Json.Get(doc,"files")),changed);
+    if(changed==1){AssertEq(Json.AsString(Json.Get(Json.Get(doc,"files"),"[0]")),"layer_22.png");}
+}
+@Test
+fn RefreshPixelsWithoutRigEdits(){
+    const dir=FileSystem.temp_dir("sync-rig");const source=dir+"/Art.psd";const out=dir+"/Rig";
+    const path=out+"/Project.spx";const mark=path+".psd.json";
+    Write(source,Sample.Example("ddee",""));AssertEq(Layers.ImportMeshes(source,out,64),"");
+    Check(Sync.Link(path,out+"/../Art.psd"),0,2);Assert(Sync.Link(path,source).Error!="");
+    const info=Sync.Inspect(path);AssertEq(info.Error,"");AssertEq(info.Source,Paths.Resolve("",source));
+    const record=Json.Parse(Read(mark).AsString());
+    AssertEq(Json.AsString(Json.Get(record,"source")),"../Art.psd");
+    const second=Json.Get(Json.Get(record,"layers"),"[1]");
+    AssertEq(Json.AsString(Json.Get(second,"name")),"Tip");Assert(Json.AsBool(Json.Get(second,"stable")));
+    AssertEq(Json.AsI64(Json.Get(second,"left")),1);AssertEq(Json.AsI64(Json.Get(second,"width")),2);
+    const project=P.Load(path);Assert(project.Ok);
+    var e=Edit.SetVertexWeights(project.Value,"layer_22",0,[1,2],[400000,600000]);Assert(e.Ok);
+    e=Edit.AddClip(e.Value,"Wing",1.0);Assert(e.Ok);
+    e=Edit.SetKey(e.Value,0,2,0.5,2.0,1.5,27.0);Assert(e.Ok);
+    AssertEq(P.Save(e.Value,path),"");const rig=Read(path);
+    const back=Read(out+"/layer_11.png");const first=Read(mark);
+    Check(Sync.Sync(path),0,0);AssertEq(Read(mark),first);
+    Write(source,Sample.Example("7711","extra"));const refreshed=Sync.Sync(path);Check(refreshed,1,2);
+    AssertEq(Json.AsString(Json.Get(Json.Get(Json.Parse(refreshed.Text),"pending"),"[0]")),"33");
+    Assert(!FileSystem.exists(out+"/layer_33.png"));
+    const png=Image.DecodePngRgba8(Read(out+"/layer_22.png"),2,1024,1000000);
+    Assert(png.Ok);AssertEq(Crypto.HexEncode(png.Data),"774589ff1167ab80");
+    Write(source,Sample.Example("7711","reverse"));Check(Sync.Sync(path),0,0);
+    Write(source,Crypto.HexDecodeBytes(Crypto.HexEncode(Sample.Example("7711","reverse")).Replace("03546970","0347656d")));
+    Check(Sync.Sync(path),0,1);
+    AssertEq(Read(path),rig);AssertEq(Read(out+"/layer_11.png"),back);
+    const m=P.Load(path);Assert(m.Ok);AssertEq(m.Value.Meshes[1].Vertices[0].Influences.Len(),2);
+    AssertEq(m.Value.Clips[0].Keys[0].Rotation,27.0);
+    AssertEq(Sync.Unlink(path).Error,"");Assert(!FileSystem.exists(mark));AssertEq(Read(path),rig);
+    Clean(dir);
+}
+@Test
+fn ConflictsPreserveAuthorFiles(){
+    const dir=FileSystem.temp_dir("sync-guard");const source=dir+"/Art.psd";const out=dir+"/Rig";
+    const path=out+"/Project.spx";const mark=path+".psd.json";const a=out+"/layer_11.png";const b=out+"/layer_22.png";
+    const first=Sample.Example("de02","");const changed=Sample.Example("3704","");
+    Write(source,first);AssertEq(Layers.Import(source,out),"");
+    const arm=Read(a);const tip=Read(b);const rig=Read(path);
+    Write(source,changed);Assert(Sync.Link(path,source).Error!="");Assert(!FileSystem.exists(mark));
+    Write(source,first);Check(Sync.Link(path,source),0,2);const manifest=Read(mark);
+    Write(source,changed);Write(a,b"manual");
+    Assert(Sync.Sync(path).Error!="");AssertEq(Read(a),b"manual");AssertEq(Read(b),tip);AssertEq(Read(mark),manifest);
+    Write(a,arm);
+    const lock=Sys.FsLockExclusive(path+".psd.lock");Assert(Json.AsBool(Json.Get(lock,"ok")));
+    Assert(Sync.Sync(path).Error!="");Assert(Sync.Unlink(path).Error!="");AssertEq(Read(mark),manifest);
+    Sys.FsUnlock(Json.AsI64(Json.Get(lock,"value")));
+    const foreign=(manifest.AsString().Replace("../Art.psd","../New.psd")).AsBytes();Write(mark,foreign);
+    Assert(Sync.Inspect(path).Error!="");Assert(Sync.Sync(path).Error!="");Assert(Sync.Unlink(path).Error!="");
+    AssertEq(Read(mark),foreign);Write(mark,manifest);
+    const renamed=rig.AsString().Replace("layer_22.png","custom.png");Assert(P.Decode(renamed).Ok);
+    Write(path,renamed.AsBytes());Assert(Sync.Sync(path).Error!="");AssertEq(Read(path).AsString(),renamed);
+    Write(path,rig);
+    for invalid in [Sample.Example("3704","removed"),Sample.Example("3704","moved"),changed.Slice(0,changed.Len()-1)]{
+        Write(source,invalid);Assert(Sync.Sync(path).Error!="");AssertEq(Read(a),arm);AssertEq(Read(b),tip);
+        AssertEq(Read(mark),manifest);AssertEq(Read(path),rig);
+    }
+    Write(source,changed);Check(Sync.Sync(path),1,1);Assert(Read(b)!=tip);AssertEq(Read(a),arm);
+    FileSystem.grant("delete");Sys.FsRemove(source);FileSystem.revoke("delete");
+    Assert(Sync.Sync(path).Error!="");AssertEq(Sync.Unlink(path).Error,"");Assert(!FileSystem.exists(mark));
+    AssertEq(Read(path),rig);AssertEq(Read(a),arm);Clean(dir);
+}
+@Test
+fn SlotIdentityWithoutLayerIds(){
+    const dir=FileSystem.temp_dir("sync-identity");const source=dir+"/Art.psd";const out=dir+"/Rig";
+    const path=out+"/Project.spx";const mark=path+".psd.json";
+    Write(source,Sample.Example("4502","ambiguous"));AssertEq(Layers.Import(source,dir+"/Ambiguous"),"");
+    Assert(Sync.Link(dir+"/Ambiguous/Project.spx",source).Error!="");
+    Write(source,Sample.Example("4502","fallback"));AssertEq(Layers.Import(source,out),"");Check(Sync.Link(path,source),0,2);
+    const prior=Read(mark);
+    const renamed=Crypto.HexEncode(Sample.Example("3004","fallback")).Replace("03546970","0347696d");
+    Write(source,Crypto.HexDecodeBytes(renamed));Assert(Sync.Sync(path).Error!="");AssertEq(Read(mark),prior);
+    Write(source,Sample.Example("3004","fallback"));const r=Sync.Sync(path);AssertEq(r.Error,"");
+    AssertEq(Json.AsI64(Json.Get(Json.Parse(r.Text),"changed")),1);Clean(dir);
+}

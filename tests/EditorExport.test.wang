@@ -56,6 +56,35 @@ fn PreviewPublishesOnlyReviewedAssets(){
     AssertEq(Sys.FsReadByteBuf(path),source);Assert(state.Dirty);Clean(dir);
 }
 @Test
+fn PreviewKeepsReviewedPackingAfterCancel(){
+    const dir=FileSystem.temp_dir("editor-pack");
+    const path=dir+"/Rig.spx";const stem=dir+"/Rig.spine-data";
+    const state=State.Create();state.Animation=true;state.Time=0.5;
+    const pixels=["ff0000ff00ff0080","00ffffff11000040"];const names=["Body","Wing"];
+    for i in 0..2{
+        const name=names[i];const file=name+".png";
+        state.Model.Slots.Push(new P.RegionSlot{Id:name+"Art",Name:name+"Art",BoneIndex:i,AssetPath:file,
+            X:0.0,Y:0.0,Rotation:0.0,Width:2.0,Height:1.0});
+        const png=Image.EncodePngRgba8(Crypto.HexDecodeBytes(pixels[i]),2,1,2,2048);Assert(png.Ok);
+        Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufNewAtomic(dir+"/"+file,png.Data),"ok")));
+    }
+    state.ResetHistory();state.Save(path);const source=Sys.FsReadByteBuf(path);
+    const p=UI.Create();p.Open(path);p.Change("exportEnabled");p.Change("exportPreview");
+    p.Change("exportAssets");Assert(!p.Assets);AssertEq(p.Pack,0);
+    for edge in [2048,1024,512,8192,4096,0,2048,1024]{
+        p.Change("exportPack");Assert(p.Assets);AssertEq(p.Pack,edge);
+    }
+    Assert(p.Apply(path));AssertEq(p.ReviewedPack,1024);AssertEq(Config.Read(path).Pack,1024);
+    p.Open(path);AssertEq(p.Pack,1024);p.Change("exportAssets");AssertEq(p.Pack,0);p.Close();
+    Assert(p.ReviewedAssets);AssertEq(p.ReviewedPack,1024);Assert(!p.Step(path,state,0));
+    Assert(state.SetKey(2,1.0));Assert(!p.Step(path,state,10));Assert(p.Step(path,state,360));
+    AssertEq(state.Status,"Exported preview. SPX still has unsaved edits.");
+    const atlas=Sys.FsReadByteBuf(stem+".atlas").AsString();
+    Assert(atlas.Contains("Rig.spine-data.page-0.png")&&atlas.Contains("Body.png")&&atlas.Contains("Wing.png"));
+    Assert(FileSystem.exists(stem+".page-0.png")&&!FileSystem.exists(stem+".page-1.png"));
+    AssertEq(Sys.FsReadByteBuf(path),source);Assert(state.Dirty);Clean(dir);
+}
+@Test
 fn SaveRefreshAndPublicationFailureStaySeparate(){
     const folder=FileSystem.temp_dir("auto-save");
     const path=folder+"/Hero.spx";const output=folder+"/Hero.spine-data";

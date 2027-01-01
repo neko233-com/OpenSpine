@@ -1,0 +1,144 @@
+import FileSystem;
+import Image;
+import "../runtime/src/Project.wang" as P;
+import "../src/Edit.wang" as Edit;
+import "../src/AtlasImport.wang" as Reader;
+import "../src/HotPack.wang" as Pack;
+import "../src/HotAtlas.wang" as Atlas;
+
+fn Clean(dir:string){FileSystem.grant("delete");FileSystem.remove_all(dir);FileSystem.revoke("delete");}
+fn Save(path:string,bytesIn:bytes){Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufAtomic(path,bytesIn),"ok")));}
+fn Paint(path:string,w:int32,h:int32,red:int32)->bytes{
+    const rgba=Bytes.New(w*h*4);
+    for i in 0..w*h{
+        rgba[4*i]=red;rgba[4*i+1]=i%256;rgba[4*i+2]=255;rgba[4*i+3]=(i*20)%256;
+    }
+    const encoded=Image.EncodePngRgba8(rgba,w,h,w*h,65536);Assert(encoded.Ok);
+    Save(path,encoded.Data);return encoded.Data;
+}
+fn Slot(id:string,file:string)->P.RegionSlot{
+    return new P.RegionSlot{Id:id,Name:id,BoneIndex:0,AssetPath:file,X:0.0,Y:0.0,Rotation:0.0,Width:4.0,Height:3.0};
+}
+fn Find(a:Reader.Catalog,name:string)->Reader.Region{
+    for i in 0..a.Regions.Len(){if(a.Regions[i].Name==name){return a.Regions[i];}}
+    Assert(false);return a.Regions[0];
+}
+fn Frame(id:string,rotation:int32)->P.AtlasRect{
+    return new P.AtlasRect{Id:id,X:1,Y:0,Width:2,Height:3,OriginalWidth:8,OriginalHeight:9,OffsetX:3,OffsetY:6,Rotation:rotation};
+}
+// Inspect all four gutters, including corners and RGB below alpha=0.
+fn Verify(data:bytes,stride:int32,r:Reader.Region,x:int32,w:int32,red:int32){
+    Assert(r.X>=2&&r.Y>=2&&r.X+w+2<=stride);
+    for y in 0..7{
+        var sy=y-2;if(sy<0){sy=0;}if(sy>2){sy=2;}
+        for col in 0..w+4{
+            var sx=col-2;if(sx<0){sx=0;}if(sx>=w){sx=w-1;}
+            const at=4*((y+r.Y-2)*stride+col+r.X-2);const p=4*sy+x+sx;
+            AssertEq(data[at],red);AssertEq(data[at+1],p);
+            AssertEq(data[at+2],255);AssertEq(data[at+3],p*20);
+        }
+    }
+}
+@Test
+fn TrimAndSharedCrop(){
+    const d=FileSystem.temp_dir("hot-pack-crop");FileSystem.mkdir_all(d+"/墨");
+    const src=d+"/Bird.spx";const image="墨/羽.png";const reserved="openspine-frame-0.png";
+    const red=Paint(d+"/"+image,4,3,160);Paint(d+"/"+reserved,4,3,50);
+    const m=P.NewSample();m.Slots.Push(Slot("Body",image));m.Slots.Push(Slot("Copy",image));
+    m.Slots.Push(Slot("Third",reserved));m.Slots.Push(Slot("Wing",image));
+    m.Meshes.Push(Edit.SampleMesh("Feather","Tip",image,0,1));
+    m.Atlas.Push(Frame("Wing",90));m.Atlas.Push(Frame("Feather",270));
+    const migrated=Edit.EnableAssetCatalog(m);Assert(migrated.Ok);
+    const doc=migrated.Value;const before=P.Encode(doc);
+    const files=Atlas.PackedPaths(src,doc);AssertEq(files.Error,"");AssertEq(files.Files.Len(),2);
+    const result=Atlas.BuildPacked(src,doc,512);AssertEq(result.Error,"");AssertEq(result.Pages.Len(),1);
+    AssertEq(P.Encode(doc),before);AssertEq(Sys.FsReadByteBuf(d+"/"+image),red);
+    AssertEq(result.Aliases.Len(),5);AssertEq(result.Aliases[0],image);AssertEq(result.Aliases[1],image);
+    AssertEq(result.Aliases[2],reserved);AssertEq(result.Aliases[3],"openspine-frame-1.png");
+    AssertEq(result.Aliases[4],"openspine-frame-2.png");
+    const page=result.Pages[0];const a=Reader.Parse(Atlas.Text(result,"Game/英雄"));
+    AssertEq(a.Error,"");AssertEq(a.Regions.Len(),4);AssertEq(a.Pages.Len(),1);
+    AssertEq(page.Width*page.Height,(8+8+6)*7);
+    const decoded=Image.DecodePngRgba8(page.Data,page.Width*page.Height,65536,2000000);Assert(decoded.Ok);
+    Verify(decoded.Data,page.Width,Find(a,image),0,4,160);
+    Verify(decoded.Data,page.Width,Find(a,reserved),0,4,50);
+    const r=Find(a,result.Aliases[3]);const rr=Find(a,result.Aliases[4]);
+    Verify(decoded.Data,page.Width,r,1,2,160);
+    AssertEq(r.X,rr.X);AssertEq(r.Y,rr.Y);AssertEq(r.Width,3);AssertEq(r.Height,2);
+    AssertEq(r.OffsetX,3);AssertEq(r.OffsetY,6);AssertEq(r.Rotation,90);AssertEq(rr.Rotation,270);
+    AssertEq(r.OriginalWidth,8);AssertEq(r.OriginalHeight,9);
+    Clean(d);
+}
+
+@Test
+fn EditOneOfTwoPages(){
+    const d=FileSystem.temp_dir("hot-pack-reuse");const src=d+"/Bird.spx";const m=P.NewSample();
+    AssertEq(Atlas.BuildPacked(src,m,2048).Pages.Len(),0);
+    Assert(Atlas.BuildPacked(src,m,1000).Error!="");
+    m.Slots.Push(Slot("H","h.png"));m.Slots.Push(Slot("V","v.png"));
+    Paint(d+"/h.png",512,1,80);Paint(d+"/v.png",1,512,50);
+    const b=Atlas.BuildPacked(src,m,512);AssertEq(b.Error,"");AssertEq(b.Pages.Len(),2);
+    AssertEq(b.Aliases.Len(),0);AssertEq(b.Pages[0].Width,5);AssertEq(b.Pages[0].Height,512);
+    AssertEq(b.Pages[1].Width,512);AssertEq(b.Pages[1].Height,5);
+    const text=Atlas.Text(b,"Rig");const hits=Atlas.PackedReuses();const same=Atlas.BuildPacked(src,m,512);
+    AssertEq(same.Error,"");AssertEq(Atlas.PackedReuses(),hits+2);
+    // Returned bytes are caller-owned, never the cached PNG itself.
+    same.Pages[0].Data[0]=0;
+    const art=Paint(d+"/h.png",512,1,81);const changed=Atlas.BuildPacked(src,m,512);
+    AssertEq(changed.Error,"");AssertEq(Atlas.PackedReuses(),hits+3);
+    AssertEq(Atlas.Text(changed,"Rig"),text);AssertEq(changed.Pages[0].Data,b.Pages[0].Data);
+    Assert(changed.Pages[1].Hash!=b.Pages[1].Hash);
+    Save(d+"/h.png",art.Slice(0,art.Len()-1));
+    const partial=Atlas.BuildPacked(src,m,512);Assert(partial.Error!="");AssertEq(partial.Pages.Len(),0);
+    Paint(d+"/h.png",513,1,81);Assert(Atlas.BuildPacked(src,m,512).Error!="");
+    AssertEq(Atlas.BuildPacked(src,m,1024).Error,"");
+    Clean(d);
+}
+@Test
+fn LooseFilesAndInputLimit(){
+    const d=FileSystem.temp_dir("hot-pack-input");const src=d+"/Bird.spx";const m=P.NewSample();
+    const art=Paint(d+"/Art0.png",1,1,90);
+    for i in 0..33{
+        const path="Art"+ToString(i)+".png";
+        if(i>0){Save(d+"/"+path,art);}m.Slots.Push(Slot("Id"+ToString(i),path));
+    }
+    Assert(Atlas.Paths(src,m).Error!="");AssertEq(Atlas.PackedPaths(src,m).Files.Len(),33);
+    const b=Atlas.BuildPacked(src,m,512);AssertEq(b.Error,"");AssertEq(b.Pages.Len(),1);
+    AssertEq(Reader.Parse(Atlas.Text(b,"Rig")).Regions.Len(),33);
+    for i in 33..256{m.Slots.Push(Slot("Id"+ToString(i),"Art"+ToString(i)+".png"));}
+    AssertEq(Atlas.PackedPaths(src,m).Files.Len(),256);
+    m.Slots.Push(Slot("Last","last.png"));Assert(Atlas.PackedPaths(src,m).Error!="");
+    Clean(d);
+}
+@Test
+fn LargePagePlanningAndLimits(){
+    for edge in [4096,8192]{
+        const grid=Pack.New(edge);AssertEq(grid.Add(0,0,0,edge,edge,"Body","body.png"),"");
+        const layout=grid.Arrange();AssertEq(layout.Sheets.Len(),1);
+        AssertEq(layout.Sheets[0].Width,edge);AssertEq(layout.Sheets[0].Height,edge);
+        AssertEq(layout.Area,edge*edge);
+        Assert(grid.Add(1,0,0,edge+1,1,"TooWide","a.png")!="");
+        if(edge==8192){Assert(grid.Add(1,0,0,1,1,"OverArea","b.png")!="");}
+    }
+    const overflow=Pack.New(512);
+    for i in 0..33{AssertEq(overflow.Add(i,0,0,512,512,"id","name"),"");}
+    AssertEq(overflow.Arrange().Sheets.Len(),0);
+}
+@Test
+fn ThinLargeEdgesDoNotAllocateSquarePages(){
+    const d=FileSystem.temp_dir("hot-pack-wide");const src=d+"/Bird.spx";const m=P.NewSample();
+    m.Slots.Push(Slot("H","h.png"));
+    for edge in [4096,8192]{
+        Paint(d+"/h.png",edge,1,84);
+        const b=Atlas.BuildPacked(src,m,edge);AssertEq(b.Error,"");AssertEq(b.Pages.Len(),1);
+        const p=b.Pages[0];AssertEq(p.Width,edge);AssertEq(p.Height,5);
+        const check=Image.DecodePngRgba8(p.Data,edge*5,8388608,2000000000);
+        Assert(check.Ok);AssertEq(check.Data[0],84);AssertEq(check.Data[3],0);
+        AssertEq(check.Data[edge*5*4-3],255);
+    }
+    Clean(d);
+    const crossed=Pack.New(8192);
+    AssertEq(crossed.Add(0,0,0,8000,1,"H","h.png"),"");
+    AssertEq(crossed.Add(1,0,0,1,8000,"V","v.png"),"");
+    const layout=crossed.Arrange();AssertEq(layout.Sheets.Len(),2);AssertEq(layout.Area,80040);
+}
