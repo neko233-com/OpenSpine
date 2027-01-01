@@ -1592,3 +1592,54 @@ overwrite; all previous fixture entries stayed unchanged. Owned scratch
 and native binary cleanup passed. No native unit harness, >1 MiB,
 general large-project, new writer, listener/network, GUI, installer or
 other-platform qualification.
+
+
+## Explicit bounded reviewed indexed export (CLI only)
+
+`export-reviewed-indexed-project STORE GENERATION ROOT_SHA256
+DOCUMENT_SHA256 NEW.spx` is the new opt-in partner of the preceding
+read-only export readiness receipt. The caller supplies the exact
+`sourceSha256` of the reviewed standalone document. The existing
+metadata, canonical document, index, path and page budgets of that
+review are shared unchanged in a private in-memory held document.
+The destination must be an explicitly named canonical SPX sibling of
+the store in the same existing parent, with ordinary nonredirected
+parents and an absent output. Inside-store, noncanonical, redirected
+or existing paths refuse.
+
+The route verifies the exact generation/root and document digest,
+checks HEAD and destination again, and passes only the already
+bounded validated canonical bytes to the existing atomic new-only
+file writer. It does not call the legacy exporter or read again via
+any unbounded API. Success returns
+`openspine-indexed-export-publish/v1`, preserving the existing review's
+generation/source/manifest/chunk/page identities with `applied:true`,
+canonical output path and SHA-256 of the exact bytes submitted for
+publication; the fixture independently reread those bytes. No MCP
+writer, implicit output, overwrite, HEAD/generation or other store
+mutation. The old review receipt and separate legacy export remain
+unchanged. Path/head checks are cooperative rather than a concurrent
+snapshot/transaction lock guarantee. The legacy unbounded exporter is
+still not qualified by this profile, and larger than 1 MiB streaming
+export remains separate.
+
+Actual official Wang 1.1.0 Apple ARM64 `CWANG=0` strict ownership
+passed (209 modules, 6164 functions, 823 structs), and two selected
+Source cases passed 2/2. The owned tiny fixture verified exact held
+bytes and unchanged review/store/source, stale generation/root, wrong
+digest, inside-store, noncanonical, symlink/existing destination,
+corrupt page and oversized manifest refusals. The MCP tools list has
+no new writer.
+
+A separate real stock Main CLI native build passed (5,583,728 bytes;
+SHA-256 `b10c8bdca3ef365c0c2a7f99d2a4b13b281598a6270c43442b62fa2fd585d527`).
+An owned three-bone 708-byte project published one exact reviewed
+new sibling, read back SHA-256
+`50510059f3ba204a7cf56ede66eec072961c654fb8ed8320fc6dc5a28cae4aeb`.
+Seven stale generation/root, wrong hash, inside-store, noncanonical
+alias, symlink and overwrite refusals were observed. Review receipt
+was unchanged after successful export; original SPX and every
+preexisting store/fixture entry remained unchanged; owned scratch
+and binary cleanup passed. No native unit harness rerun, native MCP
+writer, user file, GUI, installer, other platform or general streaming
+publication qualification.

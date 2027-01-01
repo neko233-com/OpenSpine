@@ -1,0 +1,53 @@
+import FileSystem;
+import "../src/IndexedProject.wang" as Index;
+import "../src/Edit.wang" as Edit;
+import "../src/Mcp.wang" as Mcp;
+import "../runtime/src/Project.wang" as P;
+import "../storage/src/Store.wang" as Store;
+class Fixture{Folder:string;Path:string;Dir:string;Root:string;Generation:int64;Wire:string;}
+fn Make()->Fixture{
+    const folder=FileSystem.temp_dir("reviewed-indexed-export");const path=folder+"/Rig.spx";const dir=folder+"/Rig.spxstore";
+    const m=Edit.EnableBoneGuids(P.NewSample());Assert(m.Ok);const wire=P.Encode(m.Value);AssertEq(P.Save(m.Value,path),"");
+    const made=Index.Create(path,dir);Assert(made.Ok);const receipt=Json.Parse(made.Text);
+    return new Fixture{Folder:folder,Path:path,Dir:dir,Root:Json.AsString(Json.Get(receipt,"rootSha256")),Generation:Json.AsI64(Json.Get(receipt,"generation")),Wire:wire};
+}
+fn Clean(f:Fixture){FileSystem.grant("delete");FileSystem.remove_all(f.Folder);FileSystem.revoke("delete");}
+fn Write(path:string,data:bytes){Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufAtomic(path,data),"ok")));}
+@Test
+fn ReviewedExportPublishesHeldCanonicalBytesWithoutStoreMutation(){
+    const f=Make();const st=Store.Bind(f.Dir,0);const current=Store.LoadHead(st);Assert(current.Ok);
+    const hp=Store.HeadPath(st);const jp=Store.JournalPath(st);const mp=Store.GenPath(st,f.Generation,f.Root);const pp=Store.PagePath(st,current.M.Chunks[0].Segments[0].Sha);
+    const head=Sys.FsReadByteBuf(hp);const journal=Sys.FsReadByteBuf(jp);const manifest=Sys.FsReadByteBuf(mp);const page=Sys.FsReadByteBuf(pp);
+    const reviewed=Index.ReviewExport(f.Dir,f.Generation,f.Root);Assert(reviewed.Ok);const receipt=Json.Parse(reviewed.Text);
+    Assert(!Json.AsBool(Json.Get(receipt,"applied")));const sha=Json.AsString(Json.Get(receipt,"sourceSha256"));AssertEq(sha,Crypto.Sha256(f.Wire));
+    const output=f.Folder+"/New.spx";Assert(!FileSystem.exists(output));
+    const published=Index.PublishReviewedExport(f.Dir,f.Generation,f.Root,sha,output);if(!published.Ok){Io.Println(published.Error);}Assert(published.Ok);
+    const p=Json.Parse(published.Text);AssertEq(Json.AsString(Json.Get(p,"schema")),"openspine-indexed-export-publish/v1");
+    Assert(Json.AsBool(Json.Get(p,"applied")));AssertEq(Json.AsString(Json.Get(p,"outputSha256")),sha);
+    AssertEq(Json.AsString(Json.Get(p,"manifestSha256")),Json.AsString(Json.Get(receipt,"manifestSha256")));AssertEq(Sys.FsReadByteBuf(output).AsString(),f.Wire);
+    Assert(!Index.PublishReviewedExport(f.Dir,f.Generation,f.Root,sha,output).Ok);AssertEq(Sys.FsReadByteBuf(output).AsString(),f.Wire);
+    const again=Index.ReviewExport(f.Dir,f.Generation,f.Root);Assert(again.Ok);AssertEq(again.Text,reviewed.Text);
+    AssertEq(Sys.FsReadByteBuf(f.Path).AsString(),f.Wire);AssertEq(Sys.FsReadByteBuf(hp),head);AssertEq(Sys.FsReadByteBuf(jp),journal);AssertEq(Sys.FsReadByteBuf(mp),manifest);AssertEq(Sys.FsReadByteBuf(pp),page);
+    const tools=Json.Get(Json.Get(Json.Parse(Mcp.Dispatch(r#"{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}"#)),"result"),"tools");
+    for i in 0..Json.Len(tools){const name=Json.AsString(Json.Get(Json.Get(tools,"["+ToString(i)+"]"),"name"));Assert(name!="openspine_export_reviewed_indexed_project"&&name!="openspine_apply_indexed_project_export");}
+    Clean(f);
+}
+@Test
+fn ReviewedExportRefusesStaleDigestCorruptStoreAndUnsafeDestination(){
+    const f=Make();const sha=Crypto.Sha256(f.Wire);const output=f.Folder+"/New.spx";
+    const st=Store.Bind(f.Dir,0);const current=Store.LoadHead(st);Assert(current.Ok);
+    const hp=Store.HeadPath(st);const jp=Store.JournalPath(st);const mp=Store.GenPath(st,f.Generation,f.Root);const pp=Store.PagePath(st,current.M.Chunks[0].Segments[0].Sha);
+    const head=Sys.FsReadByteBuf(hp);const journal=Sys.FsReadByteBuf(jp);const manifest=Sys.FsReadByteBuf(mp);const page=Sys.FsReadByteBuf(pp);
+    Assert(!Index.PublishReviewedExport(f.Dir,f.Generation+1,f.Root,sha,output).Ok);
+    Assert(!Index.PublishReviewedExport(f.Dir,f.Generation,Crypto.Sha256("stale"),sha,output).Ok);
+    Assert(!Index.PublishReviewedExport(f.Dir,f.Generation,f.Root,Crypto.Sha256("wrong"),output).Ok);
+    Assert(!Index.PublishReviewedExport(f.Dir,f.Generation,f.Root,sha,f.Dir+"/Inside.spx").Ok);
+    Assert(!Index.PublishReviewedExport(f.Dir,f.Generation,f.Root,sha,f.Folder+"/./Alias.spx").Ok);
+    Assert(!Index.PublishReviewedExport(f.Dir,f.Generation,f.Root,sha,f.Path).Ok);Assert(!FileSystem.exists(output));
+    const alias=f.Folder+"/Alias.spx";const link=FileSystem.symlink_result("Rig.spx",alias);Assert(Json.AsBool(Json.Get(link,"ok")));
+    Assert(!Index.PublishReviewedExport(f.Dir,f.Generation,f.Root,sha,alias).Ok);AssertEq(Sys.FsReadByteBuf(f.Path).AsString(),f.Wire);
+    Write(pp,b"corrupt");Assert(!Index.PublishReviewedExport(f.Dir,f.Generation,f.Root,sha,output).Ok);Write(pp,page);
+    Write(mp,Bytes.New(524289));Assert(!Index.PublishReviewedExport(f.Dir,f.Generation,f.Root,sha,output).Ok);Write(mp,manifest);
+    Assert(!FileSystem.exists(output)&&!FileSystem.exists(f.Dir+"/Inside.spx"));
+    AssertEq(Sys.FsReadByteBuf(f.Path).AsString(),f.Wire);AssertEq(Sys.FsReadByteBuf(hp),head);AssertEq(Sys.FsReadByteBuf(jp),journal);AssertEq(Sys.FsReadByteBuf(mp),manifest);AssertEq(Sys.FsReadByteBuf(pp),page);Clean(f);
+}

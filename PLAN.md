@@ -286,6 +286,16 @@ reads and is not promoted as production-safe. Plan a distinct bounded
 new-only export of exact reviewed bytes; general larger streaming export
 and concurrent storage remain separate. No native harness/release claim.
 
+An opt-in bounded reviewed export is now available separately as
+CLI-only same-parent new-only publication of exactly held canonical
+bytes, pinning generation/root/document digest and rechecking HEAD
+and destination. It shares the preceding ≤1 MiB/256-page review bounds
+and never uses the legacy unbounded exporter. Official Wang 1.1.0
+strict and selected Source2/2 passed; real native Main published one
+708-byte exact reviewed owned sibling, verified seven stale/digest/
+unsafe/overwrite refusals and unchanged original store. No new MCP
+writer, concurrent lock, >1 MiB streaming or release claim.
+
 The larger storage, scalable manifest/index paging and general
 multi-entity transactions remain open. See the [scoped inventory receipt](docs/TypedProjectStorage.md#bounded-bone-inventory-pagination)
 and [multi-row receipt](docs/TypedProjectStorage.md#one-generation-indexed-multi-row-transaction).
