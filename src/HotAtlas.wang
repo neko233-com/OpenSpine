@@ -162,9 +162,11 @@ pub class SourceLease {
 }
 // Only a publisher with a verified canonical SPX digest can reuse the
 // binding. The source redirects and compressed data never belong to it.
+class SheetInputs { Owner:string; Hashes:[string]; }
 class Binding {
     Owner:string;Digest:string;Raw:Bundle;Grid:Pack.Grid;
     Rows:[string];Geometry:[string];Weight:int64;
+    Work:[Pack.Pixels];Sources:[SheetInputs];
 }
 pub class Store {
     Files:Sheets.Depot; Capture:bool; Identity:string; Wires:[bytes]; Selected:int32;
@@ -315,7 +317,7 @@ pub class Store {
         }else{layout=grid.Arrange();}
         if(layout.Sheets.Len()==0){return Reject("packed atlas exceeds page or pixel budget");}
         const bind=new Binding{Owner:Config.Normalize(owner),Digest:digest.AsBytes().AsString(),
-            Raw:raw,Grid:grid,Rows:[],Geometry:[],Weight:0};
+            Raw:raw,Grid:grid,Rows:[],Geometry:[],Weight:0,Work:[],Sources:[]};
         // Budget paths, labels, placements, maps and row text.
         bind.Weight=8192*raw.Pages.Len()+4096*(model.Slots.Len()+model.Meshes.Len());
         self.Bindings=[bind];
@@ -324,17 +326,36 @@ pub class Store {
         return output;
     }
     fn PaintSheets(layout:Pack.Layout,model:P.Model)->Bundle{
+        const result=self.PaintCandidate(layout,model);
+        if(result.Error!=""){
+            // A rejection can skip the last consumer of a decoded tile.
+            // Never pin that unfinished decode in the reusable binding.
+            const work=self.Bindings[0].Work;
+            for i in 0..work.Len(){
+                if(work[i].Rgba.Len()!=0){work[i].Rgba=b"";}
+            }
+        }
+        return result;
+    }
+    fn PaintCandidate(layout:Pack.Layout,model:P.Model)->Bundle{
         const bind=self.Bindings[0];const grid=bind.Grid;const raw=bind.Raw;
+        const stage=self.Capture&&(self.Selected==0||self.Selected==1);
         const out=new Bundle{Error:"",Pages:[],Aliases:[],Inputs:[]};
         for i in 0..raw.Inputs.Len(){out.Inputs.Push(raw.Inputs[i].AsBytes().AsString());}
         for i in 0..raw.Aliases.Len(){out.Aliases.Push(raw.Aliases[i].AsBytes().AsString());}
         // Redirect only the pixel source after placement. The same bytes at
         // different paths still have independent stable regions and names.
-        var textures:[Pack.Pixels]=[];var first:Map<string,int32> = Map.New();
+        const textures=bind.Work;var first:Map<string,int32> = Map.New();
         for i in 0..raw.Pages.Len(){
             const src=raw.Pages[i];
             if(first.Has(src.Hash)){if(!self.Capture){src.Data=b"";}}else{first.Set(src.Hash,i);}
-            textures.Push(new Pack.Pixels{Rgba:b"",Remaining:0});
+            if(textures.Len()<=i){textures.Push(new Pack.Pixels{Rgba:b"",Remaining:0});}
+            else{
+                // A decode can fail before its last placement. Never accept
+                // pixels left over from an uncommitted candidate.
+                textures[i].Remaining=0;
+                if(textures[i].Rgba.Len()>0){textures[i].Rgba=b"";}
+            }
         }
         for i in 0..grid.Tiles.Len(){
             const tile=grid.Tiles[i];
@@ -342,7 +363,6 @@ pub class Store {
             textures[source].Remaining+=1;
         }
         var size:int64=0;
-        const stage=self.Capture&&(self.Selected==0||self.Selected==1);
         if(stage){
             while(self.Wires.Len()<layout.Sheets.Len()*2){self.Wires.Push(b"");}
             // Only this frame is inactive. Keep the other frame intact,
@@ -355,10 +375,13 @@ pub class Store {
             var geometry="";var shape="";const rebuild=bind.Rows.Len()<=i;
             if(rebuild){geometry=ToString(sheet.Width)+"/"+ToString(sheet.Height);}
             else{rows=bind.Rows[i].AsBytes().AsString();shape=bind.Geometry[i];}
-            var signature="";var sources:[string]=[];
+            if(i>=bind.Sources.Len()){bind.Sources.Push(new SheetInputs{Owner:bind.Owner+"#"+ToString(i),Hashes:[]});}
+            var signature="";const sources=bind.Sources[i].Hashes;
             for j in 0..sheet.Places.Len(){
                 const at=sheet.Places[j];const tile=grid.Tiles[at.TileIndex];const src=raw.Pages[tile.Source];
-                sources.Push(src.Hash.AsBytes().AsString());signature+=src.Hash;
+                if(j>=sources.Len()){sources.Push(src.Hash.AsBytes().AsString());}
+                else if(sources[j]!=src.Hash){sources[j]=src.Hash.AsBytes().AsString();}
+                signature+=src.Hash;
                 if(!rebuild){continue;}
                 const dx=at.Left+tile.PadX-tile.X;const dy=at.Top+tile.PadY-tile.Y;
                 for n in 0..tile.Names.Len(){
@@ -373,7 +396,7 @@ pub class Store {
             }
             const key=Crypto.Sha256(signature);
             if(shape.Len()!=64||key.Len()!=64){return Reject("sheet digest unavailable");}
-            const slot=self.Book.Open(bind.Owner+"#"+ToString(i),shape,sheet.Width,sheet.Height);
+            const slot=self.Book.Open(bind.Sources[i].Owner,shape,sheet.Width,sheet.Height);
             const page=self.Book.Entries[slot];
             const cold=page.Key=="";const hit=page.Key==key;
             for j in 0..sheet.Places.Len(){
@@ -403,22 +426,27 @@ pub class Store {
                             pixels.Remaining=0;if(!self.Capture){src.Data=b"";}continue;
                         }
                         if(extent!=png.Len()){png=png.Slice(0,extent);}
+                        // A full-page, single-use source may transfer its owned
+                        // decode directly. The shared scratch never aliases it.
+                        if(cold&&pixels.Remaining==1&&sheet.Places.Len()==1&&tile.Width==src.Width&&
+                           tile.Height==src.Height&&tile.Width==sheet.Width&&tile.Height==sheet.Height){
+                            const owned=new Pack.Pixels{Rgba:b"",Remaining:1};
+                            if(!owned.Load(png,src.Width,src.Height)){return Reject("invalid static RGBA8 PNG: "+src.Path);}
+                            page.Rgba=owned.Rgba;self.Blits+=1;self.Decodes+=1;
+                            pixels.Remaining=0;if(!self.Capture){src.Data=b"";}continue;
+                        }
                         if(!pixels.Load(png,src.Width,src.Height)){return Reject("invalid static RGBA8 PNG: "+src.Path);}
                         self.Decodes+=1;if(!self.Capture){src.Data=b"";}
                     }
-                    // Adopt the source buffer only at its final placement.
-                    // No other page can alias the cached mutable canvas.
-                    if(cold&&pixels.Remaining==1&&sheet.Places.Len()==1&&tile.Width==src.Width&&
-                       tile.Height==src.Height&&tile.Width==sheet.Width&&tile.Height==sheet.Height){
-                        page.Rgba=pixels.Rgba;self.Blits+=1;
-                    }else{
-                        const changed=page.Paint(j,pixels,src.Width,at,tile);
-                        if(changed<0){return Reject("invalid atlas placement");}
-                        self.Blits+=changed;
-                    }
+                    const changed=page.Paint(j,pixels,src.Width,at,tile);
+                    if(changed<0){return Reject("invalid atlas placement");}
+                    self.Blits+=changed;
                 }
                 pixels.Remaining-=1;
-                if(pixels.Remaining==0){pixels.Rgba=b"";src.Data=b"";}
+                if(pixels.Remaining==0){
+                    if(pixels.Rgba.Len()>0){pixels.Rgba=b"";}
+                    if(!self.Capture){src.Data=b"";}
+                }
             }
             var data=b"";var hash="";var used=0;var bank=-1;
             // Only the inactive slot can be overwritten. A failed edit
@@ -427,6 +455,11 @@ pub class Store {
             var spare=b"";
             if(reuse){
                 bank=i*2+self.Selected;spare=self.Wires[bank];
+            }else if(stage&&self.Wires[i*2+self.Selected].Len()!=0){
+                // A sheet can shrink below the streaming threshold without
+                // changing page count. The previous revision still owns
+                // the opposite slot, even if the current edit later fails.
+                self.Wires[i*2+self.Selected]=b"";
             }
             if(hit||(!cold&&!page.DirtyPixels())){
                 self.Hits+=1;hash=page.Hash.AsBytes().AsString();used=page.BytesUsed;
@@ -444,7 +477,7 @@ pub class Store {
                 }
                 if(!hit){page.Accept(key,hash,used,sources);}
             }else{
-                const png=page.EncodeWithSpare(spare,reuse);
+                const png=self.Book.EncodeWithSpare(slot,spare,reuse);
                 if(!png.Ok){return Reject("packed PNG encode failed: "+png.Error);}
                 used=page.WireSize();
                 if(reuse){

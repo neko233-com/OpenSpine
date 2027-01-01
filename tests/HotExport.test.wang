@@ -1,4 +1,5 @@
 import Image;
+import "../src/HotConfig.wang" as Config;
 import FileSystem;
 import "../src/HotExport.wang" as Hot;
 import "../runtime/src/Project.wang" as P;
@@ -114,4 +115,80 @@ fn WatchRebindsIdenticalProjectsToTheirOwnDirectory(){
     AssertEq(Sys.FsReadByteBuf(dir+"/Left/Actor.openspine-hot.json"),left);
     AssertEq(watch.Tick(100000),"");
     Clear(dir);
+}
+
+@Test
+fn RepaintTracksBothPageOffsetsAndChecksEachTargetParent(){
+    const dir=FileSystem.temp_dir("hot-two-targets");
+    const path=dir+"/Rig.spx";const game=dir+"/Game";const extra=dir+"/Extra";
+    FileSystem.mkdir_all(game);FileSystem.mkdir_all(extra);
+    const model=P.NewSample();
+    for id in ["Face","Eyes"]{
+        model.Slots.Push(new P.RegionSlot{Id:id,Name:id,BoneIndex:1,AssetPath:id+".png",
+            X:0.0,Y:0.0,Rotation:0.0,Width:1.0,Height:1.0});
+    }
+    AssertEq(P.Save(model,path),"");
+    const base=Paint(dir+"/Face.png","010203ff");
+    AssertEq(Hot.Configure(path,["assets","json","Game/角色","binary","Extra/Hero"]).Error,"");
+    const a=game+"/角色";const b=extra+"/Hero";
+    const watch=Hot.NewWatch(Config.Normalize(path));watch.Background=true;
+    var tick:int64=0;
+    for color in ["abcdef00","908070ff","abcdef00","908070ff","44556677"]{
+        const patch=Paint(dir+"/Eyes.png",color);
+        const line=watch.Tick(tick);Assert(line.Contains(r#""changed":2"#));
+        if(tick>0){Assert(line.Contains(r#""pageWrites":2"#)&&line.Contains(r#""atlasWrites":0"#));}
+        for stem in [a,b]{
+            const raw=Sys.FsReadByteBuf(stem+".openspine-hot.json").AsString();
+            const record=Json.Parse(raw);AssertEq(Json.Stringify(record),raw);
+            AssertEq(Json.AsBool(Json.Get(record,"jsonEnabled")),stem==a);
+            AssertEq(Json.AsBool(Json.Get(record,"binaryEnabled")),stem==b);
+            AssertEq(Json.AsString(Json.Get(record,"pageSha256[0]")),Crypto.Sha256Hex(Crypto.HexEncode(base)));
+            AssertEq(Json.AsString(Json.Get(record,"pageSha256[1]")),Crypto.Sha256Hex(Crypto.HexEncode(patch)));
+            AssertEq(Sys.FsReadByteBuf(stem+".page-1.png"),patch);
+        }
+        tick+=50000;
+    }
+    const committed=Sys.FsReadByteBuf(a+".openspine-hot.json");
+    const pixels=Sys.FsReadByteBuf(a+".page-1.png");
+    Clear(extra);Save(extra,"occupied");Paint(dir+"/Eyes.png","345678ff");
+    Assert(watch.Tick(tick).Contains("missing or unsafe export directory"));
+    AssertEq(Sys.FsReadByteBuf(a+".openspine-hot.json"),committed);
+    AssertEq(Sys.FsReadByteBuf(a+".page-1.png"),pixels);Clear(dir);
+}
+
+fn AwaitDisk(job:Hot.Worker)->string{
+    for attempt in 0..5000{
+        const line=job.Take();
+        if(!job.Busy){return line;}
+        Assert(!job.Failed());Time.SleepMs(1);
+    }
+    Assert(false);return "";
+}
+@Test
+fn WorkerCountersStayAlignedAcrossIdleAndBusyPolls(){
+    const dir=FileSystem.temp_dir("hot-worker");const path=dir+"/Rig.spx";
+    Save(path,Rig(20.0));AssertEq(Hot.Configure(path,["both","Hero"]).Error,"");
+    const job=Hot.Start(path);
+    Assert(job.Request("cycle","","","disk"));Assert(AwaitDisk(job).Contains(r#""changed":1"#));
+    Assert(job.Memory>0&&job.Charge==0&&job.Warmed);
+    Assert(job.Request("disk","","","disk"));AssertEq(AwaitDisk(job),"");
+    Assert(job.Request("cycle","","","disk"));AssertEq(AwaitDisk(job),"");Assert(job.Charge>0);
+    Save(path,Rig(42.0));Assert(job.Request("disk","","","disk"));
+    Assert(AwaitDisk(job).Contains(r#""changed":1"#));
+    // Cross from scalar commands to a request with two input strings
+    // and back. Never consume our own header, SPX or a stale receipt.
+    const before=Sys.FsReadByteBuf(dir+"/Hero.json");
+    Assert(job.Request("draft","invalid SPX","revision","revoked"));
+    Assert(!job.Request("disk","","","disk"));
+    const reply=AwaitDisk(job);
+    Assert(reply.Contains(r#""bytes":"#)&&reply.Contains(r#""files":"#));
+    AssertEq(Sys.FsReadByteBuf(dir+"/Hero.json"),before);
+    Assert(job.Request("save","","","disk"));
+    Assert(AwaitDisk(job).Contains(r#""rig":"#));
+    Assert(job.Request("disk","","","disk"));
+    AwaitDisk(job);
+    Assert(job.Request("disk","","","disk"));
+    AssertEq(AwaitDisk(job),"");
+    // A pending cycle can fill both counter slots before shutdown.
+    Assert(job.Request("cycle","","","disk"));Assert(job.Close());Clear(dir);
 }

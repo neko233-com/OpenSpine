@@ -6,7 +6,8 @@ import OperatingSystem;
 fn main(){
     const args=OperatingSystem.args();
     var mode="keys";if(args.Len()==1){mode=args[0];}
-    Assert(args.Len()<=1&&(mode=="keys"||mode=="dense"||mode=="retime"||mode=="setup"||mode=="author"||mode=="world"));
+    const mesh=mode=="mesh"||mode=="topology";
+    Assert(args.Len()<=1&&(mode=="keys"||mode=="dense"||mode=="retime"||mode=="setup"||mode=="author"||mode=="world"||mesh));
     var clips=8;var perClip=32;
     if(mode=="dense"){clips=1;perClip=256;}
     const m=Project.NewSample();
@@ -17,6 +18,17 @@ fn main(){
         }
         m.Clips.Push(clip);
     }
+    if(mesh){
+        const face=Edit.SampleMesh("M","Mesh","Art/M.png",0,1);
+        var extra=16;if(mode=="topology"){extra=1;}
+        for i in 0..extra{
+            const x=(i+1) as float64;
+            const bind=new Project.MeshInfluence{BoneIndex:0,X:x,Y:2.0,WeightUnits:1000000};
+            face.Vertices.Push(new Project.MeshVertex{U:x/16.0,V:1.0,Influences:[bind]});
+            face.Indices.Push(1);face.Indices.Push(i+2);face.Indices.Push(i+3);
+        }
+        m.Meshes.Push(face);
+    }
     var source=Project.Encode(m);var root="";
     if(mode=="world"){
         const rig=Edit.EnableBoneGuids(m);Assert(rig.Ok);
@@ -24,10 +36,25 @@ fn main(){
     }
     var ops="";
     var rounds=32;var perRound=2;
-    if(mode=="setup"||mode=="author"||mode=="world"){rounds=16;perRound=4;}
+    if(mode=="setup"||mode=="author"||mode=="world"||mesh){rounds=16;perRound=4;}
     if(mode=="retime"){rounds=16;}
     for i in 0..rounds{
         if(i>0){ops+=",";}
+        if(mode=="mesh"){
+            const vertex=ToString(i+3);
+            ops+=r#"{"op":"set-vertex","id":"M","vertex":"#+vertex+r#","x":"#+ToString(i+2)+r#","y":3,"u":0.25,"v":0.75},"#;
+            ops+=r#"{"op":"set-vertex-weights","id":"M","vertex":"#+vertex+r#","bindings":[{"bone":"Wing","weightUnits":300000},{"bone":"Body","weightUnits":700000}]},"#;
+            ops+=r#"{"op":"paint-weights","id":"M","bone":"Feather","mode":"add","samples":[{"vertex":"#+vertex+r#","weightUnits":50000},{"vertex":0,"weightUnits":2500}]},"#;
+            ops+=r#"{"op":"set-key","clip":"Extra0","bone":"Wing","time":"#+ToString(i)+r#","x":23,"y":8,"rotation":4}"#;
+            continue;
+        }
+        if(mode=="topology"){
+            ops+=r#"{"op":"append-vertex","id":"M","bone":"Wing","x":"#+ToString(i+2)+r#","y":3,"u":1,"v":1},"#;
+            ops+=r#"{"op":"set-triangle","id":"M","triangle":2,"a":1,"b":2,"c":4},"#;
+            ops+=r#"{"op":"remove-triangle","id":"M","triangle":1},"#;
+            ops+=r#"{"op":"remove-vertex","id":"M","vertex":3}"#;
+            continue;
+        }
         if(mode=="world"){
             const target=r#"","guid":""#+root+r#"","parentGuid":"-","#;
             const value=Project.FloatHex((i+1) as float64);
@@ -74,6 +101,8 @@ fn main(){
     const elapsed=Time.NowUs()-started;
     if(!plan.Ok){Io.Println(plan.Error);Io.Println(request.Substr(0,300));}
     Assert(plan.Ok);AssertEq(plan.Operations.Len(),rounds*perRound);
+    if(mode=="mesh"){AssertEq(plan.PlanSha256,"7052e2be8b99b3b41256773ab537bf78a7f0689f8f2e46c6a6adf567ef496dfa");}
+    if(mode=="topology"){AssertEq(plan.PlanSha256,"229220fdb4da4facb2ef3a3e52f4544b07dbe9d53e12eec29ac28fa3dc2d1c76");}
     if(mode=="setup"){AssertEq(plan.PlanSha256,"003519ab17535e88084385a348c2af77ab524b4b28d2b28b12a65c94c2b9d8ab");}
     if(mode=="author"){AssertEq(plan.PlanSha256,"d3e034af8a368ac19e70be32f550377eb340efafd9ff079a847a0fa5b0d49cd8");}
     if(mode=="world"){AssertEq(plan.PlanSha256,"a83a74b2557e0a28ce7beab4cc46a136a8527a7ee6724b18fe2fa294e63a6e39");}

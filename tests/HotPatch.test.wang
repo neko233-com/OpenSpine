@@ -2,6 +2,7 @@ import Image;
 import FileSystem;
 import "../runtime/src/Project.wang" as P;
 import "../src/HotAtlas.wang" as Atlas;
+import "../src/HotPatch.wang" as Patch;
 
 fn Save(path:string,data:bytes){
     Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufAtomic(path,data),"ok")));
@@ -97,6 +98,66 @@ fn BothSheetsKeepIndependentActiveAndInactivePayloads(){
         previous=b.Hash;fixed=a.Hash;priorSize=b.Used;
     }
     Assert(cache.PackedBufferReuses()>=4);AssertEq(cache.Wires.Len(),4);
+    // Retire an unneeded large buffer in the candidate frame only.
+    // Both pages of the other frame must survive for rollback.
+    const small=P.NewSample();
+    small.Slots.Push(new P.RegionSlot{Id:"small",Name:"small",BoneIndex:0,AssetPath:"small.png",
+        X:0.0,Y:0.0,Rotation:0.0,Width:8.0,Height:8.0});
+    const tile=Image.EncodePngRgba8(Bytes.New(256),8,8,64,4096);
+    Assert(tile.Ok);Save(dir+"/small.png",tile.Data);
+    cache.Select(1);
+    const shrunk=cache.BuildPacked(src,small,512);
+    AssertEq(shrunk.Error,"");AssertEq(shrunk.Pages[0].Bank,-1);
+    Assert(cache.Wires[1].Len()==0&&cache.Wires[3].Len()==0);
+    Assert(cache.Wires[0].Len()>0);
+    AssertEq(Crypto.Sha256Hex(Crypto.HexEncode(cache.Wires[2].Slice(0,priorSize))),previous);
+    cache.Select(0);
+    const again=cache.BuildPacked(src,small,512);
+    AssertEq(again.Error,"");AssertEq(again.Pages[0].Data,shrunk.Pages[0].Data);
+    Assert(cache.Wires[0].Len()==0&&cache.Wires[2].Len()==0);
     cache.Reset();AssertEq(cache.Memory(),0);
     FileSystem.grant("delete");FileSystem.remove_all(dir);FileSystem.revoke("delete");
+}
+
+@Test
+fn SmallSheetsKeepExactIndependentCompressedSnapshots(){
+    const book=Patch.New();
+    Assert(!book.EncodeWithSpare(0,b"",false).Ok);
+    const a=book.Open("left","8x9",8,9);
+    const b=book.Open("right","9x8",9,8);
+    const left=book.Entries[a];const right=book.Entries[b];
+    const pixels=Bytes.New(8*9*4);
+    for i in 0..pixels.Len(){pixels[i]=(i*53+i*i*7)%256;}
+    left.Rgba=pixels;
+    const first=book.EncodeWithSpare(a,b"",false);Assert(first.Ok);
+    const n=first.Data.Len();const copy=first.Data.Slice(0,n);
+    left.Accept("one","initial",n,["body","face"]);
+    first.Data[0]=0;
+    AssertEq(left.Snapshot(),copy);
+    // Force a different filtered row length in the same book.
+    right.Rgba=Bytes.New(9*8*4);right.Rgba[1]=135;
+    const second=book.EncodeWithSpare(b,b"",false);Assert(second.Ok);
+    right.Accept("two","second",second.Data.Len(),["coat"]);
+    AssertEq(left.Snapshot(),copy);
+    for step in 0..6{
+        const data=Bytes.New(8*9*4);
+        if(step%2==1){for i in 0..data.Len(){data[i]=(i*73+i*i*3)%256;}}
+        data[0]=step;data[3]=0;
+        left.Rgba=data;
+        const frame=book.EncodeWithSpare(a,b"",false);Assert(frame.Ok);
+        const reference=Image.EncodePngCompressedRgba8(data,8,9,72,4096,2000000000);
+        Assert(reference.Ok);AssertEq(frame.Data,reference.Data);
+        if(step%2==0){Assert(frame.Data.Len()<n);}
+        AssertEq(left.WireSize(),frame.Data.Len());
+        const key=ToString(step);
+        left.Accept(key,key,frame.Data.Len(),["body",key]);
+        AssertEq(left.Sources[0],"body");AssertEq(left.Sources[1],key);
+        AssertEq(left.Snapshot(),frame.Data);AssertEq(right.Snapshot(),second.Data);
+        const check=Image.DecodePngRgba8(frame.Data,72,4096,2000000000);
+        Assert(check.Ok);AssertEq(check.Data,data);
+    }
+    const saved=left.Snapshot();
+    left.Rgba=b"";
+    Assert(!book.EncodeWithSpare(a,b"",false).Ok);
+    AssertEq(left.Snapshot(),saved);AssertEq(right.Snapshot(),second.Data);
 }

@@ -19,14 +19,45 @@ fn SameRow(a:bytes,ai:int32,b:bytes,bi:int32,n:int32)->bool{
     return true;
 }
 
+// Each publisher serializes page writes. Share one encoder and independent decode
+// workspace across its small pages, never their pixels or compressed bytes.
+class SmallWorkspace {
+    Encoder:Image.PngCompressor;Reader:Image.PngTileReader;Pixels:bytes;
+    fn Memory()->int64{
+        // Projects with tiny glyphs pay for the dictionary and fixed tables.
+        // Other storage grows with the largest checked tile. Filtered bytes
+        // need at most 5/4 of RGBA, then at most 9 bits per filtered byte.
+        // Allow for power-of-two rounding in the independent decode buffers.
+        const n=self.Pixels.Len();
+        return n+Math.Imin(4980736,409600+8*n);
+    }
+    fn Read(wire:bytes,expected:bytes,w:int32,h:int32)->string{
+        const n=w*h*4;
+        if(expected.Len()!=n){return "invalid packed RGBA extent";}
+        if(self.Pixels.Len()<n){
+            var capacity=256;while(capacity<n){capacity*=2;}
+            self.Pixels=Bytes.New(capacity);
+        }
+        const error=self.Reader.DecodePrefixInto(wire,wire.Len(),w,h,self.Pixels,0,w*4,w*h,33554432,2000000000);
+        // The reader conservatively rejects equal buffers as aliases.
+        if(error=="OutputAlias"){return Sheet.Verify(wire,expected,w,h);}
+        if(error!=""){return error;}
+        if(!SameRow(self.Pixels,0,expected,0,n)){return "packed PNG verification failed";}
+        return "";
+    }
+}
+fn Workspace()->SmallWorkspace{
+    return new SmallWorkspace{Encoder:Image.NewPngCompressor(),Reader:Image.NewPngTileReader(),Pixels:b""};
+}
 pub class Canvas {
     Owner:string; Shape:string; Width:int32; Height:int32;
     private ScratchRows:bytes;private Tiles:[Image.PngTileReader];
     Key:string; Hash:string; BytesUsed:int32; Last:int64; Encoded:int32; Reused:int32; Rgba:bytes; Dirty:bytes;
     Sources:[string]; private Compressed:bytes;private Codec:[Image.PngAtlas];
+    private Check:[SmallWorkspace];private Extent:int32;
     pub fn Snapshot()->bytes{
         if(self.Codec.Len()!=0){return self.Codec[0].Snapshot();}
-        return self.Compressed.Slice(0,self.Compressed.Len());
+        return self.Compressed.Slice(0,self.Extent);
     }
     // A failed tile may have left provisional pixels in the canvas.
     // Snapshot the committed row stream, never the pending dirty mask.
@@ -145,7 +176,7 @@ pub class Canvas {
     }
     pub fn WireSize()->int32{
         if(self.Codec.Len()>0){return self.Codec[0].EncodedBytes();}
-        return self.Compressed.Len();
+        return self.Extent;
     }
     pub fn Encode()->Sheet.Pixels{return self.EncodeWithSpare(b"",false);}
     pub fn EncodeWithSpare(spare:bytes,recycle:bool)->Sheet.Pixels{
@@ -168,18 +199,41 @@ pub class Canvas {
             self.Encoded=update.EncodedRows;self.Reused=update.ReusedRows;
             return new Sheet.Pixels{Ok:update.Ok,Data:update.Data,Width:update.Width,Height:update.Height,Error:update.Error};
         }
+        if(self.Check.Len()==0){self.Check.Push(Workspace());}
+        return self.EncodeSmall(self.Check[0]);
+    }
+    fn EncodeSmall(work:SmallWorkspace)->Sheet.Pixels{
         self.Encoded=self.Height;self.Reused=0;
-        const png=Sheet.Encode(self.Rgba,self.Width,self.Height);
-        if(!png.Ok){return png;}
-        const error=Sheet.Verify(png.Data,self.Rgba,self.Width,self.Height);
+        // Keep single-IDAT output and independent compressed history.
+        const png=work.Encoder.Encode(self.Rgba,self.Width,self.Height,4194304,33554432,2000000000);
+        if(!png.Ok){return new Sheet.Pixels{Ok:false,Data:b"",Width:0,Height:0,Error:png.Error};}
+        const error=work.Read(png.Data,self.Rgba,self.Width,self.Height);
         if(error!=""){return new Sheet.Pixels{Ok:false,Data:b"",Width:0,Height:0,Error:error};}
-        self.Compressed=png.Data.Slice(0,png.Data.Len());
-        return png;
+        // Returned bytes are detached. Copy only the verified prefix into
+        // private storage. No stale padding is hashed or published.
+        const n=png.Data.Len();
+        if(self.Compressed.Len()<n||self.Compressed.Len()-n>4096){
+            var extra=0;
+            if(self.Extent>0){extra=Math.Imin(n/8+16,4096) as int32;}
+            self.Compressed=Bytes.New(n+extra);
+        }
+        if(!Binary.copy(self.Compressed,0,png.Data,0,n)){
+            return new Sheet.Pixels{Ok:false,Data:b"",Width:0,Height:0,Error:"packed PNG copy failed"};
+        }
+        self.Extent=n;
+        return new Sheet.Pixels{Ok:true,Data:png.Data,Width:png.Width,Height:png.Height,Error:""};
     }
     pub fn Accept(key:string,hash:string,size:int32,sources:[string]){
-        self.Key=key.AsBytes().AsString();self.Hash=hash.AsBytes().AsString();
-        self.Sources=[];
-        for i in 0..sources.Len(){self.Sources.Push(sources[i].AsBytes().AsString());}
+        if(self.Key!=key){self.Key=key.AsBytes().AsString();}
+        if(self.Hash!=hash){self.Hash=hash.AsBytes().AsString();}
+        if(self.Sources.Len()!=sources.Len()){
+            self.Sources=[];
+            for i in 0..sources.Len(){self.Sources.Push(sources[i].AsBytes().AsString());}
+        }else{
+            for i in 0..sources.Len(){
+                if(self.Sources[i]!=sources[i]){self.Sources[i]=sources[i].AsBytes().AsString();}
+            }
+        }
         self.BytesUsed=size;
         for i in 0..self.Dirty.Len(){self.Dirty[i]=0;}
     }
@@ -188,10 +242,10 @@ pub class Canvas {
 // 32 smaller pages. The wire bytes have a separate 32 MiB aggregate cap.
 fn Blank()->Canvas{
     return new Canvas{Owner:"",Shape:"",Width:0,Height:0,ScratchRows:b"",Tiles:[],Key:"",Hash:"",BytesUsed:0,Last:0,Encoded:0,Reused:0,
-        Rgba:b"",Dirty:b"",Sources:[],Compressed:b"",Codec:[]};
+        Rgba:b"",Dirty:b"",Sources:[],Compressed:b"",Codec:[],Check:[],Extent:0};
 }
 pub class Book {
-    Entries:[Canvas];private Area:int64;private Tick:int64;
+    Entries:[Canvas];private Check:[SmallWorkspace];private Area:int64;private Tick:int64;
     fn Drop(i:int32){
         self.Area-=self.Entries[i].Width*self.Entries[i].Height;
         self.Entries[i]=Blank();
@@ -221,14 +275,28 @@ pub class Book {
         else{self.Entries[slot]=page;}
         self.Area+=width*height;return slot;
     }
+    pub fn EncodeWithSpare(slot:int32,spare:bytes,recycle:bool)->Sheet.Pixels{
+        if(slot<0||slot>=self.Entries.Len()||self.Entries[slot].Last==0){
+            return new Sheet.Pixels{Ok:false,Data:b"",Width:0,Height:0,Error:"missing packed page"};
+        }
+        const page=self.Entries[slot];
+        if(page.Width*page.Height>=262144){return page.EncodeWithSpare(spare,recycle);}
+        if(self.Check.Len()==0){self.Check.Push(Workspace());}
+        return page.EncodeSmall(self.Check[0]);
+    }
     fn Bytes()->int64{
         var total:int64=0;
-        for i in 0..self.Entries.Len(){total+=self.Entries[i].BytesUsed;}
+        for i in 0..self.Entries.Len(){
+            const p=self.Entries[i];
+            if(p.Compressed.Len()>p.BytesUsed){total+=p.Compressed.Len();}
+            else{total+=p.BytesUsed;}
+        }
         return total;
     }
     pub fn Limit(){while(self.Bytes()>33554432){self.Evict();}}
     pub fn Memory()->int64{
         var estimate:int64=self.Area*4+self.Bytes();
+        if(self.Check.Len()>0){estimate+=self.Check[0].Memory();}
         for i in 0..self.Entries.Len(){
             const p=self.Entries[i];
             if(p.Last!=0){
@@ -236,6 +304,7 @@ pub class Book {
                 // A large page keeps one reusable WangImage row encoder
                 // with its own dictionary and fixed-code scratch.
                 estimate+=p.Codec.Len()*1048576;
+                if(p.Check.Len()>0){estimate+=p.Check[0].Memory();}
                 // 1,200,000 compressed bytes, 1,056,768 filtered bytes,
                 // scanline buffers, checksums and fixed tables at capacity.
                 estimate+=p.Tiles.Len()*2359296+p.ScratchRows.Len();
@@ -245,4 +314,4 @@ pub class Book {
         return estimate;
     }
 }
-pub fn New()->Book{return new Book{Entries:[],Area:0,Tick:0};}
+pub fn New()->Book{return new Book{Entries:[],Area:0,Tick:0,Check:[]};}

@@ -29,7 +29,7 @@
 
 ## 工具链和锁
 
-连续换图的原生开发验证使用 [Wang 主线 cb2f14a7](https://github.com/neko233-com/wang-lang/commit/cb2f14a7875c976de0c1dffd1de8a3b689d2e7ef)。原生代码生成器会回收可证明未逃逸的局部字节数组、临时 Option 和 Result、映射键文本和文件属性表。读取容器中的结果时，如果备用表达式清空了容器，仍保留求值前的结果。需要用同一个新编译器重新构建发布器、原画探针与引擎读取器。用 `OPENSPINE_WANG` 指定绝对路径，并将该目录放在 `PATH` 最前。核对编译器来源后再跑[持续换图验收](VerifySoak.md)。本机这次开发构建的 SHA-256 为 `517aefe1df9fc5ec22c97f8f564907945d5a6a70c3afdb351e695a65e384a8c4`，对应构建机与配置，其他构建应独立记录校验值。
+连续换图的原生开发验证使用 [Wang 主线 2f022681](https://github.com/neko233-com/wang-lang/commit/2f0226811c364f4d644e8ce64bf0d7d4243e0c18)。原生代码生成器会回收可证明未逃逸的局部字节数组、临时 Option 和 Result、映射键文本、局部文本、文件属性表和只读标量的文件操作回执。字节比较右侧、增量摘要或同步写入的末尾参数可直接使用局部字节数组的切片，编译器在可证明不会逃逸的调用点借用该范围。读取容器中的结果时，如果备用表达式清空了容器，仍保留求值前的结果。需要用同一个新编译器重新构建发布器、原画探针与引擎读取器。用 `OPENSPINE_WANG` 指定绝对路径，并将该目录放在 `PATH` 最前。核对编译器来源后再跑[持续换图验收](VerifySoak.md)。本机这次开发构建的 SHA-256 为 `eb16752068c1db28ddd454140f1488d7ab50602fc12673def3bceb9b47c6f97e`，对应构建机与配置，其他构建应独立记录校验值。
 
 安装包的工具链仍为 Wang 1.1.0 候选源码 `a6eaeb61f8f780cecf22120eb6aa56d0643beba7`。Apple ARM64 本地编译器 SHA-256 为 `dc88d44c4058109838ec7199960cabbd9400c867af90cddc46ca29cb2a273070`。独立核对目标平台、来源、版本和摘要。Windows 旧版桌面快照仍见 StockWindows.json，新打包入口需要显式提供 Windows 编译器及其独立摘要。不要替换系统工具链。
 
@@ -55,7 +55,7 @@ wang get . --reachable \
   --install Presentation --commit cb86c5af4fd1cae878ac7fc9d0466a6e9d8be2cd \
   --install ByteCodec --commit e5fda831df8bcdfb8f518cdf58fb2223ad042fce \
   --install WangJson --commit 773cb30ac82968053c8108b3193bffce6f522b84 \
-  --install Image --commit b4a34153f331502cd3094768bf3a984f3eab346f \
+  --install Image --commit bdbbe6a58e5cd437830b14c378efcfeb9f94b795 \
   --install Av --commit 4cac3997b17d9862e779b0392f14752e440ae10b
 ```
 

@@ -1,0 +1,35 @@
+// Diagnostic only. Run in a new private directory. Two pause points
+// bound 960 idle requests to the same worker after its first publication.
+import Image;
+import "../src/HotExport.wang" as Hot;
+import "../runtime/src/Project.wang" as P;
+
+fn main(){
+    const path="Poll.spx";const model=P.NewSample();
+    const png=Image.EncodePngRgba8(Bytes.New(256),8,8,64,4096);Assert(png.Ok);
+    for i in 0..5 {
+        const name="Tile"+ToString(i);const file=name+".png";
+        Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufNewAtomic(file,png.Data),"ok")));
+        model.Slots.Push(new P.RegionSlot{Id:name,Name:name,BoneIndex:0,AssetPath:file,
+            X:0.0,Y:0.0,Rotation:0.0,Width:8.0,Height:8.0});
+    }
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteTextNewAtomic(path,P.Encode(model)),"ok")));
+    AssertEq(Hot.Configure(path,["packed-512","both","Output"]).Error,"");
+    const job=Hot.Start(path);const disk="disk";const empty="";
+    for i in 0..1025 {
+        Assert(job.Request(disk,empty,empty,disk));
+        var ready=false;
+        for retry in 0..4000{
+            const report=job.Take();
+            if(!job.Busy){
+                if(i==0){Assert(report.Contains(r#""changed":1"#));}
+                else{Assert(report==empty);}
+                ready=true;break;
+            }
+            Assert(!job.Failed());Time.SleepMs(1);
+        }
+        Assert(ready&&job.Memory>0);
+        if(i==64||i==1024){Io.Println("sample");Time.SleepMs(900);}
+    }
+    Assert(job.Close());Io.Println("done");
+}

@@ -176,6 +176,15 @@ fn CheckUpdates(base:string,second:bytes){
             // bodies. Same-size punctuation or metadata edits still fail.
             const path="Art.openspine-hot.json";const marker=Sys.FsReadByteBuf(path).AsString();
             const digest=Sha(patch.Data);
+            // Structurally valid re-paints still require the new digest,
+            // including a retry with exactly the same rejected receipt.
+            const saved=w.Last.Slice(0,w.Last.Len());const current=w.Pages[0].Hash;
+            const wrong=marker.Replace(digest,Sha(second));Assert(wrong!=marker);
+            Overwrite(path,wrong.AsBytes());
+            for attempt in 0..2{
+                Assert(!w.Poll()&&w.Error.Contains("PNG"));AssertEq(w.Generation,i);
+                AssertEq(w.Last,saved);AssertEq(w.Pages[0].Hash,current);
+            }
             for bad in [marker.Replace(digest,digest.ToUpper()),marker.Replace("Art.SPX","Foo.SPX"),
                 marker.Replace("\"pageSha256\":[","\"pageSha256\":]")]{
                 Assert(bad!=marker);Overwrite(path,bad.AsBytes());
@@ -186,8 +195,13 @@ fn CheckUpdates(base:string,second:bytes){
             Overwrite(path,marker.AsBytes());
         }
         Assert(w.Poll());AssertEq(w.PageDecodes,1);AssertEq(w.Pages[0].Pixels,pixels);
+        AssertEq(w.Pages[0].Hash,Sha(patch.Data));
     }
-    w.Close();Io.Println("BlackEngine sparse RGBA, rejected updates, peer handoff and distinct small images passed");
+    const stats=Watcher.NewStats();stats.Capture(w);AssertEq(stats.DecodedBytes,64*32*4);
+    const snapshot=w.Metrics();
+    w.Close();stats.Capture(w);AssertEq(stats.DecodedBytes,0);AssertEq(stats.AtlasPages,0);
+    AssertEq(snapshot.DecodedBytes,64*32*4);
+    Io.Println("BlackEngine sparse RGBA, rejected updates, peer handoff and distinct small images passed");
 }
 
 // A-B-A forces two switches without packing. Each texel carries its own

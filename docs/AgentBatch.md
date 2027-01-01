@@ -144,6 +144,18 @@ whole project after each change when the batch fits the limits below.
 - Create or update clips with `add-clip` and `set-clip`.
 - Edit keys and interpolation with `set-key`, `set-step`, `move-key`,
   `remove-key`, `set-curve` and `remove-curve`.
+- Update geometry and bindings with `set-vertex`, `append-vertex`,
+  `remove-vertex`, `set-triangle`, `remove-triangle`, `set-vertex-weights`
+  and `paint-weights`. A `rename-mesh` inside this run preserves the
+  candidate. Use the stable mesh ID and the latest vertex indices.
+
+For a brush stroke, group the changed vertices into a single `samples`
+array. The next stroke uses the resulting integer weights. A bone edit
+before a weight change updates the setup pose used for inverse binding.
+Deleting a vertex compacts higher vertex indices and their triangle
+references. A later request must use that new order. See the
+[mixed mesh tests](../tests/BatchMesh.test.wang) for checked examples,
+including a failed intermediate edit followed by an attempted repair.
 
 The planner edits its private
 candidate and checks each step. A later edit cannot repair an invalid
@@ -161,11 +173,39 @@ curved keys only after resolving incompatible curves. An invalid intermediate
 edit keeps the original error and operation index and discards the candidate.
 
 For each remaining operation the planner reserves 256 bytes and two lines,
-enough for a bone and its GUID. It also allows two bytes per key if the
-first step or curve upgrades the SPX record layout. Near byte or line
-limits it keeps full per-operation SPX round trips. Other operations break
-the run and trigger a fresh budget check before the next eligible edit.
+enough for a bone and its GUID or a four-influence vertex. It also allows
+two bytes per key if the first step or curve upgrades the SPX record layout.
+Brush strokes may modify many existing rows. The planner allows up to four
+46-byte influence fields on each of 1,024 vertices for the entire run.
+These are upper bounds on encoded size, with no advance memory allocation.
+When space is tight, the affected steps retain their full per-operation
+SPX round trips. Other operations break the run and trigger a fresh budget
+check before the next eligible edit.
 Every accepted plan passes final encoding, decoding and review digest checks.
+
+### Mesh edit measurements
+
+[BatchTimingProbe](../tests/BatchTimingProbe.wang) includes two synthetic
+259-key rigs. Each plan contains 16 groups of four edits. In `mesh`, a
+group moves one vertex, replaces its bindings, paints two vertices and
+edits a wing key. In `topology`, a group appends a vertex and triangle,
+removes the previous triangle and deletes the freed vertex.
+
+| Probe | SPX bytes | Plan at `5d2757f` | Current plan | Previous peak RSS | Current peak RSS |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `mesh` | 21,653 | 332.48 ms | 7.62 ms | 354.32 MB | 13.17 MB |
+| `topology` | 20,136 | 342.33 ms | 7.92 ms | 368.28 MB | 11.63 MB |
+
+Medians use five runs per version with alternating execution order on
+macOS ARM64, Wang `cb2f14a7`, `CWANG=0` and `PATH=/nonexistent` for
+the native probes. Other development tasks were active. Only `Batch.Plan`
+is timed. Peak RSS includes startup and fixture creation. Each run matched
+the original plan SHA-256 pinned in the probe. Publication, undo and
+editor refresh are outside the timed interval.
+
+On the final compiler [Wang `2f022681`](AgentGuide.md#工具链和锁), both probes
+matched their pinned plan digests again. The CLI transaction check also
+covered stale plans, concurrent publication and rollback.
 
 ### Mixed edit measurements
 
@@ -230,7 +270,7 @@ mkdir -p build
 work=$(mktemp -d "$PWD/build/key-plan.XXXXXXXX")
 trap 'rm -r -- "$work"' EXIT
 wang build tests/BatchTimingProbe.wang -o "$work/probe"
-for mode in setup author world keys dense retime; do
+for mode in mesh topology setup author world keys dense retime; do
     PATH=/nonexistent /usr/bin/time -l "$work/probe/openspine" "$mode"
 done
 ```

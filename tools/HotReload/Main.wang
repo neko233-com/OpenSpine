@@ -1,32 +1,93 @@
 import "./Args.wang" as Args;
 import "./Watcher.wang" as Watcher;
 import OperatingSystem;
+
+// Keep one report per subscription. Escape free-form strings through
+// Wang's JSON writer. Only validated lowercase hashes and scalar values
+// enter the output directly. Publish a complete sorted record in one call.
+class Report {
+    Stem:string;Format:string;Stats:Watcher.PoseStats;
+    // Match Json.FromF64 for an invalid pose. NaN and both infinities
+    // must serialize as null, never as bare tokens in a JSON record.
+    fn Finite(value:float64)->bool{return value-value==0.0;}
+    fn Write(w:Watcher.Watch,trace:bool,started:int64,changed:bool){
+        // Time.NowUs has a per-process origin. Include the first pose
+        // but exclude diagnostics and the optional marker age recheck.
+        var sampled:int64=0;var age:int64= -1;
+        if(trace){
+            sampled=Time.NowUs();
+            if(changed&&w.Error==""){age=w.MarkerAgeMs();}
+        }
+        const live=w.Current.Len()>0;var vertex=false;
+        const stats=self.Stats;
+        var line=r#"{"#;
+        if(live){
+            stats.Capture(w);
+            const actor=w.Current[0];
+            vertex=actor.count>0&&actor.surfaces.Get(0).xyuv.Len()>=6;
+            line+=r#""assetSha256":""#+w.AssetHash+r#"","atlasPages":"#+ToString(stats.AtlasPages);
+            line+=r#","atlasSha256":""#+w.AtlasHash+r#"","cachedDecodes":"#+ToString(w.CachedDecodes);
+            line+=r#","decodedBytes":"#+ToString(stats.DecodedBytes)+",";
+        }
+        if(trace){line+=r#""decodedRows":"#+ToString(w.DecodedRows)+",";}
+        if(live){line+=r#""drawRuns":"#+ToString(stats.DrawRuns)+",";}
+        if(w.Error==""){line+=r#""error":"""#;}
+        else{line+=r#""error":"#+Json.Stringify(Json.FromString(w.Error));}
+        if(vertex){
+            const points=w.Current[0].surfaces.Get(0).xyuv;
+            const u=points.Get(2);const v=points.Get(3);
+            line+=r#","firstU":"#;
+            if(self.Finite(u)){line+=ToString(u);}else{line+="null";}
+            line+=r#","firstV":"#;
+            if(self.Finite(v)){line+=ToString(v);}else{line+="null";}
+        }
+        line+=r#","format":"#+self.Format+r#","generation":"#+ToString(w.Generation);
+        if(age>=0){line+=r#","markerAgeMs":"#+ToString(age);}
+        if(live){
+            line+=r#","pageDecodes":"#+ToString(w.PageDecodes)+r#","pageSha256":["#;
+            for j in 0..w.Pages.Len(){
+                if(j>0){line+=",";}
+                line+="\""+w.Pages[j].Hash+"\"";
+            }
+            line+="]";
+        }
+        if(trace){line+=r#","pollUs":"#+ToString(sampled-started);}
+        if(live){
+            line+=r#","regions":"#+ToString(stats.Regions);
+            line+=r#","reusedDecodes":"#+ToString(w.ReusedDecodes);
+        }
+        if(trace){line+=r#","reusedRows":"#+ToString(w.ReusedRows);}
+        line+=r#","sourceSha256":""#+w.SourceHash+r#"","stem":"#+self.Stem;
+        if(live){
+            line+=r#","surfaces":"#+ToString(stats.Surfaces);
+            line+=r#","textureSwitches":"#+ToString(stats.TextureSwitches);
+            line+=r#","texturesOnly":"#+ToString(w.TexturesOnly);
+            const time=w.Current[0].time;
+            line+=r#","time":"#;
+            if(self.Finite(time)){line+=ToString(time);}else{line+="null";}
+        }
+        if(trace){line+=r#","timeUs":"#+ToString(sampled);}
+        if(live){line+=r#","triangles":"#+ToString(w.Current[0].triangles);}
+        if(vertex){
+            const points=w.Current[0].surfaces.Get(0).xyuv;
+            const x=points.Get(4);const y=points.Get(5);
+            line+=r#","vertex1X":"#;
+            if(self.Finite(x)){line+=ToString(x);}else{line+="null";}
+            line+=r#","vertex1Y":"#;
+            if(self.Finite(y)){line+=ToString(y);}else{line+="null";}
+        }
+        line+="}";
+        Io.Println(line);
+    }
+}
 fn main(){
     const request=Args.Parse();const rounds=request.Rounds;const watches=request.Watches;
     const trace=OperatingSystem.env("OPENSPINE_PACK_TRACE")=="1";
-    // A fixed entry per subscription. The configured stem, format and
-    // trace mode are immutable. Dynamic keys are refreshed on each report.
-    var reports:[json]=[];
+    var reports:[Report]=[];
     for i in 0..watches.Len(){
-        const report=Json.Object();
-        Json.Put(report,"stem",Json.FromString(watches[i].Stem));
-        Json.Put(report,"format",Json.FromString(watches[i].Format));
-        reports.Push(report);
+        reports.Push(new Report{Stem:Json.Stringify(Json.FromString(watches[i].Stem)),
+            Format:Json.Stringify(Json.FromString(watches[i].Format)),Stats:Watcher.NewStats()});
     }
-    // Keep one immutable key set for the full relay lifetime. Reuse
-    // the existing page array until the committed page count changes.
-    var counts:[int32]=[];var pagePaths:[string]=[];
-    for i in 0..watches.Len(){counts.Push(-1);}
-    for i in 0..32{pagePaths.Push("pageSha256["+ToString(i)+"]");}
-    const kTimeUs="timeUs";const kDecodedRows="decodedRows";const kReusedRows="reusedRows";
-    const kPollUs="pollUs";const kMarkerAgeMs="markerAgeMs";const kGeneration="generation";
-    const kSourceSha256="sourceSha256";const kError="error";const kTriangles="triangles";const kTime="time";
-    const kAssetSha256="assetSha256";const kAtlasSha256="atlasSha256";const kAtlasPages="atlasPages";
-    const kRegions="regions";const kDecodedBytes="decodedBytes";const kSurfaces="surfaces";
-    const kTextureSwitches="textureSwitches";const kDrawRuns="drawRuns";const kPageDecodes="pageDecodes";
-    const kReusedDecodes="reusedDecodes";const kCachedDecodes="cachedDecodes";const kPageSha256="pageSha256";
-    const kTexturesOnly="texturesOnly";const kFirstU="firstU";const kFirstV="firstV";const kVertex1X="vertex1X";
-    const kVertex1Y="vertex1Y";
     var ok=true;
     for poll in 0..rounds{
         ok=true;
@@ -37,57 +98,7 @@ fn main(){
             if(w.Current.Len()>0&&!w.Tick(6)){w.Error="pose failed";}
             if(w.Error!=""){ok=false;}
             if(changed||prev!=w.Error||poll==rounds-1){
-                const report=reports[i];
-                // Time.NowUs has a per-process origin. Keep the read and
-                // first pose interval separate from the producer's clock.
-                if(trace){
-                    const sampled=Time.NowUs();
-                    Json.Put(report,kTimeUs,Json.FromI64(sampled));
-                    Json.Put(report,kDecodedRows,Json.FromI64(w.DecodedRows));
-                    Json.Put(report,kReusedRows,Json.FromI64(w.ReusedRows));
-                    Json.Put(report,kPollUs,Json.FromI64(sampled-started));
-                    var age:int64= -1;
-                    if(changed&&w.Error==""){age=w.MarkerAgeMs();}
-                    if(age>=0){Json.Put(report,kMarkerAgeMs,Json.FromI64(age));}
-                    else{Json.Remove(report,kMarkerAgeMs);}
-                }
-                Json.Put(report,kGeneration,Json.FromI64(w.Generation));
-                Json.Put(report,kSourceSha256,Json.FromString(w.SourceHash));Json.Put(report,kError,Json.FromString(w.Error));
-                if(w.Current.Len()>0){
-                    const actor=w.Current[0];Json.Put(report,kTriangles,Json.FromI64(actor.triangles));
-                    Json.Put(report,kTime,Json.FromF64(actor.time));
-                    Json.Put(report,kAssetSha256,Json.FromString(w.AssetHash));
-                    Json.Put(report,kAtlasSha256,Json.FromString(w.AtlasHash));
-                    const stats=w.Metrics();
-                    Json.Put(report,kAtlasPages,Json.FromI64(stats.AtlasPages));
-                    Json.Put(report,kRegions,Json.FromI64(stats.Regions));
-                    Json.Put(report,kDecodedBytes,Json.FromI64(stats.DecodedBytes));
-                    Json.Put(report,kSurfaces,Json.FromI64(stats.Surfaces));
-                    Json.Put(report,kTextureSwitches,Json.FromI64(stats.TextureSwitches));
-                    Json.Put(report,kDrawRuns,Json.FromI64(stats.DrawRuns));
-                    Json.Put(report,kPageDecodes,Json.FromI64(w.PageDecodes));
-                    Json.Put(report,kReusedDecodes,Json.FromI64(w.ReusedDecodes));
-                    Json.Put(report,kCachedDecodes,Json.FromI64(w.CachedDecodes));
-                    if(counts[i]!=w.Pages.Len()){
-                        const digestList=Json.Array();
-                        for j in 0..w.Pages.Len(){Json.Push(digestList,Json.FromString(w.Pages[j].Hash));}
-                        Json.Put(report,kPageSha256,digestList);counts[i]=w.Pages.Len();
-                    }else{
-                        for j in 0..w.Pages.Len(){Json.Set(report,pagePaths[j],Json.FromString(w.Pages[j].Hash));}
-                    }
-                    Json.Put(report,kTexturesOnly,Json.FromBool(w.TexturesOnly));
-                    if(actor.count>0&&actor.surfaces.Get(0).xyuv.Len()>=6){
-                        const xyuv=actor.surfaces.Get(0).xyuv;
-                        Json.Put(report,kFirstU,Json.FromF64(xyuv.Get(2)));
-                        Json.Put(report,kFirstV,Json.FromF64(xyuv.Get(3)));
-                        Json.Put(report,kVertex1X,Json.FromF64(xyuv.Get(4)));
-                        Json.Put(report,kVertex1Y,Json.FromF64(xyuv.Get(5)));
-                    }else{
-                        Json.Remove(report,kFirstU);Json.Remove(report,kFirstV);
-                        Json.Remove(report,kVertex1X);Json.Remove(report,kVertex1Y);
-                    }
-                }
-                Io.Println(Json.Stringify(report));
+                reports[i].Write(w,trace,started,changed);
             }
         }
         if(poll+1<rounds){Time.SleepMs(100);}

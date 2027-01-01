@@ -136,9 +136,10 @@ pub fn Release(handle:int64)->bool{
 }
 
 pub class Watch {
+    private Quiet:string;
     Path:string;LastStamp:string;LastInput:string;NextAudit:int64;LastError:string;
     Background:bool;Trace:bool;
-    private Bound:string;private QuotedPath:string;private SettingsPath:string;private SessionPath:string;private LinkPath:string;
+    private Parents:Config.ParentChecks;private Bound:string;private QuotedPath:string;private SettingsPath:string;private SessionPath:string;private LinkPath:string;private PreviewPath:string;
     private Known:[Config.Config];private Revision:string;private Fingerprint:string;private Disk:string;private DiskHash:string;
     fn RefreshSettings(path:string,reviewed:string){
         if(reviewed!=""&&self.Revision==reviewed&&self.Known.Len()>0&&
@@ -150,7 +151,7 @@ pub class Watch {
     }
     Inputs:Art.Inputs;Layers:PSD.Monitor;Suspended:string;Cache:Publish.Cache;
     fn Notice(error:string,report:string)->string{
-        if(error!=""&&self.LastError==error){return "";}
+        if(error!=""&&self.LastError==error){return self.Quiet;}
         if(self.LastError!=error){self.LastError=error.AsBytes().AsString();}
         if(error==""&&self.Layers.Text==""&&report!=""){
             // Envelope the canonical JSON from our own publisher directly.
@@ -189,7 +190,7 @@ pub class Watch {
             }
             self.Bound=path.AsBytes().AsString();self.QuotedPath=Json.Stringify(Json.FromString(path));
             self.SettingsPath=path+".export.json";
-            self.SessionPath=path+".session";self.LinkPath=path+".psd.json";
+            self.SessionPath=path+".session";self.LinkPath=path+".psd.json";self.PreviewPath=path+".preview.lock";
         }
         const cfg=self.SettingsPath;
         // Only a previously authorized disk publication with identical
@@ -207,14 +208,14 @@ pub class Watch {
                 const issue=self.Inputs.ScanUsing(now,self.Cache.Pages.Files);
                 if(issue==""){
                     const unchanged=!self.Inputs.Changed&&self.Inputs.Invalidated.Len()==0;
-                    if(unchanged&&now<self.NextAudit){return "";}
+                    if(unchanged&&now<self.NextAudit){return self.Quiet;}
                     // Revalidate after the scan. Publication still checks
                     // every source and policy again before each commit.
-                    if(Config.ParentsPresent(path)&&Config.FileState(path)==1&&Config.FileState(cfg)==1&&
+                    if(self.Parents.Present(path)&&Config.FileState(path)==1&&Config.FileState(cfg)==1&&
                        Config.FileState(self.LinkPath)==0&&Config.FileState(self.SessionPath)==0&&
                        self.Cache.SameDiskInputs(path,cfg,self.DiskHash,self.Revision)){
                         self.NextAudit=now+1000000;
-                        if(unchanged){return "";}
+                        if(unchanged){return self.Quiet;}
                         return self.PublishFrame(mode,false,self.Disk,self.DiskHash+self.Fingerprint,self.Revision);
                     }
                 }
@@ -240,7 +241,7 @@ pub class Watch {
         if(stamp==self.LastStamp&&now<self.NextAudit){
             const issue=self.Inputs.ScanUsing(now,self.Cache.Pages.Files);
             if(issue!=""){return self.Notice(issue,"");}
-            if(!self.Inputs.Changed){return "";}
+            if(!self.Inputs.Changed){return self.Quiet;}
             scanned=true;
         }
         self.LastStamp=stamp;self.NextAudit=now+1000000;
@@ -259,7 +260,7 @@ pub class Watch {
         const structural=self.Layers.Rig!=""||(self.Layers.Text!=""&&Json.AsBool(Json.Get(Json.Parse(self.Layers.Text),"rigChanged")));
         if(!Enabled(c)||(mode!="disk"&&!c.Assets&&!structural&&!forced)){
             self.Inputs.Reset();self.Suspended="";self.Cache.Reset();
-            if(self.LastInput=="disabled"&&self.LastError==""&&self.Layers.Text==""){return "";}
+            if(self.LastInput=="disabled"&&self.LastError==""&&self.Layers.Text==""){return self.Quiet;}
             self.LastInput="disabled";return self.Notice("",Idle("disabled").Text);
         }
         var text=snapshot;
@@ -294,10 +295,10 @@ pub class Watch {
         // must not publish an older skeleton when the next input is a PNG.
         if(mode!="live"&&FileSystem.exists(self.SessionPath)){
             self.Inputs.Reset();
-            if(self.Suspended==revision&&self.LastError==""){return "";}
+            if(self.Suspended==revision&&self.LastError==""){return self.Quiet;}
             self.Suspended=revision;return self.Notice("",Idle("live").Text);
         }
-        if(!memory&&self.Suspended==revision){return "";}
+        if(!memory&&self.Suspended==revision){return self.Quiet;}
         self.Suspended="";
         if(c.Assets){
             if(self.Inputs.Source!=source||self.Inputs.Pack!=c.Pack){
@@ -316,10 +317,10 @@ pub class Watch {
         const key=revision+self.Inputs.Key;
         if(self.LastInput==key&&self.LastError==""){
             if(self.Layers.Text!=""){return self.Notice("",Idle("unchanged").Text);}
-            return "";
+            return self.Quiet;
         }
         var handle:int64= -1;
-        if(!memory&&mode!="save"&&FileSystem.exists(path+".preview.lock")){
+        if(!memory&&mode!="save"&&Config.FileState(self.PreviewPath)!=0){
             handle=Lease(path);
             if(handle<0){self.LastInput=key;return self.Notice("",Idle("preview").Text);}
         }
@@ -338,40 +339,46 @@ pub class Watch {
     }
 }
 pub fn NewWatch(path:string)->Watch{
-    return new Watch{Bound:"",QuotedPath:"",SettingsPath:"",SessionPath:"",LinkPath:"",Disk:"",DiskHash:"",Known:[],Revision:"",Fingerprint:"",Background:false,Trace:false,Path:path.AsBytes().AsString(),LastStamp:"",LastInput:"",NextAudit:0,LastError:"",Inputs:Art.Create(),Layers:PSD.Create(),Suspended:"",Cache:Publish.NewCache(true)};
+    return new Watch{Quiet:"",PreviewPath:"",Parents:Config.NewParents(),Bound:"",QuotedPath:"",SettingsPath:"",SessionPath:"",LinkPath:"",Disk:"",DiskHash:"",Known:[],Revision:"",Fingerprint:"",Background:false,Trace:false,Path:path.AsBytes().AsString(),LastStamp:"",LastInput:"",NextAudit:0,LastError:"",Inputs:Art.Create(),Layers:PSD.Create(),Suspended:"",Cache:Publish.NewCache(true)};
 }
 
-// One watch per native task. Only immutable snapshots, scalar fields and
-// channels cross tasks. An inbox carries one header and at most one SPX.
-fn RunWorker(inbox:Channel<string>,outbox:Channel<string>,cancel:Channel<int>,gate:int64){
-    Managed.Attach(gate);const path=inbox.Receive();
+// One outstanding request per worker. An action follows its input strings,
+// a receipt follows its result string, so neither side can read its own
+// payload. Disk polls with no changes cross only the two scalar channels.
+// The gate and path are consumed before reading the first action.
+// Actions: 0 quit, 1 disk, 2 metered disk, 3 retire a budgeted worker's
+// buffers, 4 editor header and optional SPX. Stop fits even with a pending
+// gate and request. A cycle sends cost first, then the same receipt as disk.
+// Close can join without draining either of those two receipt slots.
+fn RunWorker(texts:Channel<string>,receipts:Channel<int64>,cancel:Channel<int>,actions:Channel<int64>){
+    Managed.Attach(actions.Receive());const path=texts.Receive();
     const watch=NewWatch(path);watch.Background=true;watch.Cache.Cancel=cancel;
-    var reported:int64= -1;const disk="disk";const empty="";
+    const disk="disk";const empty="";
     watch.Trace=OperatingSystem.env("OPENSPINE_PACK_TRACE")=="1";
     while(true){
-        const action=inbox.Receive();if(action=="quit"){return;}
-        if(action=="drop"){reported= -1;watch.Cache.Reset();outbox.Send(r#"{}"#);continue;}
-        if(action=="disk"||action=="cycle"){
+        const action=actions.Receive();if(action==0){return;}
+        if(action==3){watch.Cache.Reset();texts.Send(r#"{}"#);receipts.Send(0);continue;}
+        if(action==1||action==2){
             const line=watch.PollBound(Time.NowUs(),disk,empty,empty,disk);
-            var cost="";
-            if(action=="cycle"){
+            if(action==2){
                 // Charge inspections even on failures or unchanged results.
                 var n:int64=65536+8192*watch.Inputs.Pages.Len();
                 if(watch.LastError!=""){n+=16777216;}
                 else if(line!=""){n+=watch.Cache.Cost;}
-                cost=ToString(n)+"|";
+                receipts.Send(n);
             }
             const memory=watch.Cache.Memory();
-            if(action=="disk"&&line==""&&memory==reported){outbox.Send(empty);continue;}
-            reported=memory;outbox.Send(cost+ToString(memory)+"|"+line);continue;
+            // Zero memory is valid. Reserve negative receipts for idle.
+            if(line==""){receipts.Send(-1-memory);}
+            else{texts.Send(line);receipts.Send(memory);}
+            continue;
         }
-        reported= -1;
-        const header=Json.Parse(action);
+        const header=Json.Parse(texts.Receive());
         const mode=Json.AsString(Json.Get(header,"mode"));
         const identity=Json.AsString(Json.Get(header,"id"));
         const revision=Json.AsString(Json.Get(header,"revision"));
         var text="";
-        if(mode=="preview"||mode=="draft"){text=inbox.Receive();}
+        if(mode=="preview"||mode=="draft"){text=texts.Receive();}
         const line=watch.PollBound(Time.NowUs(),mode,text,identity,revision);
         const msg=Json.Object();
         Json.Set(msg,"bytes",Json.FromI64(watch.Cache.Memory()));
@@ -385,43 +392,57 @@ fn RunWorker(inbox:Channel<string>,outbox:Channel<string>,cancel:Channel<int>,ga
             Json.Set(msg,"files",files);Json.Set(msg,"rig",Json.FromString(watch.Layers.Rig));
             Json.Set(msg,"error",Json.FromString(watch.LastError));
         }
-        outbox.Send(Json.Stringify(msg));
+        texts.Send(Json.Stringify(msg));receipts.Send(0);
     }
 }
 pub class Worker {
-    private Inbox:Channel<string>;private Outbox:Channel<string>;private Cancel:Channel<int>;private Handle:Task;
+    private Actions:Channel<int64>;private Texts:Channel<string>;private Receipts:Channel<int64>;private Quiet:string;private Cancel:Channel<int>;private Handle:Task;
     Busy:bool;Closed:bool;Mode:string;Due:int64;Used:int64;Memory:int64;Charge:int64;Warmed:bool;
     pub fn Request(mode:string,text:string,identity:string,revision:string)->bool{
         if(self.Busy||self.Closed||self.Handle.IsDone()){return false;}
         if(self.Cancel.Len()>0){self.Cancel.Receive();}
-        if(mode=="disk"||mode=="cycle"||mode=="drop"){self.Inbox.Send(mode);}
+        if(mode=="disk"){self.Actions.Send(1);}
+        else if(mode=="cycle"){self.Actions.Send(2);}
+        else if(mode=="drop"){self.Actions.Send(3);}
         else{
             const h=Json.Object();Json.Set(h,"mode",Json.FromString(mode));
             Json.Set(h,"id",Json.FromString(identity));Json.Set(h,"revision",Json.FromString(revision));
-            self.Inbox.Send(Json.Stringify(h));
-            if(mode=="preview"||mode=="draft"){self.Inbox.Send(text);}
+            self.Texts.Send(Json.Stringify(h));
+            if(mode=="preview"||mode=="draft"){self.Texts.Send(text);}
+            self.Actions.Send(4);
         }
         if(self.Mode!=mode){self.Mode=mode.AsBytes().AsString();}
         self.Busy=true;return true;
     }
+    fn PollDisk(cycle:bool)->bool{
+        if(self.Busy||self.Closed||self.Handle.IsDone()){return false;}
+        if(self.Cancel.Len()>0){self.Cancel.Receive();}
+        if(cycle){if(self.Mode!="cycle"){self.Mode="cycle";}}
+        else if(self.Mode!="disk"){self.Mode="disk";}
+        if(cycle){self.Actions.Send(2);}else{self.Actions.Send(1);}
+        self.Busy=true;return true;
+    }
     pub fn Revoke(){if(self.Busy&&!self.Closed){self.Cancel.TrySend(1);}}
     pub fn Failed()->bool{return !self.Closed&&self.Handle.IsDone();}
+    fn Ready()->bool{
+        if(self.Closed||!self.Busy){return false;}
+        if(self.Mode=="cycle"){return self.Receipts.Len()==2;}
+        return self.Receipts.Len()>0;
+    }
     pub fn Take()->string{
-        if(self.Closed||!self.Busy||self.Outbox.Len()==0){return "";}
+        if(!self.Ready()){return self.Quiet;}
         self.Busy=false;
-        var raw=self.Outbox.Receive();
-        if(self.Mode=="disk"&&raw==""){return "";}
         if(self.Mode=="cycle"){
-            const sep=raw.IndexOf("|");
-            // Each fresh task first inspects the current generation. Do
-            // not rotate immediately just for opening an existing large page.
-            if(self.Warmed){self.Charge=Json.AsI64(Json.Parse(raw.Substr(0,sep)));}
-            self.Warmed=true;raw=raw.Substr(sep+1,raw.Len());
+            const cost=self.Receipts.Receive();
+            if(self.Warmed){self.Charge=cost;}
+            self.Warmed=true;
         }
+        const receipt=self.Receipts.Receive();
+        if(receipt<0){self.Memory= -1-receipt;return self.Quiet;}
+        const raw=self.Texts.Receive();
         if(self.Mode=="disk"||self.Mode=="cycle"){
-            const at=raw.IndexOf("|");self.Memory=Json.AsI64(Json.Parse(raw.Substr(0,at)));
-            if(at+1==raw.Len()){return "";}
-            self.Used=Time.NowUs();return raw.Substr(at+1,raw.Len());
+            self.Memory=receipt;self.Used=Time.NowUs();
+            return raw;
         }
         const msg=Json.Parse(raw);
         self.Memory=Json.AsI64(Json.Get(msg,"bytes"));
@@ -430,30 +451,39 @@ pub class Worker {
     }
     pub fn Close()->bool{
         if(self.Closed){return true;}
-        self.Closed=true;self.Inbox.Send("quit");
-        const ok=self.Handle.Join();self.Inbox.Close();self.Outbox.Close();self.Cancel.Close();
+        self.Closed=true;self.Actions.Send(0);
+        const ok=self.Handle.Join();self.Texts.Close();self.Receipts.Close();self.Cancel.Close();self.Actions.Close();
         self.Busy=false;return ok;
     }
 }
 pub fn Start(path:string)->Worker{
-    const inbox:Channel<string> = Channel.Create(4);inbox.Send(path);
-    const outbox:Channel<string> = Channel.Create(1);
+    const texts:Channel<string> = Channel.Create(4);texts.Send(path);
+    const receipts:Channel<int64> = Channel.Create(2);
     const cancel:Channel<int> = Channel.Create(1);
-    const gate=Managed.Gate();
-    const work=Task.Launch(RunWorker,inbox,outbox,cancel,gate);
-    return new Worker{Inbox:inbox,Outbox:outbox,Cancel:cancel,Handle:work,Busy:false,Closed:false,
+    const actions:Channel<int64> = Channel.Create(4);actions.Send(Managed.Gate());
+    const work=Task.Launch(RunWorker,texts,receipts,cancel,actions);
+    return new Worker{Actions:actions,Texts:texts,Receipts:receipts,Quiet:"",Cancel:cancel,Handle:work,Busy:false,Closed:false,
         Mode:"",Due:0,Used:0,Memory:0,Charge:0,Warmed:false};
 }
 
 // Bound simultaneous publication separately from retained idle caches.
 pub class Pool {
     Items:[Worker];Next:int32;Limit:int64;Spent:int64;Drained:bool;
-    pub fn Pump(now:int64,interval:int32)->string{
+    pub fn Pump(now:int64,interval:int32)->string{return self.Problem(self.Step(now,interval));}
+    fn Problem(code:int32)->string{
+        if(code==1){return "background export worker stopped";}
+        if(code==2){return "cannot trim atlas cache";}
+        if(code==3){return "cannot queue export poll";}
+        return "";
+    }
+    // Idle scheduler ticks carry a scalar status, allocating diagnostics
+    // only for an actual failure.
+    fn Step(now:int64,interval:int32)->int32{
         var active=0;var retained:int64=0;
         for i in 0..self.Items.Len(){
             const item=self.Items[i];
-            if(item.Failed()){return "background export worker stopped";}
-            if(item.Busy){
+            if(item.Failed()){return 1;}
+            if(item.Ready()){
                 const done=item.Take();
                 if(done!=""&&(item.Mode=="disk"||item.Mode=="cycle")){Io.Println(done);}
             }
@@ -464,7 +494,7 @@ pub class Pool {
         if(self.Limit>0&&self.Spent>=self.Limit){
             // No new requests. A publication in flight must finish its
             // own readback, marker and rollback before the parent rotates.
-            self.Drained=active==0;return "";
+            self.Drained=active==0;return 0;
         }
         while(retained>402653184){
             var index:int32= -1;
@@ -472,18 +502,17 @@ pub class Pool {
                 const item=self.Items[i];
                 if(!item.Busy&&item.Memory>0&&(index<0||item.Used<self.Items[index].Used)){index=i;}
             }
-            if(index<0||!self.Items[index].Request("drop","","","")){return "cannot trim atlas cache";}
+            if(index<0||!self.Items[index].Request("drop","","","")){return 2;}
             retained-=self.Items[index].Memory;
         }
         for i in 0..self.Items.Len(){
             if(active>=3){break;}
             const item=self.Items[self.Next];self.Next=(self.Next+1)%self.Items.Len();
             if(item.Busy||now<item.Due){continue;}
-            var mode="disk";if(self.Limit>0){mode="cycle";}
-            if(!item.Request(mode,"","","disk")){return "cannot queue export poll";}
+            if(!item.PollDisk(self.Limit>0)){return 3;}
             item.Due=now+(interval as int64)*1000;active+=1;
         }
-        return "";
+        return 0;
     }
     // Active jobs need prompt collection. When every worker is idle,
     // wait for the earliest deadline instead of spinning at 125 Hz.
@@ -516,8 +545,8 @@ pub fn WatchWindow(paths:[string],interval:int32,mib:int32)->string{
     const pool=new Pool{Items:[],Next:0,Limit:(mib as int64)*1048576,Spent:0,Drained:false};
     for i in 0..names.Len(){pool.Items.Push(Start(names[i]));}
     while(true){
-        const problem=pool.Pump(Time.NowUs(),interval);
-        if(problem!=""){pool.Close();return problem;}
+        const problem=pool.Step(Time.NowUs(),interval);
+        if(problem!=0){pool.Close();return pool.Problem(problem);}
         if(pool.Drained){
             if(!pool.Close()){return "background export shutdown failed";}
             return "";

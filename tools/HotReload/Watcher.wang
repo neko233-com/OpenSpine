@@ -93,13 +93,17 @@ class Receipt {
             }
         }
         while(pos<raw.Len()){if(raw[pos]!=self.Data[pos]){return false;}pos+=1;}
-        for i in 0..self.Pages.Len(){
-            const at=self.Offset+i*67;
-            var changed=false;
-            for k in at..at+64{if(raw[k]!=self.Data[k]){changed=true;break;}}
-            if(changed){self.Pages[i]=raw.Slice(at,at+64).AsString();}
-        }
         return Binary.copy(self.Data,0,raw,0,raw.Len());
+    }
+    // After Repaint, Pages still describes the previous completed read.
+    // Always check the new wire bytes, even when retrying a rejected read.
+    // If no safe offset was found Load always reparses a changed marker.
+    fn Matches(i:int32,hash:string)->bool{
+        if(hash.Len()!=64){return false;}
+        if(self.Offset<0){return self.Pages[i]==hash;}
+        const digest=hash.AsBytes();const at=self.Offset+67*i;
+        for k in 0..64{if(digest[k]!=self.Data[at+k]){return false;}}
+        return true;
     }
     // Cache only validated, immutable scalars. A repaint cannot alter them
     // because Repaint compares every byte outside the page digest bodies.
@@ -146,7 +150,7 @@ class Revision {
         const digest=Digest(raw);if(digest.Len()!=64||(wanted!=""&&digest!=wanted)){return false;}
         self.Hash=digest;self.Raw=raw;return true;
     }
-    fn Load(path:string,hash:string,limit:int64,compare:PageFile.Compare)->bool{
+    fn Load(path:string,receipt:Receipt,i:int32,limit:int64,compare:PageFile.Compare)->bool{
         const n=RegularSize(path);
         if(n<57||n>limit||n>33554432){return false;}
         const size=n as int32;
@@ -162,8 +166,9 @@ class Revision {
         }
         // No previous digest may describe a partially overwritten spare.
         const previous=self.Used;self.Used=0;
-        if(!compare.Refill(path,self.Raw,previous,size,hash)){self.Hash="";return false;}
-        self.Used=size;self.Hash=hash.Substr(0,hash.Len());return true;
+        const digest=compare.RefillDigest(path,self.Raw,previous,size);
+        if(!receipt.Matches(i,digest)){self.Hash="";return false;}
+        self.Used=size;self.Hash=digest;return true;
     }
     fn Trim(left:int64)->int64{
         if(self.Raw.Len()>left){self.Raw=b"";self.Small=b"";self.Hash="";self.Used=0;self.Ready=false;}
@@ -187,12 +192,12 @@ class Tiles {
 class Reader {
     A:Revision;B:Revision;First:bool;Rows:Image.PngAtlasReader;Sibling:bool;
     Mask:bytes;Published:bool;Path:string;Name:string;
-    fn Load(hash:string,remaining:int64,compare:PageFile.Compare)->bool{
-        if(self.A.Used>0&&self.A.Hash==hash){self.First=true;}
-        else if(self.B.Used>0&&self.B.Hash==hash){self.First=false;}
+    fn Load(receipt:Receipt,i:int32,remaining:int64,compare:PageFile.Compare)->bool{
+        if(self.A.Used>0&&receipt.Matches(i,self.A.Hash)){self.First=true;}
+        else if(self.B.Used>0&&receipt.Matches(i,self.B.Hash)){self.First=false;}
         else{
             var spare=self.A;if(self.First){spare=self.B;}
-            if(!spare.Load(self.Path,hash,remaining,compare)){return false;}
+            if(!spare.Load(self.Path,receipt,i,remaining,compare)){return false;}
             self.First=!self.First;return true;
         }
         var hit=self.A;if(!self.First){hit=self.B;}
@@ -235,6 +240,25 @@ pub class Page {
 pub class PoseStats {
     AtlasPages:int32;Regions:int32;DecodedBytes:int64;
     Surfaces:int32;TextureSwitches:int32;DrawRuns:int32;
+    pub fn Capture(watch:Watch){
+        self.AtlasPages=0;self.Regions=0;self.DecodedBytes=0;
+        self.Surfaces=0;self.TextureSwitches=0;self.DrawRuns=0;
+        if(watch.Current.Len()==0){return;}
+        const actor=watch.Current[0];
+        self.AtlasPages=actor.sheet.pages.Len();self.Regions=actor.sheet.regions.Len();
+        for i in 0..watch.Pages.Len(){self.DecodedBytes+=watch.Pages[i].Pixels.Len();}
+        var page= -1;var blend= -1;
+        for i in 0..actor.count{
+            const s=actor.surfaces.Get(i);
+            if(s.indices.Len()<3){continue;}
+            if(self.Surfaces>0&&page!=s.page){self.TextureSwitches+=1;}
+            if(self.Surfaces==0||page!=s.page||blend!=s.blend){self.DrawRuns+=1;}
+            page=s.page;blend=s.blend;self.Surfaces+=1;
+        }
+    }
+}
+pub fn NewStats()->PoseStats{
+    return new PoseStats{AtlasPages:0,Regions:0,DecodedBytes:0,Surfaces:0,TextureSwitches:0,DrawRuns:0};
 }
 class Candidate {
     // Stage newly decoded pages only. Keep old pages in the current rig
@@ -250,9 +274,9 @@ class Candidate {
         self.Count=0;self.Changed=0;self.PixelBudget=budget;
         self.Reused=0;self.Cached=0;self.DecodedRows=0;self.ReusedRows=0;
     }
-    fn Load(tiles:Tiles,actor:Spine.Rig,expected:[string],old:[Page],peer:[Page],readers:[Reader],compare:PageFile.Compare)->bool{
+    fn Load(tiles:Tiles,actor:Spine.Rig,receipt:Receipt,old:[Page],peer:[Page],readers:[Reader],compare:PageFile.Compare)->bool{
         const specs=actor.sheet.pages;
-        if(expected.Len()!=specs.Len()||specs.Len()>self.State.Len()){return self.Reject("atlas page count mismatch");}
+        if(receipt.Pages.Len()!=specs.Len()||specs.Len()>self.State.Len()){return self.Reject("atlas page count mismatch");}
         var pixels:int64=0;var encoded:int64=0;
         self.Count=specs.Len();
         for i in 0..specs.Len(){
@@ -264,14 +288,13 @@ class Candidate {
                pixels>Limits.LivePixelBudget()||pixels>self.PixelBudget){
                 return self.Reject("atlas page identity, format or size mismatch");
             }
-            const hash=expected[i];
             const remaining=Limits.LiveEncodedBudget()-encoded;
             if(remaining<57){return self.Reject("PNG encoded budget exceeded");}
-            if(!reader.Load(hash,remaining,compare)){
+            if(!reader.Load(receipt,i,remaining,compare)){
                 return self.Reject("PNG does not match commit or atlas: "+spec.name);
             }
             var wire=reader.A;if(!reader.First){wire=reader.B;}
-            const raw=wire.Raw;encoded+=wire.Used;
+            const raw=wire.Raw;const hash=wire.Hash;encoded+=wire.Used;
             if(Binary.read_be(raw,16,4)!=spec.w||Binary.read_be(raw,20,4)!=spec.h){
                 return self.Reject("PNG does not match commit or atlas: "+spec.name);
             }
@@ -380,26 +403,20 @@ pub class Watch {
     }
     // A rejected multi-page candidate can mix old and new raw sizes.
     // Keep at most two complete 32 MiB sets across the subscription.
-    fn Trim(){
+    fn FinishReads(index:int32,ready:bool){
         var left=2*Limits.LiveEncodedBudget();
-        for i in 0..self.Readers.Len(){left=self.Readers[i].Trim(true,left);}
+        for i in 0..self.Readers.Len(){
+            const r=self.Readers[i];
+            var wire=r.A;if(!r.First){wire=r.B;}
+            // Retain the checked immutable SHA before trimming compressed
+            // buffers. Publication still requires a final marker read.
+            if(ready){self.Receipts[index].Pages[i]=wire.Hash;}
+            left=r.Trim(true,left);
+        }
         for i in 0..self.Readers.Len(){left=self.Readers[i].Trim(false,left);}
     }
     pub fn Metrics()->PoseStats{
-        const m=new PoseStats{AtlasPages:0,Regions:0,DecodedBytes:0,Surfaces:0,TextureSwitches:0,DrawRuns:0};
-        if(self.Current.Len()==0){return m;}
-        const actor=self.Current[0];
-        m.AtlasPages=actor.sheet.pages.Len();m.Regions=actor.sheet.regions.Len();
-        for i in 0..self.Pages.Len(){m.DecodedBytes+=self.Pages[i].Pixels.Len();}
-        var page= -1;var blend= -1;
-        for i in 0..actor.count{
-            const s=actor.surfaces.Get(i);
-            if(s.indices.Len()<3){continue;}
-            if(m.Surfaces>0&&page!=s.page){m.TextureSwitches+=1;}
-            if(m.Surfaces==0||page!=s.page||blend!=s.blend){m.DrawRuns+=1;}
-            page=s.page;blend=s.blend;m.Surfaces+=1;
-        }
-        return m;
+        const snapshot=NewStats();snapshot.Capture(self);return snapshot;
     }
     pub fn Close(){
         self.Small=new Tiles{Cursor:[]};
@@ -442,8 +459,7 @@ pub class Watch {
         const atlas=self.Atlas.Raw;const atlasHash=self.Atlas.Hash;
         if(self.AtlasHash!=atlasHash&&Utf8.first_error(atlas)>=0){return self.Reject("expected adjacent UTF-8 atlas");}
         const candidate=self.Pending;candidate.Begin(self.PixelBudget);
-        const expected=receipt.Pages;
-        if(automatic){self.PrepareReaders(atlasHash,expected.Len());}
+        if(automatic){self.PrepareReaders(atlasHash,receipt.Pages.Len());}
         else{self.PrepareReaders("",0);}
         var peer=self.EmptyPeer;
         for i in 0..watches.Len(){
@@ -454,7 +470,7 @@ pub class Watch {
         }
         // Preserve playback, skins and physics on an artwork-only refresh.
         if(automatic&&self.Pages.Len()>0&&self.Current.Len()>0&&self.AssetHash==hash&&self.AtlasHash==atlasHash){
-            const ready=candidate.Load(self.Small,self.Current[0],expected,self.Pages,peer,self.Readers,self.Compare);self.Trim();
+            const ready=candidate.Load(self.Small,self.Current[0],receipt,self.Pages,peer,self.Readers,self.Compare);self.FinishReads(slotIndex,ready);
             if(!ready){return self.Reject(candidate.Error);}
             if(!self.Compare.Matches(path,marker)){return self.Reject("commit advanced during load");}
             self.Accept(slotIndex);self.SourceHash=receipt.Source;
@@ -475,7 +491,7 @@ pub class Watch {
         const next=Spine.Parse(bytesIn,kind,atlas.AsString());
         if(!next.ok){const reason=next.error.AsBytes().AsString();next.Close();return self.Reject("engine rejected: "+reason);}
         if(automatic){
-            const ready=candidate.Load(self.Small,next,expected,self.Pages,peer,self.Readers,self.Compare);self.Trim();
+            const ready=candidate.Load(self.Small,next,receipt,self.Pages,peer,self.Readers,self.Compare);self.FinishReads(slotIndex,ready);
             if(!ready){next.Close();return self.Reject(candidate.Error);}
         }
         var t=0.0;if(self.Current.Len()>0){t=self.Current[0].time;}

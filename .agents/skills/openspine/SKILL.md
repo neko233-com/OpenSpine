@@ -10,11 +10,14 @@ description: Develop or automate the OpenSpine Wang-native 2D skeleton editor an
 1. Read [the active agent guide](../../../docs/AgentGuide.md), root policy and
    PLAN first. Current gates supersede version-specific receipts below.
    Use CWANG=0 and v3 Git locks. For continuous native artwork edits build
-   publisher, art probe and reader with reviewed [Wang cb2f14a7](../../../docs/AgentGuide.md#工具链和锁).
+   publisher, art probe and reader with reviewed [Wang 2f022681](../../../docs/AgentGuide.md#工具链和锁).
    Use [unique edits](../../../docs/VerifySoak.md#不重复的原画) to exercise real
    repacking. For a cache test alternate two revisions separately. Keep process
    IDs fixed. Use OPENSPINE_SOAK_HEAP=1 on macOS for at least 16 rounds.
-   Record live bytes per round separately from sampled RSS. Only the active
+   Add `OPENSPINE_SOAK_HEAP_MAX_KIB=0` to require zero live byte growth.
+   Record every PID's retained bytes and allocation count separately from RSS.
+   A passing RSS gate cannot override a failed heap gate. Never restart
+   workers or evict live caches to pass either gate. Only the active
    PNG prefix is valid. Treat published engine pixel buffers as read-only.
    Keep the separate Wang 1.1.0 distribution gate a6eaeb61 for installers.
    Windows x64 and macOS arm64 use the typed CPU window. Run desktop-check

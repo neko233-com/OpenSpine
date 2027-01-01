@@ -1,0 +1,73 @@
+import "../runtime/src/Project.wang" as P;
+import "../src/Edit.wang" as Edit;
+import "../src/Batch.wang" as Batch;
+
+fn Rig()->P.Model{
+    const m=P.NewSample();
+    m.Meshes.Push(Edit.SampleMesh("M","Cape","Art/Cape.png",0,1));
+    return m;
+}
+fn Plan(source:string,ops:string)->Batch.PlanResult{
+    const body=r#"{"schema":"openspine-agent-batch/v1","expectedSourceSha256":""#+Crypto.Sha256(source)+r#"","operations":["#+ops+"]}";
+    return Batch.Plan(source,body);
+}
+fn Refused(source:string,ops:string,at:int32,error:string){
+    const result=Plan(source,ops);
+    Assert(!result.Ok);AssertEq(result.FailedIndex,at);AssertEq(result.Error,error);
+    AssertEq(result.ModelText,"");AssertEq(result.Operations.Len(),0);AssertEq(result.PlanSha256,"");
+}
+@Test
+fn MeshRunMatchesPublicEditsAfterSetupAndRename(){
+    const ids=Edit.EnableBoneGuids(Rig());Assert(ids.Ok);
+    const m=ids.Value;const source=P.Encode(m);const guid=P.BoneGuid(m,2);
+    const pose=r#"{"op":"set-bone","bone":"Body","name":"Body","parent":"-","x":4,"y":7,"rotation":25,"length":80}"#;
+    const move=r#"{"op":"set-vertex","id":"M","vertex":1,"x":1,"y":2,"u":0.5,"v":0.25}"#;
+    const rename=r#"{"op":"rename-mesh","id":"M","oldName":"Cape","name":"Cloth"}"#;
+    const weights=r#"{"op":"set-vertex-weights","id":"M","vertex":1,"bindings":[{"boneGuid":""#+guid+r#"","weightUnits":400000},{"bone":"Body","weightUnits":600000}]}"#;
+    const paint=r#"{"op":"paint-weights","id":"M","bone":"Wing","mode":"add","samples":[{"vertex":1,"weightUnits":50000},{"vertex":0,"weightUnits":25000}]}"#;
+    const key=r#"{"op":"set-key","clip":"Flap","bone":"Wing","time":0,"x":2,"y":3,"rotation":8}"#;
+    const result=Plan(source,pose+","+move+","+rename+","+weights+","+paint+","+key);
+    Assert(result.Ok);AssertEq(result.Operations.Len(),6);
+    AssertEq(result.Operations[4],"paint-weights M add Wing 2 vertices");
+    const a=Edit.SetBone(m,0,"Body",-1,4.0,7.0,25.0,80.0);Assert(a.Ok);
+    const b=Edit.SetVertexPosition(a.Value,"M",1,1.0,2.0,0.5,0.25);Assert(b.Ok);
+    b.Value.Meshes[0].Name="Cloth";
+    const c=Edit.SetVertexWeights(b.Value,"M",1,[2,0],[400000,600000]);Assert(c.Ok);
+    const d=Edit.PaintMeshWeights(c.Value,"M",1,[25000,50000,0],false);Assert(d.Ok);
+    const e=Edit.SetKey(d.Value,0,1,0.0,2.0,3.0,8.0);Assert(e.Ok);
+    AssertEq(result.ModelText,P.Encode(e.Value));AssertEq(P.Encode(m),source);
+}
+@Test
+fn CompactReferencedIndicesBeforeSecondBrush(){
+    const m=Rig();const source=P.Encode(m);
+    const append=r#"{"op":"append-vertex","id":"M","bone":"Body","x":3,"y":4,"u":1,"v":1}"#;
+    const face=r#"{"op":"set-triangle","id":"M","triangle":1,"a":0,"b":3,"c":2}"#;
+    const trim=r#"{"op":"remove-triangle","id":"M","triangle":0}"#;
+    const drop=r#"{"op":"remove-vertex","id":"M","vertex":1}"#;
+    const paint=r#"{"op":"paint-weights","id":"M","bone":"Wing","mode":"add","samples":[{"vertex":2,"weightUnits":125000}]}"#;
+    const pair=append+","+face+",";
+    Refused(source,pair+drop+","+trim,2,"remove referencing triangles before deleting vertex");
+    const result=Plan(source,pair+trim+","+drop+","+paint);Assert(result.Ok);
+    const out=P.Decode(result.ModelText);Assert(out.Ok);
+    const mesh=out.Value.Meshes[0];AssertEq(mesh.Indices,[0,2,1]);AssertEq(mesh.Vertices.Len(),3);
+    AssertEq(mesh.Vertices[2].Influences[1].WeightUnits,125000);AssertEq(mesh.Vertices[2].U,1.0);
+    AssertEq(P.Encode(m),source);
+}
+@Test
+fn InvalidGeometryRejectsTheFirstStepBeforeRepair(){
+    const m=Rig();const source=P.Encode(m);
+    const first=r#"{"op":"set-step","clip":"Flap","bone":"Wing","time":0,"mask":1},"#;
+    const move=r#"{"op":"set-vertex","id":"M","vertex":1,"x":3,"y":2,"u":0.25,"v":1}"#;
+    const face=r#"{"op":"set-triangle","id":"M","triangle":0,"a":0,"b":2,"c":1}"#;
+    const brush=r#"{"op":"paint-weights","id":"M","bone":"Body","mode":"add","samples":[{"vertex":0,"weightUnits":1}]}"#;
+    Refused(source,first+move.Replace("0.25","1.25")+","+move,1,Edit.SetVertexPosition(m,"M",1,3.0,2.0,1.25,1.0).Error);
+    Refused(source,first+face.Replace(r#""b":2"#,r#""b":1"#)+","+face,1,Edit.SetMeshTriangle(m,"M",0,0,1,1).Error);
+    Refused(source,first+brush+","+move,1,"no eligible brush weights changed");
+    const meta=Edit.SetMeshMetadata(m,"M",1,3,0,0.0,0.0,[]);Assert(meta.Ok);
+    Refused(P.Encode(meta.Value),move+","+face,1,"clear mesh topology metadata before changing topology");
+    const d=Edit.SetDeformKey(m,0,"M",0.0,0,false,P.DeformNeutral(m.Meshes[0],0));Assert(d.Ok);
+    const locked=P.Encode(d.Value);
+    Refused(locked,first+brush,1,"deform lock or invalid brush bone");
+    Refused(locked,first+move,1,"remove deform keys before changing mesh geometry or influences");
+    AssertEq(P.Encode(m),source);
+}

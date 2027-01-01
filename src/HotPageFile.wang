@@ -40,7 +40,7 @@ fn ReadDigest(h:int64,data:bytes,size:int32)->string{
     return Result.UnwrapOr(Crypto.Sha256Finish(hash),"");
 }
 pub class Compare {
-    private Scratch:bytes;
+    private Window:int32;
     pub fn Matches(path:string,data:bytes)->bool{return self.MatchesPrefix(path,data,data.Len());}
     pub fn MatchesPrefix(path:string,data:bytes,size:int32)->bool{
         if(size<1||size>33554432||size>data.Len()){return false;}
@@ -56,17 +56,15 @@ pub class Compare {
             if(Check(h,0,data)){at=size;}
         }else{
             while(at<size){
-                const n=Math.Imin(1048576,size-at) as int32;
-                if(n==1048576){
-                    if(self.Scratch.Len()==0){self.Scratch=Bytes.New(n);}
-                    if(!Binary.copy(self.Scratch,0,data,at,n)||!Check(h,at,self.Scratch)){break;}
-                }else{
-                    // A unique length cannot displace a full scratch window.
-                    const tail=data.Slice(at,at+n);
-                    const got=Sys.FsReadByteReaderRange(h,at as int64,n as int64);
-                    const ok=match (got) {Result.Ok(block)=>block==tail,Result.Error(_)=>false,};
-                    if(!ok){break;}
-                }
+                // Compare the held bytes with the exact source range. The
+                // synchronous RHS cannot escape or see capacity after size.
+                const n=Math.Imin(self.Window,size-at) as int32;
+                const got=Sys.FsReadByteReaderRange(h,at as int64,n as int64);
+                const ok=match (got) {
+                    Result.Ok(block)=>block==data.Slice(at,at+n),
+                    Result.Error(_)=>false,
+                };
+                if(!ok){break;}
                 at+=n;
             }
         }
@@ -83,8 +81,7 @@ pub class Compare {
         var at=0;
         while(at<size){
             const n=Math.Imin(1048576,size-at) as int32;
-            const block=data.Slice(at,at+n);
-            if(Result.UnwrapOr(Crypto.Sha256Append(hash,at as int64,block),-1 as int64)!=at+n){
+            if(Result.UnwrapOr(Crypto.Sha256Append(hash,at as int64,data.Slice(at,at+n)),-1 as int64)!=at+n){
                 Crypto.Sha256Abort(hash);return "";
             }
             at+=n;
@@ -92,17 +89,24 @@ pub class Compare {
         return Result.UnwrapOr(Crypto.Sha256Finish(hash),"");
     }
     pub fn Refill(path:string,data:bytes,prior:int32,size:int32,expected:string)->bool{
-        if(size<1||size>data.Len()||data.Len()>33554432||prior<0||prior>data.Len()||expected.Len()!=64){return false;}
+        return expected.Len()==64&&self.RefillDigest(path,data,prior,size)==expected;
+    }
+    // The caller must match this digest against its receipt before using
+    // data. Return the exact SHA object so a reader can retain it as its key.
+    pub fn RefillDigest(path:string,data:bytes,prior:int32,size:int32)->string{
+        if(size<1||size>data.Len()||data.Len()>33554432||prior<0||prior>data.Len()){return "";}
         const h=Result.UnwrapOr(FileSystem.open_byte_reader(path),0 as int64);
-        if(h<=0){return false;}
+        if(h<=0){return "";}
         const before=Result.UnwrapOr(FileSystem.byte_reader_size(h),-1 as int64);
-        const valid=before==size&&ReadDigest(h,data,size)==expected;
+        if(before!=size){FileSystem.close_byte_reader(h);return "";}
+        const digest=ReadDigest(h,data,size);
         const after=Result.UnwrapOr(FileSystem.byte_reader_size(h),-1 as int64);
         const closed=Result.UnwrapOr(FileSystem.close_byte_reader(h),false);
-        return closed&&valid&&after==size;
+        if(!closed||after!=size){return "";}
+        return digest;
     }
 }
-pub fn NewCompare()->Compare{return new Compare{Scratch:b""};}
+pub fn NewCompare()->Compare{return new Compare{Window:1048576};}
 pub fn Matches(path:string,data:bytes)->bool{return NewCompare().Matches(path,data);}
 // Avoid the allocation of a 2x hex carrier for full-size PNGs.
 pub fn Digest(data:bytes)->string{
@@ -190,8 +194,7 @@ fn WriteHeld(path:string,data:bytes,window:int32)->bool{
     var at=0;
     while(at<data.Len()){
         var n=data.Len()-at;if(n>window){n=window;}
-        const block=data.Slice(at,at+n);
-        const next=Result.UnwrapOr(Sys.FsAppendByteWriter(h,at as int64,block),-1 as int64);
+        const next=Result.UnwrapOr(Sys.FsAppendByteWriter(h,at as int64,data.Slice(at,at+n)),-1 as int64);
         // A rejected append already consumes the writer.
         if(next<0){return false;}
         at+=n;
@@ -210,8 +213,8 @@ fn WriteWindows(path:string,data:bytes)->bool{
     const names=path.Split("/");var parent="";
     for i in 0..names.Len()-1{parent+=names[i]+"/";}
     const stage=parent+".openspine-stage-"+Crypto.HexEncode(token);
-    if(stage.ToLower()==path.ToLower()||!Ok(Sys.FsWriteByteBufNewAtomic(stage,token))){return false;}
-    const written=Ok(Sys.FsWriteByteBufAtomic(stage,data));
+    if(stage.ToLower()==path.ToLower()||!Json.AsBool(Json.Get(Sys.FsWriteByteBufNewAtomic(stage,token),"ok"))){return false;}
+    const written=Json.AsBool(Json.Get(Sys.FsWriteByteBufAtomic(stage,data),"ok"));
     const check=Read(stage,33554432);
     if(!check.ok||(written&&check.data!=data)||(!written&&check.data!=token)){return false;}
     const published=written&&Managed.RenameNew(stage,path);
@@ -229,12 +232,11 @@ pub fn Publish(path:string,data:bytes,size:int32,fresh:bool)->bool{
         if(size==data.Len()){return WriteNew(path,data);}
         return WriteNew(path,data.Slice(0,size));
     }
-    if(size==data.Len()){return Ok(Sys.FsWriteByteBufAtomic(path,data));}
-    const exact=data.Slice(0,size);
-    return Ok(Sys.FsWriteByteBufAtomic(path,exact));
+    if(size==data.Len()){return Json.AsBool(Json.Get(Sys.FsWriteByteBufAtomic(path,data),"ok"));}
+    return Json.AsBool(Json.Get(Sys.FsWriteByteBufAtomic(path,data.Slice(0,size)),"ok"));
 }
 pub fn WriteNew(path:string,data:bytes)->bool{
-    if(data.Len()<=8388608){return Ok(Sys.FsWriteByteBufNewAtomic(path,data));}
+    if(data.Len()<=8388608){return Json.AsBool(Json.Get(Sys.FsWriteByteBufNewAtomic(path,data),"ok"));}
     if(data.Len()>33554432){return false;}
     const relative=FileSystem.virtual_path(path);
     if(!relative.ok||relative.value!=path){return false;}

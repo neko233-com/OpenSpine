@@ -203,6 +203,98 @@ pub class EditCandidate {
         }
         return "unknown key";
     }
+    // Mesh drafts use the editor's exact mutations. On a canonical private
+    // model, BindWeights proves the ordered influence count, local coordinates
+    // and integer total. Deform tracks lock all of these edits. Topology
+    // metadata locks every change of vertex identity or triangle connectivity.
+    fn PrepareMesh(id:string,topology:bool)->string{
+        if(Project.HasDeform(self.Model,id)){return "remove deform keys before changing mesh geometry or influences";}
+        if(topology&&Project.MeshMetadataIndex(self.Model,id)>=0){return "clear mesh topology metadata before changing topology";}
+        return self.Prepare();
+    }
+    fn SetVertexWeights(id:string,vertex:int32,bones:[int32],units:[int32])->string{
+        const issue=self.PrepareMesh(id,false);if(issue!=""){return issue;}
+        const m=self.Model;
+        const index=FindMesh(m,id);if(index<0 || vertex<0 || vertex>=m.Meshes[index].Vertices.Len()){return "unknown mesh vertex";}
+        var mesh=m.Meshes[index];const setup=Project.Evaluate(m,-1,0.0);
+        const point=Skin.TransformMeshVertex(setup,mesh.Vertices[vertex]);if(!point.Ok){return point.Error;}
+        const influences=BindWeights(setup,bones,units,point.Points[0].X,point.Points[0].Y);
+        if(influences.Len()==0){return "invalid distinct 1–4 bones or exact weight total";}
+        mesh.Vertices[vertex].Influences=influences;return "";
+    }
+    fn SetVertexPosition(id:string,vertex:int32,x:float64,y:float64,u:float64,v:float64)->string{
+        const issue=self.PrepareMesh(id,false);if(issue!=""){return issue;}
+        const m=self.Model;
+        const index=FindMesh(m,id);if(index<0 || vertex<0 || vertex>=m.Meshes[index].Vertices.Len()){return "unknown mesh vertex";}
+        var mesh=m.Meshes[index];const old=mesh.Vertices[vertex];var bones:[int32]=[];var units:[int32]=[];
+        for i in 0..old.Influences.Len(){bones.Push(old.Influences[i].BoneIndex);units.Push(old.Influences[i].WeightUnits);}
+        const influences=BindWeights(Project.Evaluate(m,-1,0.0),bones,units,x,y);if(influences.Len()==0){return "invalid setup point";}
+        mesh.Vertices[vertex]=new Project.MeshVertex{U:u,V:v,Influences:influences};
+        if(self.PrivateBatch){return VertexRunCheck(m,u,v,false);}
+        return "";
+    }
+    fn AppendMeshVertex(id:string,x:float64,y:float64,u:float64,v:float64,bone:int32)->string{
+        const issue=self.PrepareMesh(id,true);if(issue!=""){return issue;}
+        const m=self.Model;
+        const index=FindMesh(m,id);if(index<0 || m.Meshes[index].Vertices.Len()>=1024){return "unknown or bounded mesh";}
+        const influences=BindWeights(Project.Evaluate(m,-1,0.0),[bone],[1000000],x,y);if(influences.Len()==0){return "invalid setup point/bone";}
+        m.Meshes[index].Vertices.Push(new Project.MeshVertex{U:u,V:v,Influences:influences});
+        if(self.PrivateBatch){return VertexRunCheck(m,u,v,true);}
+        return "";
+    }
+    fn SetMeshTriangle(id:string,triangle:int32,a:int32,b:int32,c:int32)->string{
+        const issue=self.PrepareMesh(id,true);if(issue!=""){return issue;}
+        const m=self.Model;
+        const index=FindMesh(m,id);if(index<0){return "unknown mesh";}
+        var mesh=m.Meshes[index];const count=mesh.Indices.Len()/3;
+        if(triangle<0 || triangle>count || triangle>=2048){return "invalid triangle index";}
+        if(triangle==count){mesh.Indices.Push(a);mesh.Indices.Push(b);mesh.Indices.Push(c);}
+        else{mesh.Indices[triangle*3]=a;mesh.Indices[triangle*3+1]=b;mesh.Indices[triangle*3+2]=c;}
+        if(self.PrivateBatch){
+            const n=mesh.Vertices.Len();
+            if(a<0||b<0||c<0||a>=n||b>=n||c>=n||a==b||a==c||b==c){return Project.Validate(m);}
+            if(triangle==count){
+                var total=0;
+                for i in 0..m.Meshes.Len(){total+=m.Meshes[i].Indices.Len();}
+                if(total>6144){return Project.Validate(m);}
+            }
+        }
+        return "";
+    }
+    fn RemoveMeshTriangle(id:string,triangle:int32)->string{
+        const issue=self.PrepareMesh(id,true);if(issue!=""){return issue;}
+        const m=self.Model;
+        const index=FindMesh(m,id);if(index<0){return "unknown mesh";}
+        var mesh=m.Meshes[index];if(triangle<0 || triangle>=mesh.Indices.Len()/3 || mesh.Indices.Len()==3){return "unknown or final triangle";}
+        for i in 0..3{mesh.Indices.Remove(triangle*3);}
+        return "";
+    }
+    fn RemoveMeshVertex(id:string,vertex:int32)->string{
+        const issue=self.PrepareMesh(id,true);if(issue!=""){return issue;}
+        const m=self.Model;
+        const index=FindMesh(m,id);if(index<0){return "unknown mesh";}
+        var mesh=m.Meshes[index];if(vertex<0 || vertex>=mesh.Vertices.Len() || mesh.Vertices.Len()<=3){return "unknown or minimum vertex count";}
+        for i in 0..mesh.Indices.Len(){if(mesh.Indices[i]==vertex){return "remove referencing triangles before deleting vertex";}}
+        mesh.Vertices.Remove(vertex);
+        for i in 0..mesh.Indices.Len(){if(mesh.Indices[i]>vertex){mesh.Indices[i]-=1;}}
+        return "";
+    }
+    fn PaintMeshWeights(id:string,bone:int32,amounts:[int32],erase:bool)->string{
+        if(Project.HasDeform(self.Model,id)||bone<0||bone>=self.Model.Bones.Len()){return "deform lock or invalid brush bone";}
+        const issue=self.Prepare();if(issue!=""){return issue;}
+        const m=self.Model;
+        const index=FindMesh(m,id);
+        if(index<0||amounts.Len()!=m.Meshes[index].Vertices.Len()||amounts.Len()>1024){return "invalid brush mesh/vertex shape";}
+        const setup=Project.Evaluate(m,-1,0.0);var mesh=m.Meshes[index];var changed:int32=0;
+        for i in 0..amounts.Len(){
+            if(amounts[i]<0||amounts[i]>1000000){return "invalid brush strength";}if(amounts[i]==0){continue;}
+            const v=mesh.Vertices[i];const weights=PaintInfluenceWeights(v,bone,amounts[i],erase);if(!weights.Ok){return "invalid vertex weights";}if(!weights.Changed){continue;}
+            const p=Skin.TransformMeshVertex(setup,v);if(!p.Ok){return p.Error;}
+            const bound=BindWeights(setup,weights.Bones,weights.Units,p.Points[0].X,p.Points[0].Y);if(bound.Len()==0){return "brush inverse bind refused";}
+            mesh.Vertices[i].Influences=bound;changed+=1;
+        }
+        if(changed==0){return "no eligible brush weights changed";}return "";
+    }
 }
 pub fn AddBone(model: Project.Model, name: string, parent: int32, x: float64, y: float64, rotation: float64, length: float64) -> EditResult {
     const candidate = new EditCandidate { Model: model, PrivateBatch: false };
@@ -1087,61 +1179,46 @@ fn BindWeights(poses:[Project.Pose],bones:[int32],units:[int32],x:float64,y:floa
     }
     return influences;
 }
+fn VertexRunCheck(m:Project.Model,u:float64,v:float64,append:bool)->string{
+    if(!Project.ValidNumber(u)||!Project.ValidNumber(v)||u<0.0||u>1.0||v<0.0||v>1.0){
+        return Project.Validate(m);
+    }
+    if(append){
+        var count=0;
+        for i in 0..m.Meshes.Len(){count+=m.Meshes[i].Vertices.Len();}
+        if(count>1024){return Project.Validate(m);}
+    }
+    return "";
+}
 pub fn SetVertexWeights(model:Project.Model,id:string,vertex:int32,bones:[int32],units:[int32])->EditResult{
-    if(Project.HasDeform(model,id)){return Failure("remove deform keys before changing mesh geometry or influences");}
-    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
-    const index=FindMesh(m,id);if(index<0 || vertex<0 || vertex>=m.Meshes[index].Vertices.Len()){return Failure("unknown mesh vertex");}
-    var mesh=m.Meshes[index];const setup=Project.Evaluate(m,-1,0.0);
-    const point=Skin.TransformMeshVertex(setup,mesh.Vertices[vertex]);if(!point.Ok){return Failure(point.Error);}
-    const influences=BindWeights(setup,bones,units,point.Points[0].X,point.Points[0].Y);
-    if(influences.Len()==0){return Failure("invalid distinct 1–4 bones or exact weight total");}
-    mesh.Vertices[vertex].Influences=influences;return Checked(m);
+    const candidate=new EditCandidate{Model:model,PrivateBatch:false};
+    const issue=candidate.SetVertexWeights(id,vertex,bones,units);
+    return candidate.CheckedResult(issue);
 }
 pub fn SetVertexPosition(model:Project.Model,id:string,vertex:int32,x:float64,y:float64,u:float64,v:float64)->EditResult{
-    if(Project.HasDeform(model,id)){return Failure("remove deform keys before changing mesh geometry or influences");}
-    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
-    const index=FindMesh(m,id);if(index<0 || vertex<0 || vertex>=m.Meshes[index].Vertices.Len()){return Failure("unknown mesh vertex");}
-    var mesh=m.Meshes[index];const old=mesh.Vertices[vertex];var bones:[int32]=[];var units:[int32]=[];
-    for i in 0..old.Influences.Len(){bones.Push(old.Influences[i].BoneIndex);units.Push(old.Influences[i].WeightUnits);}
-    const influences=BindWeights(Project.Evaluate(m,-1,0.0),bones,units,x,y);if(influences.Len()==0){return Failure("invalid setup point");}
-    mesh.Vertices[vertex]=new Project.MeshVertex{U:u,V:v,Influences:influences};return Checked(m);
+    const candidate=new EditCandidate{Model:model,PrivateBatch:false};
+    const issue=candidate.SetVertexPosition(id,vertex,x,y,u,v);
+    return candidate.CheckedResult(issue);
 }
 pub fn AppendMeshVertex(model:Project.Model,id:string,x:float64,y:float64,u:float64,v:float64,bone:int32)->EditResult{
-    if(Project.HasDeform(model,id)){return Failure("remove deform keys before changing mesh geometry or influences");}
-    if(Project.MeshMetadataIndex(model,id)>=0){return Failure("clear mesh topology metadata before changing topology");}
-    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
-    const index=FindMesh(m,id);if(index<0 || m.Meshes[index].Vertices.Len()>=1024){return Failure("unknown or bounded mesh");}
-    const influences=BindWeights(Project.Evaluate(m,-1,0.0),[bone],[1000000],x,y);if(influences.Len()==0){return Failure("invalid setup point/bone");}
-    m.Meshes[index].Vertices.Push(new Project.MeshVertex{U:u,V:v,Influences:influences});return Checked(m);
+    const candidate=new EditCandidate{Model:model,PrivateBatch:false};
+    const issue=candidate.AppendMeshVertex(id,x,y,u,v,bone);
+    return candidate.CheckedResult(issue);
 }
 pub fn SetMeshTriangle(model:Project.Model,id:string,triangle:int32,a:int32,b:int32,c:int32)->EditResult{
-    if(Project.HasDeform(model,id)){return Failure("remove deform keys before changing mesh geometry or influences");}
-    if(Project.MeshMetadataIndex(model,id)>=0){return Failure("clear mesh topology metadata before changing topology");}
-    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;
-    const index=FindMesh(m,id);if(index<0){return Failure("unknown mesh");}
-    var mesh=m.Meshes[index];const count=mesh.Indices.Len()/3;
-    if(triangle<0 || triangle>count || triangle>=2048){return Failure("invalid triangle index");}
-    if(triangle==count){mesh.Indices.Push(a);mesh.Indices.Push(b);mesh.Indices.Push(c);}
-    else{mesh.Indices[triangle*3]=a;mesh.Indices[triangle*3+1]=b;mesh.Indices[triangle*3+2]=c;}
-    return Checked(m);
+    const candidate=new EditCandidate{Model:model,PrivateBatch:false};
+    const issue=candidate.SetMeshTriangle(id,triangle,a,b,c);
+    return candidate.CheckedResult(issue);
 }
 pub fn RemoveMeshTriangle(model:Project.Model,id:string,triangle:int32)->EditResult{
-    if(Project.HasDeform(model,id)){return Failure("remove deform keys before changing mesh geometry or influences");}
-    if(Project.MeshMetadataIndex(model,id)>=0){return Failure("clear mesh topology metadata before changing topology");}
-    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;const index=FindMesh(m,id);if(index<0){return Failure("unknown mesh");}
-    var mesh=m.Meshes[index];if(triangle<0 || triangle>=mesh.Indices.Len()/3 || mesh.Indices.Len()==3){return Failure("unknown or final triangle");}
-    var indices:[int32]=[];for i in 0..mesh.Indices.Len(){if(i/3!=triangle){indices.Push(mesh.Indices[i]);}}
-    mesh.Indices=indices;return Checked(m);
+    const candidate=new EditCandidate{Model:model,PrivateBatch:false};
+    const issue=candidate.RemoveMeshTriangle(id,triangle);
+    return candidate.CheckedResult(issue);
 }
 pub fn RemoveMeshVertex(model:Project.Model,id:string,vertex:int32)->EditResult{
-    if(Project.HasDeform(model,id)){return Failure("remove deform keys before changing mesh geometry or influences");}
-    if(Project.MeshMetadataIndex(model,id)>=0){return Failure("clear mesh topology metadata before changing topology");}
-    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;const index=FindMesh(m,id);if(index<0){return Failure("unknown mesh");}
-    var mesh=m.Meshes[index];if(vertex<0 || vertex>=mesh.Vertices.Len() || mesh.Vertices.Len()<=3){return Failure("unknown or minimum vertex count");}
-    for i in 0..mesh.Indices.Len(){if(mesh.Indices[i]==vertex){return Failure("remove referencing triangles before deleting vertex");}}
-    var vertices:[Project.MeshVertex]=[];for i in 0..mesh.Vertices.Len(){if(i!=vertex){vertices.Push(mesh.Vertices[i]);}}
-    var indices:[int32]=[];for i in 0..mesh.Indices.Len(){var n=mesh.Indices[i];if(n>vertex){n-=1;}indices.Push(n);}
-    mesh.Vertices=vertices;mesh.Indices=indices;return Checked(m);
+    const candidate=new EditCandidate{Model:model,PrivateBatch:false};
+    const issue=candidate.RemoveMeshVertex(id,vertex);
+    return candidate.CheckedResult(issue);
 }
 pub fn NewMeshTriangle(model:Project.Model,id:string,name:string,asset:string,bone:int32,points:[float64])->EditResult{
     if(points.Len()!=6 || FindMesh(model,id)>=0 || FindSlot(model,id)>=0){return Failure("invalid or existing mesh triangle");}
@@ -1225,18 +1302,9 @@ pub fn PreviewPaintWeight(vertex:Project.MeshVertex,bone:int32,amount:int32,eras
     if(target==0&&vertex.Influences.Len()>=4){return 0;}return Math.Imin(1000000,target+amount) as int32;
 }
 pub fn PaintMeshWeights(model:Project.Model,id:string,bone:int32,amounts:[int32],erase:bool)->EditResult{
-    if(Project.HasDeform(model,id)||bone<0||bone>=model.Bones.Len()){return Failure("deform lock or invalid brush bone");}
-    var copy=Copy(model);if(!copy.Ok){return copy;}var m=copy.Value;const index=FindMesh(m,id);
-    if(index<0||amounts.Len()!=m.Meshes[index].Vertices.Len()||amounts.Len()>1024){return Failure("invalid brush mesh/vertex shape");}
-    const setup=Project.Evaluate(m,-1,0.0);var mesh=m.Meshes[index];var changed:int32=0;
-    for i in 0..amounts.Len(){
-        if(amounts[i]<0||amounts[i]>1000000){return Failure("invalid brush strength");}if(amounts[i]==0){continue;}
-        const v=mesh.Vertices[i];const weights=PaintInfluenceWeights(v,bone,amounts[i],erase);if(!weights.Ok){return Failure("invalid vertex weights");}if(!weights.Changed){continue;}
-        const p=Skin.TransformMeshVertex(setup,v);if(!p.Ok){return Failure(p.Error);}
-        const bound=BindWeights(setup,weights.Bones,weights.Units,p.Points[0].X,p.Points[0].Y);if(bound.Len()==0){return Failure("brush inverse bind refused");}
-        mesh.Vertices[i].Influences=bound;changed+=1;
-    }
-    if(changed==0){return Failure("no eligible brush weights changed");}return Checked(m);
+    const candidate=new EditCandidate{Model:model,PrivateBatch:false};
+    const issue=candidate.PaintMeshWeights(id,bone,amounts,erase);
+    return candidate.CheckedResult(issue);
 }
 
 // Non-bone timeline identities are the same exact semantic marker IDs used

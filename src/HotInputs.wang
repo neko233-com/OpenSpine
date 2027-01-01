@@ -12,6 +12,7 @@ pub fn Stamp(path:string)->string{
 
 pub class Page { Path:string; Stamp:string; Digest:string; Published:string; Size:int64; Modified:int64; NextAudit:int64; }
 pub class Inputs {
+    private NoIssue:string;
     Source:string;Pack:int32; Pages:[Page]; Next:int32; NextCheck:int64;
     Changed:bool; Key:string; Invalidated:[string];
     pub fn Reset(){
@@ -19,7 +20,7 @@ pub class Inputs {
         self.Changed=false;self.Key="";self.Invalidated=[];
     }
     pub fn Bind(owner:string,text:string,digest:string,pack:int32)->string{
-        if(self.Source==digest&&self.Pack==pack){return "";}
+        if(self.Source==digest&&self.Pack==pack){return self.NoIssue;}
         const model=Project.Decode(text);if(!model.Ok){return model.Error;}
         const input=Atlas.PackedPaths(owner,model.Value);
         if(pack==0&&input.Files.Len()>32){return "more than 32 source PNGs require packed export";}
@@ -34,7 +35,7 @@ pub class Inputs {
                 self.Pages.Push(new Page{Path:input.Files[i].AsBytes().AsString(),Stamp:"",Digest:"",Published:"",Size:0,Modified:0,NextAudit:0});
             }
         }
-        self.Source=digest.AsBytes().AsString();self.Pack=pack;return "";
+        self.Source=digest.AsBytes().AsString();self.Pack=pack;return self.NoIssue;
     }
     pub fn Invalidate(files:[string]){
         if(files.Len()==0){return;}
@@ -75,7 +76,7 @@ pub class Inputs {
            Json.AsBool(Json.Get(info,"value.is_symlink"))){return "missing or unsafe source PNG: "+page.Path;}
         const size=Json.AsI64(Json.Get(info,"value.size"));
         const modified=Json.AsI64(Json.Get(info,"value.modified"));
-        if(!audit&&page.Stamp!=""&&page.Size==size&&page.Modified==modified){return "";}
+        if(!audit&&page.Stamp!=""&&page.Size==size&&page.Modified==modified){return self.NoIssue;}
         return self.Refresh(index,files,now,total,audit,size,modified);
     }
     fn Refresh(index:int32,files:Sheets.Depot,now:int64,total:int64,audit:bool,size:int64,modified:int64)->string{
@@ -100,12 +101,12 @@ pub class Inputs {
             page.NextAudit=0;
             if(size>524288){page.NextAudit=now+((size+262143)/262144)*1000000;}
         }
-        return "";
+        return self.NoIssue;
     }
     pub fn Scan(now:int64)->string{return self.ScanUsing(now,Sheets.NewDepot());}
     pub fn ScanUsing(now:int64,files:Sheets.Depot)->string{
         self.Changed=false;if(self.Invalidated.Len()!=0){self.Invalidated=[];}
-        if(self.Pages.Len()==0){return "";}
+        if(self.Pages.Len()==0){return self.NoIssue;}
         const audit=self.Next;var count=0;
         if(now>=self.NextCheck){
             // Up to one eighth of the sources per tick. Always inspect one
@@ -120,7 +121,7 @@ pub class Inputs {
             var gap=1000000/self.Pages.Len();if(gap<125000){gap=125000;}
             self.NextCheck=now+gap;
         }
-        var total:int64=0;var hashes="";var tiny=524288;
+        var total:int64=0;var tiny=524288;
         for i in 0..self.Pages.Len(){
             const page=self.Pages[i];
             if(page.Size>0&&page.Size<=262144&&page.Size<=tiny&&page.Digest==page.Published&&page.Stamp!=""){
@@ -142,12 +143,13 @@ pub class Inputs {
             }
         }
         if(self.Key==""){
+            var hashes="";
             for i in 0..self.Pages.Len(){hashes+=self.Pages[i].Digest;}
             self.Changed=self.Key!=hashes;self.Key=hashes;
         }
-        return "";
+        return self.NoIssue;
     }
 }
 pub fn Create()->Inputs{
-    return new Inputs{Source:"",Pack:0,Pages:[],Next:0,NextCheck:0,Changed:false,Key:"",Invalidated:[]};
+    return new Inputs{NoIssue:"",Source:"",Pack:0,Pages:[],Next:0,NextCheck:0,Changed:false,Key:"",Invalidated:[]};
 }

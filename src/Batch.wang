@@ -61,79 +61,83 @@ fn BindingBone(m:Project.Model,s:JsonWire.Scan,f:Strictjson.Fields)->int32{
     if(Strictjson.FieldAt(f,"boneGuid")>=0){return Project.FindBoneGuid(m,Str(s,f,"boneGuid"));}
     return Edit.FindBone(m,Str(s,f,"bone"));
 }
-fn MeshEdit(m:Project.Model,s:JsonWire.Scan,f:Strictjson.Fields,op:string)->Attempt{
+fn MeshEdit(candidate:Edit.EditCandidate,s:JsonWire.Scan,f:Strictjson.Fields,op:string)->SetupResult{
+    const m=candidate.Model;
     const id=Str(s,f,"id");const mesh=Edit.FindMesh(m,id);
-    if(mesh<0){return Bad("unknown mesh ID");}
+    if(mesh<0){return BadSetup("unknown mesh ID");}
     const vertex=Integer(s,f,"vertex");const triangle=Integer(s,f,"triangle");
     const label=op+" "+id+" ";var key="bone";
     if(Strictjson.FieldAt(f,"boneGuid")>=0){key="boneGuid";}
     if(op=="set-vertex-weights"||op=="paint-weights"){
         const paint=op=="paint-weights";var expected="op|id|vertex|bindings";var field="bindings";
         if(paint){expected="op|id|"+key+"|mode|samples";field="samples";}
-        if(!Exact(f,expected)){return Bad("mesh weight fields");}
+        if(!Exact(f,expected)){return BadSetup("mesh weight fields");}
         const start=Strictjson.FieldAt(f,field);
-        if(Strictjson.Kind(s,start)!="array_start"){return Bad("expected weight rows");}
+        if(Strictjson.Kind(s,start)!="array_start"){return BadSetup("expected weight rows");}
         var bones:[int32]=[];var units:[int32]=[];var count=0;
         if(paint){for n in 0..m.Meshes[mesh].Vertices.Len(){units.Push(0);}}
         var pos=start+1;
         while(Strictjson.Kind(s,pos)!="array_end"){
-            const row=Strictjson.Object(s,pos,"*");if(!row.Ok){return Bad("invalid weight row");}
+            const row=Strictjson.Object(s,pos,"*");if(!row.Ok){return BadSetup("invalid weight row");}
             const amount=Integer(s,row,"weightUnits");
-            if(amount<=0||amount>1000000){return Bad("invalid weight units");}
+            if(amount<=0||amount>1000000){return BadSetup("invalid weight units");}
             if(paint){
                 const v=Integer(s,row,"vertex");
-                if(!Exact(row,"vertex|weightUnits")||v<0||v>=units.Len()||units[v]!=0){return Bad("invalid or repeated brush vertex");}
+                if(!Exact(row,"vertex|weightUnits")||v<0||v>=units.Len()||units[v]!=0){return BadSetup("invalid or repeated brush vertex");}
                 units[v]=amount;
             }else{
-                if(count>=4||(!Exact(row,"bone|weightUnits")&&!Exact(row,"boneGuid|weightUnits"))){return Bad("expected 1..4 bone bindings");}
+                if(count>=4||(!Exact(row,"bone|weightUnits")&&!Exact(row,"boneGuid|weightUnits"))){return BadSetup("expected 1..4 bone bindings");}
                 bones.Push(BindingBone(m,s,row));units.Push(amount);
             }
             count+=1;pos=Strictjson.Next(s,pos);
             if(Strictjson.Kind(s,pos)=="comma"){pos+=1;}
         }
-        if(count==0){return Bad("empty weights");}
+        if(count==0){return BadSetup("empty weights");}
         if(paint){
             const mode=Str(s,f,"mode");
-            if(mode!="add"&&mode!="erase"){return Bad("expected add or erase");}
-            return new Attempt{Edit:Edit.PaintMeshWeights(m,id,BindingBone(m,s,f),units,mode=="erase"),Operation:label+mode+" "+Str(s,f,key)+" "+ToString(count)+" vertices"};
+            if(mode!="add"&&mode!="erase"){return BadSetup("expected add or erase");}
+            return new SetupResult{Error:candidate.PaintMeshWeights(id,BindingBone(m,s,f),units,mode=="erase"),Operation:label+mode+" "+Str(s,f,key)+" "+ToString(count)+" vertices"};
         }
-        return new Attempt{Edit:Edit.SetVertexWeights(m,id,vertex,bones,units),Operation:label+ToString(vertex)+" "+Strictjson.RawSubtree(s,start)};
+        return new SetupResult{Error:candidate.SetVertexWeights(id,vertex,bones,units),Operation:label+ToString(vertex)+" "+Strictjson.RawSubtree(s,start)};
     }
     if(op=="set-vertex"||op=="append-vertex"){
         var refField="vertex";if(op=="append-vertex"){refField=key;}
-        if(!Exact(f,"op|id|x|y|u|v|"+refField)){return Bad("vertex fields");}
+        if(!Exact(f,"op|id|x|y|u|v|"+refField)){return BadSetup("vertex fields");}
         const x=Num(s,f,"x");const y=Num(s,f,"y");const u=Num(s,f,"u");const v=Num(s,f,"v");
-        if(!x.Ok||!y.Ok||!u.Ok||!v.Ok){return Bad("invalid geometry or UV");}
+        if(!x.Ok||!y.Ok||!u.Ok||!v.Ok){return BadSetup("invalid geometry or UV");}
         if(op=="append-vertex"){
-            return new Attempt{Edit:Edit.AppendMeshVertex(m,id,x.Value,y.Value,u.Value,v.Value,BindingBone(m,s,f)),Operation:label+Str(s,f,key)};
+            return new SetupResult{Error:candidate.AppendMeshVertex(id,x.Value,y.Value,u.Value,v.Value,BindingBone(m,s,f)),Operation:label+Str(s,f,key)};
         }
-        return new Attempt{Edit:Edit.SetVertexPosition(m,id,vertex,x.Value,y.Value,u.Value,v.Value),Operation:label+ToString(vertex)};
+        return new SetupResult{Error:candidate.SetVertexPosition(id,vertex,x.Value,y.Value,u.Value,v.Value),Operation:label+ToString(vertex)};
     }
     if(op=="remove-vertex"&&Exact(f,"op|id|vertex")){
-        return new Attempt{Edit:Edit.RemoveMeshVertex(m,id,vertex),Operation:label+ToString(vertex)};
+        return new SetupResult{Error:candidate.RemoveMeshVertex(id,vertex),Operation:label+ToString(vertex)};
     }
     if(op=="set-triangle"&&Exact(f,"op|id|triangle|a|b|c")){
         const a=Integer(s,f,"a");const b=Integer(s,f,"b");const c=Integer(s,f,"c");
-        if(a<0||b<0||c<0){return Bad("expected triangle indices");}
-        return new Attempt{Edit:Edit.SetMeshTriangle(m,id,triangle,a,b,c),Operation:label+ToString(triangle)+" "+ToString(a)+","+ToString(b)+","+ToString(c)};
+        if(a<0||b<0||c<0){return BadSetup("expected triangle indices");}
+        return new SetupResult{Error:candidate.SetMeshTriangle(id,triangle,a,b,c),Operation:label+ToString(triangle)+" "+ToString(a)+","+ToString(b)+","+ToString(c)};
     }
     if(op=="remove-triangle"&&Exact(f,"op|id|triangle")){
-        return new Attempt{Edit:Edit.RemoveMeshTriangle(m,id,triangle),Operation:label+ToString(triangle)};
+        return new SetupResult{Error:candidate.RemoveMeshTriangle(id,triangle),Operation:label+ToString(triangle)};
     }
-    return Bad("invalid mesh operation fields");
+    return BadSetup("invalid mesh operation fields");
 }
 // A bone row (206 bytes with a 128-byte name), optional GUID row
 // (43 bytes) and serial growth fit in 256 bytes and two lines. Clip,
-// cubic and key changes cost less. Upgrading SPX 1..5 to stepped keys
-// or curves can also add two bytes to every existing key. Keep Edit's
+// cubic, key and individual vertex changes cost less. A vertex row
+// is at most 225 bytes with four influences. Reserve room separately
+// for brush edits spanning multiple existing vertices. Upgrading SPX 1..5
+// to steps or curves adds two bytes to every existing key. Keep Edit's
 // per-operation wire checks near either decoder limit.
-fn RoomForDraft(snapshot:string,count:int32)->bool{
+fn DraftAllowance(snapshot:string,count:int32)->int32{
     const raw=snapshot.AsBytes();
-    if(raw.Len()==0||raw.Len()+4096*2+count*256>1048576){return false;}
+    const extra=1048576-raw.Len()-4096*2-count*256;
+    if(raw.Len()==0||extra<0){return -1;}
     var lines=1+count*2;
-    if(lines+raw.Len()<=8000){return true;}
-    for i in 0..raw.Len(){if(raw[i]==10){lines+=1;if(lines>8000){return false;}}}
-    return true;
+    if(lines+raw.Len()<=8000){return extra;}
+    for i in 0..raw.Len(){if(raw[i]==10){lines+=1;if(lines>8000){return -1;}}}
+    return extra;
 }
 fn SetupEdit(op:string)->bool{
     return op=="move-bone-world"||op=="rotate-bone-world"||
@@ -224,7 +228,8 @@ class KeyDraft {
 }
 class SetupResult { Error:string;Operation:string; }
 fn BadSetup(error:string)->SetupResult{return new SetupResult{Error:error.AsBytes().AsString(),Operation:""};}
-fn Setup(candidate:Edit.EditCandidate,scan:JsonWire.Scan,f:Strictjson.Fields,op:string)->SetupResult{
+fn Setup(candidate:Edit.EditCandidate,scan:JsonWire.Scan,f:Strictjson.Fields,op:string,meshOp:bool)->SetupResult{
+    if(meshOp){return MeshEdit(candidate,scan,f,op);}
     const m=candidate.Model;
     if(op=="rotate-bone-world"){
         if(!Exact(f,"op|guid|parentGuid|rotationHex")){return BadSetup("rotate-bone-world exact fields");}
@@ -282,10 +287,6 @@ fn Setup(candidate:Edit.EditCandidate,scan:JsonWire.Scan,f:Strictjson.Fields,op:
     return BadSetup("unsupported setup operation");
 }
 fn Operation(m:Project.Model,scan:JsonWire.Scan,f:Strictjson.Fields,op:string)->Attempt{
-    if(op=="set-vertex"||op=="append-vertex"||op=="remove-vertex"||op=="set-triangle"||
-        op=="remove-triangle"||op=="set-vertex-weights"||op=="paint-weights"){
-        return MeshEdit(m,scan,f,op);
-    }
     if(op=="enable-bone-guids"){if(!Exact(f,"op")){return Bad("enable bone GUID fields");}return new Attempt{Edit:Edit.EnableBoneGuids(m),Operation:"enable bone GUID catalog"};}
     if(op=="reparent-bone-world"){
         if(!Exact(f,"op|guid|oldParentGuid|newParentGuid")){return Bad("reparent-bone-world fields");}
@@ -338,7 +339,7 @@ pub fn Plan(source:string,request:string)->PlanResult{
         count+=1;probe=Strictjson.Next(scan,probe);if(Strictjson.Kind(scan,probe)=="comma"){probe+=1;}else if(Strictjson.Kind(scan,probe)!="array_end"){return Failure("invalid operation array",count);}
     }
     if(count==0){return Failure("empty batch",-1);}
-    var inRun=false;var privateBatch=false;
+    var inRun=false;var privateBatch=false;var brushRoom=false;
     var modelOps=0;var operations:[string]=[];
     for n in 0..count{
         const f=Strictjson.Object(scan,offsets[n],"*");
@@ -346,13 +347,20 @@ pub fn Plan(source:string,request:string)->PlanResult{
         const op=Str(scan,f,"op");
         const retime=op=="move-key"||op=="remove-key";
         const key=op=="set-key"||op=="set-step"||retime;
-        const eligible=key||SetupEdit(op);
+        const meshOp=op=="set-vertex"||op=="append-vertex"||op=="remove-vertex"||op=="set-triangle"||
+            op=="remove-triangle"||op=="set-vertex-weights"||op=="paint-weights";
+        const eligible=key||meshOp||SetupEdit(op);
         if(eligible&&!inRun){
             // Check the budget once per run. Other operations may change
             // the serialized size, the record count or the wire version.
             var snapshot=initial;
             if(operations.Len()>0){snapshot=Project.Encode(m);}
-            privateBatch=RoomForDraft(snapshot,count-operations.Len());
+            const extra=DraftAllowance(snapshot,count-operations.Len());
+            privateBatch=extra>=0;
+            // A brush can replace all four influences (46 bytes each)
+            // on every vertex. This ceiling covers the whole run, since
+            // subsequent strokes replace the same bounded set of rows.
+            brushRoom=extra>=1024*4*46;
             if(privateBatch&&(operations.Len()>0||initial!=source)){
                 // Retain Edit's normalization of noncanonical source bytes
                 // or of a candidate produced by a different operation.
@@ -360,7 +368,8 @@ pub fn Plan(source:string,request:string)->PlanResult{
                 if(normalized.Ok){m=normalized.Value;}else{privateBatch=false;}
             }
         }
-        inRun=eligible;
+        // A rename grows one existing row by at most 127 bytes.
+        inRun=eligible||(inRun&&privateBatch&&op=="rename-mesh");
         if(retime){
             const index=operations.Len();
             const target=ReadKeyTarget(m,scan,f,op);if(target.Error!=""){return Failure(target.Error,index);}
@@ -405,8 +414,9 @@ pub fn Plan(source:string,request:string)->PlanResult{
             }
             operations.Push(target.Label);
         }else if(eligible){
+            if(op=="paint-weights"&&!brushRoom){privateBatch=false;inRun=false;}
             const candidate=new Edit.EditCandidate{Model:m,PrivateBatch:privateBatch};
-            const change=Setup(candidate,scan,f,op);
+            const change=Setup(candidate,scan,f,op,meshOp);
             if(change.Error!=""){return Failure(change.Error,n);}
             // Private setup edits validated the changed data in place.
             // Near wire limits also enforce the per-step encoded form.

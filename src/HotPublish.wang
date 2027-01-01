@@ -1,6 +1,7 @@
 // Single-writer per stem. Publish the marker only after every changed
 // payload has been written and read back, so readers can reject torn pairs.
 import FileSystem;
+import Binary;
 import "./HotFiles.wang" as Managed;
 import "./HotPageFile.wang" as Sheets;
 import JsonWire;
@@ -14,17 +15,34 @@ import "./SpineBinary.wang" as Spine;
 import "../runtime/src/Project.wang" as P;
 pub class Result { Error:string; Text:string; }
 fn Failed(reason:string)->Result{return new Result{Error:reason,Text:""};}
-fn Success(value:json)->bool{return Json.AsBool(Json.Get(value,"ok"));}
+fn TakeLock(path:string)->int64{
+    const lock=Sys.FsLockExclusive(path);
+    if(!Json.AsBool(Json.Get(lock,"ok"))){return -1;}
+    return Json.AsI64(Json.Get(lock,"value"));
+}
 fn Digest(data:bytes)->string{return Sheets.Digest(data);}
 fn IsHash(text:string)->bool{
     const raw=text.AsBytes();if(raw.Len()!=64){return false;}
     for i in 0..64{const c=raw[i];if((c<48||c>57)&&(c<97||c>102)){return false;}}
     return true;
 }
-fn Directory(stem:string)->bool{
-    const lexical=FileSystem.virtual_path(stem);
-    if(!lexical.ok||lexical.value!=stem||stem.AsBytes().Len()>4000){return false;}
-    return Config.ParentsPresent(stem);
+// One binding per target index. Files, parents and the lock are checked
+// again on every publication, even when the lexical binding is unchanged.
+class Output {
+    Stem:string;Folded:string;Parents:Config.ParentChecks;
+    Lock:string;Marker:string;Atlas:string;JsonPath:string;BinaryPath:string;
+    Pages:[string];Keys:[string];
+    fn PagesThrough(n:int32){
+        while(self.Pages.Len()<n){
+            const path=self.Stem+".page-"+ToString(self.Pages.Len())+".png";
+            self.Keys.Push(path.ToLower());self.Pages.Push(path);
+        }
+    }
+}
+fn Bind(stem:string)->Output{
+    return new Output{Stem:stem.AsBytes().AsString(),Folded:stem.ToLower(),Parents:Config.NewParents(),
+        Lock:stem+".openspine-hot.lock",Marker:stem+".openspine-hot.json",Atlas:stem+".atlas",
+        JsonPath:stem+".json",BinaryPath:stem+".bytes",Pages:[],Keys:[]};
 }
 // Distinguish a newly creatable lock from an existing invalid lock and
 // an inspection failure. A lock file must remain regular and empty.
@@ -131,6 +149,12 @@ class Write {
         return Sheets.Publish(self.Path,old,size,self.NextHash=="");
     }
 }
+// The marker, parsed fields and atlas text of one target belong to
+// one frame. The other frame stays immutable through commit and rollback.
+class Delivery {
+    Stem:string;JsonEnabled:bool;BinaryEnabled:bool;
+    Marker:Write;Meta:Record;Atlas:bytes;HashOffset:int32;
+}
 class Job {
     Identity:string;Inputs:int32;Reused:bool;
     fn Build(cache:Cache,source:string,assets:bool,pack:int32,wantJ:bool,wantB:bool,lease:Atlas.SourceLease)->string{
@@ -140,13 +164,21 @@ class Job {
         const issue=cache.Rig(source,sourceHash);if(issue!=""){return issue;}
         const model=cache.Rigs[0];
         if(assets){
+            const previous=self.Art.Inputs;
             if(pack==0){self.Art=pages.Build(owner,model.Value);}
             else{self.Art=pages.PackRevision(owner,model.Value,pack,lease,sourceHash);}
             if(self.Art.Error!=""){return self.Art.Error;}
             // Derive overlap protection from the same validated path set
             // that supplied the frozen source bytes. This includes aliases.
             self.Inputs=self.Art.Inputs.Len();
-            for i in 0..self.Inputs{self.SourcePng.Set(self.Art.Inputs[i].ToLower(),true);}
+            var same=previous.Len()==self.Inputs;
+            if(same){
+                for i in 0..self.Inputs{if(previous[i]!=self.Art.Inputs[i]){same=false;break;}}
+            }
+            if(!same){
+                if(previous.Len()>0){self.SourcePng=Map.New();}
+                for i in 0..self.Inputs{self.SourcePng.Set(self.Art.Inputs[i].ToLower(),true);}
+            }
             if(self.Inputs>0&&(self.Art.Pages.Len()<1||self.Art.Pages.Len()>32)){return "invalid sheet count";}
         }
         var signature=sourceHash;
@@ -190,23 +222,29 @@ class Job {
         if(!self.Reused){cache.Store(identity,self);}
         return "";
     }
+    fn ReleaseChanges(){
+        while(self.Locks.Len()>0){self.Locks.Pop();}
+        while(self.Files.Len()>0){self.Files.Pop();}
+        while(self.Markers.Len()>0){self.Markers.Pop();}
+    }
     fn ClearChanges(){
-        self.Locks=[];self.Files=[];self.Markers=[];self.Receipt=[];self.Fields=[];self.Stems=[];
+        self.ReleaseChanges();self.Prepared=0;
         self.PageWrites=0;self.AtlasWrites=0;self.SkeletonWrites=0;
         self.PageRemovals=0;self.Changed=0;self.RollbackBytes=0;
     }
     Owner:string;SourceHash:string;JsonData:bytes;BinData:bytes;JsonHash:string;BinHash:string;
     SourcePng:Map<string,bool>;Art:Atlas.Bundle;PageWrites:int32;AtlasWrites:int32;SkeletonWrites:int32;PageRemovals:int32;
-    Locks:[int64];Files:[Write];Markers:[Write];Changed:int32;RollbackBytes:int64;
+    Locks:[int64];Files:[Write];Markers:[int32];Changed:int32;RollbackBytes:int64;
     fn Hold(id:int64){self.Locks.Push(id);}
-    fn Lock(stem:string)->string{
-        if(!Directory(stem)){return "missing or unsafe export directory: "+stem;}
-        const path=stem+".openspine-hot.lock";
+    fn Lock(output:Output)->string{
+        const stem=output.Stem;
+        if(!output.Parents.Present(stem)){return "missing or unsafe export directory: "+stem;}
+        const path=output.Lock;
         const state=LockState(path);
         if(state== -1){return "unmanaged lock: "+path;}
         if(state<0){return "cannot inspect lock: "+path;}
-        const lock=Sys.FsLockExclusive(path);if(!Success(lock)){return "export target busy or unavailable: "+stem;}
-        self.Locks.Push(Json.AsI64(Json.Get(lock,"value")));return "";
+        const lock=TakeLock(path);if(lock<0){return "export target busy or unavailable: "+stem;}
+        self.Locks.Push(lock);return "";
     }
     // Only atlas texts and markers vary per destination. Page and skeleton
     // bytes stay shared across targets. An empty next hash retires a surplus page.
@@ -246,14 +284,14 @@ class Job {
     }
     // Preserve inactive formats and retired pages. Only a byte-identical
     // canonical receipt may reuse the parsed fields from a prior commit.
-    Receipt:[Snapshot];Fields:[Record];Stems:[string];
+    Deliveries:[Delivery];Prepared:int32;
     fn ActiveReceipt(path:string,stem:string,cache:Cache)->int32{
         if(cache.Active>=0){
             const active=cache.Frames[cache.Active];
             if(active.Owner==self.Owner){
-                for i in 0..active.Receipt.Len(){
-                    const last=active.Receipt[i];
-                    if(active.Stems[i]==stem&&cache.Pages.Files.Check.Matches(path,last.Data)){
+                for i in 0..active.Prepared{
+                    const last=active.Deliveries[i];
+                    if(last.Stem==stem&&cache.Pages.Files.Check.Matches(path,last.Marker.Next)){
                         return i;
                     }
                 }
@@ -263,46 +301,107 @@ class Job {
     }
     fn BeforeMarker(id:int32,path:string,cache:Cache)->Snapshot{
         if(id<0){return Read(path,32768);}
-        const prev=cache.Frames[cache.Active].Receipt[id];
-        return new Snapshot{Error:"",Hash:prev.Hash.AsBytes().AsString(),Data:prev.Data.Slice(0,prev.Data.Len())};
+        const prev=cache.Frames[cache.Active].Deliveries[id].Marker;
+        return new Snapshot{Error:"",Hash:prev.NextHash.AsBytes().AsString(),Data:prev.Next.Slice(0,prev.Next.Len())};
     }
     fn Prior(id:int32,old:Snapshot,stem:string,cache:Cache)->Record{
         if(id<0){return Parse(old,self.Owner,stem);}
-        const prev=cache.Frames[cache.Active].Fields[id];
+        const prev=cache.Frames[cache.Active].Deliveries[id].Meta;
         var hashes:[string]=[];
         for j in 0..prev.Hashes.Len(){hashes.Push(prev.Hashes[j].AsBytes().AsString());}
         return new Record{Error:"",J:prev.J.AsBytes().AsString(),B:prev.B.AsBytes().AsString(),
             AtlasHash:prev.AtlasHash.AsBytes().AsString(),Assets:prev.Assets,Hashes:hashes};
     }
-    fn Prepare(target:Config.Target,cache:Cache)->string{
-        const stem=target.Stem;const path=stem+".openspine-hot.json";
+    // Pixel-only revisions with identical layout have a canonical
+    // marker of the same length. Only page digests can differ. Keep the
+    // ordinary builder for changed targets, layout, owner or skeleton.
+    fn Repaintable(id:int32,target:Config.Target,cache:Cache)->bool{
+        const count=self.Art.Pages.Len();
+        if(id<0||count==0||self.Prepared>=self.Deliveries.Len()){return false;}
+        const active=cache.Frames[cache.Active];
+        if(active.SourceHash!=self.SourceHash||active.Art.Pages.Len()!=count){return false;}
+        const prev=active.Deliveries[id];const next=self.Deliveries[self.Prepared];
+        if(next.Stem!=target.Stem||prev.JsonEnabled!=target.JsonEnabled||prev.BinaryEnabled!=target.BinaryEnabled||
+           next.JsonEnabled!=target.JsonEnabled||next.BinaryEnabled!=target.BinaryEnabled||
+           !prev.Meta.Assets||!next.Meta.Assets||next.Meta.Hashes.Len()!=count||prev.Meta.Hashes.Len()!=count||
+           prev.Atlas.Len()==0||next.Atlas!=prev.Atlas||next.Meta.AtlasHash!=prev.Meta.AtlasHash||
+           prev.Meta.J!=next.Meta.J||prev.Meta.B!=next.Meta.B||
+           (target.JsonEnabled&&self.JsonHash!=prev.Meta.J)||(target.BinaryEnabled&&self.BinHash!=prev.Meta.B)||
+           next.Marker.Next.Len()!=prev.Marker.Next.Len()||next.HashOffset!=prev.HashOffset||next.HashOffset<0){return false;}
+        for i in 0..count{
+            const a=active.Art.Pages[i];const b=self.Art.Pages[i];
+            if(a.Width!=b.Width||a.Height!=b.Height||a.Regions!=b.Regions){return false;}
+        }
+        return true;
+    }
+    fn Repaint(id:int32,output:Output,cache:Cache)->string{
+        const prev=cache.Frames[cache.Active].Deliveries[id];const next=self.Deliveries[self.Prepared];
+        const n=self.Files.Len();
+        if(next.JsonEnabled){
+            const issue=self.Payload(output.JsonPath,prev.Meta.J,self.JsonHash,b"",-1,cache);
+            if(issue!=""){return issue;}
+        }
+        if(next.BinaryEnabled){
+            const issue=self.Payload(output.BinaryPath,prev.Meta.B,self.BinHash,b"",-1,cache);
+            if(issue!=""){return issue;}
+        }
+        const problem=self.Payload(output.Atlas,prev.Meta.AtlasHash,next.Meta.AtlasHash,next.Atlas,-1,cache);
+        if(problem!=""){return problem;}
+        const marker=next.Marker;const old=prev.Marker;
+        const length=old.Next.Len();
+        if(marker.Before.Data.Len()!=length){marker.Before.Data=Bytes.New(length);}
+        if(!Binary.copy(marker.Before.Data,0,old.Next,0,length)||
+           !Binary.copy(marker.Next,0,old.Next,0,length)){return "invalid marker copy";}
+        marker.Before.Hash=old.NextHash.AsBytes().AsString();
+        output.PagesThrough(self.Art.Pages.Len());
+        for i in 0..self.Art.Pages.Len(){
+            const hash=self.Art.Pages[i].Hash;const path=output.Pages[i];
+            if(self.SourcePng.Has(output.Keys[i])){return "page output overlaps source: "+path;}
+            if(!IsHash(hash)){return "invalid source page digest";}
+            const error=self.Payload(path,prev.Meta.Hashes[i],hash,b"",i,cache);
+            if(error!=""){return error;}
+            // Each quoted hex digest uses 64 ASCII bytes followed by ",".
+            if(hash!=prev.Meta.Hashes[i]&&!Binary.copy(marker.Next,next.HashOffset+67*i,hash.AsBytes(),0,64)){
+                return "invalid marker digest offset";
+            }
+            if(next.Meta.Hashes[i]!=hash){next.Meta.Hashes[i]=hash.AsBytes().AsString();}
+        }
+        marker.NextHash=Digest(marker.Next);
+        if(marker.Next!=old.Next||self.Files.Len()!=n){
+            self.Markers.Push(self.Prepared);self.Changed+=1;
+        }
+        self.Prepared+=1;return "";
+    }
+    fn Prepare(target:Config.Target,output:Output,cache:Cache)->string{
+        const stem=output.Stem;const path=output.Marker;
         const id=self.ActiveReceipt(path,stem,cache);
+        if(self.Repaintable(id,target,cache)){return self.Repaint(id,output,cache);}
         const old=self.BeforeMarker(id,path,cache);if(old.Error!=""){return old.Error;}
         const record=self.Prior(id,old,stem,cache);if(record.Error!=""){return record.Error;}
         const n=self.Files.Len();var j=record.J;var b=record.B;
         if(target.JsonEnabled){
-            const error=self.Payload(stem+".json",j,self.JsonHash,b"",-1,cache);if(error!=""){return error;}
+            const error=self.Payload(output.JsonPath,j,self.JsonHash,b"",-1,cache);if(error!=""){return error;}
             j=self.JsonHash;
         }
         if(target.BinaryEnabled){
-            const error=self.Payload(stem+".bytes",b,self.BinHash,b"",-1,cache);if(error!=""){return error;}
+            const error=self.Payload(output.BinaryPath,b,self.BinHash,b"",-1,cache);if(error!=""){return error;}
             b=self.BinHash;
         }
-        const count=self.Art.Pages.Len();
+        const count=self.Art.Pages.Len();var atlas=b"";
         record.Assets=count>0;
         if(record.Assets){
-            const atlas=Atlas.Text(self.Art,stem).AsBytes();
+            atlas=Atlas.Text(self.Art,stem).AsBytes();
             if(atlas.Len()==0||atlas.Len()>1048576){return "invalid atlas target or atlas budget exceeded: "+stem;}
             const hash=Digest(atlas);
-            const problem=self.Payload(stem+".atlas",record.AtlasHash,hash,atlas,-1,cache);
+            const problem=self.Payload(output.Atlas,record.AtlasHash,hash,atlas,-1,cache);
             if(problem!=""){return problem;}
             record.AtlasHash=hash;
             var extent=count;if(extent<record.Hashes.Len()){extent=record.Hashes.Len();}
             var hashes:[string]=[];
+            output.PagesThrough(extent);
             for i in 0..extent{
-                const path=stem+".page-"+ToString(i)+".png";
-                const key=path.ToLower();
-                if(self.SourcePng.Has(key)){return "page output overlaps source: "+path;}
+                const path=output.Pages[i];
+                if(self.SourcePng.Has(output.Keys[i])){return "page output overlaps source: "+path;}
                 var was="";if(i<record.Hashes.Len()){was=record.Hashes[i];}
                 var next="";
                 if(i<count){
@@ -316,24 +415,31 @@ class Job {
             record.Hashes=hashes;
         }
         const next=Marker(self.Owner,self.SourceHash,stem,target.JsonEnabled,target.BinaryEnabled,j,b,record);
-        const digest=Digest(next);
-        if(cache.Enabled){
-            record.J=j.AsBytes().AsString();record.B=b.AsBytes().AsString();
-            self.Receipt.Push(new Snapshot{Error:"",Hash:digest,Data:next});
-            self.Fields.Push(record);self.Stems.Push(stem.AsBytes().AsString());
+        const marker=new Write{Path:path.AsBytes().AsString(),Before:old,Next:next,NextHash:Digest(next),Page: -1};
+        record.J=j.AsBytes().AsString();record.B=b.AsBytes().AsString();
+        var offset= -1;
+        if(record.Assets){
+            // Every field before the first page digest is ASCII. Payload
+            // paths follow the array and stay escaped by the builder.
+            const start=r#""pageSha256":[""#;
+            const pos=next.AsString().IndexOf(start);
+            if(pos>=0){offset=pos+start.Len();}
         }
+        const delivery=new Delivery{Stem:stem.AsBytes().AsString(),Marker:marker,Meta:record,
+            JsonEnabled:target.JsonEnabled,BinaryEnabled:target.BinaryEnabled,Atlas:atlas,HashOffset:offset};
+        if(self.Prepared==self.Deliveries.Len()){self.Deliveries.Push(delivery);}
+        else{self.Deliveries[self.Prepared]=delivery;}
         if(next!=old.Data||self.Files.Len()!=n){
-            self.Markers.Push(new Write{Path:path,Before:old,Next:next,NextHash:digest,Page: -1});
-            self.Changed+=1;
+            self.Markers.Push(self.Prepared);self.Changed+=1;
         }
-        return "";
+        self.Prepared+=1;return "";
     }
     fn Rollback(count:int32,cache:Cache)->bool{
         if(count==0){return true;}
         var ok=true;
         for i in 0..count{
             const n=count-i-1;
-            if(n>=self.Files.Len()){if(!self.Markers[n-self.Files.Len()].Restore(cache)){ok=false;}}
+            if(n>=self.Files.Len()){if(!self.Deliveries[self.Markers[n-self.Files.Len()]].Marker.Restore(cache)){ok=false;}}
             else if(!self.Files[n].Restore(cache)){ok=false;}
         }
         return ok;
@@ -368,7 +474,7 @@ class Job {
             return "export inputs changed before marker";
         }
         for i in 0..self.Markers.Len(){
-            const change=self.Markers[i];
+            const change=self.Deliveries[self.Markers[i]].Marker;
             const error=self.Apply(change,change.Next,self.Files.Len()+i,cache);if(error!=""){return error;}
         }
         return "";
@@ -396,6 +502,15 @@ pub fn PublishPacked(sourcePath:string,source:string,targets:[Config.Target],ass
 pub class Cache {
     Pages:Atlas.Store;Cost:int64;
     private Frames:[Job];private Active:int32;
+    private Outputs:[Output];
+    fn BindOutput(index:int32,stem:string)->bool{
+        if(index<self.Outputs.Len()&&self.Outputs[index].Stem==stem){return true;}
+        const lexical=FileSystem.virtual_path(stem);
+        if(!lexical.ok||lexical.value!=stem||stem.AsBytes().Len()>4000){return false;}
+        if(index==self.Outputs.Len()){self.Outputs.Push(Bind(stem));}
+        else{self.Outputs[index]=Bind(stem);}
+        return true;
+    }
     private Rigs:[P.DecodeResult];private RigKey:string;
     fn Rig(source:string,key:string)->string{
         if(self.RigKey!=""&&self.RigKey==key){return "";}
@@ -413,6 +528,7 @@ pub class Cache {
             model.Value.Meshes[i].AssetPath=aliases[n+i].AsBytes().AsString();
         }
     }
+    private Owner:string;private SessionFile:string;private SettingsFile:string;private LinkFile:string;
     private Source:bytes;private SourceHash:string;private SettingsData:bytes;private SettingsHash:string;
     pub fn BindDisk(text:string){
         self.Source=text.AsBytes();self.SourceHash=Crypto.Sha256(text);
@@ -442,14 +558,22 @@ pub class Cache {
         for i in 0..self.Frames.Len(){
             const f=self.Frames[i];total+=f.JsonData.Len()+f.BinData.Len();
             for j in 0..f.Art.Pages.Len(){total+=f.Art.Pages[j].Data.Len();}
+            for j in 0..f.Deliveries.Len(){
+                const d=f.Deliveries[j];total+=d.Atlas.Len()+d.Marker.Next.Len()+d.Marker.Before.Data.Len();
+            }
         }
         return total;
     }
     fn Canonical(path:string)->string{
         // Only the exact root-relative spelling that passed normalization
         // can hit. The file checks and lease acquisition still run below.
-        if(self.Active>=0&&path==self.Frames[self.Active].Owner){return path;}
-        return Config.Normalize(path);
+        if(path!=""&&path==self.Owner){return path;}
+        const owner=Config.Normalize(path);
+        if(owner!=self.Owner){
+            self.Owner=owner.AsBytes().AsString();self.SessionFile=owner+".session";
+            self.SettingsFile=owner+".export.json";self.LinkFile=owner+".psd.json";
+        }
+        return owner;
     }
     fn Pick(owner:string,source:string,key:string)->int32{
         if(key!=""){
@@ -473,11 +597,11 @@ pub class Cache {
             const spare=1-self.Active;const prior=self.Frames[spare];
             if(prior.Identity!=""&&prior.Owner==owner&&prior.SourceHash==source){
                 prior.Identity="";prior.ClearChanges();
-                prior.Reused=false;prior.Inputs=0;prior.SourcePng=Map.New();
+                prior.Reused=false;prior.Inputs=0;
                 return spare;
             }
         }
-        const job=new Job{Receipt:[],Fields:[],Stems:[],Identity:"",Inputs:0,Reused:false,Owner:owner.AsBytes().AsString(),SourceHash:source.AsBytes().AsString(),
+        const job=new Job{Deliveries:[],Prepared:0,Identity:"",Inputs:0,Reused:false,Owner:owner.AsBytes().AsString(),SourceHash:source.AsBytes().AsString(),
             JsonData:b"",BinData:b"",JsonHash:"",BinHash:"",SourcePng:Map.New(),
             Art:new Atlas.Bundle{Error:"",Pages:[],Aliases:[],Inputs:[]},PageWrites:0,AtlasWrites:0,SkeletonWrites:0,PageRemovals:0,
             Locks:[],Files:[],Markers:[],Changed:0,RollbackBytes:0};
@@ -499,7 +623,8 @@ pub class Cache {
         }
         job.Identity=key.AsBytes().AsString();self.Active=slot;
         // Release references to superseded files and temporary lock handles.
-        job.Locks=[];job.Files=[];job.Markers=[];
+        job.ReleaseChanges();
+        while(job.Deliveries.Len()>job.Prepared){job.Deliveries.Pop();}
     }
     Settings:string;CheckDisk:bool;Cancel:Channel<int>;Art:Inputs.Inputs;
     fn SameMetadata(input:Inputs.Page)->bool{
@@ -510,9 +635,9 @@ pub class Cache {
     }
     fn Current(path:string,hash:string)->bool{
         if(self.Settings==""){return true;}
-        if(self.Cancel.Len()>0||Config.FileState(path+".session")!=0){return false;}
+        if(self.Cancel.Len()>0||Config.FileState(self.SessionFile)!=0){return false;}
         if(self.Settings==self.SettingsHash){
-            if(!self.Pages.Files.Check.Matches(path+".export.json",self.SettingsData)){return false;}
+            if(!self.Pages.Files.Check.Matches(self.SettingsFile,self.SettingsData)){return false;}
         }else if(self.SettingsRevision(path)!=self.Settings){return false;}
         if(self.CheckDisk&&!self.DiskMatches(path,hash)){
             const raw=FileSystem.read_byte_buf_limited(path,1048576);
@@ -534,7 +659,7 @@ pub class Cache {
     private Enabled:bool;private Key:string;
     private JsonData:bytes;private BinData:bytes;
     private JsonHash:string;private BinHash:string;
-    pub fn Reset(){self.Pages.Reset();self.ClearWire();self.Frames=[];self.Active= -1;self.Rigs=[];self.RigKey="";}
+    pub fn Reset(){self.Pages.Reset();self.ClearWire();self.Frames=[];self.Outputs=[];self.Active= -1;self.Rigs=[];self.RigKey="";}
     fn ClearWire(){self.Key="";self.JsonData=b"";self.BinData=b"";self.JsonHash="";self.BinHash="";}
     fn Store(key:string,job:Job){
         self.ClearWire();
@@ -550,7 +675,7 @@ pub fn NewCache(enabled:bool)->Cache{
     if(!enabled){store=Atlas.SharedStore();}
     const cancel:Channel<int> = Channel.Create(1);
     if(enabled){store.Capture=true;}
-    return new Cache{Cost:0,Source:b"",SourceHash:"",SettingsData:b"",SettingsHash:"",Pages:store,Frames:[],Active: -1,Rigs:[],RigKey:"",Settings:"",CheckDisk:false,Cancel:cancel,Art:Inputs.Create(),Enabled:enabled,Key:"",JsonData:b"",BinData:b"",JsonHash:"",BinHash:""};
+    return new Cache{Owner:"",SessionFile:"",SettingsFile:"",LinkFile:"",Outputs:[],Cost:0,Source:b"",SourceHash:"",SettingsData:b"",SettingsHash:"",Pages:store,Frames:[],Active: -1,Rigs:[],RigKey:"",Settings:"",CheckDisk:false,Cancel:cancel,Art:Inputs.Create(),Enabled:enabled,Key:"",JsonData:b"",BinData:b"",JsonHash:"",BinHash:""};
 }
 fn LinkRevision(owner:string)->string{
     const path=owner+".psd.json";
@@ -562,19 +687,20 @@ fn LinkRevision(owner:string)->string{
 fn Acquire(owner:string)->int64{
     const file=owner+".psd.lock";
     if(!Config.ParentsSafe(owner)||LockState(file)<0){return -1;}
-    const lock=Sys.FsLockExclusive(file);
-    if(!Success(lock)){return -1;}
-    return Json.AsI64(Json.Get(lock,"value"));
+    return TakeLock(file);
 }
 pub fn PublishCached(sourcePath:string,source:string,targets:[Config.Target],assets:bool,pack:int32,cache:Cache)->Result{
     // Hold the link writer's lease for the multi-file PNG snapshot.
     const owner=cache.Canonical(sourcePath);
     var id:int64= -1;var link="";
-    if(assets&&owner!=""&&Config.FileState(owner+".psd.json")!=0){
+    if(assets&&owner!=""&&Config.FileState(cache.LinkFile)!=0){
         id=Acquire(owner);if(id<0){return Failed("PSD sync busy or invalid PSD link lock");}
         if(pack!=0){
             link=LinkRevision(owner);
-            if(link==""){Sys.FsUnlock(id);return Failed("linked PSD revision unavailable");}
+            if(link==""){
+                if(!Json.AsBool(Json.Get(Sys.FsUnlock(id),"ok"))){return Failed("PSD read lock release failed");}
+                return Failed("linked PSD revision unavailable");
+            }
         }
     }
     const lease=new Atlas.SourceLease{Handle:id};
@@ -591,9 +717,9 @@ fn ExportAssets(owner:string,source:string,targets:[Config.Target],assets:bool,p
     var wantJ=false;var wantB=false;var active=0;
     for i in 0..targets.Len(){
         const t=targets[i];if(!t.JsonEnabled&&!t.BinaryEnabled){continue;}
-        for k in 0..i{
-            const prev=targets[k];
-            if((prev.JsonEnabled||prev.BinaryEnabled)&&prev.Stem.ToLower()==t.Stem.ToLower()){return Failed("duplicate export target");}
+        if(!cache.BindOutput(active,t.Stem)){return Failed("missing or unsafe export directory: "+t.Stem);}
+        for k in 0..active{
+            if(cache.Outputs[k].Folded==cache.Outputs[active].Folded){return Failed("duplicate export target");}
         }
         active+=1;wantJ=wantJ||t.JsonEnabled;wantB=wantB||t.BinaryEnabled;
     }
@@ -622,11 +748,12 @@ fn ExportAssets(owner:string,source:string,targets:[Config.Target],assets:bool,p
     if(frameKey!=""&&!replay&&pages.Identity!=fingerprint){
         return Failed("source PNG changed during snapshot");
     }
-    var error="";
+    var error="";var outputIndex=0;
     for i in 0..targets.Len(){
         const t=targets[i];if(!t.JsonEnabled&&!t.BinaryEnabled){continue;}
-        error=job.Lock(t.Stem);if(error!=""){break;}
-        error=job.Prepare(t,cache);if(error!=""){break;}
+        const output=cache.Outputs[outputIndex];outputIndex+=1;
+        error=job.Lock(output);if(error!=""){break;}
+        error=job.Prepare(t,output,cache);if(error!=""){break;}
     }
     if(error==""&&link!=""&&lease.Handle<0){
         const handle=Acquire(owner);
@@ -639,7 +766,7 @@ fn ExportAssets(owner:string,source:string,targets:[Config.Target],assets:bool,p
     if(error==""&&!cache.Current(owner,sourceHash)){error="export inputs changed during packing";}
     if(error==""){error=job.Commit(cache);}
     for i in 0..job.Locks.Len(){
-        if(!Success(Sys.FsUnlock(job.Locks[i]))&&error==""){error="export lock release failed";}
+        if(!Json.AsBool(Json.Get(Sys.FsUnlock(job.Locks[i]),"ok"))&&error==""){error="export lock release failed";}
     }
     if(error!=""){return Failed(error);}
     var texels:int64=0;var encoded:int64=0;
