@@ -199,6 +199,14 @@ claim. Stock Mac Wang 1.1.0 ownership passed (204 modules, 6103 functions,
 snapshots, and one actual native Main local stdio page matched the direct
 receipt, rejecting stale/extra arguments without changing the fixture.
 See [timeline marker inventory](docs/AgentBatch.md#bounded-saved-timeline-marker-inventory).
+Authored region/mesh/clipping selection now has a bounded read-only
+exact-SHA CLI/MCP attachment page in setup draw order, including existing
+asset/skin/group/placeholder identities and metadata, not texture reads,
+sampled visibility or edits. Stock Mac Wang 1.1.0 ownership passed
+(205 modules, 6109 functions, 818 structs), selected Source 2/2 and
+a separate actual native Main local stdio page matched the direct
+receipt with stale/extra refusal and unchanged source.
+See [attachment inventory](docs/AgentBatch.md#bounded-saved-authored-attachment-inventory).
 The larger storage, scalable manifest/index paging and general
 multi-entity transactions remain open. See the [scoped inventory receipt](docs/TypedProjectStorage.md#bounded-bone-inventory-pagination)
 and [multi-row receipt](docs/TypedProjectStorage.md#one-generation-indexed-multi-row-transaction).

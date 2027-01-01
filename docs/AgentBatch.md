@@ -1154,3 +1154,45 @@ MCP page rows with total 3 and next offset 2; stale source SHA and an
 extra apply field refused, and the original fixture stayed unchanged.
 Owned binary/fixture cleanup completed. No native unit harness rerun,
 visible editor, listener/network, installer or other-platform claim.
+
+
+## Bounded saved authored attachment inventory
+
+`inspect-attachment-page INPUT.spx SOURCE_SHA256 OFFSET LIMIT` and
+`openspine_inspect_attachment_page` return the same read-only page,
+with exactly four MCP arguments: `path`, `sourceSha256`, `offset`,
+`limit`. The reader requires a canonical regular nonredirected saved
+SPX within the working root (≤1 MiB), exact SHA, a maximum 4,096 authored
+draw-order entries and 1–64 rows per page. Existing region, mesh and
+clipping identities are presented in authored setup draw order, not the
+sampled visible order. The receipt gives total, next offset or null, and
+asset revision. Rows include attachment ID/name/kind, exact draw ordinal
+and model index, region/clipping bone semantic ID (null for a mesh,
+which has no single owner bone), declared asset GUID/path metadata,
+vertex/triangle count (zero where not applicable), clipping end kind/ID,
+group ID and exact native skin/placeholder identity where present.
+Separate non-draw path attachments are not included. Missing catalog
+or binding fields are empty; clipping end kind -1 means not a clipping
+row. No texture file is read or decoded, no geometry is evaluated, and
+original SPX bytes are reread before return. This is a bounded canonical
+document read with no write route or new permission, not a concurrent
+snapshot or complete persistent project index.
+
+Actual official Wang 1.1.0 macOS ARM64 `CWANG=0` CLI ownership passed
+(205 modules, 6109 functions, 818 structs); two selected Source VM
+cases passed (2/2). A canonical mask, region and triangle mesh with
+native skin and asset catalog checked exact authored order, semantic
+bone ID, texture declarations, distinct placeholders, geometry counts,
+direct/MCP page parity and end page. Empty inventory, stale digest,
+out-of-range or malformed/duplicate/extra arguments and redirected
+source were verified; original bytes stayed unchanged.
+
+A separate real stock native CLI `src/Main.wang --mode server --no-plugins`
+build passed (5,435,120 bytes; SHA-256
+`bd5d7a0d9878983e75b3cf7ec306845c85ef5575d5995ca8a49e8afd0df9aee8`).
+One owned two-attachment native fixture checked exact direct and local
+stdio MCP first-page receipt (total 2, next offset 1), stale SHA and an
+injected apply field refused, original fixture bytes and directory entries
+unchanged. The owned binary and fixture were removed. No native unit
+harness rerun, listener/network, visible editor, installer or
+other-platform claim.

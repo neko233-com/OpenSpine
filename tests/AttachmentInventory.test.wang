@@ -1,0 +1,58 @@
+import FileSystem;
+import "../runtime/src/Project.wang" as P;
+import "../src/Edit.wang" as Edit;
+import "../src/AttachmentInventory.wang" as Attachments;
+import "../src/Mcp.wang" as Mcp;
+fn Good(r:Edit.EditResult)->P.Model{Assert(r.Ok);return r.Value;}
+fn Fixture()->P.Model{
+    var m=Good(Edit.SetRegion(P.NewSample(),"Region","Region",0,"Art/R.png",0.0,0.0,0.0,40.0,40.0));
+    m=Good(Edit.NewMeshTriangle(m,"Mesh","Mesh","Art/M.png",0,[0.0,0.0,80.0,0.0,40.0,80.0]));
+    m=Good(Edit.SetSlotGroup(m,"Body","Region",["Region","Mesh"]));
+    m=Good(Edit.SetClipping(m,"Mask","Mask",0,0,"","","Region",[-10.0,-10.0,10.0,-10.0,10.0,10.0,-10.0,10.0]));
+    m=Good(Edit.EnableBoneGuids(m));m=Good(Edit.EnableAssetCatalog(m));
+    return Good(Edit.EnableNativeSkins(m));
+}
+fn Request(path:string,sha:string,offset:int64,limit:int64)->string{
+    const a=Json.Object();Json.Set(a,"path",Json.FromString(path));Json.Set(a,"sourceSha256",Json.FromString(sha));
+    Json.Set(a,"offset",Json.FromI64(offset));Json.Set(a,"limit",Json.FromI64(limit));
+    const p=Json.Object();Json.Set(p,"name",Json.FromString("openspine_inspect_attachment_page"));Json.Set(p,"arguments",a);
+    const r=Json.Object();Json.Set(r,"jsonrpc",Json.FromString("2.0"));Json.Set(r,"id",Json.FromI64(7));Json.Set(r,"method",Json.FromString("tools/call"));Json.Set(r,"params",p);return Json.Stringify(r);
+}
+fn Refused(req:string)->bool{
+    const parsed=Json.Parse(Mcp.Dispatch(req));const r=Json.Get(parsed,"result");
+    return Json.Type(Json.Get(parsed,"error"))=="object"||(Json.Type(r)=="object"&&Json.Type(Json.Get(r,"isError"))=="bool"&&Json.AsBool(Json.Get(r,"isError")));
+}
+fn Clean(dir:string){FileSystem.grant("delete");FileSystem.remove_all(dir);FileSystem.revoke("delete");}
+@Test
+fn AttachmentPageMixedAuthoredOrderAndSkinIdentity(){
+    const m=Fixture();const dir=FileSystem.temp_dir("attachment-inventory");const path=dir+"/Rig.spx";const wire=P.Encode(m);
+    AssertEq(P.Save(m,path),"");const sha=Crypto.Sha256(wire);
+    const page=Attachments.Page(path,sha,0,2);Assert(page.Ok);const doc=Json.Parse(page.Text);const rows=Json.Get(doc,"rows");
+    AssertEq(Json.AsI64(Json.Get(doc,"total")),3);AssertEq(Json.AsI64(Json.Get(doc,"nextOffset")),2);AssertEq(Json.Len(rows),2);
+    const mask=Json.Get(rows,"[0]");AssertEq(Json.AsString(Json.Get(mask,"id")),"Mask");AssertEq(Json.AsString(Json.Get(mask,"kind")),"clipping");
+    AssertEq(Json.AsI64(Json.Get(mask,"vertexCount")),4);AssertEq(Json.AsString(Json.Get(mask,"assetGuid")),"");AssertEq(Json.AsString(Json.Get(mask,"boneId")),P.BoneSemanticId(m,0));AssertEq(Json.AsI64(Json.Get(mask,"clipEndKind")),0);
+    const region=Json.Get(rows,"[1]");AssertEq(Json.AsString(Json.Get(region,"id")),"Region");AssertEq(Json.AsString(Json.Get(region,"kind")),"region");
+    AssertEq(Json.AsString(Json.Get(region,"assetGuid")),P.AttachmentAssetGuid(m,"Region"));AssertEq(Json.AsString(Json.Get(region,"assetPath")),"Art/R.png");
+    AssertEq(Json.AsString(Json.Get(region,"groupId")),"Body");AssertEq(Json.AsString(Json.Get(region,"skinId")),"default");AssertEq(Json.AsString(Json.Get(region,"placeholderId")),P.SkinPlaceholderForGeometry(m,"Region"));
+    const next=Attachments.Page(path,sha,2,2);Assert(next.Ok);const tail=Json.Parse(next.Text);const mesh=Json.Get(Json.Get(tail,"rows"),"[0]");
+    AssertEq(Json.Type(Json.Get(tail,"nextOffset")),"null");AssertEq(Json.AsString(Json.Get(mesh,"id")),"Mesh");
+    AssertEq(Json.AsString(Json.Get(mesh,"kind")),"mesh");AssertEq(Json.AsI64(Json.Get(mesh,"vertexCount")),3);AssertEq(Json.AsI64(Json.Get(mesh,"triangleCount")),1);
+    AssertEq(Json.Type(Json.Get(mesh,"boneId")),"null");AssertEq(Json.AsString(Json.Get(mesh,"placeholderId")),P.SkinPlaceholderForGeometry(m,"Mesh"));
+    Assert(Json.AsString(Json.Get(mesh,"placeholderId"))!=Json.AsString(Json.Get(region,"placeholderId")));
+    const response=Json.Get(Json.Parse(Mcp.Dispatch(Request(path,sha,0,2))),"result");
+    AssertEq(Json.Type(Json.Get(response,"isError")),"bool");Assert(!Json.AsBool(Json.Get(response,"isError")));
+    AssertEq(Json.AsString(Json.Get(Json.Get(Json.Get(response,"content"),"[0]"),"text")),page.Text);
+    const end=Attachments.Page(path,sha,3,1);Assert(end.Ok);AssertEq(Json.Len(Json.Get(Json.Parse(end.Text),"rows")),0);
+    AssertEq(Sys.FsReadByteBuf(path).AsString(),wire);Clean(dir);
+}
+@Test
+fn AttachmentPageStaleAndInvalidInputsRefuseReadOnly(){
+    const m=P.NewSample();const dir=FileSystem.temp_dir("attachment-inventory-red");const path=dir+"/Rig.spx";const wire=P.Encode(m);
+    AssertEq(P.Save(m,path),"");const sha=Crypto.Sha256(wire);
+    const empty=Attachments.Page(path,sha,0,1);Assert(empty.Ok);AssertEq(Json.AsI64(Json.Get(Json.Parse(empty.Text),"total")),0);
+    Assert(!Attachments.Page(path,Crypto.Sha256("stale"),0,1).Ok);Assert(!Attachments.Page(path,sha,1,1).Ok);Assert(!Attachments.Page(path,sha,0,65).Ok);
+    const link=FileSystem.symlink_result("Rig.spx",dir+"/Alias.spx");Assert(Json.AsBool(Json.Get(link,"ok")));Assert(!Attachments.Page(dir+"/Alias.spx",sha,0,1).Ok);
+    const request=Request(path,sha,0,1);
+    for bad in [request.Replace(r#""offset":0"#,r#""offset":0.0"#),request.Replace(r#""offset":0"#,r#""offset":0,"offset":0"#),request.Replace(r#""arguments":{"#,r#""arguments":{"output":"x","#)]{Assert(bad!=request);Assert(Refused(bad));}
+    Assert(Refused(Request(path,Crypto.Sha256("stale"),0,1)));AssertEq(Sys.FsReadByteBuf(path).AsString(),wire);Clean(dir);
+}

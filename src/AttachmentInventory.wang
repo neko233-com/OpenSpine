@@ -1,0 +1,62 @@
+// Exact saved authored draw-order inventory; no evaluation or asset reads.
+import FileSystem;
+import Utf8;
+import "./HotConfig.wang" as Config;
+import "../runtime/src/Project.wang" as P;
+import "../storage/src/Manifest.wang" as Manifest;
+pub class Report{Ok:bool;Error:string;Text:string;}
+fn Fail(error:string)->Report{return new Report{Ok:false,Error:error,Text:""};}
+fn Canonical(raw:string)->string{
+    const path=Config.Resolve("",raw);if(path==""){return "";}
+    var root=FileSystem.root().Replace("\\","/");if(!root.EndsWith("/")){root+="/";}
+    if(raw!=path&&raw!=root+path){return "";}return path;
+}
+fn Read(path:string)->bytes{
+    if(!Config.ParentsPresent(path)||Config.FileState(path)!=1){return b"";}
+    const r=FileSystem.read_byte_buf_limited_large(path,1048576);
+    if(!r.ok||r.data.Len()==0||!Config.ParentsPresent(path)||Config.FileState(path)!=1){return b"";}
+    return r.data;
+}
+fn Row(m:P.Model,entry:P.AttachmentRef,ordinal:int32)->json{
+    const row=Json.Object();var name="";var kind="";var path="";var bone:int32= -1;var vertices:int32=0;var triangles:int32=0;
+    var endKind:int32= -1;var endId="";
+    if(entry.Mask){
+        const c=m.Clippings[entry.Index];name=c.Name;kind="clipping";bone=c.BoneIndex;vertices=c.Points.Len()/2;endKind=c.EndKind;endId=c.EndId;
+    }else if(entry.Mesh){
+        const s=m.Meshes[entry.Index];name=s.Name;kind="mesh";path=s.AssetPath;vertices=s.Vertices.Len();triangles=s.Indices.Len()/3;
+    }else{
+        const s=m.Slots[entry.Index];name=s.Name;kind="region";path=s.AssetPath;bone=s.BoneIndex;
+    }
+    Json.Set(row,"id",Json.FromString(entry.Id));Json.Set(row,"name",Json.FromString(name));Json.Set(row,"kind",Json.FromString(kind));
+    Json.Set(row,"drawOrdinal",Json.FromI64(ordinal));Json.Set(row,"modelIndex",Json.FromI64(entry.Index));
+    if(bone<0){Json.Set(row,"boneId",Json.Null());}else{Json.Set(row,"boneId",Json.FromString(P.BoneSemanticId(m,bone)));}
+    Json.Set(row,"assetPath",Json.FromString(path));Json.Set(row,"assetGuid",Json.FromString(P.AttachmentAssetGuid(m,entry.Id)));
+    Json.Set(row,"vertexCount",Json.FromI64(vertices));Json.Set(row,"triangleCount",Json.FromI64(triangles));
+    Json.Set(row,"clipEndKind",Json.FromI64(endKind));Json.Set(row,"clipEndId",Json.FromString(endId));
+    var group="";const gi=P.AttachmentGroupIndex(m,entry.Id);if(gi>=0){group=m.SlotGroups[gi].Id;}
+    Json.Set(row,"groupId",Json.FromString(group));var skin="";var placeholder="";
+    for i in 0..m.SkinVariants.Len(){const v=m.SkinVariants[i];if(v.GeometryId==entry.Id){skin=v.SkinId;placeholder=v.PlaceholderId;}}
+    Json.Set(row,"skinId",Json.FromString(skin));Json.Set(row,"placeholderId",Json.FromString(placeholder));
+    return row;
+}
+pub fn Page(path:string,expected:string,offset:int64,limit:int64)->Report{
+    const src=Canonical(path);
+    if(src==""||Config.Normalize(src)!=src||src.AsBytes().Len()>4096||!Manifest.ValidHex64(expected)||offset<0||offset>4096||limit<1||limit>64){return Fail("invalid attachment page identity or bounds");}
+    const raw=Read(src);if(raw.Len()==0||Utf8.first_error(raw)>=0){return Fail("invalid bounded saved SPX");}
+    const wire=raw.AsString();if(Crypto.Sha256(wire)!=expected){return Fail("stale saved SPX digest");}
+    const decoded=P.Decode(wire);if(!decoded.Ok||P.Encode(decoded.Value)!=wire){return Fail("expected canonical SPX");}
+    const m=decoded.Value;const count=P.AttachmentCount(m);if(count<0||count>4096){return Fail("attachment scan budget exceeded");}
+    if(offset>count as int64){return Fail("attachment page offset beyond end");}
+    const order=P.AttachmentOrder(m);if(order.Len()!=count){return Fail("invalid authored attachment order");}
+    const rows=Json.Array();
+    for i in 0..count{if((i as int64)<offset||(i as int64)>=offset+limit){continue;}Json.Push(rows,Row(m,order[i],i));}
+    if(Read(src)!=raw){return Fail("saved SPX changed during attachment page review");}
+    const result=Json.Object();Json.Set(result,"schema",Json.FromString("openspine-attachment-page/v1"));
+    Json.Set(result,"sourceSha256",Json.FromString(expected));Json.Set(result,"assetRevision",Json.FromI64(m.AssetRevision));
+    Json.Set(result,"offset",Json.FromI64(offset));Json.Set(result,"total",Json.FromI64(count));Json.Set(result,"rows",rows);
+    if(offset+limit<count as int64){Json.Set(result,"nextOffset",Json.FromI64(offset+limit));}else{Json.Set(result,"nextOffset",Json.Null());}
+    return new Report{Ok:true,Error:"",Text:Json.Stringify(result)};
+}
+pub fn PageArgs(path:string,expected:string,offset:string,limit:string)->Report{
+    return Page(path,expected,Manifest.ParseNat(offset),Manifest.ParseNat(limit));
+}

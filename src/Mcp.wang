@@ -37,6 +37,7 @@ import "./WeightSmooth.wang" as WeightSmooth;
 import "./DeformTransfer.wang" as DeformTransfer;
 import "./AtlasBatch.wang" as AtlasBatch;
 import "./TrackInventory.wang" as TrackInventory;
+import "./AttachmentInventory.wang" as AttachmentInventory;
 import "../storage/src/Manifest.wang" as Manifest;
 import "./JsonFields.wang" as Strict;
 import "./Edit.wang" as Edit;
@@ -86,6 +87,7 @@ fn Tool(name:string,description:string,properties:string)->json {
     else if(name=="openspine_plan_indexed_bone_clip_batch"){required=r#"["path","generation","rootSha256","boneGuid","boneTokenSha256","clipOrdinal","clipTokenSha256","request","requestSha256"]"#;}
     if(name=="openspine_plan_indexed_multi_batch"){required=r#"["path","generation","rootSha256","boneGuids","request","requestSha256"]"#;}
     if(name=="openspine_inspect_track_page"){required=r#"["path","sourceSha256","clip","kind","offset","limit"]"#;}
+    if(name=="openspine_inspect_attachment_page"){required=r#"["path","sourceSha256","offset","limit"]"#;}
     const schema=Json.Parse(r#"{"type":"object","properties":"#+properties+r#","required":"#+required+r#"}"#);
     if(name=="openspine_inspect_index_page"||name=="openspine_audit_asset_page"||name=="openspine_plan_missing_asset_relink"||name=="openspine_apply_missing_asset_relink"||IsVerifiedFileTool(name)){Json.Set(schema,"additionalProperties",Json.FromBool(false));}
     Json.Set(t,"inputSchema",schema);return t;
@@ -96,6 +98,7 @@ fn ToolsResult()->json {
     Json.Push(list,Tool("openspine_plan_indexed_bone_clip_batch","Read-only review of one existing bone and one clip row at exact generation/root, tokens and request SHA; does not apply.",r#"{"path":{"type":"string"},"generation":{"type":"integer","minimum":1},"rootSha256":{"type":"string","minLength":64,"maxLength":64},"boneGuid":{"type":"string","minLength":32,"maxLength":32},"boneTokenSha256":{"type":"string","minLength":64,"maxLength":64},"clipOrdinal":{"type":"integer","minimum":0,"maximum":127},"clipTokenSha256":{"type":"string","minLength":64,"maxLength":64},"request":{"type":"string"},"requestSha256":{"type":"string","minLength":64,"maxLength":64}}"#));
     Json.Push(list,Tool("openspine_plan_indexed_multi_batch","Read-only review of 2..16 exact bone rows at an explicit indexed generation/root and request SHA; does not apply.",r#"{"path":{"type":"string"},"generation":{"type":"integer","minimum":1},"rootSha256":{"type":"string","minLength":64,"maxLength":64},"boneGuids":{"type":"array","minItems":2,"maxItems":16,"uniqueItems":true,"items":{"type":"string","minLength":32,"maxLength":32}},"request":{"type":"string"},"requestSha256":{"type":"string","minLength":64,"maxLength":64}}"#));
     Json.Push(list,Tool("openspine_inspect_track_page","Inspect bounded exact saved clip marker IDs, semantic scope and raw time; read-only, all kinds or one.",r#"{"path":{"type":"string"},"sourceSha256":{"type":"string","minLength":64,"maxLength":64},"clip":{"type":"string","maxLength":256},"kind":{"type":"string","enum":["all","0","1","2","3","4","5","6","7","8","9"]},"offset":{"type":"integer","minimum":0,"maximum":16384},"limit":{"type":"integer","minimum":1,"maximum":64}}"#));
+    Json.Push(list,Tool("openspine_inspect_attachment_page","Read bounded exact saved authored draw-order region, mesh and clipping identities.",r#"{"path":{"type":"string"},"sourceSha256":{"type":"string","minLength":64,"maxLength":64},"offset":{"type":"integer","minimum":0,"maximum":4096},"limit":{"type":"integer","minimum":1,"maximum":64}}"#));
     const atlasProps=r#""path":{"type":"string"},"sourceSha256":{"type":"string","minLength":64,"maxLength":64},"revision":{"type":"integer","minimum":1,"maximum":2147483614},"atlasPath":{"type":"string","maxLength":256},"atlasSha256":{"type":"string","minLength":64,"maxLength":64},"selections":{"type":"array","minItems":2,"maxItems":16,"items":{"type":"object","required":["id","region","pageSha256"],"additionalProperties":false,"properties":{"id":{"type":"string","maxLength":256},"region":{"type":"string","maxLength":512},"pageSha256":{"type":"string","minLength":64,"maxLength":64}}}}"#;
     Json.Push(list,Tool("openspine_plan_atlas_batch","Review selected atlas region/page bindings without writing; pin exact source, revision and atlas/page digests.",r#"{"#+atlasProps+r#"}"#));
     Json.Push(list,Tool("openspine_apply_atlas_batch","Recheck the exact reviewed atlas binding plan and publish only a new sibling SPX.",r#"{"#+atlasProps+r#","output":{"type":"string"},"planSha256":{"type":"string","minLength":64,"maxLength":64}}"#));
@@ -237,7 +240,7 @@ fn IsIndexedReviewTool(name:string)->bool{
     return name=="openspine_inspect_index_clip_page"||name=="openspine_plan_indexed_bone_clip_batch"||name=="openspine_plan_indexed_multi_batch";
 }
 fn IsVerifiedFileTool(name:string)->bool{
-    return name=="openspine_export_spine_bundle"||name=="openspine_import_spine_bundle"||name=="openspine_import_spine_materialized_links"||IsReviewedMeshFileTool(name)||IsAtlasBatchTool(name)||IsIndexedReviewTool(name)||name=="openspine_inspect_track_page";
+    return name=="openspine_export_spine_bundle"||name=="openspine_import_spine_bundle"||name=="openspine_import_spine_materialized_links"||IsReviewedMeshFileTool(name)||IsAtlasBatchTool(name)||IsIndexedReviewTool(name)||name=="openspine_inspect_track_page"||name=="openspine_inspect_attachment_page";
 }
 // These verified file routes require unambiguous raw requests and closed
 // exact argument shapes. Atlas batch also has bounded typed rows.
@@ -288,6 +291,7 @@ fn ExactVerifiedFileRequest(scan:JsonWire.Scan,name:string)->bool{
     if(name=="openspine_plan_indexed_bone_clip_batch"){keys="path|generation|rootSha256|boneGuid|boneTokenSha256|clipOrdinal|clipTokenSha256|request|requestSha256";count=9;}
     if(name=="openspine_plan_indexed_multi_batch"){keys="path|generation|rootSha256|boneGuids|request|requestSha256";count=6;}
     if(name=="openspine_inspect_track_page"){keys="path|sourceSha256|clip|kind|offset|limit";count=6;}
+    if(name=="openspine_inspect_attachment_page"){keys="path|sourceSha256|offset|limit";count=4;}
     const args=Strict.Object(scan,Strict.FieldAt(params,"arguments"),keys);
     if(!args.Ok||args.Value.Len()!=count){return false;}
     for i in 0..args.Value.Len(){
@@ -305,6 +309,10 @@ fn ExactVerifiedFileRequest(scan:JsonWire.Scan,name:string)->bool{
                (field.Name=="limit"&&(value<1||value>64))||(field.Name=="clipOrdinal"&&(value<0||value>127))){return false;}
         }else if(name=="openspine_plan_indexed_multi_batch"&&field.Name=="boneGuids"){
             if(!ExactSelectedBoneGuids(scan,field.Value)){return false;}
+        }else if(name=="openspine_inspect_attachment_page"&&(field.Name=="offset"||field.Name=="limit")){
+            if(Strict.Kind(scan,field.Value)!="number"){return false;}
+            const value=Manifest.ParseNat(Strict.Raw(scan,field.Value));
+            if((field.Name=="offset"&&(value<0||value>4096))||(field.Name=="limit"&&(value<1||value>64))){return false;}
         }else if(name=="openspine_inspect_track_page"&&(field.Name=="offset"||field.Name=="limit")){
             if(Strict.Kind(scan,field.Value)!="number"){return false;}
             const value=Manifest.ParseNat(Strict.Raw(scan,field.Value));
@@ -385,6 +393,12 @@ fn IndexedReviewCall(name:string,args:json)->json{
     return TextResult(r.Text,false);
 }
 fn VerifiedFileTool(name:string,args:json)->json{
+    if(name=="openspine_inspect_attachment_page"){
+        const offset=Json.Get(args,"offset");const limit=Json.Get(args,"limit");
+        if(Json.Type(offset)!="int"||Json.Type(limit)!="int"){return TextResult("expected exact attachment page integers",true);}
+        const r=AttachmentInventory.Page(ArgString(args,"path"),ArgString(args,"sourceSha256"),Json.AsI64(offset),Json.AsI64(limit));
+        if(!r.Ok){return TextResult(r.Error,true);}return TextResult(r.Text,false);
+    }
     if(name=="openspine_inspect_track_page"){
         const offset=Json.Get(args,"offset");const limit=Json.Get(args,"limit");
         if(Json.Type(offset)!="int"||Json.Type(limit)!="int"){return TextResult("expected exact track page integers",true);}
@@ -789,6 +803,7 @@ pub fn Dispatch(request:string)->string {
                 if(IsAtlasBatchTool(name)){message="expected exact unambiguous atlas batch arguments";}
                 if(IsIndexedReviewTool(name)){message="expected exact unambiguous indexed review arguments";}
                 if(name=="openspine_inspect_track_page"){message="expected exact unambiguous track inspection arguments";}
+                if(name=="openspine_inspect_attachment_page"){message="expected exact unambiguous attachment inspection arguments";}
                 return Json.Stringify(Success(id,TextResult(message,true)));
             }
             const result=VerifiedFileTool(name,Json.Get(params,"arguments"));return Json.Stringify(Success(id,result));
