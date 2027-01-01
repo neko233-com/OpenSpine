@@ -83,6 +83,7 @@ fn Tool(name:string,description:string,properties:string)->json {
     else if(name=="openspine_apply_atlas_batch"){required=r#"["path","sourceSha256","revision","atlasPath","atlasSha256","selections","output","planSha256"]"#;}
     if(name=="openspine_inspect_index_clip_page"){required=r#"["path","generation","rootSha256","offset","limit"]"#;}
     else if(name=="openspine_plan_indexed_bone_clip_batch"){required=r#"["path","generation","rootSha256","boneGuid","boneTokenSha256","clipOrdinal","clipTokenSha256","request","requestSha256"]"#;}
+    if(name=="openspine_plan_indexed_multi_batch"){required=r#"["path","generation","rootSha256","boneGuids","request","requestSha256"]"#;}
     const schema=Json.Parse(r#"{"type":"object","properties":"#+properties+r#","required":"#+required+r#"}"#);
     if(name=="openspine_inspect_index_page"||name=="openspine_audit_asset_page"||name=="openspine_plan_missing_asset_relink"||name=="openspine_apply_missing_asset_relink"||IsVerifiedFileTool(name)){Json.Set(schema,"additionalProperties",Json.FromBool(false));}
     Json.Set(t,"inputSchema",schema);return t;
@@ -91,6 +92,7 @@ fn ToolsResult()->json {
     const list=Json.Array();
     Json.Push(list,Tool("openspine_inspect_index_clip_page","Read a bounded page of existing clip ordinal/token rows at an exact indexed generation/root.",r#"{"path":{"type":"string"},"generation":{"type":"integer","minimum":1},"rootSha256":{"type":"string","minLength":64,"maxLength":64},"offset":{"type":"integer","minimum":0,"maximum":128},"limit":{"type":"integer","minimum":1,"maximum":64}}"#));
     Json.Push(list,Tool("openspine_plan_indexed_bone_clip_batch","Read-only review of one existing bone and one clip row at exact generation/root, tokens and request SHA; does not apply.",r#"{"path":{"type":"string"},"generation":{"type":"integer","minimum":1},"rootSha256":{"type":"string","minLength":64,"maxLength":64},"boneGuid":{"type":"string","minLength":32,"maxLength":32},"boneTokenSha256":{"type":"string","minLength":64,"maxLength":64},"clipOrdinal":{"type":"integer","minimum":0,"maximum":127},"clipTokenSha256":{"type":"string","minLength":64,"maxLength":64},"request":{"type":"string"},"requestSha256":{"type":"string","minLength":64,"maxLength":64}}"#));
+    Json.Push(list,Tool("openspine_plan_indexed_multi_batch","Read-only review of 2..16 exact bone rows at an explicit indexed generation/root and request SHA; does not apply.",r#"{"path":{"type":"string"},"generation":{"type":"integer","minimum":1},"rootSha256":{"type":"string","minLength":64,"maxLength":64},"boneGuids":{"type":"array","minItems":2,"maxItems":16,"uniqueItems":true,"items":{"type":"string","minLength":32,"maxLength":32}},"request":{"type":"string"},"requestSha256":{"type":"string","minLength":64,"maxLength":64}}"#));
     const atlasProps=r#""path":{"type":"string"},"sourceSha256":{"type":"string","minLength":64,"maxLength":64},"revision":{"type":"integer","minimum":1,"maximum":2147483614},"atlasPath":{"type":"string","maxLength":256},"atlasSha256":{"type":"string","minLength":64,"maxLength":64},"selections":{"type":"array","minItems":2,"maxItems":16,"items":{"type":"object","required":["id","region","pageSha256"],"additionalProperties":false,"properties":{"id":{"type":"string","maxLength":256},"region":{"type":"string","maxLength":512},"pageSha256":{"type":"string","minLength":64,"maxLength":64}}}}"#;
     Json.Push(list,Tool("openspine_plan_atlas_batch","Review selected atlas region/page bindings without writing; pin exact source, revision and atlas/page digests.",r#"{"#+atlasProps+r#"}"#));
     Json.Push(list,Tool("openspine_apply_atlas_batch","Recheck the exact reviewed atlas binding plan and publish only a new sibling SPX.",r#"{"#+atlasProps+r#","output":{"type":"string"},"planSha256":{"type":"string","minLength":64,"maxLength":64}}"#));
@@ -229,7 +231,7 @@ fn IsAtlasBatchTool(name:string)->bool{
     return name=="openspine_plan_atlas_batch"||name=="openspine_apply_atlas_batch";
 }
 fn IsIndexedReviewTool(name:string)->bool{
-    return name=="openspine_inspect_index_clip_page"||name=="openspine_plan_indexed_bone_clip_batch";
+    return name=="openspine_inspect_index_clip_page"||name=="openspine_plan_indexed_bone_clip_batch"||name=="openspine_plan_indexed_multi_batch";
 }
 fn IsVerifiedFileTool(name:string)->bool{
     return name=="openspine_export_spine_bundle"||name=="openspine_import_spine_bundle"||name=="openspine_import_spine_materialized_links"||IsReviewedMeshFileTool(name)||IsAtlasBatchTool(name)||IsIndexedReviewTool(name);
@@ -253,6 +255,18 @@ fn ExactAtlasRows(scan:JsonWire.Scan,at:int32)->bool{
     }
     return count>=2;
 }
+fn ExactSelectedBoneGuids(scan:JsonWire.Scan,at:int32)->bool{
+    if(Strict.Kind(scan,at)!="array_start"){return false;}
+    var i=at+1;var count:int32=0;var seen:Map<string,bool> = Map.New();
+    while(Strict.Kind(scan,i)!="array_end"){
+        if(count>=16||Strict.Kind(scan,i)!="string"){return false;}
+        const guid=Strict.Text(scan,i);
+        if(!Project.CanonicalGuid(guid)||seen.Has(guid)){return false;}
+        seen.Set(guid,true);count+=1;i=Strict.Next(scan,i);
+        if(Strict.Kind(scan,i)=="comma"){i+=1;}else if(Strict.Kind(scan,i)!="array_end"){return false;}
+    }
+    return count>=2;
+}
 fn ExactVerifiedFileRequest(scan:JsonWire.Scan,name:string)->bool{
     if(scan.data.Len()>32768){return false;}
     const envelope=Strict.Object(scan,0,"jsonrpc|id|method|params");
@@ -269,6 +283,7 @@ fn ExactVerifiedFileRequest(scan:JsonWire.Scan,name:string)->bool{
     }
     if(name=="openspine_inspect_index_clip_page"){keys="path|generation|rootSha256|offset|limit";count=5;}
     if(name=="openspine_plan_indexed_bone_clip_batch"){keys="path|generation|rootSha256|boneGuid|boneTokenSha256|clipOrdinal|clipTokenSha256|request|requestSha256";count=9;}
+    if(name=="openspine_plan_indexed_multi_batch"){keys="path|generation|rootSha256|boneGuids|request|requestSha256";count=6;}
     const args=Strict.Object(scan,Strict.FieldAt(params,"arguments"),keys);
     if(!args.Ok||args.Value.Len()!=count){return false;}
     for i in 0..args.Value.Len(){
@@ -284,6 +299,8 @@ fn ExactVerifiedFileRequest(scan:JsonWire.Scan,name:string)->bool{
             const value=Manifest.ParseNat(Strict.Raw(scan,field.Value));
             if((field.Name=="generation"&&value<1)||(field.Name=="offset"&&(value<0||value>128))||
                (field.Name=="limit"&&(value<1||value>64))||(field.Name=="clipOrdinal"&&(value<0||value>127))){return false;}
+        }else if(name=="openspine_plan_indexed_multi_batch"&&field.Name=="boneGuids"){
+            if(!ExactSelectedBoneGuids(scan,field.Value)){return false;}
         }else if(Strict.Kind(scan,field.Value)!="string"){return false;}
     }
     return true;
@@ -325,6 +342,24 @@ fn IndexedReviewCall(name:string,args:json)->json{
         }
         const r=Indexed.InspectClipPage(path,generation,root,Json.AsI64(offset),Json.AsI64(limit));
         if(!r.Ok){return TextResult(r.Error,true);}return TextResult(r.Text,false);
+    }
+    if(name=="openspine_plan_indexed_multi_batch"){
+        const request=ArgString(args,"request");const sha=ArgString(args,"requestSha256");const list=Json.Get(args,"boneGuids");
+        if(request==""||request.AsBytes().Len()>4096||!Manifest.ValidHex64(sha)||Json.Type(list)!="array"||Json.Len(list)<2||Json.Len(list)>16){
+            return TextResult("expected exact indexed bone selection and request identity",true);
+        }
+        var ids:[string]=[];var seen:Map<string,bool> = Map.New();
+        for i in 0..Json.Len(list){
+            const item=Json.Get(list,"["+ToString(i)+"]");const guid=Json.AsString(item);
+            if(Json.Type(item)!="string"||!Project.CanonicalGuid(guid)||seen.Has(guid)){return TextResult("invalid or duplicate bone GUID",true);}
+            seen.Set(guid,true);ids.Push(guid.AsBytes().AsString());
+        }
+        const r=Indexed.ReviewRows(path,generation,root,ids,request,false,"");
+        if(!r.Ok){return TextResult(r.Error,true);}
+        const receipt=Json.Parse(r.Text);
+        if(Json.Type(Json.Get(receipt,"applied"))!="bool"||Json.AsBool(Json.Get(receipt,"applied"))||
+           Json.AsString(Json.Get(Json.Get(receipt,"batch"),"batchSha256"))!=sha){return TextResult("reviewed indexed request SHA-256 mismatch",true);}
+        return TextResult(r.Text,false);
     }
     const bone=ArgString(args,"boneGuid");const boneToken=ArgString(args,"boneTokenSha256");const clip=Json.Get(args,"clipOrdinal");const clipToken=ArgString(args,"clipTokenSha256");
     const request=ArgString(args,"request");const sha=ArgString(args,"requestSha256");

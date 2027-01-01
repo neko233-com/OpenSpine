@@ -1079,3 +1079,38 @@ and directory entries, including source/request and store HEAD, journal,
 manifest and pages, were unchanged after initial index creation. The
 owned binary and fixture were removed. No native test harness rerun,
 network listener, visible editor, installer or other-platform claim.
+
+## MCP read-only indexed multi-row review
+
+`openspine_plan_indexed_multi_batch` reviews 2–16 distinct existing bone
+GUID rows at an exact generation and root. It takes exactly `path`,
+`generation` (canonical positive integer), `rootSha256`, `boneGuids`
+(array of canonical distinct GUID strings), `request` (JSON file), and
+`requestSha256`. It uses the same bounded raw JSON-RPC envelope, duplicate
+key, field type, array and path checks as the previous indexed review.
+The existing multi-row planner determines the canonical manifest-order
+selection and rejects nonselected edits. The actual batch receipt request
+SHA is checked and `applied:false` is required before returning a plan.
+No MCP apply route, generation publication, HEAD update or broader file
+permission is added. The existing explicit CLI apply and external
+single-writer contract are unchanged.
+
+Actual official Wang 1.1.0 macOS ARM64 `CWANG=0` CLI ownership passed
+(203 modules, 6096 functions, 816 structs); two selected direct JSON-RPC
+Source VM cases passed (2/2). A genuine synthetic document across multiple
+16 KiB pages reviewed two nonadjacent bone rows, including reversed
+selection order, returning the exact direct planner receipt. The source,
+request, HEAD, journal, original manifest and pages stayed byte-identical;
+the proposed next manifest was absent. Invalid/duplicate/count selections,
+stale generation/request, malformed/extra arguments, nonselected edit and
+an absent apply tool refused.
+
+Separate actual native stock CLI `src/Main.wang --mode server --no-plugins`
+build passed (5,402,096 bytes; SHA-256
+`a2eb660fc42f9a295912081ac6c15e38920e999fc05ecd5fe391cbf0633eaafa`). A
+small three-bone fixture checked actual native local stdio MCP original and
+reversed selection receipts against the direct native CLI plan. Duplicate
+GUID, stale request digest and the absent apply tool refused; all nine
+owned fixture file/directory entries remained unchanged after initial index
+creation. Owned binary/fixture cleanup completed. No native test harness
+rerun, listener/network, visible editor, installer or other-platform claim.

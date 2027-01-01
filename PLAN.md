@@ -183,6 +183,14 @@ real native CLI local stdio page/plan matched direct receipts while stale
 and explicit apply requests refused; the complete tiny fixture remained
 unchanged after index creation. See
 [MCP indexed review](docs/AgentBatch.md#mcp-read-only-indexed-clip-and-mixed-row-review).
+Read-only multi-row indexed planning is also exposed through one closed MCP
+route with 2–16 distinct canonical bone GUIDs, exact generation/root and
+actual request SHA; apply remains CLI-only. Stock Mac Wang 1.1.0 ownership
+passed (203 modules, 6096 functions, 816 structs), selected Source JSON-RPC
+cases passed 2/2 including a cross-page review. The real native stock0 CLI
+local stdio plans matched exact direct original/reversed selection receipts,
+refusing stale/duplicate/absent apply without changing any fixture entry.
+See [MCP multi-row review](docs/AgentBatch.md#mcp-read-only-indexed-multi-row-review).
 The larger storage, scalable manifest/index paging and general
 multi-entity transactions remain open. See the [scoped inventory receipt](docs/TypedProjectStorage.md#bounded-bone-inventory-pagination)
 and [multi-row receipt](docs/TypedProjectStorage.md#one-generation-indexed-multi-row-transaction).
