@@ -249,6 +249,13 @@ tooling. The compiler and provider source match this release.
   passed exact header/hash and crossed-version/no-op refusal cases.
   No mounted image, installed copy, update or replacement was executed
   for this source-only change; all existing package pins remain identical.
+- Windows installer and isolated verifier source now use their fixed
+  current version consistently for the manifest and deterministic
+  ProductCode. 0.2.0 still derives its exact recorded ProductCode;
+  package/manifest digest pins and related-product refusal are unchanged.
+  The source-only PowerShell parser and pure identity/manifest controls
+  passed on macOS. No COM, MSI installation, Windows machine or update
+  was executed for this change.
 - Developer ID, Windows publisher signing, notarization, physical keyboard
   and IME, general repair, Windows upgrades and crash recovery remain open. Keep only the
   current installers, manifests, verified compiler and checksum record.

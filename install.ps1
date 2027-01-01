@@ -9,6 +9,24 @@ param(
     [switch]$Plan
 )
 $ErrorActionPreference = 'Stop'
+$releaseVersion = '0.2.0'
+# Mirrors the Wang MSI authoring namespace and fixed GUID nibble profile.
+# This is not a package authority: the release version is fixed by this
+# script and the existing independently pinned package/manifest digests.
+function Get-OpenSpineProductCode([string]$Version) {
+    if ($Version -cnotmatch '\A(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,4})\z' -or
+        [int]$Matches[1] -gt 255 -or [int]$Matches[2] -gt 255 -or [int]$Matches[3] -gt 65535) {
+        throw 'Invalid canonical Windows MSI product version.'
+    }
+    $algorithm = [Security.Cryptography.SHA256]::Create()
+    try {
+        $bytes = [Text.Encoding]::UTF8.GetBytes("neko233.openspine.windows-x64/product/$Version")
+        $h = [BitConverter]::ToString($algorithm.ComputeHash($bytes)).Replace('-','')
+        return ('{{{0}-{1}-8{2}-A{3}-{4}}}' -f $h.Substring(0,8),$h.Substring(8,4),
+            $h.Substring(13,3),$h.Substring(17,3),$h.Substring(20,12))
+    } finally { $algorithm.Dispose() }
+}
+$productCode = Get-OpenSpineProductCode $releaseVersion
 function Get-OpenSpinePath([string[]]$Drives) {
     # An inaccessible or full D drive is an error, never a reason to retry on C.
     if ($Drives -contains 'D:\') { return 'D:\IDE\OpenSpine' }
@@ -21,7 +39,7 @@ $target = [IO.Path]::GetFullPath($Dir).TrimEnd('\','/')
 if ($target.Length -le 3) { throw 'Refusing a drive root.' }
 if ($Plan) { Write-Output $target; return }
 if (!$Msi) {
-    $name = 'OpenSpine-0.2.0-windows-x64.msi'
+    $name = "OpenSpine-$releaseVersion-windows-x64.msi"
     $Msi = Join-Path $PSScriptRoot $name
     if (!(Test-Path -LiteralPath $Msi)) { $Msi = Join-Path $PSScriptRoot "build/stock-mac/windows-msi/$name" }
 }
@@ -44,7 +62,7 @@ while ($cursor) {
 }
 # Only a matching registered product at its original path may be a no-op.
 # Reconstruct the canonical manifest from the 16 fixed, bounded files.
-function Test-OpenSpinePayload([string]$Directory,[string]$Digest) {
+function Test-OpenSpinePayload([string]$Directory,[string]$Version,[string]$Digest) {
     $members = @(
     'docs/AgentGuide.md'
     'docs/SPX.md'
@@ -63,7 +81,7 @@ function Test-OpenSpinePayload([string]$Directory,[string]$Digest) {
     'README-CN.md'
     'README.md'
     )
-    $rows = @('wang-pc-installer-manifest/1','neko233.openspine','0.2.0','windows-x64','user','AOT','openspine.exe','','','16')
+    $rows = @('wang-pc-installer-manifest/1','neko233.openspine',$Version,'windows-x64','user','AOT','openspine.exe','','','16')
     foreach ($name in $members) {
         $path = Join-Path $Directory $name
         $parent = Get-Item -Force -LiteralPath (Split-Path -Parent $path)
@@ -83,7 +101,7 @@ function Test-OpenSpinePayload([string]$Directory,[string]$Digest) {
 }
 $location = 'HKCU:\Software\neko233-com\OpenSpine\Msi'
 $engine = New-Object -ComObject WindowsInstaller.Installer
-$state = $engine.GetType().InvokeMember('ProductState','GetProperty',$null,$engine,@('{C383E696-25EE-846A-A257-1269C9C5E627}'))
+$state = $engine.GetType().InvokeMember('ProductState','GetProperty',$null,$engine,@($productCode))
 if (Test-Path -LiteralPath $target) {
     $folder = Get-Item -Force -LiteralPath $target
     if ($PSBoundParameters.ContainsKey('Sha256') -and !$PSBoundParameters.ContainsKey('ManifestSha256')) {
@@ -91,7 +109,7 @@ if (Test-Path -LiteralPath $target) {
     }
     if (!$Preflight -and $state -eq 5 -and $folder.PSIsContainer -and !($folder.Attributes -band [IO.FileAttributes]::ReparsePoint) -and
         (Test-Path -LiteralPath $location) -and (Get-ItemPropertyValue -LiteralPath $location -Name InstallDir).TrimEnd('\') -eq $target -and
-        (Test-OpenSpinePayload $target $ManifestSha256)) {
+        (Test-OpenSpinePayload $target $releaseVersion $ManifestSha256)) {
         Write-Output "OpenSpine already current at $target"
         return
     }

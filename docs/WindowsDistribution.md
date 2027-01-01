@@ -77,6 +77,16 @@ Mac 安装脚本的前代、当代规范清单版本和摘要是两组独立固�
 摘要和拒绝传播（调度桩不验证真实签名）。本次仅为源码级验收，
 未挂载镜像、安装、更新或替换任何真实应用。
 
+Windows 安装入口和独立验收脚本的固定发行版本同时约束规范清单和
+确定性 ProductCode；0.2.0 仍生成原值
+`{C383E696-25EE-846A-A257-1269C9C5E627}`。
+既有 MSI 和清单摘要、UpgradeCode 生成规则及关联旧版拒绝条件均不变。
+`pwsh -NoProfile -File tools/VerifyWindowsProductIdentity.ps1`
+只解析两个入口并执行纯标识及合成清单校验；本次在 macOS 上通过四项
+GUID 向量、每入口十项非法版本和交叉版本/修改成员拒绝。没有 COM、
+MSI 安装或 Windows 真机验收。新版本仍需独立实际 MSI 资格验证，
+不能将此处计算出的 GUID 视为新包授权。
+
 ## Windows 独立测试机
 
 使用 PowerShell 7 和当前仓库脚本。只在允许安装和卸载的独立 Windows x64 测试机上运行。将本次 MSI 和 OpenSpine.manifest 放入同一目录。脚本默认采用仓库中独立核验的摘要对。测试其他构建必须同时指定 `-ExpectedMsi` 和 `-ExpectedManifest`，从可信构建记录获取，禁止直接从待测文件推导。

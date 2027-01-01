@@ -11,6 +11,24 @@ param(
     [string]$ExpectedManifest
 )
 $ErrorActionPreference = 'Stop'
+$releaseVersion = '0.2.0'
+# Mirrors the Wang MSI authoring namespace and fixed GUID nibble profile.
+# This is not a package authority: the release version is fixed by this
+# script and the existing independently pinned package/manifest digests.
+function Get-OpenSpineProductCode([string]$Version) {
+    if ($Version -cnotmatch '\A(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,4})\z' -or
+        [int]$Matches[1] -gt 255 -or [int]$Matches[2] -gt 255 -or [int]$Matches[3] -gt 65535) {
+        throw 'Invalid canonical Windows MSI product version.'
+    }
+    $algorithm = [Security.Cryptography.SHA256]::Create()
+    try {
+        $bytes = [Text.Encoding]::UTF8.GetBytes("neko233.openspine.windows-x64/product/$Version")
+        $h = [BitConverter]::ToString($algorithm.ComputeHash($bytes)).Replace('-','')
+        return ('{{{0}-{1}-8{2}-A{3}-{4}}}' -f $h.Substring(0,8),$h.Substring(8,4),
+            $h.Substring(13,3),$h.Substring(17,3),$h.Substring(20,12))
+    } finally { $algorithm.Dispose() }
+}
+$productCode = Get-OpenSpineProductCode $releaseVersion
 if (!$IsWindows -or $env:CWANG -ne '0' -or [Runtime.InteropServices.RuntimeInformation]::OSArchitecture -ne 'X64') {
     throw 'Requires Windows x64 and CWANG=0.'
 }
@@ -45,7 +63,7 @@ if ($manifest.Length -gt 8192 -or ($manifest.Attributes -band [IO.FileAttributes
 $manifestHash = (Get-FileHash -LiteralPath $manifest.FullName).Hash
 if ($IsolatedTestMachine -and $manifestHash -ne $ExpectedManifest) { throw 'Unexpected manifest.' }
 $rows = @(Get-Content -LiteralPath $manifest.FullName)
-$header = @('wang-pc-installer-manifest/1','neko233.openspine','0.2.0','windows-x64','user','AOT','openspine.exe','','','16')
+$header = @('wang-pc-installer-manifest/1','neko233.openspine',$releaseVersion,'windows-x64','user','AOT','openspine.exe','','','16')
 if ($rows.Count -ne 26 -or ($rows[0..9] -join "`n") -cne ($header -join "`n")) { throw 'Unexpected application manifest.' }
 $members = @(
     'docs/AgentGuide.md'
@@ -85,9 +103,9 @@ if ((& $installer -Plan) -cne $default) { throw 'Default drive selection mismatc
 # Refuse a previously registered version even when the install folder is
 # missing. This verifier must never remove an existing product.
 function Test-ProductRegistered {
-    # Refuse an existing 0.2.0 product visible to this installer session.
+    # Refuse the exact current version product visible to this installer session.
     $engine = New-Object -ComObject WindowsInstaller.Installer
-    $state = $engine.GetType().InvokeMember('ProductState','GetProperty',$null,$engine,@('{C383E696-25EE-846A-A257-1269C9C5E627}'))
+    $state = $engine.GetType().InvokeMember('ProductState','GetProperty',$null,$engine,@($productCode))
     return $state -ne -1
 }
 $custom = Join-Path $tempRoot "OpenSpine custom path $([guid]::NewGuid().ToString('N'))"
