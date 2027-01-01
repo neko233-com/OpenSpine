@@ -1,0 +1,57 @@
+// Only the additive APNG scene profile: existing Wang-generated fixture,
+// independent expected pixels, real locked APNG decode, no media file writes.
+import Image;
+import "SceneExport.wang" as Scene;
+import "MediaExport.wang" as Media;
+import "EditorAssets.wang" as Assets;
+fn Open(source:string,first:int64,count:int64,num:int32,den:int32)->Scene.SceneCursor{
+    return Scene.Open(source,"a4af3d64659df50a33f6f2f222a257a67ba1df85b06986280567551171664b71","fixture",
+        [new Assets.ExpectedImage{Guid:"1234567890abcdef1234567890abcdef",Path:"Art/Scene.png",
+            EncodedSha:"ef72435971adf56b2cac9758121b47df84552741825b1a51c529fabd90fa0fb7"}],
+        "Move","",7,5,1.0,4.0,1.0,"OpaqueMatte",0x204060,0,32,81,num,den,first,count);
+}
+fn Verify(result:Media.MediaBytes,first:int32,count:int32,loop:int64,extent:int32){
+    Assert(result.Ok);AssertEq(result.Format,"APNG");AssertEq(result.Width,7);AssertEq(result.Height,5);
+    AssertEq(result.FrameCount,count);AssertEq(result.FirstClipFrame,first);
+    AssertEq(result.FpsNumerator,30000);AssertEq(result.FpsDenominator,1001);AssertEq(result.AlphaMode,"OpaqueMatte");
+    AssertEq(result.Data.Len(),extent);
+    const decoded=Image.NewApngAnimation(result.Data,35,extent,count,1000000,4000000);
+    AssertEq(decoded.Error(),"");Assert(decoded.Ready());
+    for i in 0..count{
+        const frame=decoded.Next();Assert(frame.Ok&&!frame.Done);
+        AssertEq(frame.Width,7);AssertEq(frame.Height,5);AssertEq(frame.Index,i);
+        AssertEq(frame.DelayNumerator,1001);AssertEq(frame.DelayDenominator,30000);AssertEq(frame.LoopCount,loop);
+        const expected=Sys.FsReadByteBuf("fixture/Expected"+ToString(first+i)+".rgba");
+        AssertEq(expected.Len(),140);AssertEq(frame.Data,expected);
+    }
+    const end=decoded.Next();Assert(end.Ok&&end.Done);decoded.Close();
+}
+fn main(){
+    const read=Sys.FsReadText("fixture/Scene.spx");Assert(Json.AsBool(Json.Get(read,"ok")));
+    const source=Json.AsString(Json.Get(read,"value"));
+    const full=Open(source,0,3,30000,1001);Assert(full.Ready());
+    // For 7x5 RGBA8 each frame is 140 bytes; 145 filtered bytes,
+    // one stored DEFLATE block + zlib envelope = 156 IDAT payload.
+    // Stock APNG extent is 61+3*(54+156)=691; abstract work3719.
+    Assert(!Media.EncodeApngSequence(full,7,5,0,3,30000,1001,2,2,420,691,3719).Ok);
+    Assert(!Media.EncodeApngSequence(full,7,5,0,3,30000,1001,2,3,419,691,3719).Ok);
+    Assert(!Media.EncodeApngSequence(full,7,5,0,3,30000,1001,2,3,420,690,3719).Ok);
+    Assert(!Media.EncodeApngSequence(full,7,5,0,3,30000,1001,2,3,420,691,3718).Ok);
+    Assert(!Media.EncodeApngSequence(full,7,5,0,3,30000,1001,-1,3,420,691,3719).Ok);
+    Assert(!Media.EncodeApngSequence(full,7,5,0,3,30000,1001,4294967296,3,420,691,3719).Ok);
+    Assert(!Media.EncodeApngSequence(full,7,5,0,3,60000,2002,2,3,420,691,3719).Ok);
+    Assert(!Media.EncodeApngSequence(full,7,5,1,3,30000,1001,2,3,420,691,3719).Ok);
+    Assert(full.CanRead(7,5,0,3,30000,1001));
+    const result=Media.EncodeApngSequence(full,7,5,0,3,30000,1001,2,3,420,691,3719);
+    Verify(result,0,3,2,691);Assert(!full.Next().Ok);Assert(full.Close());
+    Io.Println("APNG:"+Crypto.HexEncode(result.Data));
+    const subset=Open(source,1,1,30000,1001);Assert(subset.Ready());
+    const sub=Media.EncodeApngSequence(subset,7,5,1,1,30000,1001,0,1,140,271,1321);
+    Verify(sub,1,1,0,271);Assert(!subset.Next().Ok);Assert(subset.Close());
+    Io.Println("SUBAPNG:"+Crypto.HexEncode(sub.Data));
+    // Scene itself admits a wider reduced rate; APNG refuses it before reading.
+    const fast=Open(source,0,1,65536,1);Assert(fast.Ready());
+    Assert(!Media.EncodeApngSequence(fast,7,5,0,1,65536,1,0,1,140,271,1321).Ok);
+    Assert(fast.CanRead(7,5,0,1,65536,1));Assert(fast.Close());
+    Io.Println("SceneAPNG exact synthetic fixture");
+}

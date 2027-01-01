@@ -79,3 +79,40 @@ pub fn EncodeMovSequence(cursor:Scene.SceneCursor,width:int32,height:int32,first
         result.Data.Len() as int64!=expected){return Failed("mov_receipt");}
     return new MediaBytes{Ok:true,Code:"",Format:"MOV-ARGB32",Width:width,Height:height,FrameCount:count,FirstClipFrame:first,FpsNumerator:fpsNumerator,FpsDenominator:fpsDenominator,AlphaMode:"OpaqueMatte",Data:result.Data};
 }
+
+
+// Full-canvas stored APNG over the same explicit opaque scene cursor.
+// The image writer owns its bounded output; this wrapper never accumulates
+// a raw frame history. maxInputBytes bounds aggregate logical RGBA reads,
+// not peak RSS. Codec work is the existing Image writer's abstract budget.
+// Preflight refusals consume no scene frame. Mid-read failures publish
+// nothing and may have consumed frames: discard/close the caller's cursor.
+pub fn EncodeApngSequence(cursor:Scene.SceneCursor,width:int32,height:int32,first:int64,count:int32,
+    fpsNumerator:int32,fpsDenominator:int32,loop:int64,maxFrames:int32,maxInputBytes:int64,maxOutputBytes:int32,maxWork:int64)->MediaBytes{
+    const frameSize=FrameSize(width,height);
+    if(!cursor.Ready()||frameSize==0||!Timeline(first,count,fpsNumerator,fpsDenominator)||
+        fpsNumerator>65535||fpsDenominator>65535||loop<0||loop>4294967295||
+        maxFrames<1||maxFrames>256||count>maxFrames||maxInputBytes<1||maxInputBytes>33554432||
+        maxOutputBytes<1||maxOutputBytes>33554432||maxWork<1||maxWork>2000000000){return Failed("apng_request_bounds");}
+    if(!cursor.CanRead(width,height,first,count as int64,fpsNumerator,fpsDenominator)){return Failed("apng_scene_range");}
+    if(count as int64>maxInputBytes/frameSize){return Failed("apng_input_limit");}
+    const writer=Image.NewApngWriter(width,height,count,loop,frameSize/4,maxOutputBytes,maxWork);
+    if(!writer.Ready()){return Failed("apng_writer:"+writer.Error());}
+    for i in 0..count{
+        const frame=cursor.Next();
+        if(!ValidFrame(frame,width,height,first+(i as int64),fpsNumerator,fpsDenominator)){
+            writer.Cancel();return Failed("apng_frame:"+frame.Code);
+        }
+        // Seconds/frame = fpsDenominator/fpsNumerator. The reduced rate
+        // and APNG u16 fields were verified before any cursor consumption.
+        if(!writer.Append(frame.Data,fpsDenominator,fpsNumerator)){
+            writer.Cancel();return Failed("apng_append");
+        }
+    }
+    const result=writer.Finish();
+    if(!result.Ok){writer.Cancel();return Failed("apng:"+result.Error);}
+    if(result.Width!=width||result.Height!=height||result.FrameCount!=count||result.LoopCount!=loop||
+        result.Data.Len()<63||result.Data.Len()>maxOutputBytes){return Failed("apng_receipt");}
+    return new MediaBytes{Ok:true,Code:"",Format:"APNG",Width:width,Height:height,FrameCount:count,
+        FirstClipFrame:first,FpsNumerator:fpsNumerator,FpsDenominator:fpsDenominator,AlphaMode:"OpaqueMatte",Data:result.Data};
+}

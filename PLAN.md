@@ -159,6 +159,19 @@ cover application submissions. Physical scanout, target phones, the full
 editor at 120 Hz, commercial runtime parity and GPU validation remain open.
 The installer receipts below refer to their original binaries.
 
+The independent typed scene Media profile now also exports exact timed
+opaque APNG sequences through its locked WangImage writer. It checks
+reduced rate/uint16 delay, cursor range and logical work/output/input
+bounds before consuming frames, and retains no raw frame history.
+Stock Wang 1.1.0 Apple ARM64 isolated strict ownership (86 modules, 2039
+functions, 343 structs) and one selected Source/native APNG probe passed;
+three 7×5 frames and a nonzero-start subset decoded to the independent
+goldens exactly with delay1001/30000. The 691-byte full and 271-byte subset
+outputs matched across modes; see [exact media profile evidence](tools/typed-preview/profiles/Media/README.md#exact-timed-apng-scene-sequence).
+The root CLI's historical short preview is unchanged. No implicit file
+publication, transparent scene, full editor timeline integration,
+old media rerun or other-target qualification is claimed.
+
 ## Current native editor candidate
 
 The unified Apple ARM64 EditorMain was built once from exact source
