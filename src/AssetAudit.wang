@@ -5,6 +5,7 @@ import FileSystem;
 import Utf8;
 import Binary;
 import "./VerifiedImage.wang" as Verified;
+import "./Edit.wang" as Edit;
 import "./PngPreview.wang" as Preview;
 import "../runtime/src/Project.wang" as Project;
 import "../storage/src/Manifest.wang" as Manifest;
@@ -119,4 +120,72 @@ pub fn Page(path:string,expected:string,revision:int64,offset:int64,limit:int64,
 }
 pub fn PageArgs(path:string,expected:string,revision:string,offset:string,limit:string,mode:string)->Report{
     return Page(path,expected,Manifest.ParseNat(revision),Manifest.ParseNat(offset),Manifest.ParseNat(limit),mode);
+}
+
+// Explicit missing-path repair. The existing reference-only refactor remains
+// unchanged. This stricter route never moves assets or overwrites the input.
+class RelinkCandidate{Ok:bool;Error:string;Text:string;Wire:string;Sha:string;}
+fn RelinkBad(error:string)->RelinkCandidate{return new RelinkCandidate{Ok:false,Error:error,Text:"",Wire:"",Sha:""};}
+fn ReviewRelink(path:string,expected:string,revision:int64,guid:string,old:string,target:string,targetSha:string)->RelinkCandidate{
+    if(!path.EndsWith(".spx")||path.AsBytes().Len()>4096||!Manifest.ValidHex64(expected)||!Manifest.ValidHex64(targetSha)||
+       revision<1||revision>=2147483646||!Project.CanonicalGuid(guid)||!Verified.ValidPath(old)||!Verified.ValidPath(target)||old==target){
+        return RelinkBad("invalid missing-asset relink identity");
+    }
+    const source=FileSystem.read_byte_buf_limited(path,1048576);
+    if(!source.ok||Utf8.first_error(source.data)>=0){return RelinkBad("saved SPX read failed");}
+    const text=source.data.AsString();if(Crypto.Sha256(text)!=expected){return RelinkBad("stale SPX SHA-256");}
+    const decoded=Project.Decode(text);
+    if(!decoded.Ok||Project.Encode(decoded.Value)!=text||decoded.Value.AssetRevision!=revision){return RelinkBad("invalid canonical SPX or stale asset revision");}
+    const m=decoded.Value;const index=Project.AssetIndex(m,guid);
+    if(index<0||m.Assets[index].Path!=old){return RelinkBad("stale GUID or old path");}
+    for i in 0..m.Assets.Len(){if(m.Assets[i].Path==target){return RelinkBad("target path already enrolled");}}
+    const bindings=Json.Array();
+    for i in 0..m.AssetBindings.Len(){
+        const b=m.AssetBindings[i];if(b.Guid!=guid){continue;}
+        if(Project.AtlasIndex(m,b.AttachmentId)>=0){return RelinkBad("atlas-backed attachment must be repaired separately");}
+        Json.Push(bindings,Json.FromString(b.AttachmentId));
+    }
+    if(FileFact(path,old).Status!="missing"){return RelinkBad("old path not observed missing");}
+    const fact=FileFact(path,target);
+    if(fact.Status!="regular"){return RelinkBad("target is not an admitted regular PNG: "+fact.Status);}
+    // The same bounded strict PNG inspection used by explicit attachment import.
+    // Its SHA binds the exact bytes that were decoded, not a separate read.
+    const image=Verified.Read(path,target);
+    if(!image.Ok||image.Sha256!=targetSha||image.Data.Len() as int64!=fact.Size){return RelinkBad("target PNG invalid or stale SHA-256");}
+    const after=FileFact(path,target);
+    if(after.Status!="regular"||after.Size!=fact.Size||after.Modified!=fact.Modified||after.Permissions!=fact.Permissions||
+       FileFact(path,old).Status!="missing"){return RelinkBad("asset observation changed during review");}
+    const edit=Edit.MoveAssetReference(m,guid,revision as int32,old,target);
+    if(!edit.Ok){return RelinkBad(edit.Error);}
+    const wire=Project.Encode(edit.Value);
+    if(wire.AsBytes().Len()>1048576){return RelinkBad("candidate SPX exceeds review limit");}
+    const again=FileSystem.read_byte_buf_limited(path,1048576);
+    if(!again.ok||again.data!=source.data){return RelinkBad("saved SPX changed during relink review");}
+    const out=Json.Object();Json.Set(out,"schema",Json.FromString("openspine-missing-asset-relink/v1"));
+    Json.Set(out,"sourceSha256",Json.FromString(expected));Json.Set(out,"revision",Json.FromI64(revision));
+    Json.Set(out,"resultRevision",Json.FromI64(edit.Value.AssetRevision));Json.Set(out,"guid",Json.FromString(guid));
+    Json.Set(out,"oldPath",Json.FromString(old));Json.Set(out,"targetPath",Json.FromString(target));Json.Set(out,"targetSha256",Json.FromString(targetSha));
+    Json.Set(out,"targetBytes",Json.FromI64(fact.Size));Json.Set(out,"width",Json.FromI64(image.Width));Json.Set(out,"height",Json.FromI64(image.Height));
+    Json.Set(out,"bindings",bindings);Json.Set(out,"resultSha256",Json.FromString(Crypto.Sha256(wire)));
+    const sha=Crypto.Sha256(Json.Stringify(out));Json.Set(out,"planSha256",Json.FromString(sha));
+    return new RelinkCandidate{Ok:true,Error:"",Text:Json.Stringify(out),Wire:wire,Sha:sha};
+}
+pub fn PlanRelink(path:string,expected:string,revision:int64,guid:string,old:string,target:string,targetSha:string)->Report{
+    const r=ReviewRelink(path,expected,revision,guid,old,target,targetSha);
+    if(!r.Ok){return Reject(r.Error);}return new Report{Ok:true,Error:"",Text:r.Text};
+}
+pub fn ApplyRelink(path:string,expected:string,revision:int64,guid:string,old:string,target:string,targetSha:string,output:string,planSha:string)->Report{
+    if(!Manifest.ValidHex64(planSha)||!output.EndsWith(".spx")||output.AsBytes().Len()>4096||
+       Verified.RootPrefix(path)!=Verified.RootPrefix(output)||path==output){return Reject("expected new sibling SPX and reviewed plan SHA-256");}
+    const r=ReviewRelink(path,expected,revision,guid,old,target,targetSha);
+    if(!r.Ok){return Reject(r.Error);}if(r.Sha!=planSha){return Reject("plan SHA-256 mismatch");}
+    const saved=Sys.FsWriteTextNewAtomic(output,r.Wire);
+    if(!Json.AsBool(Json.Get(saved,"ok"))){return Reject("new sibling SPX refused: "+Json.AsString(Json.Get(saved,"kind")));}
+    return new Report{Ok:true,Error:"",Text:r.Text};
+}
+pub fn PlanRelinkArgs(path:string,expected:string,revision:string,guid:string,old:string,target:string,targetSha:string)->Report{
+    return PlanRelink(path,expected,Manifest.ParseNat(revision),guid,old,target,targetSha);
+}
+pub fn ApplyRelinkArgs(path:string,expected:string,revision:string,guid:string,old:string,target:string,targetSha:string,output:string,planSha:string)->Report{
+    return ApplyRelink(path,expected,Manifest.ParseNat(revision),guid,old,target,targetSha,output,planSha);
 }

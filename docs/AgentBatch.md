@@ -533,3 +533,43 @@ guarantee. A changed saved SPX requires new exact inputs. Stock Wang
 1.1.0 macOS ARM64 strict CLI ownership and the three new synthetic
 AssetAudit tests passed in both VM and native modes. No image decode,
 real asset migration, other target or installer is claimed.
+
+## Reviewed missing asset relink
+
+Use the asset audit to locate an observed **missing** catalog path, then
+independently identify a replacement PNG and its exact SHA-256. This
+separate command is stricter than the existing reference-only refactor:
+
+```sh
+openspine plan-missing-asset-relink Rig.spx "$SOURCE_SHA" "$REVISION" "$GUID" Missing.png Art/Found.png "$TARGET_SHA"
+openspine apply-missing-asset-relink Rig.spx "$SOURCE_SHA" "$REVISION" "$GUID" Missing.png Art/Found.png "$TARGET_SHA" Repaired.spx "$PLAN_SHA"
+```
+
+MCP tools `openspine_plan_missing_asset_relink` and
+`openspine_apply_missing_asset_relink` use exact arguments
+`path`, `sourceSha256`, integer `revision`, `guid`, `oldPath`,
+`targetPath`, `targetSha256`; apply also requires `output` and
+`planSha256`. Review returns the exact old/new identities, affected
+attachment IDs, target SHA, bytes, dimensions, result revision and SPX
+digest, and the outer `planSha256` in schema
+`openspine-missing-asset-relink/v1`. The plan is read-only.
+
+The source and result SPX are canonical and at most 1 MiB. Both local
+PNG paths must be canonical; the old path is observed missing, the target
+is not already enrolled, and any atlas-backed selected binding refuses.
+The target is an observed regular non-symlink descendant and the existing
+strict RGBA8 PNG import profile verifies its bounded bytes (8 MiB input
+cap) against the supplied digest. This does not prove the replacement
+looks identical to the missing artwork. All selected bindings follow
+the same preserved catalog GUID; geometry and unrelated records retain
+their ordinary reference-refactor semantics.
+
+Apply reviews again and requires the exact plan digest. It publishes
+only a new sibling SPX with atomic new-only create; the original project
+and all asset bytes remain unchanged. It does not move, discover, replace,
+or automatically repair files. Serialize source/asset edits externally.
+Metadata and saved-byte rechecks are observations, not a concurrent
+filesystem snapshot or descriptor-relative security sandbox. Stock
+macOS ARM64 Wang 1.1.0 strict CLI ownership and the three new selected
+MissingAssetRelink tests passed VM and native (6/6). No actual user
+art migration, visible editor or other target acceptance is claimed.

@@ -1,0 +1,75 @@
+import FileSystem;
+import Image;
+import "../runtime/src/Project.wang" as Project;
+import "../src/Edit.wang" as Edit;
+import "../src/AssetAudit.wang" as Audit;
+import "../src/Mcp.wang" as Mcp;
+fn Good(r:Edit.EditResult)->Project.Model{Assert(r.Ok);return r.Value;}
+fn Clean(dir:string){FileSystem.grant("delete");FileSystem.remove_all(dir);FileSystem.revoke("delete");}
+fn Write(path:string,data:bytes){Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufAtomic(path,data),"ok")));}
+fn Paint(path:string,red:int32)->bytes{
+    const pixels=Bytes.New(48);for i in 0..12{pixels[i*4]=red;pixels[i*4+3]=255;}
+    const image=Image.EncodePngRgba8(pixels,4,3,12,4096);Assert(image.Ok);Write(path,image.Data);return image.Data;
+}
+fn Digest(data:bytes)->string{return Crypto.Sha256Hex(Crypto.HexEncode(data));}
+fn Model()->Project.Model{
+    var m=Good(Edit.SetRegion(Project.NewSample(),"A","A",0,"Missing.png",1.0,2.0,3.0,4.0,3.0));
+    m=Good(Edit.SetRegion(m,"B","B",0,"Missing.png",5.0,6.0,7.0,4.0,3.0));return Good(Edit.EnableAssetCatalog(m));
+}
+fn PlanBody(r:Audit.Report)->json{Assert(r.Ok);return Json.Parse(r.Text);}
+@Test
+fn ReviewedSharedRelinkPublishesOnlyNewSibling(){
+    const dir=FileSystem.temp_dir("asset-relink");FileSystem.mkdir_all(dir+"/Art");const path=dir+"/Rig.spx";const output=dir+"/Repaired.spx";
+    const png=Paint(dir+"/Art/Found.png",13);const targetSha=Digest(png);const m=Model();const guid=m.Assets[0].Guid;
+    const wire=Project.Encode(m);const sha=Crypto.Sha256(wire);const rev=m.AssetRevision;AssertEq(Project.Save(m,path),"");
+    const result=PlanBody(Audit.PlanRelink(path,sha,rev,guid,"Missing.png","Art/Found.png",targetSha));
+    AssertEq(Json.Len(Json.Get(result,"bindings")),2);AssertEq(Json.AsI64(Json.Get(result,"resultRevision")),rev+1);
+    AssertEq(Json.AsI64(Json.Get(result,"width")),4);Assert(!FileSystem.exists(output));
+    const plan=Json.AsString(Json.Get(result,"planSha256"));
+    const repeated=Audit.PlanRelinkArgs(path,sha,ToString(rev),guid,"Missing.png","Art/Found.png",targetSha);
+    Assert(repeated.Ok);AssertEq(Json.AsString(Json.Get(Json.Parse(repeated.Text),"planSha256")),plan);
+    Assert(!Audit.ApplyRelink(path,sha,rev,guid,"Missing.png","Art/Found.png",targetSha,path,plan).Ok);
+    Assert(!Audit.ApplyRelink(path,sha,rev,guid,"Missing.png","Art/Found.png",targetSha,dir+"/Art/Other.spx",plan).Ok);
+    Assert(!Audit.ApplyRelink(path,sha,rev,guid,"Missing.png","Art/Found.png",targetSha,output,sha).Ok);
+    Assert(!FileSystem.exists(output));
+    const applied=Audit.ApplyRelink(path,sha,rev,guid,"Missing.png","Art/Found.png",targetSha,output,plan);Assert(applied.Ok);
+    const expected=Good(Edit.MoveAssetReference(m,guid,rev,"Missing.png","Art/Found.png"));
+    const saved=FileSystem.read_byte_buf_limited(output,1048576).data.AsString();AssertEq(saved,Project.Encode(expected));
+    AssertEq(Crypto.Sha256(saved),Json.AsString(Json.Get(result,"resultSha256")));
+    Assert(!Audit.ApplyRelink(path,sha,rev,guid,"Missing.png","Art/Found.png",targetSha,output,plan).Ok);
+    AssertEq(FileSystem.read_byte_buf_limited(path,1048576).data.AsString(),wire);
+    AssertEq(Sys.FsReadByteBuf(dir+"/Art/Found.png"),png);Assert(!FileSystem.exists(dir+"/Missing.png"));Clean(dir);
+}
+@Test
+fn RefusedStaleTargetSourceAndUnsafePathLeaveNoOutput(){
+    const dir=FileSystem.temp_dir("asset-relink-stale");const path=dir+"/Rig.spx";const output=dir+"/Repaired.spx";
+    const first=Paint(dir+"/Found.png",7);const targetSha=Digest(first);const m=Model();const guid=m.Assets[0].Guid;
+    const wire=Project.Encode(m);const sha=Crypto.Sha256(wire);const rev=m.AssetRevision;AssertEq(Project.Save(m,path),"");
+    const plan=Json.AsString(Json.Get(PlanBody(Audit.PlanRelink(path,sha,rev,guid,"Missing.png","Found.png",targetSha)),"planSha256"));
+    const changed=Paint(dir+"/Found.png",8);Assert(Digest(changed)!=targetSha);
+    Assert(!Audit.ApplyRelink(path,sha,rev,guid,"Missing.png","Found.png",targetSha,output,plan).Ok);
+    Write(dir+"/Found.png",first);Write(dir+"/Missing.png",first);
+    Assert(!Audit.PlanRelink(path,sha,rev,guid,"Missing.png","Found.png",targetSha).Ok);
+    const updated=Good(Edit.RegisterAsset(m,"11111111111111111111111111111111","Other.png",rev));
+    AssertEq(Project.Save(updated,path),"");Assert(!Audit.ApplyRelink(path,sha,rev,guid,"Missing.png","Found.png",targetSha,output,plan).Ok);
+    Assert(!FileSystem.exists(output));AssertEq(Sys.FsReadByteBuf(dir+"/Found.png"),first);Clean(dir);
+}
+@Test
+fn AtlasAndMalformedPngRefusedAndMcpRequiresExactArguments(){
+    const dir=FileSystem.temp_dir("asset-relink-atlas");const path=dir+"/Rig.spx";
+    const png=Paint(dir+"/Found.png",19);const targetSha=Digest(png);var m=Model();const guid=m.Assets[0].Guid;
+    const sha=Crypto.Sha256(Project.Encode(m));const rev=m.AssetRevision;AssertEq(Project.Save(m,path),"");
+    Write(dir+"/Bad.png",b"bad png");
+    Assert(!Audit.PlanRelink(path,sha,rev,guid,"Missing.png","Bad.png",Crypto.Sha256("bad png")).Ok);
+    const link=FileSystem.symlink_result("Found.png",dir+"/Alias.png");Assert(Json.AsBool(Json.Get(link,"ok")));
+    Assert(!Audit.PlanRelink(path,sha,rev,guid,"Missing.png","Alias.png",targetSha).Ok);
+    const request=Json.Object();Json.Set(request,"path",Json.FromString(path));Json.Set(request,"sourceSha256",Json.FromString(sha));
+    Json.Set(request,"revision",Json.FromI64(rev));Json.Set(request,"guid",Json.FromString(guid));Json.Set(request,"oldPath",Json.FromString("Missing.png"));
+    Json.Set(request,"targetPath",Json.FromString("Found.png"));Json.Set(request,"targetSha256",Json.FromString(targetSha));
+    const prefix=r#"{"jsonrpc":"2.0","method":"tools/call","id":2,"params":{"name":"openspine_plan_missing_asset_relink","arguments":"#;
+    Assert(Mcp.Dispatch(prefix+Json.Stringify(request)+"}}").Contains("openspine-missing-asset-relink/v1"));
+    Json.Set(request,"revision",Json.Parse("1.5"));Assert(Mcp.Dispatch(prefix+Json.Stringify(request)+"}}").Contains("expected exact"));
+    m=Good(Edit.SetAtlasRect(m,"A",0,0,2,2));AssertEq(Project.Save(m,path),"");
+    const atlas=Audit.PlanRelink(path,Crypto.Sha256(Project.Encode(m)),m.AssetRevision,guid,"Missing.png","Found.png",targetSha);
+    Assert(!atlas.Ok);Assert(atlas.Error.Contains("atlas-backed"));Clean(dir);
+}

@@ -78,6 +78,14 @@ structs), and all three new AssetAudit cases passed VM and native (6/6).
 See [the asset audit contract](docs/AgentBatch.md#saved-asset-readiness-audit).
 Concurrent filesystem modification, full image validation, physical GUI
 and other target/installer acceptance remain outside this evidence.
+The explicit missing-asset relink pilot now reviews an observed missing
+catalog path against the exact saved project and independently supplied
+target PNG digest. Apply revalidates the bounded strict PNG and reviewed
+plan and writes only a new sibling SPX; atlas-backed bindings refuse.
+Stock Wang 1.1.0 macOS CLI ownership passed (198 modules, 6023 functions,
+801 structs); three new MissingAssetRelink tests passed VM and native
+(6/6). This is not a filesystem transaction or an automatic repair of
+arbitrary assets. See [the reviewed relink workflow](docs/AgentBatch.md#reviewed-missing-asset-relink).
 The larger storage, scalable manifest/index paging and general
 multi-entity transactions remain open. See the [scoped inventory receipt](docs/TypedProjectStorage.md#bounded-bone-inventory-pagination)
 and [multi-row receipt](docs/TypedProjectStorage.md#one-generation-indexed-multi-row-transaction).

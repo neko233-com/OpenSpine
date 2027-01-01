@@ -288,3 +288,13 @@ header-only observation as decoded PNG validity. The route never writes
 assets, is limited to 16 entries, 8 MiB per file and 32 MiB charged per
 page, and does not claim concurrent filesystem snapshot semantics.
 See docs/AgentBatch.md#saved-asset-readiness-audit.
+
+### Reviewed missing-asset repair
+
+The optional plan/apply-missing-asset-relink CLI pair (MCP:
+`openspine_plan_missing_asset_relink`, `openspine_apply_missing_asset_relink`)
+requires exact saved SPX SHA/revision, catalog GUID and old/target path,
+plus independently identified target PNG SHA. Review first; apply with the
+outer plan digest to a new sibling SPX only. Never guess the replacement,
+overwrite source artwork or treat atlas-backed references as admitted.
+See docs/AgentBatch.md#reviewed-missing-asset-relink.
