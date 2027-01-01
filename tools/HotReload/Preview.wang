@@ -16,27 +16,38 @@ fn Page(path:string,width:int32,height:int32)->Texture.Texture{
     return Texture.Decode(1,raw);
 }
 class Pane{
-    Watch:Watcher.Watch;Pages:[Texture.Texture];Budget:int64;
+    Watch:Watcher.Watch;Pages:[Texture.Texture];Hashes:[string];Budget:int64;
     X:float64;Y:float64;W:float64;H:float64;
     fn Clear(){
         for i in 0..self.Pages.Len(){Texture.Release(1,self.Pages[i]);}
-        self.Pages=[];self.W=0.0;
+        self.Pages=[];self.Hashes=[];self.W=0.0;
     }
     fn Load(){
-        self.Clear();
         const w=self.Watch;const pages=w.Current[0].sheet.pages;
+        if(!w.TexturesOnly){self.W=0.0;}
+        while(self.Pages.Len()>pages.Len()){
+            Texture.Release(1,self.Pages[self.Pages.Len()-1]);self.Pages.Pop();self.Hashes.Pop();
+        }
         const name=w.Stem.AsBytes();var start:int32=0;
         for i in 0..name.Len(){if(name[i]==47){start=i+1;}}
         const dir=name.Slice(0,start).AsString();
         var left=self.Budget;var ready=0;
         for i in 0..pages.Len(){
             const p=pages.Get(i);var texture=Texture.Blank();
+            var hash="";if(w.Pages.Len()>0){hash=w.Pages[i].Hash.AsBytes().AsString();}
             const pixels=(p.w as int64)*p.h;
             if(!p.pma&&!p.name.Contains("/")&&pixels<=left){
-                texture=Page(dir+p.name,p.w,p.h);
+                if(hash!=""&&i<self.Hashes.Len()&&hash==self.Hashes[i]&&self.Pages[i].width>0){
+                    left-=pixels;ready+=1;continue;
+                }else if(w.Pages.Len()>0){
+                    // v2 pages were validated together with this exact rig generation.
+                    texture=Texture.FromRgba(1,p.w,p.h,w.Pages[i].Pixels);
+                }else{texture=Page(dir+p.name,p.w,p.h);}
                 if(texture.width>0){left-=pixels;ready+=1;}
             }
-            self.Pages.Push(texture);
+            if(i<self.Pages.Len()){
+                Texture.Release(1,self.Pages[i]);self.Pages[i]=texture;self.Hashes[i]=hash;
+            }else{self.Pages.Push(texture);self.Hashes.Push(hash);}
         }
         Io.Println(w.Stem+"."+w.Format+" generation="+ToString(w.Generation)+" textures="+ToString(ready)+"/"+ToString(pages.Len()));
     }
@@ -105,7 +116,7 @@ fn main(){
     while(cols*cols<n){cols+=1;}
     const rows=(n+cols-1)/cols;
     for i in 0..n{
-        panes.Push(new Pane{Watch:request.Watches[i],Budget:16777216/n,Pages:[],X:0.0,Y:0.0,W:0.0,H:0.0});
+        panes.Push(new Pane{Watch:request.Watches[i],Budget:16777216/n,Pages:[],Hashes:[],X:0.0,Y:0.0,W:0.0,H:0.0});
     }
     const host=Window.Open("OpenSpine   /   BlackEngine Live",864,480,OperatingSystem.env("OPENSPINE_RELAY_CHECK")!="1");
     if(host.closed){Io.Println(host.error);Sys.OsExit(1);return;}

@@ -1,29 +1,44 @@
-# 同一工程更新多个游戏目录
+# 同一工程增量更新多个游戏目录
 
-用同一个 Wang 工作根启动各个进程。先建立目标目录。下面的例子假设作者文件为 `art/Bird.spx`，两个引擎工程都在它的上一级。目标名以 SPX 文件所在目录为起点，不带扩展名。
+从美术目录和游戏目录的共同父目录启动编辑器、监视器和引擎，先建立目标目录。假设 `art/Bird.spx` 引用了项目内的 PNG。目标名相对于 SPX 所在目录，省略扩展名。
 
 ```sh
 export CWANG=0
-openspine configure-export art/Bird.spx both ../game/Assets/Bird binary ../mobile/Assets/Bird
+openspine configure-export art/Bird.spx assets both ../game/Assets/Bird binary ../mobile/Assets/Bird
 openspine export-settings art/Bird.spx
 openspine export-now art/Bird.spx
+openspine watch-exports 200 art/Bird.spx
 ```
 
-`json` 输出 Spine 4.3 运行时 JSON，`binary` 输出可移植的 Spine 4.3 `.bytes`，`both` 同时生成两者。不要改名为 `.spine`。自动导出只发布骨架数据。将贴图和图集放在引擎可解析的路径，保留 SPX、原图、矢量源及独立粒子设置。单独的编辑器历史和原生扩展不会附加在二进制末尾。
+`json` 导出 Spine 4.3 运行时 JSON，`binary` 导出便携 `.bytes`，`both` 同时导出两者。两种格式共用一份图集。`assets` 开启[图集和 PNG 页](HotAtlas.md)。需要继续使用引擎自己的图集时可改用 `skeleton`，或运行 `openspine configure-export art/Bird.spx assets-off`。参见[配置和 MCP](HotConfig.md)、[桌面预览](EditorExport.md)与[引擎接入](EngineReload.md)。请保留 SPX、原图、矢量源和独立粒子设置。编辑器历史和原生扩展不会附加在便携二进制末尾。
 
-## 读取已提交的一版
+## 按提交文件刷新引擎
 
-假设目标名为 `game/Assets/Bird`。引擎订阅 `Bird.openspine-hot.json`。等它创建或被替换后，按下列步骤更新。订阅磁盘变动的引擎应关注所在目录，因为原子替换可能改变文件标识。
+假设目标名为 `game/Assets/Bird`。引擎订阅 `Bird.openspine-hot.json`。使用文件通知时请关注目录，原子替换可能改变文件标识。
 
-1. 查看 `schema` 为 `openspine-hot/v1`，确认 `stem` 与 `sourcePath`。两者均相对于 Wang 工作根。用 `sourceSha256` 识别此次 SPX 快照。
-2. 读取所需格式的开关 `jsonEnabled` 或 `binaryEnabled`。仅消费启用的格式。读取 `Bird.json` 或 `Bird.bytes` 的完整字节，核对对应的 `jsonSha256` 或 `binarySha256`。摘要均为 SHA-256 小写十六进制。
-3. 在临时对象中完成游戏骨架加载，再次读取提交标志并确认内容一致。成功后切换实例。文件缺失、摘要不一致、加载失败时保留上一份可用的内存实例，等待下一次刷新。
+1. 核对 `schema`、`stem` 和 `sourcePath`。两个路径都相对于 Wang 工作根。`sourceSha256` 对应本次 SPX 快照。即使此值不变，原画也可能已经更新。用完整的提交文件判断是否变化。
+2. 仅读取 `jsonEnabled` 或 `binaryEnabled` 为真的所需格式。读取 `Bird.json` 或 `Bird.bytes`，核对对应的 `jsonSha256` 或 `binarySha256`。摘要均为 SHA-256 小写十六进制。
+3. `openspine-hot/v1` 只登记骨架数据。`openspine-hot/v2` 增加三个字段。当 `assetsEnabled` 为真时，用 `atlasSha256` 核对 `Bird.atlas`，按 `pageSha256` 数组顺序逐个核对 `Bird.page-0.png`、`Bird.page-1.png` 等原始字节。页数、页名、尺寸必须与图集一致。引擎从目标名构造文件路径。
+4. 在临时实例中完成图集解析、图片解码和骨架加载，再次读取提交文件，内容一致后再替换运行实例。文件缺失、摘要不一致或加载失败时保留上一份可用的内存实例，等待下一次刷新。
 
-暂停整个目标时不更新磁盘。只关闭某一个格式时，旧文件保留在原路径，提交标志会把该格式标为停用，并保留最后一次发布时的摘要用于后续所有权检查。未曾生成的格式摘要为空字符串。
+暂停整个目标时不更新文件。只关闭某一种骨架格式时保留旧文件和最后一次发布的摘要，便于后续检查归属。已发布过图集的工程改为仅导出骨架或不再引用图片时，保留 v2 的图集、页文件及摘要并标记 `assetsEnabled=false`。此时由调用方负责外部图集。若从多个贴图页缩减到较少的非零页，只移除该目标曾发布且仍与记录摘要一致的尾页。没有图片且未曾发布图集的工程使用 v1。
 
-## 发生冲突时
+## 核实增量结果
 
-- 同一工作根下的不同 SPX 各用独立目标名。每个目标的 `.openspine-hot.lock` 是零字节文件，系统锁在写入结束时释放。保留文件便于进程间协调。不要在导出时移动该目录或删除锁文件。
-- 发布前统一检查各个目标。缺少目录、目标正忙、对应源路径不一致、提交标志损坏、已有文件不受管理或曾被外部编辑时会拒绝更新。保留手工变更并选择新的目标名。不要手工修改提交标志或让其他工具同时写入受管理文件。
-- 每种格式只编码一次，单份上限 4 MiB。每次最多 8 个目标。只有摘要变化或文件缺失才写入。对所有载荷逐文件原子提交并回读，最后发布提交标志。正常写入失败会对仍与本次摘要一致的写入尝试逆序恢复，临时回滚内容仅存在内存，旧载荷总量上限 32 MiB。没有跨文件、跨目录的原子事务，也没有断电恢复保证。
-- 检查 `export-now` 输出的 `targets` 和 `changed`，分别表示启用目标数和更新的目标数。重复导出且内容和设置均未变化时，`changed` 为 0。按需运行 `CWANG=0 wang test tests/HotPublish.test.wang --strict -j 1`，原生验证另加 `--native`。
+`export-now` 返回的 `targets` 和 `changed` 统计生效目标和更新目标。`pageWrites`、`pageRemovals`、`atlasWrites`、`skeletonWrites` 按实际变更的文件数统计，跨所有目标求和。未变化的文件不会被重写。以上两个目录的示例如下。
+
+| 操作 | PNG 写入 | 图集写入 | 骨架写入 |
+| --- | ---: | ---: | ---: |
+| 首次发布两个源 PNG | 4 | 2 | 3 |
+| 仅更新一张原画，尺寸不变 | 2 | 0 | 0 |
+| 仅改变导出动画的旋转键 | 0 | 0 | 3 |
+| 原样重复导出 | 0 | 0 | 0 |
+
+只编辑图集框时，若各附件的区域名保持不变，可只写图集和提交文件。多个附件共用一张图但框选不同区域时，在临时导出模型内为不同区域生成名称，必要时同步更新骨架路径。SPX 原始路径和资产目录不变。
+
+## 处理冲突与失败
+
+- 每个目标由一个 SPX 独占。避免把生成的页当成原画。发布器检查本次所有输入 PNG 与输出页的路径冲突。目标旁的 `.openspine-hot.lock` 是零字节文件，系统锁在写入结束时释放。请勿在发布时移动目录或删除锁文件。
+- 所有目标先通过检查，再开始写入。目录不存在、目标正忙、来源不符、提交文件损坏、已有输出不受管理或被外部修改时会拒绝更新。保留手工变更并选择新目标名。请勿直接修改提交文件或让其他工具同时写入受管理文件。
+- 每种骨架格式每次只编码一次，单份上限 4 MiB。最多 8 个目标共享本次读入的 PNG 页。对变化或缺失的载荷逐文件原子写入并回读，最后发布提交文件。发生正常写入错误时，对仍符合本次写入结果的文件尝试逆序恢复。回滚内容只存在内存中，旧载荷总量上限 32 MiB。此机制不保证跨目录原子性或断电恢复。
+- 按需执行 `CWANG=0 wang test tests/HotPublish.test.wang --strict -j 1`，原生验证另加 `--native`。核对两个目标中的页、图集和骨架，覆盖重复、暂停、恢复、缩页、源路径碰撞和外部修改拒绝。

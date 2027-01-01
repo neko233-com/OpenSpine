@@ -8,7 +8,7 @@
 
 | 任务 | 入口和约束 | 首选验证 |
 | --- | --- | --- |
-| 多窗口和引擎联调 | [桌面开关](EditorExport.md)、[相对路径和 MCP](HotConfig.md)、[提交标志](HotPublish.md)、[BlackEngine 实例](EngineReload.md) | HotConfig、HotPublish、HotExport、EditorExport、ParallelProjectsProbe。检查未保存预览、冲突保护和不同订阅 |
+| 多窗口和引擎联调 | [桌面开关](EditorExport.md)、[相对路径和 MCP](HotConfig.md)、[自动图集](HotAtlas.md)、[提交标志](HotPublish.md)、[BlackEngine 实例](EngineReload.md) | HotConfig、HotAtlas、HotPublish、HotInputs、HotExport、EditorExport、EditorWatch。用[多工程验收](VerifyAssets.md)核对独立换图与共享原画 |
 | PSD 与 Cubism 输入 | [逐层 PNG 和网格](PsdLayers.md)、[清单和组合导入](CubismModel.md)、[MOC3 局部修改](Moc3.md) | PsdLayers、CubismModel、Moc3。核对透明通道、引用摘要、顶点与局部形变 |
 | 同机协作 | [会话协议](SharedSession.md)、[桌面审阅](EditorLive.md)。连接文件含密钥 | SharedSession、LocalSession、EditorLive。分开验证版本冲突、事件和完成保存 |
 | GPU 观察 | [离屏 Metal](GpuObservation.md) 或 [WebGPU 单网格](WebGpuObservation.md) | 独立 GPU 入口、WebGpuObservation、回读和绘制边界 |

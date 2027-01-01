@@ -1,5 +1,8 @@
 // Run only in Build.sh's private stage. Synthetic bird and atlas metadata.
 import FileSystem;
+import Image;
+import "./src/Raster.wang" as Raster;
+import "./src/CanvasTexture.wang" as Texture;
 import "./src/HotConfig.wang" as Config;
 import "./src/HotPublish.wang" as Publication;
 import "./Watcher.wang" as Watcher;
@@ -52,6 +55,66 @@ fn main(){
     Assert(!two.Poll()&&two.Error.Contains("commit marker"));AssertEq(two.Generation,2);
     Overwrite("Second.openspine-hot.json",marker.AsBytes());
     Assert(!two.Poll()&&two.Error=="");
-    one.Close();two.Close();twin.Close();
+    CheckPages(a);one.Close();two.Close();twin.Close();
     Io.Println("BlackEngine-Spine2D JSON + bytes at 30 ticks, vertex 1 x "+ToString(x)+" -> "+ToString(y));
+}
+fn Sha(raw:bytes)->string{return Crypto.Sha256Hex(Crypto.HexEncode(raw));}
+fn CommitPages(base:string,atlas:string,first:bytes,second:bytes){
+    const doc=Json.Parse(base);
+    Json.Set(doc,"schema",Json.FromString("openspine-hot/v2"));
+    Json.Set(doc,"assetsEnabled",Json.FromBool(true));Json.Set(doc,"atlasSha256",Json.FromString(Crypto.Sha256(atlas)));
+    const pages=Json.Array();Json.Push(pages,Json.FromString(Sha(first)));
+    if(second.Len()>0){
+        Json.Push(pages,Json.FromString(Sha(second)));Overwrite("Art.page-1.png",second);
+    }
+    Json.Set(doc,"pageSha256",pages);Overwrite("Art.page-0.png",first);
+    Overwrite("Art.atlas",atlas.AsBytes());Overwrite("Art.openspine-hot.json",Json.Stringify(doc).AsBytes());
+}
+fn CheckTexture(w:Watcher.Watch,color:int64){
+    const p=w.Pages[0];
+    AssertEq(Texture.FromRgba(0,p.Width,p.Height,p.Pixels).width,0);
+    AssertEq(Texture.FromRgba(1,p.Width,1,p.Pixels).width,0);
+    const tex=Texture.FromRgba(1,p.Width,p.Height,p.Pixels);
+    const r=Raster.Create(8,8,128,1);
+    Assert(Texture.Region(r,tex,0,0,2,2,0.0,0.0,1.0,4.0,0.0,1.0,4.0,4.0,1.0,0.0,4.0,1.0,0xffffff,255));
+    AssertEq(r.Rgb(0,0),color);
+    r.Pixel(7,7,0xffffff,128);AssertEq(r.Rgb(3,3),r.Rgb(7,7));Assert(Texture.Release(1,tex));
+}
+fn CheckPages(source:string){
+    Emit("Art",source,true);
+    const base=Sys.FsReadByteBuf("Art.openspine-hot.json").AsString();
+    const atlas="Art.page-0.png\nsize: 2,2\nArt/Triangle.png\nbounds: 0,0,2,2\n\nArt.page-1.png\nsize: 2,2\nExtra.png\nbounds: 0,0,2,2\n";
+    const red=Image.EncodePngRgba8(Crypto.HexDecodeBytes("ff0000ff00ff00ff0000ffffffffff80"),2,2,4,1024);
+    const green=Image.EncodePngRgba8(Crypto.HexDecodeBytes("00ff00ff00ff00ff0000ffffffffff80"),2,2,4,1024);
+    Assert(red.Ok&&green.Ok);
+    CommitPages(base,atlas,red.Data,green.Data);
+    const w=Watcher.Open("Art","bytes","Flap");
+    const x=Initial(w);Assert(x>0.0);AssertEq(w.Pages.Len(),2);
+    CheckTexture(w,0xff0000);w.Current[0].repeat=false;
+    CommitPages(base,atlas,green.Data,green.Data);
+    Overwrite("Art.page-1.png",red.Data);
+    Assert(!w.Poll()&&w.Error.Contains("PNG"));AssertEq(w.Generation,1);CheckTexture(w,0xff0000);
+    Overwrite("Art.page-1.png",green.Data);
+    Overwrite("Art.atlas",b"broken");
+    Assert(!w.Poll()&&w.Error.Contains("atlas"));AssertEq(w.Generation,1);
+    CommitPages(base,atlas,green.Data,green.Data);
+    Assert(w.Poll()&&w.TexturesOnly);AssertEq(w.Generation,2);Assert(!w.Current[0].repeat);
+    Assert(Math.Abs(w.Current[0].time-0.5)<0.00001);CheckTexture(w,0x00ff00);
+    // Replacing the on-disk page cannot change the in-memory snapshot.
+    Overwrite("Art.page-0.png",red.Data);CheckTexture(w,0x00ff00);
+    CommitPages(base,atlas,red.Data.Slice(0,red.Data.Len()-1),green.Data);
+    Assert(!w.Poll()&&w.Error.Contains("decode"));AssertEq(w.Generation,2);
+    CommitPages(base,atlas.Replace("Art.page-1","Other"),red.Data,green.Data);
+    Assert(!w.Poll()&&w.Error.Contains("identity"));AssertEq(w.Generation,2);
+    CommitPages(base,atlas.Replace("size: 2,2","size: 3,2"),red.Data,green.Data);
+    Assert(!w.Poll()&&w.Error.Contains("PNG"));AssertEq(w.Generation,2);
+    CommitPages(base,atlas,green.Data,green.Data);
+    Assert(!w.Poll()&&w.Error=="");CheckTexture(w,0x00ff00);
+    // Change topology while retaining a validated first page.
+    CommitPages(base,atlas.Split("\n\n")[0]+"\n",green.Data,b"");
+    Assert(w.Poll()&&!w.TexturesOnly);AssertEq(w.Pages.Len(),1);CheckTexture(w,0x00ff00);
+    CommitPages(base,atlas,green.Data,red.Data);
+    Assert(w.Poll()&&!w.TexturesOnly);AssertEq(w.Pages.Len(),2);AssertEq(w.Pages[1].Hash,Sha(red.Data));
+    w.Close();AssertEq(w.Pages.Len(),0);
+    Io.Println("BlackEngine v2 two pages, pinned RGBA + alpha, stale page, bad geometry and texture-only refresh passed");
 }

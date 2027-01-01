@@ -2,21 +2,23 @@
 
 ![暮星的全身立绘与左右突刺姿势](docs/Vesper.jpg)
 
-OpenSpine 用 Wang 实现二维动画编辑、运行和命令行工具。源工程用 [SPX](docs/SPX.md) 保存。[Spine 4.3 交换工具](docs/SpineProject.md) 可对部分已有 `.spine` 做等长动作改名，也能局部调整 4.3.00 工程中的网格权重和绑定坐标。新角色可导出 JSON 和 PNG，暂不能从 SPX 新建原生 `.spine`。
+OpenSpine 用 Wang 实现二维动画编辑、运行和命令行工具。源工程用 [SPX](docs/SPX.md) 保存。[Spine 4.3 交换工具](docs/SpineProject.md) 可对部分已有 `.spine` 做等长动作改名，也能局部调整 4.3.00 工程中的网格权重和绑定坐标。新角色可导出 JSON、便携二进制、图集和 PNG，暂不能从 SPX 新建原生 `.spine`。
 
 ## 同时编辑多个角色，直接在游戏中看改动
 
-从美术目录和游戏目录的共同父目录启动[当前源码构建](docs/AgentGuide.md)。假设 `Art/Hero.spx` 和 `Art/Pet.spx` 已存在，以下命令会打开两个独立窗口。Hero 保存时更新游戏用的 JSON、二进制和预览用的 JSON，Pet 只更新二进制。
+从美术目录和游戏目录的共同父目录启动[当前源码构建](docs/AgentGuide.md)。假设 `Art/Hero.spx` 和 `Art/Pet.spx` 已存在，以下命令会打开两个独立窗口。Hero 发布游戏用的 JSON、二进制和预览用的 JSON，Pet 的骨架只发二进制。两个角色都自动发布配套图集和贴图。
 
 ```sh
 export CWANG=0
 mkdir -p Game/Assets Preview
-openspine configure-export Art/Hero.spx both ../Game/Assets/Hero json ../Preview/Hero
-openspine configure-export Art/Pet.spx binary ../Game/Assets/Pet
+openspine configure-export Art/Hero.spx assets both ../Game/Assets/Hero json ../Preview/Hero
+openspine configure-export Art/Pet.spx assets binary ../Game/Assets/Pet
 sh tools/OpenProjects.sh openspine Art/Hero.spx Art/Pet.spx
 ```
 
-也可以直接打开工具栏 **Export**，在每个目标上单独开关 **JSON** 和 **Binary (.bytes)**。打开 **Export on save** 后，选中 **Preview edits** 可让当前窗口在编辑停下 350 毫秒后发布未保存改动。SPX 仍由你保存。引擎端用配套图集、PNG 和 [BlackEngine 多视口预览](docs/EngineReload.md)检查角色，或让游戏订阅[每个目标的提交文件](docs/HotPublish.md)。
+在工具栏 **Export** 中打开 **Export on save** 和 **Atlas + PNGs**。每个目标可单独选择 **JSON**、**Binary (.bytes)** 或两者。再打开 **Preview edits**，编辑停下 350 毫秒后，当前窗口会发布尚未保存的骨骼和动画改动。SPX 仍由你保存。
+
+替换 SPX 引用的原始 PNG 后，窗口自动更新[图集与变化的贴图页](docs/HotAtlas.md)。只换像素时，[BlackEngine 多视口预览](docs/EngineReload.md)保留当前骨架和播放进度。关闭编辑器后也可以运行 `openspine watch-exports 200 Art/Hero.spx Art/Pet.spx`。其他引擎可订阅[每个目标的提交文件](docs/HotPublish.md)。查看[双工程热重载实测](docs/VerifyAssets.md)。
 
 [窗口和 PowerShell 启动器](docs/EditorExport.md) · [批量监视与 MCP](docs/HotConfig.md) · [同机协作](docs/SharedSession.md) · [桌面审阅](docs/EditorLive.md)
 

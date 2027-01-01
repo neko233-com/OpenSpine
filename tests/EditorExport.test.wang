@@ -1,4 +1,5 @@
 import FileSystem;
+import Image;
 import "../src/EditorExport.wang" as UI;
 import "../src/HotConfig.wang" as Config;
 import "../src/EditorState.wang" as State;
@@ -12,7 +13,7 @@ fn DraftCancelAndConcurrentSettings(){
     const folder=FileSystem.temp_dir("auto-panel");
     const path=folder+"/Rig.spx";AssertEq(P.Save(P.NewSample(),path),"");
     const p=UI.Create();p.Open(path);
-    Assert(p.Ready&&!p.Enabled);AssertEq(p.Rows[0].Stem,"Rig.spine-data");
+    Assert(p.Ready&&!p.Enabled&&p.Assets);AssertEq(p.Rows[0].Stem,"Rig.spine-data");
     p.Change("exportEnabled");p.Close();Assert(!Config.Read(path).Present);
     const stale=UI.Create();stale.Open(path);p.Open(path);
     p.Change("exportEnabled");p.Change("exportBinary");
@@ -21,14 +22,38 @@ fn DraftCancelAndConcurrentSettings(){
     AssertEq(p.Index,0);Assert(p.Rows[0].JsonEnabled&&p.Rows[0].BinaryEnabled);
     Assert(p.Apply(path));Assert(!stale.Apply(path));
     const config=Config.Read(path);
-    Assert(config.Enabled);AssertEq(config.Targets.Len(),2);
+    Assert(config.Enabled&&config.Assets);AssertEq(config.Targets.Len(),2);
     AssertEq(config.Targets[1].RawStem,"Target");
     Assert(config.Targets[1].JsonEnabled&&!config.Targets[1].BinaryEnabled);
     p.Open(path);p.Change("exportNext");p.Change("exportRemove");
     p.Change("exportEnabled");Assert(p.Apply(path));
-    const disabled=Config.Read(path);Assert(!disabled.Enabled);AssertEq(disabled.Targets.Len(),1);
+    const disabled=Config.Read(path);Assert(!disabled.Enabled&&disabled.Assets);AssertEq(disabled.Targets.Len(),1);
     AssertEq(disabled.Targets[0].RawStem,"Rig.spine-data");
     Clean(folder);
+}
+@Test
+fn PreviewPublishesOnlyReviewedAssets(){
+    const dir=FileSystem.temp_dir("editor-assets");
+    const path=dir+"/Rig.spx";const stem=dir+"/Rig.spine-data";
+    const state=State.Create();state.Animation=true;state.Time=0.5;
+    state.Model.Slots.Push(new P.RegionSlot{Id:"WingArt",Name:"WingArt",BoneIndex:1,AssetPath:"Wing.png",
+        X:0.0,Y:0.0,Rotation:0.0,Width:2.0,Height:1.0});
+    const pixels=Crypto.HexDecodeBytes("ff0000ff00ff0080");
+    const png=Image.EncodePngRgba8(pixels,2,1,2,2048);Assert(png.Ok);
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufNewAtomic(dir+"/Wing.png",png.Data),"ok")));
+    state.ResetHistory();state.Save(path);const source=Sys.FsReadByteBuf(path);
+    const p=UI.Create();p.Open(path);p.Change("exportEnabled");p.Change("exportPreview");
+    p.Change("exportAssets");Assert(p.Apply(path));Assert(!p.ReviewedAssets);
+    p.Open(path);Assert(!p.Assets);p.Change("exportAssets");p.Close();
+    Assert(!Config.Read(path).Assets);Assert(!p.Step(path,state,0));
+    Assert(state.SetKey(2,1.0));Assert(!p.Step(path,state,10));Assert(p.Step(path,state,360));
+    Assert(FileSystem.exists(stem+".json"));Assert(!FileSystem.exists(stem+".atlas"));
+    p.Open(path);p.Change("exportAssets");Assert(p.Apply(path));Assert(p.ReviewedAssets);
+    p.Open(path);p.Change("exportAssets");p.Close();Assert(Config.Read(path).Assets);
+    Assert(!p.Step(path,state,500));Assert(p.Step(path,state,850));
+    Assert(Sys.FsReadByteBuf(stem+".atlas").AsString().Contains("Rig.spine-data.page-0.png"));
+    AssertEq(Sys.FsReadByteBuf(stem+".page-0.png"),png.Data);
+    AssertEq(Sys.FsReadByteBuf(path),source);Assert(state.Dirty);Clean(dir);
 }
 @Test
 fn SaveRefreshAndPublicationFailureStaySeparate(){

@@ -2,7 +2,7 @@
 
 ![Vesper, a duelist in a wine-red coat, alongside her left and right battle poses](docs/Vesper.jpg)
 
-OpenSpine is a Wang-native 2D animation editor, runtime and CLI. Keep the editable [SPX](docs/SPX.md), artwork and effects together. [Spine 4.3 exchange](docs/SpineProject.md) supports equal-length animation renames and targeted 4.3.00 mesh weight and coordinate edits in selected existing `.spine` files. New rigs export to JSON with PNGs. Creating a native `.spine` from SPX remains open.
+OpenSpine is a Wang-native 2D animation editor, runtime and CLI. Keep the editable [SPX](docs/SPX.md), artwork and effects together. [Spine 4.3 exchange](docs/SpineProject.md) supports equal-length animation renames and targeted 4.3.00 mesh weight and coordinate edits in selected existing `.spine` files. New rigs export to JSON or portable binary with an atlas and PNG pages. Creating a native `.spine` from SPX remains open.
 
 [简体中文](README-CN.md) · [Development plan](PLAN.md) · [SPX format](docs/SPX.md)
 
@@ -10,17 +10,19 @@ OpenSpine is a Wang-native 2D animation editor, runtime and CLI. Keep the editab
 
 ## Edit multiple rigs and preview them in the engine
 
-Run the [current source build](docs/AgentGuide.md) from the common parent of the art and game folders. With two existing SPX projects, this opens independent editor windows. Saving Hero updates both game formats and a separate JSON preview. Saving Pet updates only its binary.
+Run the [current source build](docs/AgentGuide.md) from the common parent of the art and game folders. With two existing SPX projects, this opens independent editor windows. Saving Hero updates both game formats and a separate JSON preview. Pet uses a binary skeleton. Both projects publish their own atlas and PNG pages.
 
 ```sh
 export CWANG=0
 mkdir -p Game/Assets Preview
-openspine configure-export Art/Hero.spx both ../Game/Assets/Hero json ../Preview/Hero
-openspine configure-export Art/Pet.spx binary ../Game/Assets/Pet
+openspine configure-export Art/Hero.spx assets both ../Game/Assets/Hero json ../Preview/Hero
+openspine configure-export Art/Pet.spx assets binary ../Game/Assets/Pet
 sh tools/OpenProjects.sh openspine Art/Hero.spx Art/Pet.spx
 ```
 
-In **Export**, enable **Export on save** and choose JSON, binary or both per target. **Preview edits** also publishes unsaved changes after a 350 ms pause in this window. Save the SPX separately. Supply the matching atlas and PNGs, then open the [BlackEngine multi-view preview](docs/EngineReload.md) or subscribe to each [commit marker](docs/HotPublish.md) in your game.
+In **Export**, enable **Export on save** and **Atlas + PNGs**. Choose JSON, binary or both for each target. Enable **Preview edits** to publish unsaved bone and animation edits after a 350 ms pause. Save the SPX separately.
+
+Replace a PNG referenced by the SPX to refresh the [affected texture pages](docs/HotAtlas.md). For pixel-only changes, the [BlackEngine multi-view preview](docs/EngineReload.md) keeps the rig and playback position. Without the editor, run `openspine watch-exports 200 Art/Hero.spx Art/Pet.spx`. Other engines can subscribe to the [commit marker](docs/HotPublish.md). See the [two-project acceptance test](docs/VerifyAssets.md).
 
 [Desktop and PowerShell](docs/EditorExport.md) · [Watch projects and MCP](docs/HotConfig.md) · [Local sessions](docs/SharedSession.md) · [Review changes](docs/EditorLive.md)
 

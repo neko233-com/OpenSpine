@@ -1,0 +1,73 @@
+// A desktop publication follows the last saved SPX unless this specific
+// window has explicit consent to publish a draft. Never sample a drag.
+import FileSystem;
+import "./EditorExport.wang" as UI;
+import "./EditorState.wang" as Editor;
+import "./HotExport.wang" as Hot;
+import "./HotConfig.wang" as Config;
+import "../runtime/src/Project.wang" as Project;
+
+pub class Monitor {
+    Source:Hot.Watch;Handle:int64;Due:int64;Revision:int64;Text:string;
+    Changed:[string];
+
+    pub fn Close()->bool{
+        const ok=Hot.Release(self.Handle);
+        self.Handle= -1;self.Text="";self.Revision= -1;
+        return ok;
+    }
+    pub fn Step(panel:UI.Panel,state:Editor.State,now:int64)->bool{
+        self.Changed=[];
+        const path=self.Source.Path;if(path==""){return false;}
+        if(!panel.PreviewEdits&&self.Handle>=0){
+            if(!self.Close()){state.ReportStatus("Preview lock release failed.");return true;}
+            self.Due=0;
+        }
+        if(panel.PreviewEdits&&self.Handle<0){
+            self.Handle=Hot.Lease(path);
+            if(self.Handle<0){
+                panel.PausePreview();
+                state.ReportStatus("Preview busy or unavailable. Check the other window.");return true;
+            }
+            self.Due=0;
+        }
+        // The debounce clock runs on each UI tick. Source file I/O is paced
+        // separately and does not poll project paths on every redraw.
+        const submitted=panel.Step(path,state,now);
+        if(submitted){self.Due=now+200;return true;}
+        if(now<self.Due||panel.Active||(panel.PreviewEdits&&panel.Due!=0)){return false;}
+        self.Due=now+200;
+        var line="";
+        if(panel.PreviewEdits){
+            if(FileSystem.exists(path+".session")||Config.ReadBound(path,panel.PreviewSource).Error!=""||
+               !FileSystem.exists(path+".export.json")){
+                panel.PausePreview();self.Close();
+                state.ReportStatus("Preview paused. Check live session or export settings.");return true;
+            }
+            if(!panel.ReviewedAssets){return false;}
+            if(self.Revision!=state.EditRevision||self.Text==""){
+                if(!state.CanAgentBatch()){return false;}
+                self.Text=Project.Encode(state.Model);self.Revision=state.EditRevision;
+            }
+            line=self.Source.Poll(now*1000,"preview",self.Text,panel.PreviewSource+":"+ToString(self.Revision));
+        }else{
+            line=self.Source.Poll(now*1000,"editor","","");
+        }
+        if(line==""){return false;}
+        if(self.Source.LastError!=""){
+            state.ReportStatus("Asset export failed: "+self.Source.LastError);return true;
+        }
+        const result=Json.Get(Json.Parse(line),"result");
+        if(Json.Has(result,"status")){return false;}
+        for i in 0..self.Source.Inputs.Invalidated.Len(){
+            self.Changed.Push(self.Source.Inputs.Invalidated[i].AsBytes().AsString());
+        }
+        if(Json.AsI64(Json.Get(result,"changed"))>0){
+            state.ReportStatus("Engine assets updated.");return true;
+        }
+        return self.Changed.Len()>0;
+    }
+}
+pub fn Open(path:string)->Monitor{
+    return new Monitor{Source:Hot.NewWatch(path),Handle: -1,Due:0,Revision: -1,Text:"",Changed:[]};
+}

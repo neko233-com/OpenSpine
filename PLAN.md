@@ -7,6 +7,16 @@ fixtures are original synthetic bounded data.
 
 ## Current source verification
 
+[Automatic atlas publication](docs/HotAtlas.md) now follows PNG references
+from the saved SPX, an approved desktop draft or a local session. A [v2
+receipt](docs/HotPublish.md) binds the skeleton to its atlas and individual
+pages. The BlackEngine-Spine2D consumer keeps playback state when only the
+pixels change. The [incremental acceptance runs](docs/VerifyAssets.md)
+covered three subscriptions to two independent projects and a separate pair
+of macOS windows editing rigs that share one source PNG. Original layered
+PSD reimport and repacking separate images into fewer pages remain outside
+this path. Older sidecars keep their external atlases.
+
 [Agent modeling](docs/AgentModeling.md) adds alpha-based meshes, sampled
 vertex and triangle pages, rendered inspection, binding and brush edits,
 sparse shape baking, parameter rigs and motion3 parameter sampling. The

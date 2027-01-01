@@ -4,6 +4,7 @@ import FileSystem;
 import OperatingSystem;
 import "../src/Editor.wang" as App;
 import "../src/EditorState.wang" as State;
+import "../src/EditorWatch.wang" as Monitor;
 import "../src/Desktop.wang" as Desktop;
 import "../runtime/src/Project.wang" as P;
 fn Paint(view:Desktop.Ui,state:State.State,preview:App.PreviewSession,path:string){
@@ -26,26 +27,48 @@ fn main(){
     state.Bone=1;state.Clip=0;state.Time=0.5;state.ResetHistory();
     const preview=App.NewPreview();preview.Review.Enabled=true;
     const view=Desktop.Window(App.DocumentTitle(path),920,640);
+    const paintMode=FileSystem.exists("shared-art-probe");
+    if(paintMode){Assert(preview.Scene.Enable(view,path));}
     Paint(view,state,preview,path);
+    if(paintMode){AssertEq(preview.Scene.ReadyCount(),1);}
     var label="Pet";var peer="Hero";var angle= -12.0;
     if(first){label="Hero";peer="Pet";angle=15.0;}
     Assert(Json.AsBool(Json.Get(Sys.FsWriteTextNewAtomic(label+".ready","painted"),"ok")));
     for i in 0..500{if(FileSystem.exists(peer+".ready")){break;}Time.SleepMs(10);Desktop.Poll(view);}
     Assert(FileSystem.exists(peer+".ready"));
     const panel=preview.ExportPanel;panel.Open(path);panel.Change("exportPreview");
-    Assert(panel.Apply(path)&&panel.PreviewEdits);Assert(!panel.Step(path,state,0));
-    Assert(state.SetKey(2,angle));Assert(!panel.Step(path,state,1));
+    Assert(panel.Apply(path)&&panel.PreviewEdits);
+    const monitor=Monitor.Open(path);monitor.Step(panel,state,0);
+    Assert(panel.PreviewEdits);
+    Assert(state.SetKey(2,angle));Assert(!monitor.Step(panel,state,1));
     for i in 0..38{Desktop.Poll(view);Time.SleepMs(10);}
-    Assert(panel.Step(path,state,381));Assert(state.Dirty);
+    Assert(monitor.Step(panel,state,381));Assert(state.Dirty);
     AssertEq(Sys.FsReadByteBuf(path),source.data);
     const marker="Engine/"+label+".openspine-hot.json";
     const draft=Sys.FsReadByteBuf(marker);Assert(draft.Len()>0);
     AssertEq(Json.AsString(Json.Get(Json.Parse(draft.AsString()),"sourceSha256")),Crypto.Sha256(P.Encode(state.Model)));
+    if(paintMode){
+        Assert(panel.ReviewedAssets);
+        monitor.Step(panel,state,600);
+        Assert(Json.AsBool(Json.Get(Sys.FsWriteTextNewAtomic(label+".draft","pending"),"ok")));
+        for i in 0..700{
+            if(FileSystem.exists("repaint.ready")){break;}
+            Desktop.Poll(view);Time.SleepMs(10);
+        }
+        Assert(FileSystem.exists("repaint.ready"));
+        Assert(monitor.Step(panel,state,1700));AssertEq(monitor.Changed.Len(),1);
+        preview.RefreshSource(view,state,path,monitor.Changed[0]);Paint(view,state,preview,path);
+        AssertEq(preview.Scene.ReadyCount(),1);AssertEq(preview.Scene.Loads,2);
+        AssertEq(Sys.FsReadByteBuf(path),source.data);
+        AssertEq(Sys.FsReadByteBuf("Engine/"+label+".page-0.png"),Sys.FsReadByteBuf("Art/Art/Triangle.png"));
+        AssertEq(Json.AsString(Json.Get(Json.Parse(Sys.FsReadByteBuf(marker).AsString()),"sourceSha256")),Crypto.Sha256(P.Encode(state.Model)));
+        Io.Println("refreshed shared PNG during draft "+label);
+    }
     for i in 0..50{Desktop.Poll(view);Time.SleepMs(10);}
     Assert(state.SetKey(2,angle));state.Save(path);
     Assert(Sys.FsReadByteBuf(marker)!=draft);
     Assert(!state.Dirty&&state.Status=="Saved .spx");
-    Paint(view,state,preview,path);preview.Clear(view);Desktop.Shutdown(view);
+    Paint(view,state,preview,path);Assert(monitor.Close());preview.Clear(view);Desktop.Shutdown(view);
     Assert(FileSystem.exists("Engine/"+label+".openspine-hot.json"));
-    Io.Println("painted twice and exported "+label);
+    Io.Println("verified window and exported "+label);
 }

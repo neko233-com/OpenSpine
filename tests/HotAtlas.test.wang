@@ -1,0 +1,118 @@
+import FileSystem;
+import Image;
+import "../src/HotConfig.wang" as Config;
+import "../src/HotPublish.wang" as Publish;
+import "../src/SpineJson.wang" as Skeleton;
+import "../src/SpineBinary.wang" as Bin;
+import "../runtime/src/Project.wang" as P;
+import "../src/Edit.wang" as Edit;
+import "../src/AtlasImport.wang" as Importer;
+import "../src/HotAtlas.wang" as Atlas;
+
+fn Clean(dir:string){FileSystem.grant("delete");FileSystem.remove_all(dir);FileSystem.revoke("delete");}
+fn Paint(path:string,r:int32)->bytes{
+    const rgba=Bytes.New(48);
+    for i in 0..12{rgba[4*i]=r;rgba[4*i+1]=i;rgba[4*i+2]=255;rgba[4*i+3]=i*20;}
+    const encoded=Image.EncodePngRgba8(rgba,4,3,12,4096);Assert(encoded.Ok);
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufAtomic(path,encoded.Data),"ok")));
+    return encoded.Data;
+}
+fn Slot(id:string,file:string)->P.RegionSlot{
+    return new P.RegionSlot{Id:id,Name:id,BoneIndex:0,AssetPath:file,X:0.0,Y:0.0,Rotation:0.0,Width:4.0,Height:3.0};
+}
+@Test
+fn MixedAtlasPreservesSourceAndCoordinates(){
+    const d=FileSystem.temp_dir("hot-atlas-mixed");const src=d+"/Bird.spx";
+    const red=Paint(d+"/花.png",120);const another=Paint(d+"/openspine-frame-0.png",50);
+    const m=P.NewSample();m.Slots.Push(Slot("Body","花.png"));
+    m.Slots.Push(Slot("Copy","花.png"));
+    m.Slots.Push(Slot("Third","openspine-frame-0.png"));
+    m.Meshes.Push(Edit.SampleMesh("Wing","Feather","花.png",0,1));
+    m.Atlas.Push(new P.AtlasRect{Id:"Wing",X:1,Y:0,Width:2,Height:3,OriginalWidth:8,OriginalHeight:9,OffsetX:3,OffsetY:6,Rotation:90});
+    const migrated=Edit.EnableAssetCatalog(m);Assert(migrated.Ok);
+    const doc=migrated.Value;const before=P.Encode(doc);
+    const paths=Atlas.Paths(src,doc);AssertEq(paths.Error,"");AssertEq(paths.Files.Len(),2);
+    const result=Atlas.Build(src,doc);AssertEq(result.Error,"");AssertEq(result.Pages.Len(),2);
+    AssertEq(P.Encode(doc),before);
+    AssertEq(result.Pages[0].Data,red);AssertEq(result.Pages[1].Data,another);
+    AssertEq(result.Pages[0].Path,paths.Files[0]);AssertEq(result.Pages[0].Hash,Crypto.Sha256Hex(Crypto.HexEncode(red)));
+    const check=Image.DecodePngRgba8(result.Pages[0].Data,12,4096,100000);
+    Assert(check.Ok);AssertEq(check.Data[0],120);AssertEq(check.Data[3],0);AssertEq(check.Data[47],220);
+    AssertEq(result.Aliases.Len(),4);
+    AssertEq(result.Aliases[0],"花.png");AssertEq(result.Aliases[1],"花.png");AssertEq(result.Aliases[3],"openspine-frame-1.png");
+    const text=Atlas.Text(result,"Game/英雄");
+    const a=Importer.Parse(text);AssertEq(a.Error,"");Assert(a.Ok);
+    AssertEq(a.Pages.Len(),2);AssertEq(a.Pages[0].Name,"英雄.page-0.png");
+    AssertEq(a.Pages[1].Name,"英雄.page-1.png");
+    AssertEq(a.Regions.Len(),3);AssertEq(a.Regions[0].Name,"花.png");
+    const r=a.Regions[1];AssertEq(r.Name,result.Aliases[3]);
+    AssertEq(r.Width,3);AssertEq(r.Height,2);AssertEq(r.OffsetX,3);AssertEq(r.OffsetY,6);
+    AssertEq(r.Rotation,90);AssertEq(r.OriginalWidth,8);AssertEq(r.OriginalHeight,9);
+    AssertEq(Atlas.Text(Atlas.Build(src,doc),"Game/英雄"),text);
+    Clean(d);
+}
+@Test
+fn MissingImagesAndPartialSaves(){
+    const d=FileSystem.temp_dir("hot-atlas-refresh");const src=d+"/Hero.spx";const path=d+"/a.png";
+    const m=P.NewSample();AssertEq(Atlas.Build(src,m).Pages.Len(),0);
+    m.Slots.Push(Slot("Body","a.png"));
+    AssertEq(Atlas.Paths(src,m).Files.Len(),1);
+    Assert(Atlas.Build(src,m).Error!="");const original=Paint(path,20);
+    const b=Atlas.Build(src,m);AssertEq(b.Error,"");AssertEq(b.Aliases.Len(),0);
+    const corrupt=original.Slice(0,original.Len());corrupt[44]=255-corrupt[44];
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufAtomic(path,corrupt),"ok")));
+    Assert(Atlas.Build(src,m).Error!="");
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufAtomic(path,original.Slice(0,original.Len()-1)),"ok")));
+    Assert(Atlas.Build(src,m).Error!="");
+    const updated=Paint(path,30);
+    AssertEq(updated.Len(),original.Len());
+    const next=Atlas.Build(src,m);AssertEq(next.Error,"");
+    Assert(next.Pages[0].Hash!=b.Pages[0].Hash);
+    AssertEq(Atlas.Text(b,"Hero"),Atlas.Text(next,"Hero"));
+    m.Atlas.Push(new P.AtlasRect{Id:"Body",X:3,Y:0,Width:2,Height:1,OriginalWidth:0,OriginalHeight:0,OffsetX:0,OffsetY:0,Rotation:0});
+    Assert(Atlas.Build(src,m).Error!="");
+    Clean(d);
+}
+@Test
+fn ProjectRelativeNamesAndCaps(){
+    const m=P.NewSample();m.Slots.Push(Slot("Body","下/Art.png"));
+    const input=Atlas.Paths("Art/Bird.spx",m);
+    AssertEq(input.Error,"");AssertEq(input.Files[0],"Art/下/Art.png");
+    m.Slots.Push(Slot("Wing","下/art.png"));
+    Assert(Atlas.Paths("Art/Bird.spx",m).Error!="");
+    for path in ["../escape.png","a/.git/secret.png","bad.svg","/bad.png","a//b.png","a%2Fb.png"]{
+        const bad=P.NewSample();bad.Slots.Push(Slot("Body",path));
+        Assert(Atlas.Paths("Art/Bird.spx",bad).Error!="");
+    }
+    const max=P.NewSample();
+    for i in 0..32{max.Slots.Push(Slot("Id"+ToString(i),"Art"+ToString(i)+".png"));}
+    AssertEq(Atlas.Paths("Art/Bird.spx",max).Files.Len(),32);
+    max.Slots.Push(Slot("Last","extra.png"));Assert(Atlas.Paths("Art/Bird.spx",max).Error!="");
+}
+
+@Test
+fn SharedPageSurvivesPortableExport(){
+    const dir=FileSystem.temp_dir("hot-atlas-core");
+    const owner=Config.Normalize(dir+"/Actor.spx");
+    const stem=Config.Normalize(dir+"/Target.spx").Replace("Target.spx","Rig");
+    const target=new Config.Target{RawStem:"Rig",Stem:stem,JsonEnabled:true,BinaryEnabled:true};
+    const art=Paint(dir+"/Sheet.png",80);
+    const m=P.NewSample();m.Slots.Push(Slot("Body","Sheet.png"));
+    m.Meshes.Push(Edit.SampleMesh("Wing","Feather","Sheet.png",0,1));
+    m.Atlas.Push(new P.AtlasRect{Id:"Wing",X:1,Y:0,Width:2,Height:3,OriginalWidth:4,OriginalHeight:3,OffsetX:1,OffsetY:1,Rotation:270});
+    const migrated=Edit.EnableAssetCatalog(m);Assert(migrated.Ok);
+    const source=P.Encode(migrated.Value);
+    const published=Publish.PublishWithAssets(owner,source,[target],true);
+    AssertEq(published.Error,"");
+    const atlas=Importer.Parse(Sys.FsReadByteBuf(stem+".atlas").AsString());Assert(atlas.Ok);
+    AssertEq(atlas.Pages.Len(),1);AssertEq(atlas.Regions.Len(),2);
+    AssertEq(atlas.Regions[1].Rotation,270);
+    const fromJson=Skeleton.Import(Sys.FsReadByteBuf(stem+".json").AsString(),"Check");
+    const fromBytes=Bin.DecodeCore(Sys.FsReadByteBuf(stem+".bytes"),"Check");
+    AssertEq(fromJson.Error,"");AssertEq(fromBytes.Error,"");
+    AssertEq(fromJson.Value.Meshes[0].AssetPath,atlas.Regions[1].Name);
+    AssertEq(fromBytes.Value.Meshes[0].AssetPath,atlas.Regions[1].Name);
+    AssertEq(fromBytes.Value.Slots[0].AssetPath,atlas.Regions[0].Name);
+    AssertEq(Sys.FsReadByteBuf(stem+".page-0.png"),art);
+    Clean(dir);
+}

@@ -5,6 +5,7 @@ import JsonWire;
 import "./JsonFields.wang" as F;
 import Utf8;
 import "./HotConfig.wang" as Config;
+import "./HotAtlas.wang" as Atlas;
 import "./Interchange.wang" as Interchange;
 import "./SpineBinary.wang" as Spine;
 import "../runtime/src/Project.wang" as P;
@@ -44,49 +45,83 @@ fn Read(path:string,limit:int64)->Snapshot{
     }
     return new Snapshot{Error:"invalid or unreadable destination: "+path,Hash:"",Data:b""};
 }
-fn Marker(owner:string,sourceHash:string,stem:string,j:bool,b:bool,jsonHash:string,binHash:string)->bytes{
+fn Marker(owner:string,sourceHash:string,stem:string,j:bool,b:bool,jsonHash:string,binHash:string,record:Record)->bytes{
     const data=Json.Object();Json.Set(data,"schema",Json.FromString("openspine-hot/v1"));
     Json.Set(data,"sourcePath",Json.FromString(owner));Json.Set(data,"sourceSha256",Json.FromString(sourceHash));
     Json.Set(data,"stem",Json.FromString(stem));
     Json.Set(data,"jsonEnabled",Json.FromBool(j));Json.Set(data,"binaryEnabled",Json.FromBool(b));
     Json.Set(data,"jsonSha256",Json.FromString(jsonHash));Json.Set(data,"binarySha256",Json.FromString(binHash));
+    if(record.Hashes.Len()>0){
+        Json.Set(data,"schema",Json.FromString("openspine-hot/v2"));
+        Json.Set(data,"assetsEnabled",Json.FromBool(record.Assets));
+        Json.Set(data,"atlasSha256",Json.FromString(record.AtlasHash));
+        const pages=Json.Array();
+        for i in 0..record.Hashes.Len(){Json.Push(pages,Json.FromString(record.Hashes[i]));}
+        Json.Set(data,"pageSha256",pages);
+    }
     return Json.Stringify(data).AsBytes();
 }
-class Record { Error:string; J:string; B:string; }
+class Record { Error:string; J:string; B:string; AtlasHash:string; Hashes:[string]; Assets:bool; }
 fn Parse(old:Snapshot,owner:string,stem:string)->Record{
-    if(old.Hash==""){return new Record{Error:"",J:"",B:""};}
-    const bad=new Record{Error:"unmanaged or changed export marker: "+stem,J:"",B:""};
+    if(old.Hash==""){return new Record{Error:"",J:"",B:"",AtlasHash:"",Hashes:[],Assets:false};}
+    const bad=new Record{Error:"unmanaged or changed export marker: "+stem,J:"",B:"",AtlasHash:"",Hashes:[],Assets:false};
     const scan=JsonWire.scan_window(old.Data,0,old.Data.Len(),32768,2,128);
     if(!scan.ok||Utf8.first_error(old.Data)>=0){return bad;}
-    const data=F.Object(scan,0,"schema|sourcePath|sourceSha256|stem|jsonEnabled|binaryEnabled|jsonSha256|binarySha256");
-    if(!data.Ok||data.Value.Len()!=8){return bad;}
+    const data=F.Object(scan,0,"schema|sourcePath|sourceSha256|stem|jsonEnabled|binaryEnabled|jsonSha256|binarySha256|assetsEnabled|atlasSha256|pageSha256");
+    if(!data.Ok){return bad;}
     const source=F.Text(scan,F.FieldAt(data,"sourceSha256"));
     const j=F.Text(scan,F.FieldAt(data,"jsonSha256"));const b=F.Text(scan,F.FieldAt(data,"binarySha256"));
     const je=F.Raw(scan,F.FieldAt(data,"jsonEnabled"))=="true";
     const be=F.Raw(scan,F.FieldAt(data,"binaryEnabled"))=="true";
     if(!IsHash(source)||(!be&&!je)||((j!=""||je)&&!IsHash(j))||((b!=""||be)&&!IsHash(b))){return bad;}
-    if(Marker(owner,source,stem,je,be,j,b)!=old.Data){return bad;}
-    return new Record{Error:"",J:j,B:b};
+    const r=new Record{Error:"",J:j,B:b,AtlasHash:"",Hashes:[],Assets:false};
+    if(F.Text(scan,F.FieldAt(data,"schema"))=="openspine-hot/v2"){
+        r.AtlasHash=F.Text(scan,F.FieldAt(data,"atlasSha256"));
+        r.Assets=F.Raw(scan,F.FieldAt(data,"assetsEnabled"))=="true";
+        const start=F.FieldAt(data,"pageSha256");
+        if(!IsHash(r.AtlasHash)||F.Kind(scan,start)!="array_start"){return bad;}
+        var pos=start+1;
+        while(F.Kind(scan,pos)!="array_end"){
+            if(r.Hashes.Len()>=32){return bad;}
+            const h=F.Text(scan,pos);if(!IsHash(h)){return bad;}
+            r.Hashes.Push(h);pos+=1;if(F.Kind(scan,pos)=="comma"){pos+=1;}
+        }
+        if(r.Hashes.Len()==0){return bad;}
+    }
+    // Canonical byte equality also verifies flags, field types, owner and stem.
+    if(Marker(owner,source,stem,je,be,j,b,r)!=old.Data){return bad;}
+    return r;
+}
+fn RemoveManaged(path:string)->bool{
+    const caps=FileSystem.caps();var had=false;
+    for i in 0..caps.Len(){if(caps.Get(i)=="delete"){had=true;}}
+    if(!had){FileSystem.grant("delete");}
+    const ok=Success(Sys.FsRemove(path));
+    if(!had){FileSystem.revoke("delete");}
+    return ok;
 }
 class Write {
-    Path:string; Before:Snapshot; Next:bytes; NextHash:string;
+    Path:string; Before:Snapshot; Next:bytes; NextHash:string; Page:int32;
     fn Commit(data:bytes)->bool{
-        const current=Read(self.Path,4194304);
+        const current=Read(self.Path,8388608);
         if(current.Error!=""||current.Hash!=self.Before.Hash){return false;}
+        if(self.NextHash==""){return self.Before.Hash!=""&&RemoveManaged(self.Path);}
         if(self.Before.Hash==""){return Success(Sys.FsWriteByteBufNewAtomic(self.Path,data));}
         return Success(Sys.FsWriteByteBufAtomic(self.Path,data));
     }
     fn Verify()->bool{
-        const current=Read(self.Path,4194304);return current.Error==""&&current.Hash==self.NextHash;
+        const current=Read(self.Path,8388608);return current.Error==""&&current.Hash==self.NextHash;
     }
     fn Restore()->bool{
         if(!self.Verify()){return false;}
-        if(self.Before.Hash==""){return Success(Sys.FsRemove(self.Path));}
+        if(self.Before.Hash==""){return RemoveManaged(self.Path);}
+        if(self.NextHash==""){return Success(Sys.FsWriteByteBufNewAtomic(self.Path,self.Before.Data));}
         return Success(Sys.FsWriteByteBufAtomic(self.Path,self.Before.Data));
     }
 }
 class Job {
     Owner:string;SourceHash:string;JsonData:bytes;BinData:bytes;JsonHash:string;BinHash:string;
+    Art:Atlas.Bundle;PageWrites:int32;AtlasWrites:int32;SkeletonWrites:int32;PageRemovals:int32;
     Locks:[int64];Files:[Write];Markers:[Write];Changed:int32;RollbackBytes:int64;
     fn Lock(stem:string)->string{
         if(!Directory(stem)){return "missing or unsafe export directory: "+stem;}
@@ -101,13 +136,23 @@ class Job {
         const lock=Sys.FsLockExclusive(path);if(!Success(lock)){return "export target busy or unavailable: "+stem;}
         self.Locks.Push(Json.AsI64(Json.Get(lock,"value")));return "";
     }
-    fn Payload(path:string,was:string,next:string)->string{
-        const current=Read(path,4194304);if(current.Error!=""){return current.Error;}
+    // Only atlas texts and markers vary per destination. Page and skeleton
+    // bytes stay shared across targets. An empty next hash retires a surplus page.
+    fn Payload(path:string,was:string,next:string,atlas:bytes,page:int32)->string{
+        var limit:int64=4194304;
+        if(page>=0){limit=8388608;}
+        if(atlas.Len()>0){limit=1048576;}
+        const current=Read(path,limit);if(current.Error!=""){return current.Error;}
         if(current.Hash!=""&&current.Hash!=was){return "unmanaged or externally edited output: "+path;}
         if(current.Hash==next){return "";}
         self.RollbackBytes+=current.Data.Len();
         if(self.RollbackBytes>33554432){return "rollback memory budget exceeded";}
-        self.Files.Push(new Write{Path:path.AsBytes().AsString(),Before:current,Next:b"",NextHash:next.AsBytes().AsString()});return "";
+        if(next==""){self.PageRemovals+=1;}
+        else if(page>=0){self.PageWrites+=1;}
+        else if(atlas.Len()>0){self.AtlasWrites+=1;}
+        else{self.SkeletonWrites+=1;}
+        self.Files.Push(new Write{Path:path.AsBytes().AsString(),Before:current,Next:atlas.Slice(0,atlas.Len()),
+            NextHash:next.AsBytes().AsString(),Page:page});return "";
     }
     fn Prepare(target:Config.Target)->string{
         const stem=target.Stem;const path=stem+".openspine-hot.json";
@@ -115,32 +160,57 @@ class Job {
         const record=Parse(old,self.Owner,stem);if(record.Error!=""){return record.Error;}
         const n=self.Files.Len();var j=record.J;var b=record.B;
         if(target.JsonEnabled){
-            const error=self.Payload(stem+".json",j,self.JsonHash);if(error!=""){return error;}
+            const error=self.Payload(stem+".json",j,self.JsonHash,b"",-1);if(error!=""){return error;}
             j=self.JsonHash;
         }
         if(target.BinaryEnabled){
-            const error=self.Payload(stem+".bytes",b,self.BinHash);if(error!=""){return error;}
+            const error=self.Payload(stem+".bytes",b,self.BinHash,b"",-1);if(error!=""){return error;}
             b=self.BinHash;
         }
-        const next=Marker(self.Owner,self.SourceHash,stem,target.JsonEnabled,target.BinaryEnabled,j,b);
+        const count=self.Art.Pages.Len();
+        record.Assets=count>0;
+        if(record.Assets){
+            const atlas=Atlas.Text(self.Art,stem).AsBytes();
+            if(atlas.Len()==0||atlas.Len()>1048576){return "invalid atlas target or atlas budget exceeded: "+stem;}
+            const hash=Digest(atlas);
+            const problem=self.Payload(stem+".atlas",record.AtlasHash,hash,atlas,-1);
+            if(problem!=""){return problem;}
+            record.AtlasHash=hash;
+            var extent=count;if(extent<record.Hashes.Len()){extent=record.Hashes.Len();}
+            var hashes:[string]=[];
+            for i in 0..extent{
+                const path=stem+".page-"+ToString(i)+".png";
+                const key=path.ToLower();
+                for k in 0..count{
+                    if(self.Art.Pages[k].Path.ToLower()==key){return "page output overlaps source: "+path;}
+                }
+                var was="";if(i<record.Hashes.Len()){was=record.Hashes[i];}
+                var next="";
+                if(i<count){
+                    next=self.Art.Pages[i].Hash;
+                    if(!IsHash(next)){return "invalid source page digest";}
+                    hashes.Push(next.AsBytes().AsString());
+                }
+                const error=self.Payload(path,was,next,b"",i);
+                if(error!=""){return error;}
+            }
+            record.Hashes=hashes;
+        }
+        const next=Marker(self.Owner,self.SourceHash,stem,target.JsonEnabled,target.BinaryEnabled,j,b,record);
         if(next!=old.Data||self.Files.Len()!=n){
-            self.Markers.Push(new Write{Path:path,Before:old,Next:next,NextHash:Digest(next)});
+            self.Markers.Push(new Write{Path:path,Before:old,Next:next,NextHash:Digest(next),Page: -1});
             self.Changed+=1;
         }
         return "";
     }
     fn Rollback(count:int32)->bool{
         if(count==0){return true;}
-        const caps=FileSystem.caps();var had=false;
-        for i in 0..caps.Len(){if(caps.Get(i)=="delete"){had=true;}}
-        if(!had){FileSystem.grant("delete");}
         var ok=true;
         for i in 0..count{
             const n=count-i-1;
             if(n>=self.Files.Len()){if(!self.Markers[n-self.Files.Len()].Restore()){ok=false;}}
             else if(!self.Files[n].Restore()){ok=false;}
         }
-        if(!had){FileSystem.revoke("delete");}
         return ok;
     }
     fn Apply(change:Write,data:bytes,index:int32)->string{
@@ -152,7 +222,10 @@ class Job {
     fn Commit()->string{
         for i in 0..self.Files.Len(){
             const change=self.Files[i];var data=self.JsonData;
-            if(change.Path.EndsWith(".bytes")){data=self.BinData;}
+            if(change.NextHash==""){data=b"";}
+            else if(change.Page>=0){data=self.Art.Pages[change.Page].Data;}
+            else if(change.Next.Len()>0){data=change.Next;}
+            else if(change.Path.EndsWith(".bytes")){data=self.BinData;}
             const error=self.Apply(change,data,i);if(error!=""){return error;}
         }
         for i in 0..self.Markers.Len(){
@@ -163,6 +236,31 @@ class Job {
     }
 }
 pub fn Publish(sourcePath:string,source:string,targets:[Config.Target])->Result{
+    return PublishWithAssets(sourcePath,source,targets,false);
+}
+pub fn PublishWithAssets(sourcePath:string,source:string,targets:[Config.Target],assets:bool)->Result{
+    return PublishCached(sourcePath,source,targets,assets,NewCache(false));
+}
+// Watchers keep only their current small wire payloads. A paint update
+// can change region aliases when a page is resized, even with identical SPX.
+pub class Cache {
+    private Enabled:bool;private Key:string;
+    private JsonData:bytes;private BinData:bytes;
+    private JsonHash:string;private BinHash:string;
+    pub fn Reset(){self.Key="";self.JsonData=b"";self.BinData=b"";self.JsonHash="";self.BinHash="";}
+    fn Store(key:string,job:Job){
+        self.Reset();
+        if(!self.Enabled||job.JsonData.Len()+job.BinData.Len()>524288){return;}
+        self.Key=key.AsBytes().AsString();
+        self.JsonData=job.JsonData.Slice(0,job.JsonData.Len());
+        self.BinData=job.BinData.Slice(0,job.BinData.Len());
+        self.JsonHash=job.JsonHash.AsBytes().AsString();self.BinHash=job.BinHash.AsBytes().AsString();
+    }
+}
+pub fn NewCache(enabled:bool)->Cache{
+    return new Cache{Enabled:enabled,Key:"",JsonData:b"",BinData:b"",JsonHash:"",BinHash:""};
+}
+pub fn PublishCached(sourcePath:string,source:string,targets:[Config.Target],assets:bool,cache:Cache)->Result{
     const owner=Config.Normalize(sourcePath);
     if(owner==""||targets.Len()>8||source.AsBytes().Len()>1048576){return Failed("invalid auto-export source or target limit");}
     var wantJ=false;var wantB=false;var active=0;
@@ -176,21 +274,48 @@ pub fn Publish(sourcePath:string,source:string,targets:[Config.Target])->Result{
     }
     const sourceHash=Crypto.Sha256(source);
     const job=new Job{Owner:owner,SourceHash:sourceHash,JsonData:b"",BinData:b"",JsonHash:"",BinHash:"",
+        Art:new Atlas.Bundle{Error:"",Pages:[],Aliases:[]},PageWrites:0,AtlasWrites:0,SkeletonWrites:0,PageRemovals:0,
         Locks:[],Files:[],Markers:[],Changed:0,RollbackBytes:0};
+    var reused=false;
     if(active>0){
         const model=P.Decode(source);if(!model.Ok){return Failed(model.Error);}
-        if(wantJ){
+        if(assets){
+            job.Art=Atlas.Build(owner,model.Value);
+            if(job.Art.Error!=""){return Failed(job.Art.Error);}
+            // Two attachments can select different rectangles of one source.
+            // Address their atlas regions separately on this export-only decode.
+            if(job.Art.Aliases.Len()>0){
+                model.Value.AssetRevision=0;model.Value.Assets=[];model.Value.AssetBindings=[];
+                const n=model.Value.Slots.Len();
+                for i in 0..n{model.Value.Slots[i].AssetPath=job.Art.Aliases[i].AsBytes().AsString();}
+                for i in 0..model.Value.Meshes.Len(){
+                    model.Value.Meshes[i].AssetPath=job.Art.Aliases[n+i].AsBytes().AsString();
+                }
+            }
+        }
+        var signature=sourceHash;
+        if(wantJ){signature+="j";}if(wantB){signature+="b";}
+        for i in 0..job.Art.Aliases.Len(){signature+="\n"+job.Art.Aliases[i];}
+        const identity=Crypto.Sha256(signature);
+        reused=identity!=""&&identity==cache.Key;
+        if(reused){
+            job.JsonData=cache.JsonData.Slice(0,cache.JsonData.Len());
+            job.BinData=cache.BinData.Slice(0,cache.BinData.Len());
+            job.JsonHash=cache.JsonHash;job.BinHash=cache.BinHash;
+        }
+        if(wantJ&&!reused){
             const text=Interchange.ExportSpineJson(model.Value);const raw=text.AsBytes();
             if(raw.Len()==0||raw.Len()>4194304||Utf8.first_error(raw)>=0||
                !JsonWire.scan_window(raw,0,raw.Len(),4194304,64,524288).ok){return Failed("invalid Spine JSON or export budget exceeded");}
             job.JsonData=raw;job.JsonHash=Crypto.Sha256(text);
         }
-        if(wantB){
+        if(wantB&&!reused){
             const blob=Spine.EncodeForPath(model.Value,"4.3.26","asset.bytes");
             if(!blob.Ok){return Failed(blob.Error);}
             if(blob.Data.Len()==0||blob.Data.Len()>4194304){return Failed("portable binary budget exceeded");}
             job.BinData=blob.Data;job.BinHash=Digest(blob.Data);
         }
+        if(!reused){cache.Store(identity,job);}
     }
     var error="";
     for i in 0..targets.Len(){
@@ -205,5 +330,8 @@ pub fn Publish(sourcePath:string,source:string,targets:[Config.Target])->Result{
     if(error!=""){return Failed(error);}
     const report=Json.Object();Json.Set(report,"sourceSha256",Json.FromString(sourceHash));
     Json.Set(report,"targets",Json.FromI64(active));Json.Set(report,"changed",Json.FromI64(job.Changed));
+    Json.Set(report,"skeletonReused",Json.FromBool(reused));
+    Json.Set(report,"pageWrites",Json.FromI64(job.PageWrites));Json.Set(report,"atlasWrites",Json.FromI64(job.AtlasWrites));
+    Json.Set(report,"skeletonWrites",Json.FromI64(job.SkeletonWrites));Json.Set(report,"pageRemovals",Json.FromI64(job.PageRemovals));
     return new Result{Error:"",Text:Json.Stringify(report)};
 }

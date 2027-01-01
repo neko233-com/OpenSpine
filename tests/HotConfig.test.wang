@@ -14,7 +14,7 @@ fn Target(stem:string,j:bool,b:bool)->C.Target{
 fn RelativeMultipleAndAbsoluteSource(){
     const dir=FileSystem.temp_dir("hot-cfg");FileSystem.mkdir_all(dir+"/art");
     const doc=dir+"/art/主角.spx";Write(doc,"project");
-    const absent=C.Read(doc);AssertEq(absent.Error,"");Assert(!absent.Present&&!absent.Enabled);
+    const absent=C.Read(doc);AssertEq(absent.Error,"");Assert(!absent.Present&&!absent.Enabled&&!absent.Assets);
     const rel=C.Normalize(doc);Assert(rel!="");AssertEq(C.Normalize("./"+rel),rel);
     const stem=C.Normalize(dir+"/unused.spx").Replace("unused.spx","Engine/Assets/红叶");
     const targets=[Target("../Engine/./Assets/红叶",true,false),Target("预览\\Actor A",false,true),Target(dir+"/Studio/Actor",false,false)];
@@ -42,6 +42,14 @@ fn BadTargetsAndCollisionsLeaveSettingsIntact(){
     }
     Assert(C.Write(doc,true,[target,Target("game/sub/../a",false,true)])!="");
     Assert(C.Write(doc,true,[target,Target("Game/A.json/Other",true,true)])!="");
+    for name in ["Game/Actor.AtLaS","Game/Actor.PAGE-1.PnG","Game/ Actor"]{
+        Assert(C.WriteWithAssets(doc,true,[Target(name,true,false)],true)!="");
+    }
+    for folder in ["game/A.Atlas","Game/A.page-0.png","GAME/A.page-31.PNG"]{
+        const nested=Target(folder+"/Other",true,true);
+        Assert(C.WriteWithAssets(doc,true,[target,nested],true)!="");
+        Assert(C.WriteWithAssets(doc,true,[nested,target],true)!="");
+    }
     Assert(C.Write(doc,true,[])!="");
     var many:[C.Target]=[];for i in 0..9{many.Push(Target("Name"+ToString(i),true,true));}
     Assert(C.Write(doc,true,many)!="");
@@ -52,12 +60,39 @@ fn StrictSidecarsDoNotReplaceUnownedContent(){
     const dir=FileSystem.temp_dir("hot-strict");
     const base=r#"{"schema":"openspine-auto-export/v1","enabled":true,"targets":[{"stem":"Hero","json":true,"binary":false}]}"#;
     const invalid=[base.Replace("v1","v2"),base.Replace(r#""json":true"#,r#""json":false,"json":true"#),base.Replace(r#""enabled":true"#,r#""enabled":1"#),
+        base.Replace(r#""enabled":true"#,r#""enabled":true,"assets":"true""#),
+        base.Replace(r#""enabled":true"#,r#""enabled":true,"assets":true,"assets":false"#),
+        base.Replace(r#""enabled":true"#,r#""enabled":true,"assets":null"#),
         base.Replace(r#""stem":"Hero""#,r#""stem":"Hero","file":"lost""#),base.Replace(r#","binary":false"#,""),base.Replace("Hero","../.git/Actor"),"unrelated text"];
     for i in 0..invalid.Len(){
         const doc=dir+"/Owner"+ToString(i)+".spx";Write(doc,"project");Write(doc+".export.json",invalid[i]);
         const out=C.Read(doc);Assert(out.Present&&!out.Enabled&&out.Error!=""&&out.Targets.Len()==0);
         Assert(C.Write(doc,true,[Target("Actor",true,true)])!="");AssertEq(Sys.FsReadByteBuf(doc+".export.json").AsString(),invalid[i]);
     }
+    Clear(dir);
+}
+@Test
+fn ProjectWideAssetsSurviveFormatEditsAndPause(){
+    const dir=FileSystem.temp_dir("hot-art");FileSystem.mkdir_all(dir+"/Art");
+    const doc=dir+"/Art/Actor.spx";Write(doc,"project");
+    const file=doc+".export.json";
+    Write(file,r#"{"schema":"openspine-auto-export/v1","enabled":true,"targets":[{"stem":"Hero","json":true,"binary":false}]}"#);
+    const legacy=C.Read(doc);AssertEq(legacy.Error,"");Assert(!legacy.Assets);
+    const targets=[Target("../Game/Hero",true,true),Target("../Review/Hero",true,false)];
+    AssertEq(C.WriteWithAssets(doc,true,targets,true),"");
+    const enabled=C.Read(doc);Assert(enabled.Enabled&&enabled.Assets);
+    AssertEq(enabled.Targets[1].RawStem,"../Review/Hero");
+    AssertEq(C.Write(doc,false,targets),"");
+    const paused=C.Read(doc);Assert(!paused.Enabled&&paused.Assets);
+    AssertEq(C.Write(doc,true,[Target("../Game/Hero",false,true)]),"");
+    const binary=C.Read(doc);Assert(binary.Enabled&&binary.Assets);
+    Assert(!binary.Targets[0].JsonEnabled&&binary.Targets[0].BinaryEnabled);
+    AssertEq(C.WriteWithAssets(doc,true,targets,false),"");Assert(!C.Read(doc).Assets);
+    // Disabled writers omit the optional flag for older v1 readers.
+    const text=Sys.FsReadByteBuf(file).AsString();Assert(!text.Contains("assets"));
+    const withFalse=text.Replace(r#""enabled":true"#,r#""assets":false,"enabled":true"#);
+    Assert(withFalse!=text);Assert(Json.AsBool(Json.Get(Sys.FsWriteTextAtomic(file,withFalse),"ok")));
+    const explicit=C.Read(doc);AssertEq(explicit.Error,"");Assert(!explicit.Assets);
     Clear(dir);
 }
 @Test

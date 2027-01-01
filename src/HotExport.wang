@@ -3,6 +3,7 @@
 import FileSystem;
 import Utf8;
 import "./HotConfig.wang" as Config;
+import "./HotInputs.wang" as Art;
 import "./HotPublish.wang" as Publish;
 
 pub class Report { Error:string;Text:string; }
@@ -21,7 +22,7 @@ fn Deliver(path:string,source:string,c:Config.Config)->Report{
     if(!Enabled(c)){return Idle("disabled");}
     const normalized=Config.Normalize(path);
     if(normalized==""){return Failed("invalid auto-export source path");}
-    const out=Publish.Publish(normalized,source,c.Targets);
+    const out=Publish.PublishWithAssets(normalized,source,c.Targets,c.Assets);
     return new Report{Error:out.Error.AsBytes().AsString(),Text:out.Text.AsBytes().AsString()};
 }
 pub fn AfterSave(path:string,source:string)->string{
@@ -43,7 +44,13 @@ pub fn Now(path:string)->Report{
     if(FileSystem.exists(path+".session")){return Failed("live session controls this export");}
     const input=FileSystem.read_byte_buf_limited(path,1048576);
     if(!input.ok||Utf8.first_error(input.data)>=0){return Failed("unreadable SPX");}
-    return Deliver(path,input.data.AsString(),c);
+    var handle:int64= -1;
+    if(FileSystem.exists(path+".preview.lock")){
+        handle=Lease(path);if(handle<0){return Failed("desktop preview controls this export");}
+    }
+    const result=Deliver(path,input.data.AsString(),c);
+    if(!Release(handle)){return Failed("preview lock release failed");}
+    return result;
 }
 
 pub fn Settings(path:string)->Report{
@@ -56,44 +63,56 @@ pub fn Settings(path:string)->Report{
         Json.Set(entry,"json",Json.FromBool(t.JsonEnabled));Json.Set(entry,"binary",Json.FromBool(t.BinaryEnabled));
         Json.Push(targets,entry);
     }
+    Json.Set(doc,"assets",Json.FromBool(c.Assets));
     Json.Set(doc,"targets",targets);return new Report{Error:"",Text:Json.Stringify(doc)};
 }
 pub fn Configure(path:string,options:[string])->Report{
-    if(options.Len()==0||options.Len()>16){return Failed("expected on, off, or up to eight MODE STEM pairs");}
+    if(options.Len()==0||options.Len()>17){return Failed("expected a toggle or up to eight MODE STEM pairs");}
     const file=FileSystem.read_byte_buf_limited(path,1048576);
     if(!file.ok||Utf8.first_error(file.data)>=0){return Failed("expected existing SPX source");}
     var targets:[Config.Target]=[];var enabled=true;
-    if(options.Len()==1&&(options[0]=="off"||options[0]=="on")){
-        const prior=Config.Read(path);if(prior.Error!=""){return Failed(prior.Error);}
+    const prior=Config.Read(path);if(prior.Error!=""){return Failed(prior.Error);}
+    var assets=prior.Assets;
+    if(options.Len()==1&&(options[0]=="off"||options[0]=="on"||options[0]=="assets-on"||options[0]=="assets-off")){
         if(!prior.Present){return Failed("configure at least one target before toggling");}
         enabled=options[0]=="on";
+        if(options[0].StartsWith("assets-")){assets=options[0]=="assets-on";enabled=prior.Enabled;}
         for i in 0..prior.Targets.Len(){
             const t=prior.Targets[i];
             targets.Push(new Config.Target{Stem:t.RawStem,RawStem:t.RawStem,JsonEnabled:t.JsonEnabled,BinaryEnabled:t.BinaryEnabled});
         }
     }else{
-        if(options.Len()%2!=0){return Failed("expected MODE STEM pairs");}
-        for i in 0..options.Len()/2{
-            const mode=options[i*2];const stem=options[i*2+1];
+        var start=0;
+        if(options[0]=="assets"||options[0]=="skeleton"){start=1;assets=options[0]=="assets";}
+        const n=options.Len()-start;
+        if(n<2||n%2!=0){return Failed("expected [assets|skeleton] MODE STEM pairs");}
+        for i in 0..n/2{
+            const mode=options[start+i*2];const stem=options[start+i*2+1];
             if(mode!="json"&&mode!="binary"&&mode!="both"&&mode!="off"){return Failed("mode must be json, binary, both or off");}
             targets.Push(new Config.Target{Stem:stem,RawStem:stem,JsonEnabled:mode=="json"||mode=="both",BinaryEnabled:mode=="binary"||mode=="both"});
         }
     }
-    const error=Config.Write(path,enabled,targets);if(error!=""){return Failed(error);}
+    const error=Config.WriteWithAssets(path,enabled,targets,assets);if(error!=""){return Failed(error);}
     return Settings(path);
 }
 
-fn Stamp(path:string)->string{
-    const stat=Sys.FsStat(path,false);
-    if(!Json.AsBool(Json.Get(stat,"ok"))){return "-";}
-    const v=Json.Get(stat,"value");
-    if(!Json.AsBool(Json.Get(v,"is_file"))||Json.AsBool(Json.Get(v,"is_symlink"))){return "!";}
-    return ToString(Json.AsI64(Json.Get(v,"size")))+":"+ToString(Json.AsI64(Json.Get(v,"modified")));
+// A window with unsaved preview edits keeps this non-blocking lease. A
+// separate CLI watcher must never replace its rig with an older disk SPX.
+pub fn Lease(path:string)->int64{
+    const file=path+".preview.lock";
+    const stamp=Art.Stamp(file);
+    if(stamp!="-"&&!stamp.StartsWith("0:")){return -1;}
+    const lock=Sys.FsLockExclusive(file);
+    if(!Json.AsBool(Json.Get(lock,"ok"))){return -1;}
+    return Json.AsI64(Json.Get(lock,"value"));
 }
-// File notifications are only hints. A periodic content check catches
-// equal-size saves on filesystems with coarse modification timestamps.
+pub fn Release(handle:int64)->bool{
+    if(handle<0){return true;}return Json.AsBool(Json.Get(Sys.FsUnlock(handle),"ok"));
+}
+
 pub class Watch {
-    Path:string; LastStamp:string; LastInput:string; NextAudit:int64; LastError:string;
+    Path:string;LastStamp:string;LastInput:string;NextAudit:int64;LastError:string;
+    Inputs:Art.Inputs;Suspended:string;Cache:Publish.Cache;
     fn Notice(error:string,report:string)->string{
         if(error!=""&&self.LastError==error){return "";}
         self.LastError=error.AsBytes().AsString();
@@ -103,40 +122,81 @@ pub class Watch {
         else{Json.Set(obj,"result",Json.Parse(report));}
         return Json.Stringify(obj);
     }
-    pub fn Tick(now:int64)->string{
+    pub fn Tick(now:int64)->string{return self.Poll(now,"disk","","");}
+    // disk = CLI, editor = saved assets only, live = host snapshot,
+    // preview = reviewed snapshot from the window holding the lease.
+    pub fn Poll(now:int64,mode:string,snapshot:string,identity:string)->string{
         const path=self.Path;const cfg=path+".export.json";
-        const stamp=Stamp(path)+"/"+Stamp(cfg)+"/"+Stamp(path+".session");
-        if(stamp==self.LastStamp&&now<self.NextAudit){return "";}
+        var stamp=mode+":"+Art.Stamp(cfg)+"/"+Art.Stamp(path+".session");
+        const memory=mode=="live"||mode=="preview";
+        if(memory){stamp+="/"+identity;}else{stamp+="/"+Art.Stamp(path);}
+        var scanned=false;
+        if(stamp==self.LastStamp&&now<self.NextAudit){
+            const issue=self.Inputs.Scan(now);
+            if(issue!=""){return self.Notice(issue,"");}
+            if(!self.Inputs.Changed){return "";}
+            scanned=true;
+        }
         self.LastStamp=stamp;self.NextAudit=now+1000000;
-        const c=Config.Read(path);
-        if(c.Error!=""){return self.Notice(c.Error,"");}
-        if(!c.Present||!c.Enabled){
+        var reviewed="";
+        if(mode=="preview"){
+            if(identity.Len()<65){return self.Notice("missing preview consent","");}
+            reviewed=identity.Substr(0,64);
+        }
+        const c=Config.ReadBound(path,reviewed);
+        if(c.Error!=""){self.Inputs.Reset();return self.Notice(c.Error,"");}
+        if(!Enabled(c)||(mode!="disk"&&!c.Assets)){
+            self.Inputs.Reset();self.Suspended="";self.Cache.Reset();
             if(self.LastInput=="disabled"&&self.LastError==""){return "";}
             self.LastInput="disabled";return self.Notice("",Idle("disabled").Text);
         }
-        const raw=FileSystem.read_byte_buf_limited(path,1048576);
-        if(!raw.ok||Utf8.first_error(raw.data)>=0){return self.Notice("unreadable SPX","");}
-        const text=raw.data.AsString();
+        var text=snapshot;
+        if(!memory){
+            const raw=FileSystem.read_byte_buf_limited(path,1048576);
+            if(!raw.ok||Utf8.first_error(raw.data)>=0){return self.Notice("unreadable SPX","");}
+            text=raw.data.AsString();
+        }
         const source=Crypto.Sha256(text);const settings=Json.Array();
         for i in 0..c.Targets.Len(){
             const t=c.Targets[i];Json.Push(settings,Json.FromString(t.Stem));
             Json.Push(settings,Json.FromBool(t.JsonEnabled));Json.Push(settings,Json.FromBool(t.BinaryEnabled));
         }
-        const key=source+Crypto.Sha256(Json.Stringify(settings));
-        // A live publication may be newer than the source on disk. Resume
-        // only on a new disk revision or an explicit configuration change.
-        if(FileSystem.exists(path+".session")){
-            if(self.LastInput==key&&self.LastError==""){return "";}
-            self.LastInput=key;return self.Notice("",Idle("live").Text);
+        Json.Push(settings,Json.FromBool(c.Assets));
+        const revision=source+Crypto.Sha256(Json.Stringify(settings));
+        // A live host owns its in-memory revision. Dropping the descriptor
+        // must not publish an older skeleton when the next input is a PNG.
+        if(mode!="live"&&FileSystem.exists(path+".session")){
+            self.Inputs.Reset();
+            if(self.Suspended==revision&&self.LastError==""){return "";}
+            self.Suspended=revision;return self.Notice("",Idle("live").Text);
         }
+        if(!memory&&self.Suspended==revision){return "";}
+        self.Suspended="";
+        if(c.Assets){
+            if(self.Inputs.Source!=source){
+                const issue=self.Inputs.Bind(path,text,source);
+                if(issue!=""){return self.Notice(issue,"");}
+                scanned=false;
+            }
+            if(!scanned){
+                const issue=self.Inputs.Scan(now);if(issue!=""){return self.Notice(issue,"");}
+            }
+        }else{self.Inputs.Reset();}
+        const key=revision+self.Inputs.Key;
         if(self.LastInput==key&&self.LastError==""){return "";}
-        const result=Deliver(path,text,c);
-        if(result.Error==""){self.LastInput=key;}
+        var handle:int64= -1;
+        if(!memory&&FileSystem.exists(path+".preview.lock")){
+            handle=Lease(path);
+            if(handle<0){self.LastInput=key;return self.Notice("",Idle("preview").Text);}
+        }
+        const result=Publish.PublishCached(path,text,c.Targets,c.Assets,self.Cache);
+        if(!Release(handle)){return self.Notice("preview lock release failed","");}
+        if(result.Error==""){self.LastInput=key;self.Inputs.Accept();}
         return self.Notice(result.Error,result.Text);
     }
 }
 pub fn NewWatch(path:string)->Watch{
-    return new Watch{Path:path.AsBytes().AsString(),LastStamp:"",LastInput:"",NextAudit:0,LastError:""};
+    return new Watch{Path:path.AsBytes().AsString(),LastStamp:"",LastInput:"",NextAudit:0,LastError:"",Inputs:Art.Create(),Suspended:"",Cache:Publish.NewCache(true)};
 }
 pub fn WatchAll(paths:[string],interval:int32)->string{
     if(interval<50||interval>60000||paths.Len()<1||paths.Len()>32){return "expected 50..60000 ms and 1..32 projects";}

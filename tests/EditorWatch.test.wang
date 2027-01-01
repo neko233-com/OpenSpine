@@ -1,0 +1,63 @@
+import FileSystem;
+import Image;
+import "../src/EditorWatch.wang" as Monitor;
+import "../src/EditorExport.wang" as UI;
+import "../src/EditorState.wang" as Editor;
+import "../src/HotExport.wang" as Hot;
+import "../runtime/src/Project.wang" as P;
+
+fn Actor(path:string)->Editor.State{
+    const state=Editor.Create();state.Animation=true;state.Time=0.5;
+    state.Model.Slots.Push(new P.RegionSlot{Id:"Art",Name:"Art",BoneIndex:1,AssetPath:"Layer.png",
+        X:0.0,Y:0.0,Rotation:0.0,Width:2.0,Height:1.0});
+    state.ResetHistory();state.Save(path);return state;
+}
+fn ImageAt(dir:string,hex:string)->bytes{
+    const png=Image.EncodePngRgba8(Crypto.HexDecodeBytes(hex),2,1,2,2048);Assert(png.Ok);
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufAtomic(dir+"/Layer.png",png.Data),"ok")));
+    return png.Data;
+}
+fn Clear(dir:string){
+    FileSystem.grant("delete");FileSystem.remove_all(dir);FileSystem.revoke("delete");
+}
+@Test
+fn UnsavedWindowOwnsTextureEdits(){
+    const dir=FileSystem.temp_dir("edit-art");const path=dir+"/Rig.spx";const stem=dir+"/A";
+    const first=ImageAt(dir,"810203ff00030480");
+    const state=Actor(path);const disk=Sys.FsReadByteBuf(path);
+    AssertEq(Hot.Configure(path,["assets","both","A"]).Error,"");
+    const panel=UI.Create();panel.Open(path);panel.Change("exportPreview");Assert(panel.Apply(path));
+    const w=Monitor.Open(path);Assert(w.Step(panel,state,0));
+    AssertEq(Sys.FsReadByteBuf(stem+".page-0.png"),first);
+    const before=Sys.FsReadByteBuf(stem+".bytes");
+    Assert(state.SetKey(2,13.0));Assert(!w.Step(panel,state,10));Assert(w.Step(panel,state,360));
+    const draft=Sys.FsReadByteBuf(stem+".bytes");Assert(draft!=before);
+    w.Step(panel,state,570);
+    const replacement=ImageAt(dir,"7a3300ff00ff0080");
+    const other=Hot.NewWatch(path);
+    Assert(other.Tick(0).Contains("preview"));Assert(Hot.Now(path).Error!="");
+    Assert(w.Step(panel,state,1800));AssertEq(w.Changed.Len(),1);
+    AssertEq(Sys.FsReadByteBuf(stem+".page-0.png"),replacement);
+    AssertEq(Sys.FsReadByteBuf(stem+".bytes"),draft);AssertEq(Sys.FsReadByteBuf(path),disk);
+    Assert(state.Dirty);
+    AssertEq(Hot.Configure(path,["assets","both","External"]).Error,"");
+    Assert(w.Step(panel,state,2100));Assert(!panel.PreviewEdits);
+    Assert(!FileSystem.exists(dir+"/External.json"));Assert(w.Close());Clear(dir);
+}
+@Test
+fn SavedWindowWatchesWithoutLeakingDraft(){
+    const dir=FileSystem.temp_dir("save-art");const path=dir+"/Rig.spx";
+    ImageAt(dir,"ff8103ff00030480");
+    const state=Actor(path);const panel=UI.Create();const w=Monitor.Open(path);
+    AssertEq(Hot.Configure(path,["json","Output"]).Error,"");
+    Assert(!w.Step(panel,state,0));Assert(!FileSystem.exists(dir+"/Output.json"));
+    AssertEq(Hot.Configure(path,["assets-on"]).Error,"");
+    Assert(w.Step(panel,state,1050));const saved=Sys.FsReadByteBuf(dir+"/Output.json");
+    Assert(state.SetKey(2,20.0));const next=ImageAt(dir,"111213ff00660480");
+    Assert(w.Step(panel,state,2100));AssertEq(Sys.FsReadByteBuf(dir+"/Output.json"),saved);
+    AssertEq(Sys.FsReadByteBuf(dir+"/Output.page-0.png"),next);
+    AssertEq(Hot.Configure(path,["off"]).Error,"");
+    AssertEq(Hot.Configure(path,["assets-off"]).Error,"");
+    Assert(Hot.Settings(path).Text.Contains(r#""enabled":false"#));
+    Assert(!w.Step(panel,state,3200));Assert(w.Close());Clear(dir);
+}

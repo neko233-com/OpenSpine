@@ -6,10 +6,10 @@ import Utf8;
 import "./JsonFields.wang" as F;
 
 pub class Target { Stem:string; RawStem:string; JsonEnabled:bool; BinaryEnabled:bool; }
-pub class Config { Error:string; Present:bool; Enabled:bool; Targets:[Target]; }
+pub class Config { Error:string; Present:bool; Enabled:bool; Assets:bool; Targets:[Target]; }
 
 fn Inactive(problem:string,present:bool)->Config{
-    return new Config{Error:problem,Present:present,Enabled:false,Targets:[]};
+    return new Config{Error:problem,Present:present,Enabled:false,Assets:false,Targets:[]};
 }
 fn Parent(path:string)->string{
     const b=path.AsBytes();var end=0;
@@ -75,18 +75,29 @@ pub fn ResolveStem(project:string,raw:string)->string{
     const stem=Resolve(Parent(project),raw);
     if(stem==""){return "";}
     const parts=stem.Split("/");const leaf=parts[parts.Len()-1].ToLower();
-    if(leaf.AsBytes().Len()>235||leaf.StartsWith(".")||leaf.EndsWith(".json")||
+    if(leaf.AsBytes().Len()>235||leaf.Trim()!=leaf||leaf.StartsWith(".")||leaf.EndsWith(".json")||
+       leaf.EndsWith(".atlas")||leaf.EndsWith(".png")||
        leaf.EndsWith(".bytes")||leaf.EndsWith(".spx")||leaf.EndsWith(".spine")||
        leaf.EndsWith(".openspine-hot")||leaf.EndsWith(".spx.export")||leaf.EndsWith(".spx.agent")||
        leaf.EndsWith(".spx.spineeditorx")||!ParentsSafe(stem)){return "";}
     return stem.AsBytes().AsString();
 }
-fn Overlap(a:string,b:string)->bool{
-    if(a==b){return true;}
-    for suffix in [".json",".bytes",".openspine-hot.json",".openspine-hot.lock"]{
-        if(a.StartsWith(b+suffix+"/")||b.StartsWith(a+suffix+"/")){return true;}
+// A currently absent output directory cannot later be a managed payload.
+// Reserve every possible page, even if the project has not reached it yet.
+fn UsesOutputDirectory(stem:string,path:string)->bool{
+    if(!path.StartsWith(stem+".")){return false;}
+    for suffix in [".json",".bytes",".atlas",".openspine-hot.json",".openspine-hot.lock"]{
+        if(path.StartsWith(stem+suffix+"/")){return true;}
+    }
+    if(path.StartsWith(stem+".page-")){
+        for i in 0..32{
+            if(path.StartsWith(stem+".page-"+ToString(i)+".png/")){return true;}
+        }
     }
     return false;
+}
+fn Overlap(a:string,b:string)->bool{
+    return a==b||UsesOutputDirectory(a,b)||UsesOutputDirectory(b,a);
 }
 fn Bool(s:JsonWire.Scan,f:F.Fields,key:string)->int32{
     const raw=F.Raw(s,F.FieldAt(f,key));
@@ -97,10 +108,12 @@ fn Decode(project:string,data:bytes)->Config{
     if(data.Len()==0||data.Len()>16384||Utf8.first_error(data)>=0){return Inactive("invalid export settings size or UTF-8",true);}
     const s=JsonWire.scan_window(data,0,data.Len(),16384,4,256);
     if(!s.ok){return Inactive("invalid export settings JSON",true);}
-    const root=F.Object(s,0,"schema|enabled|targets");
+    const root=F.Object(s,0,"schema|enabled|assets|targets");
     const enabled=Bool(s,root,"enabled");const start=F.FieldAt(root,"targets");
+    var assets=0;
+    if(F.FieldAt(root,"assets")>=0){assets=Bool(s,root,"assets");}
     if(!root.Ok||F.Text(s,F.FieldAt(root,"schema"))!="openspine-auto-export/v1"||
-       enabled<0||F.Kind(s,start)!="array_start"){return Inactive("invalid export settings schema or fields",true);}
+       enabled<0||assets<0||F.Kind(s,start)!="array_start"){return Inactive("invalid export settings schema or fields",true);}
     var list:[Target]=[];var pos=start+1;
     while(F.Kind(s,pos)!="array_end"){
         if(list.Len()>=8){return Inactive("at most eight export targets",true);}
@@ -115,10 +128,11 @@ fn Decode(project:string,data:bytes)->Config{
         pos=F.Next(s,pos);if(F.Kind(s,pos)=="comma"){pos+=1;}
     }
     if(list.Len()==0){return Inactive("expected one or more export targets",true);}
-    return new Config{Error:"",Present:true,Enabled:enabled==1,Targets:list};
+    return new Config{Error:"",Present:true,Enabled:enabled==1,Assets:assets==1,Targets:list};
 }
 
-pub fn Read(sourcePath:string)->Config{
+pub fn Read(sourcePath:string)->Config{return ReadBound(sourcePath,"");}
+pub fn ReadBound(sourcePath:string,reviewed:string)->Config{
     const project=Normalize(sourcePath);
     if(project==""){return Inactive("expected SPX under the Wang root",false);}
     const path=project+".export.json";
@@ -129,6 +143,9 @@ pub fn Read(sourcePath:string)->Config{
     }
     const file=FileSystem.read_byte_buf_limited(path,16384);
     if(!file.ok){return Inactive("unreadable or oversized export settings",true);}
+    if(reviewed!=""&&Crypto.Sha256(file.data.AsString())!=reviewed){
+        return Inactive("preview settings changed",true);
+    }
     return Decode(project,file.data);
 }
 
@@ -143,12 +160,31 @@ fn Relative(project:string,stem:string)->string{
     return result;
 }
 pub fn Write(sourcePath:string,enabled:bool,targets:[Target])->string{
+    return Save(sourcePath,enabled,targets,false,true);
+}
+pub fn WriteWithAssets(sourcePath:string,enabled:bool,targets:[Target],assets:bool)->string{
+    return Save(sourcePath,enabled,targets,assets,false);
+}
+fn Save(sourcePath:string,enabled:bool,targets:[Target],assets:bool,keepAssets:bool)->string{
     const project=Normalize(sourcePath);
     if(project==""||!ParentsSafe(project)||FileState(project)!=1){return "expected existing regular SPX under the Wang root";}
     if(targets.Len()<1||targets.Len()>8){return "expected one to eight export targets";}
+    const path=project+".export.json";const state=FileState(path);
+    if(state<0){return "unsafe export settings destination";}
+    var prior=b"";var includeAssets=assets;
+    if(state==1){
+        const old=FileSystem.read_byte_buf_limited(path,16384);
+        if(!old.ok){return "unreadable export configuration";}
+        const decoded=Decode(project,old.data);
+        if(decoded.Error!=""){return "existing file is not a valid export configuration";}
+        if(keepAssets){includeAssets=decoded.Assets;}
+        prior=old.data;
+    }
     const doc=Json.Object();const items=Json.Array();
     Json.Set(doc,"schema",Json.FromString("openspine-auto-export/v1"));
     Json.Set(doc,"enabled",Json.FromBool(enabled));
+    // Keep skeleton-only configurations readable by previous v1 clients.
+    if(includeAssets){Json.Set(doc,"assets",Json.FromBool(true));}
     for i in 0..targets.Len(){
         const input=targets[i];const stem=ResolveStem(project,input.Stem);
         if(stem==""){return "invalid export stem at index "+ToString(i);}
@@ -159,20 +195,16 @@ pub fn Write(sourcePath:string,enabled:bool,targets:[Target])->string{
     }
     Json.Set(doc,"targets",items);const text=Json.Stringify(doc)+"\n";
     const check=Decode(project,text.AsBytes());if(check.Error!=""){return check.Error;}
-    const path=project+".export.json";const state=FileState(path);
-    if(state<0){return "unsafe export settings destination";}
     if(state==0){
         if(!Json.AsBool(Json.Get(Sys.FsWriteTextNewAtomic(path,text),"ok"))){return "cannot create new export settings";}
         return "";
     }
-    const old=FileSystem.read_byte_buf_limited(path,16384);
-    if(!old.ok||Decode(project,old.data).Error!=""){return "existing file is not a valid export configuration";}
-    if(old.data==text.AsBytes()){return "";}
     // A panel or another process may have edited the file during validation.
     // Recheck immediately before publication. The atomic rename itself is
     // not a cross-process compare-and-swap.
     const latest=FileSystem.read_byte_buf_limited(path,16384);
-    if(!latest.ok||latest.data!=old.data||FileState(path)!=1){return "settings changed during update";}
+    if(!latest.ok||latest.data!=prior||FileState(path)!=1){return "settings changed during update";}
+    if(prior==text.AsBytes()){return "";}
     if(!Json.AsBool(Json.Get(Sys.FsWriteTextAtomic(path,text),"ok"))){return "cannot update export settings";}
     return "";
 }

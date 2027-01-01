@@ -27,7 +27,8 @@ sh tools/OpenProjects.sh openspine Art/Hero.spx Art/Monster.spx
 2. 打开 **Export on save**。新配置默认关闭总开关，首个目标预选 JSON，默认输出名为工程名加 `.spine-data`。
 3. 输入相对路径和文件名，省略输出扩展名。按需要分别开启 **JSON** 和 **Binary (.bytes)**。可以同时开启。两项都关闭会暂停该目标。
 4. 用 **Add target** 添加路径，用 **Previous** 和 **Next** 切换目标。最多八个目标。例如给游戏目录只写二进制，给 `../Preview/Hero` 只写 JSON。
-5. 点 **Apply settings** 写入当前工程的配置。再点 **Save** 保存 SPX，触发发布。默认只应用配置不会立即导出。
+5. 打开 **Atlas + PNGs**，所有启用的目标都会接收图集和 PNG 页。新配置默认预选，旧工程可手动开启。使用已有手工图集时保持关闭。
+6. 点 **Apply settings** 写入配置。总开关和图集开关都开启时，桌面开始监视已保存的 SPX 和它引用的 PNG，也会尝试首次发布。仅发布骨架时点 **Save** 触发。
 
 **Cancel** 或 Esc 放弃草稿。若另一窗口已修改配置，应用时会提示冲突。点 **Reload settings** 放弃草稿并读取磁盘版本。编辑框最多接收 512 个 UTF-8 字节。更长路径和命令行批量配置见[多工程自动导出配置](HotConfig.md)。
 
@@ -41,11 +42,15 @@ sh tools/OpenProjects.sh openspine Art/Hero.spx Art/Monster.spx
 
 ## 游戏引擎预览
 
-这里输出 Spine 4.3 交换子集的骨架数据。保留原生 SPX 和配套资源，在游戏端单独配置图集和贴图。支持热重载的导入器可监视每个目标的 `.openspine-hot.json`，按[发布规则](HotPublish.md)核对摘要后再替换运行中的实例。保存触发导出，拖动关键帧期间不会持续写盘。
+[自动图集](HotAtlas.md)与 Spine 4.3 JSON 和二进制配套。各页使用目标名和页序号，引用同一张源图的附件会共享一页。替换原始 PNG 后，打开的编辑器每 200 毫秒检查变更提示。仅保存模式采用磁盘骨架，未保存预览模式沿用当前已确认的草稿。开启 **Textures** 后，编辑器同步刷新对应的场景贴图。支持热重载的导入器可监视每个目标的 `.openspine-hot.json`，按[发布规则](HotPublish.md)核对摘要后再替换运行中的实例。保存触发导出，拖动关键帧期间不会持续写盘。
 
-[BlackEngine 多视口示例](EngineReload.md)展示如何绑定多个独立实例。支持相同工程的不同格式。第三方编辑器、脚本或 Agent 也可从同一工作根运行 `openspine watch-exports 200 Art/Hero.spx Art/Monster.spx`，每隔 200 毫秒检查一次外部保存。可选间隔为 50–60000 毫秒，一次接受 1–32 个工程。按 Ctrl+C 停止。桌面直接发布时无需另开文件监视器，尤其不要在未保存预览期间另起进程用磁盘旧版强制导出。[配置手册](HotConfig.md)列出命令行、MCP 和相对路径约定。
+[BlackEngine 多视口示例](EngineReload.md)展示如何绑定多个独立实例。支持相同工程的不同格式。第三方编辑器、脚本或 Agent 也可从同一工作根运行 `openspine watch-exports 200 Art/Hero.spx Art/Monster.spx`，每隔 200 毫秒检查一次外部保存。可选间隔为 50–60000 毫秒，一次接受 1–32 个工程。按 Ctrl+C 停止。桌面直接发布时无需另开监视器。预览窗口通过相邻的零字节 `.spx.preview.lock` 持有独占锁。已有命令行监视器让出该工程，其他工程继续运行。关闭预览时释放锁，文件保留以供复用。禁止在窗口运行期间移动锁文件。[配置手册](HotConfig.md)列出命令行、MCP 和相对路径约定。
 
-## 双窗口增量验证
+## 双窗口共享原画
+
+按[引擎验收手册](VerifyAssets.md)准备 CLI 与 relay。用下方的构建命令生成并行探针，在它旁边放置锁定字体，运行 `CWANG=0 sh tools/HotReload/VerifyEditors.sh build/editor/openspine build/parallel/openspine build/reader/relay`。脚本在独立目录创建两个共享同一 PNG 的合成网格。双方发布各自的草稿后，再替换共享原画，最后分别保存下一次改动。实测两个 macOS 原生窗口各绘制并回读三次，三个订阅均依次收到初始、草稿、仅换图和最终保存共四版。
+
+## 手工图集模式下的几何探针
 
 [并行探针](../tests/ParallelProjectsProbe.wang)只用于隔离目录。用 `CWANG=0 wang build tests/ParallelProjectsProbe.wang -o build/parallel` 构建，在可执行文件旁放置锁定的 `fonts/NotoSansSC-Regular.ttf`。在新的工作根建立空标记文件 `parallel-probe-only` 和 `Art`、`Engine`、`Preview` 三个目录。把原始 LF 版 [ClockworkBirdMesh.spx](../examples/ClockworkBirdMesh.spx) 分别复制为 `Art/Hero.spx` 和 `Art/Pet.spx`。准备两个同内容的引擎图集 `Engine/Hero.atlas` 和 `Engine/Pet.atlas`，仅几何探针使用以下文本。
 

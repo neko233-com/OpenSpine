@@ -39,21 +39,22 @@ for unit in Spine spine2d/Atlas spine2d/Data spine2d/Document spine2d/Export spi
     mv "$stage/part" "$stage/engine/$unit.wang"
 done
 cp tools/HotReload/Args.wang tools/HotReload/Main.wang tools/HotReload/Watcher.wang tools/HotReload/wang.toml "$stage/"
-for f in JsonFields SpineJson SpineBinaryCore EditorImport; do cp "src/$f.wang" "$stage/src/"; done
+cp wang.lock "$stage/"
+sed -n '/^\[dependencies\]/,$p' wang.toml >>"$stage/wang.toml"
+for f in ArtPng JsonFields SpineJson SpineBinaryCore EditorImport; do cp "src/$f.wang" "$stage/src/"; done
 for f in Project ColorSpace IkSolver TextureLimits ClipGeometry; do cp "runtime/src/$f.wang" "$stage/runtime/src/"; done
 if [ "$dest" = --verify ]; then
-    for f in HotConfig HotPublish Interchange SpineBinary; do cp "src/$f.wang" "$stage/src/"; done
+    for f in HotConfig HotPublish HotAtlas Interchange SpineBinary Raster CanvasTexture; do cp "src/$f.wang" "$stage/src/"; done
     cp tools/HotReload/Probe.wang examples/ClockworkBirdMesh.spx "$stage/"
-    (cd "$stage"; "$compiler" build Probe.wang -o runner; PATH=/nonexistent runner/relay)
+    (cd "$stage"; "$compiler" check Probe.wang; "$compiler" build Probe.wang -o runner; PATH=/nonexistent runner/relay)
 elif [ "${3-}" = --window ]; then
-    cp wang.lock tools/HotReload/Preview.wang "$stage/"
-    sed -n '/^\[dependencies\]/,$p' wang.toml >>"$stage/wang.toml"
-    for f in NativeWindow Raster CanvasTexture ArtPng; do cp "src/$f.wang" "$stage/src/"; done
-    (cd "$stage"; "$compiler" build Preview.wang -o runner)
+    cp tools/HotReload/Preview.wang "$stage/"
+    for f in NativeWindow Raster CanvasTexture; do cp "src/$f.wang" "$stage/src/"; done
+    (cd "$stage"; "$compiler" check Preview.wang; "$compiler" build Preview.wang -o runner)
     mkdir "$dest"
     cp "$stage/runner/relay" "$dest/relay-window"
 else
-    (cd "$stage"; "$compiler" build Main.wang -o runner)
+    (cd "$stage"; "$compiler" check Main.wang; "$compiler" build Main.wang -o runner)
     mkdir "$dest"
     cp "$stage/runner/relay" "$dest/relay"
 fi

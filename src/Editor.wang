@@ -19,6 +19,8 @@ import "./EditorState.wang" as Editor;
 import "./EditorAgent.wang" as Agent;
 import "./EditorLive.wang" as Live;
 import "./EditorExport.wang" as ExportUI;
+import "./EditorWatch.wang" as WatchUI;
+import "./HotConfig.wang" as HotConfig;
 @Version("1")
 
 // Shared semantic desktop palette supplied by the independent Apple-style library.
@@ -254,6 +256,19 @@ fn InspectImport(view:Desktop.Ui,state:Editor.State,path:string){
     if(!state.AcceptVerified(image)){self.ClearImport(view);}
 }
 pub fn Clear(view:Desktop.Ui){self.ClearImport(view);self.ClearSelected(view);self.Scene.Disable(view);}
+pub fn RefreshSource(view:Desktop.Ui,state:Editor.State,path:string,file:string){
+    const root=HotConfig.Normalize(path);
+    if(self.Texture.width>0&&self.AssetMatches(state)&&Png.ResolvePath(root,self.AssetPath)==file){
+        if(self.ClearSelected(view)){self.Toggle(view,state,path);}
+        return;
+    }
+    if(self.Scene.Enabled){
+        for i in 0..self.Scene.Items.Len(){
+            const asset=self.Scene.Items[i].Path;
+            if(Png.ResolvePath(root,asset)==file){self.Scene.Invalidate(asset);return;}
+        }
+    }
+}
 pub fn NeedsTextureRedraw(now:int64)->bool{return self.Scene.NeedsDraw(now);}
 fn CropKey(model:Project.Model,id:string)->string{
     const i=Project.AtlasIndex(model,id);if(i<0){return "full";}
@@ -1310,11 +1325,13 @@ fn ExportDialog(view:Desktop.Ui,panel:ExportUI.Panel){
         Chrome.TextField(view,Style,"exportStem",x+22,y+138,668,32,row.Stem,"../Game/Assets/Hero",true,panel.Editing);
         ExportSwitch(view,"exportJson",x+22,y+188,134,"JSON",row.JsonEnabled);
         ExportSwitch(view,"exportBinary",x+164,y+188,180,"Binary (.bytes)",row.BinaryEnabled);
+        ExportSwitch(view,"exportAssets",x+352,y+188,206,"Atlas + PNGs",panel.Assets);
         var note="This target is paused.";
         if(row.JsonEnabled||row.BinaryEnabled){
             note="All targets are paused.";if(panel.Enabled){note="Updates when you save the SPX.";if(panel.DraftPreview){note="Includes unsaved edits.";}}
         }
-        Desktop.Label(view,x+362,y+192,328,note,Muted,Panel);
+        if(panel.Assets&&panel.Enabled){note+="  Watch source PNGs for all targets.";}
+        Desktop.Label(view,x+22,y+220,668,note,Muted,Panel);
         Chrome.Button(view,Style,"exportApply",x+516,y+298,174,30,"Apply settings","primary",false);
     }
     var message=panel.Message;
@@ -1974,11 +1991,15 @@ pub fn RunSized(initialPath:string,newFile:bool,startWidth:int64,startHeight:int
     // Dev has an isolated staging area and its own consent controls.
     var preview=NewPreview();preview.Review.Enabled=true;
     const clock=Playback.Start(Time.NowUs());
+    const monitor=WatchUI.Open(initialPath);
     while(!view.close){
         Desktop.Poll(view);
         const input=HandleInput(view,state,initialPath,preview);if(input<0){break;}if(input==1){view.dirty=true;}
         var now=OperatingSystem.monotonic_ms();
-        if(preview.ExportPanel.Step(initialPath,state,now)){view.dirty=true;}
+        if(monitor.Step(preview.ExportPanel,state,now)){
+            for i in 0..monitor.Changed.Len(){preview.RefreshSource(view,state,initialPath,monitor.Changed[i]);}
+            view.dirty=true;
+        }
         clock.Advance(Time.NowUs(),state.Playing);
         for step in 0..clock.Ticks{state.Tick(1.0/30.0);}
         if(clock.Due){view.dirty=true;}
@@ -1992,7 +2013,7 @@ pub fn RunSized(initialPath:string,newFile:bool,startWidth:int64,startHeight:int
         }
         if(!view.host.pending){if(state.Playing){clock.Wait();}else{Time.SleepMs(12);}}
     }
-    preview.Live.Leave();preview.Clear(view);Desktop.Shutdown(view);
+    monitor.Close();preview.Live.Leave();preview.Clear(view);Desktop.Shutdown(view);
     if(view.host.error!=""){Io.Println("CPU window: "+view.host.error);OperatingSystem.exit(2);}
 }
 

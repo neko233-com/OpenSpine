@@ -1,3 +1,4 @@
+import Image;
 import FileSystem;
 import "../src/HotPublish.wang" as Pub;
 import "../src/HotConfig.wang" as Config;
@@ -75,4 +76,104 @@ fn NoImplicitAdoptionAfterOwnershipLoss(){
     AssertEq(Pub.Publish(owner,Source("Edited"),[t]).Error,"");
     Assert(Read(t.Stem+".json").AsString().Contains("Edited"));
     Clean(d);
+}
+
+fn Art(path:string,pixels:string)->bytes{
+    const png=Image.EncodePngRgba8(Crypto.HexDecodeBytes(pixels),2,1,2,2048);
+    Assert(png.Ok);Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufAtomic(path,png.Data),"ok")));
+    return png.Data;
+}
+fn Rig(a:string,b:string,x:float64)->string{
+    const model=P.NewSample();model.Bones[1].X=x;
+    model.Slots.Push(new P.RegionSlot{Id:"BodyArt",Name:"BodyArt",BoneIndex:0,AssetPath:a,
+        X:0.0,Y:0.0,Rotation:0.0,Width:2.0,Height:1.0});
+    if(b!=""){
+        model.Slots.Push(new P.RegionSlot{Id:"WingArt",Name:"WingArt",BoneIndex:1,AssetPath:b,
+            X:0.0,Y:0.0,Rotation:0.0,Width:2.0,Height:1.0});
+    }
+    return P.Encode(model);
+}
+fn Count(r:Pub.Result,key:string)->int64{
+    AssertEq(r.Error,"");return Json.AsI64(Json.Get(Json.Parse(r.Text),key));
+}
+@Test
+fn ArtworkAndSkeletonUpdatesAreIndependent(){
+    const dir=Temp("art-pub");const owner=dir+"/Rig.spx";const stem=dir+"/Game";
+    const a=Target(stem,true,true);const b=Target(dir+"/Review",true,true);
+    const marker=stem+".openspine-hot.json";
+    const source=Rig("Body.png","Wing.png",35.0);
+    const body=Art(dir+"/Body.png","ff0000ff00ff0080");
+    const wing=Art(dir+"/Wing.png","00ffffff11000040");
+    const first=Pub.PublishWithAssets(owner,source,[a,b],true);
+    AssertEq(Count(first,"changed"),2);AssertEq(Count(first,"pageWrites"),4);
+    AssertEq(Count(first,"atlasWrites"),2);AssertEq(Count(first,"skeletonWrites"),4);
+    const old=Read(marker);const receipt=Json.Parse(old.AsString());
+    AssertEq(Json.AsString(Json.Get(receipt,"schema")),"openspine-hot/v2");
+    Assert(Json.AsBool(Json.Get(receipt,"assetsEnabled")));
+    AssertEq(Json.Len(Json.Get(receipt,"pageSha256")),2);
+    const atlas=Read(stem+".atlas");
+    AssertEq(Json.AsString(Json.Get(receipt,"atlasSha256")),Crypto.Sha256(atlas.AsString()));
+    Assert(atlas.AsString().Contains("Game.page-0.png"));
+    Assert(Read(b.Stem+".atlas").AsString().Contains("Review.page-1.png"));
+    AssertEq(Read(stem+".page-0.png"),body);AssertEq(Read(stem+".page-1.png"),wing);
+    const j=Read(stem+".json");const bin=Read(stem+".bytes");
+    const replacement=Art(dir+"/Wing.png","ffeedd80ff0000ff");
+    const repaint=Pub.PublishWithAssets(owner,source,[a,b],true);
+    AssertEq(Count(repaint,"pageWrites"),2);AssertEq(Count(repaint,"atlasWrites"),0);
+    AssertEq(Count(repaint,"skeletonWrites"),0);Assert(Read(marker)!=old);
+    AssertEq(Read(stem+".page-1.png"),replacement);AssertEq(Read(b.Stem+".page-1.png"),replacement);
+    AssertEq(Read(stem+".json"),j);AssertEq(Read(stem+".bytes"),bin);AssertEq(Read(stem+".atlas"),atlas);
+    const edited=Rig("Body.png","Wing.png",46.0);
+    const moved=Pub.PublishWithAssets(owner,edited,[a,b],true);
+    AssertEq(Count(moved,"skeletonWrites"),4);AssertEq(Count(moved,"atlasWrites"),0);
+    AssertEq(Count(moved,"pageWrites"),0);AssertEq(Read(stem+".page-0.png"),body);
+    AssertEq(Count(Pub.PublishWithAssets(owner,edited,[a,b],true),"changed"),0);
+    Clean(dir);
+}
+@Test
+fn GuardsBeforeReplacingOrRetiringPages(){
+    const dir=Temp("art-guard");const owner=dir+"/Rig.spx";const stem=dir+"/Game";
+    const a=Target(stem,true,true);const b=Target(dir+"/Review",true,true);
+    const source=Rig("Body.png","Wing.png",35.0);
+    Art(dir+"/Body.png","ff0000ff00ff0080");const wing=Art(dir+"/Wing.png","00ffffff11000040");
+    AssertEq(Pub.PublishWithAssets(owner,source,[a,b],true).Error,"");
+    const old=Read(stem+".openspine-hot.json");const oldJson=Read(stem+".json");
+    const path=b.Stem+".page-1.png";const changed=Art(path,"ffee99880000ffff");
+    const smaller=Rig("Body.png","",52.0);
+    Assert(Pub.PublishWithAssets(owner,smaller,[a,b],true).Error!="");
+    AssertEq(Read(stem+".json"),oldJson);AssertEq(Read(stem+".page-1.png"),wing);
+    AssertEq(Read(stem+".openspine-hot.json"),old);AssertEq(Read(path),changed);
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufAtomic(path,wing),"ok")));
+    const reduced=Pub.PublishWithAssets(owner,smaller,[a,b],true);
+    AssertEq(Count(reduced,"pageRemovals"),2);AssertEq(Count(reduced,"pageWrites"),0);
+    Assert(!FileSystem.exists(stem+".page-1.png")&&!FileSystem.exists(path));
+    AssertEq(Read(dir+"/Wing.png"),wing);
+    AssertEq(Count(Pub.PublishWithAssets(owner,smaller,[a,b],true),"changed"),0);
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteTextAtomic(stem+".atlas","outside"),"ok")));
+    Assert(Pub.PublishWithAssets(owner,source,[a,b],true).Error!="");
+    AssertEq(Read(stem+".atlas").AsString(),"outside");Clean(dir);
+}
+@Test
+fn ExplicitUpgradePauseAndAliasProtection(){
+    const dir=Temp("art-pause");const owner=dir+"/Rig.spx";const stem=dir+"/Game";
+    const a=Target(stem,true,true);const marker=stem+".openspine-hot.json";
+    const source=Rig("Body.png","",35.0);
+    const body=Art(dir+"/Body.png","ff0000ff00ff0080");
+    AssertEq(Pub.Publish(owner,source,[a]).Error,"");
+    const before=Read(marker);Assert(before.AsString().Contains("openspine-hot/v1"));
+    AssertEq(Count(Pub.PublishWithAssets(owner,source,[a],true),"pageWrites"),1);
+    const original=Read(marker);
+    const samePath=Rig("Game.page-0.png","",35.0);
+    Assert(Pub.PublishWithAssets(owner,samePath,[a],true).Error.Contains("overlaps source"));
+    AssertEq(Read(marker),original);AssertEq(Read(stem+".page-0.png"),body);
+    AssertEq(Pub.Publish(owner,source,[a]).Error,"");
+    const paused=Json.Parse(Read(marker).AsString());
+    Assert(!Json.AsBool(Json.Get(paused,"assetsEnabled")));
+    AssertEq(Json.Len(Json.Get(paused,"pageSha256")),1);
+    AssertEq(Count(Pub.PublishWithAssets(owner,source,[a],true),"pageWrites"),0);
+    AssertEq(Read(marker),original);
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteTextAtomic(dir+"/Body.png","truncated"),"ok")));
+    Assert(Pub.PublishWithAssets(owner,source,[a],true).Error!="");
+    AssertEq(Read(marker),original);AssertEq(Read(stem+".page-0.png"),body);
+    Clean(dir);
 }

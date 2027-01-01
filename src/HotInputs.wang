@@ -1,0 +1,79 @@
+// Only paths and hashes survive a poll. File stamps are hints. A rotating
+// audit catches same-size edits on filesystems with coarse timestamps.
+import "./HotAtlas.wang" as Atlas;
+import "../runtime/src/Project.wang" as Project;
+pub fn Stamp(path:string)->string{
+    const stat=Sys.FsStat(path,false);
+    if(!Json.AsBool(Json.Get(stat,"ok"))){return "-";}
+    const v=Json.Get(stat,"value");
+    if(!Json.AsBool(Json.Get(v,"is_file"))||Json.AsBool(Json.Get(v,"is_symlink"))){return "!";}
+    return ToString(Json.AsI64(Json.Get(v,"size")))+":"+ToString(Json.AsI64(Json.Get(v,"modified")));
+}
+
+pub class Page { Path:string; Stamp:string; Digest:string; Published:string; Size:int64; }
+pub class Inputs {
+    Source:string; Pages:[Page]; Next:int32; NextCheck:int64;
+    Changed:bool; Key:string; Invalidated:[string];
+    pub fn Reset(){
+        self.Source="";self.Pages=[];self.Next=0;self.NextCheck=0;
+        self.Changed=false;self.Key="";self.Invalidated=[];
+    }
+    pub fn Bind(owner:string,text:string,digest:string)->string{
+        if(self.Source==digest){return "";}
+        const model=Project.Decode(text);if(!model.Ok){return model.Error;}
+        const input=Atlas.Paths(owner,model.Value);
+        if(input.Error!=""){return input.Error;}
+        var same=self.Pages.Len()==input.Files.Len();
+        if(same){
+            for i in 0..input.Files.Len(){if(input.Files[i]!=self.Pages[i].Path){same=false;break;}}
+        }
+        if(!same){
+            self.Reset();
+            for i in 0..input.Files.Len(){
+                self.Pages.Push(new Page{Path:input.Files[i].AsBytes().AsString(),Stamp:"",Digest:"",Published:"",Size:0});
+            }
+        }
+        self.Source=digest.AsBytes().AsString();return "";
+    }
+    pub fn Accept(){
+        for i in 0..self.Pages.Len(){self.Pages[i].Published=self.Pages[i].Digest.AsBytes().AsString();}
+    }
+    pub fn Scan(now:int64)->string{
+        self.Changed=false;self.Invalidated=[];
+        if(self.Pages.Len()==0){return "";}
+        var audit:int32= -1;
+        if(now>=self.NextCheck){
+            audit=self.Next;self.Next=(self.Next+1)%self.Pages.Len();
+            var gap=1000000/self.Pages.Len();if(gap<125000){gap=125000;}
+            self.NextCheck=now+gap;
+        }
+        var total:int64=0;var hashes="";
+        for i in 0..self.Pages.Len(){
+            const page=self.Pages[i];const stamp=Stamp(page.Path);
+            if(stamp=="!"||stamp=="-"){return "missing or unsafe source PNG: "+page.Path;}
+            if(stamp!=page.Stamp||i==audit){
+                var limit=33554432-total;if(limit>8388608){limit=8388608;}
+                // Same bounded regular-file read as FileSystem. Hash the hex
+                // carrier directly without converting every input twice.
+                const got=Sys.FsReadHexLimitedLarge(page.Path,limit);
+                if(!Json.AsBool(Json.Get(got,"ok"))){return "PNG read or input budget failed: "+page.Path;}
+                const hex=Json.AsString(Json.Get(got,"value"));
+                const hash=Crypto.Sha256Hex(hex);
+                if(hex.Len()==0||hash.Len()!=64||Stamp(page.Path)!=stamp){
+                    return "empty or unstable PNG: "+page.Path;
+                }
+                page.Stamp=stamp;page.Digest=hash;page.Size=hex.Len()/2;
+            }
+            total+=page.Size;if(total>33554432){return "aggregate source PNG budget exceeded";}
+            if(page.Published!=""&&page.Published!=page.Digest){
+                self.Invalidated.Push(page.Path.AsBytes().AsString());
+            }
+            hashes+=page.Digest;
+        }
+        self.Changed=self.Key!=hashes;self.Key=hashes;
+        return "";
+    }
+}
+pub fn Create()->Inputs{
+    return new Inputs{Source:"",Pages:[],Next:0,NextCheck:0,Changed:false,Key:"",Invalidated:[]};
+}

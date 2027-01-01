@@ -1,0 +1,166 @@
+// One immutable PNG snapshot per distinct page. Build returns region
+// aliases for the disposable export model. Source model and SPX stay intact.
+import FileSystem;
+import Image;
+import Binary;
+import "./ArtPng.wang" as Art;
+import "./HotConfig.wang" as Config;
+import "../runtime/src/Project.wang" as P;
+pub class Page { Data:bytes; Path:string; Hash:string; Width:int32; Height:int32; Regions:string; }
+pub class Bundle {
+    Error:string; Pages:[Page]; Aliases:[string];
+    fn Bind(m:P.Model,prefix:string)->string{
+        const count=m.Slots.Len()+m.Meshes.Len();
+        var pages:Map<string,int32> = Map.New();var used:Map<string,bool> = Map.New();
+        for i in 0..self.Pages.Len(){pages.Set(self.Pages[i].Path,i);}
+        for i in 0..count{used.Set(Path(m,i).ToLower(),true);}
+        var names:Map<string,string> = Map.New();var dest:[string]=[];var remap=false;var number=0;
+        for i in 0..count{
+            const path=Path(m,i);const page=self.Pages[pages.Get(prefix+path)];
+            const row=Region(m,Id(m,i),page);if(row==""){return "invalid or out-of-page atlas frame: "+Id(m,i);}
+            const key=path+"\n"+row;
+            if(names.Has(key)){dest.Push(names.Get(key));continue;}
+            var name=path;
+            if(page.Regions!=""){
+                // A single Spine path resolves to exactly one region.
+                while(true){
+                    name="openspine-frame-"+ToString(number)+".png";number+=1;
+                    if(!used.Has(name)){break;}
+                }
+                used.Set(name,true);remap=true;
+            }
+            page.Regions+=name+"\n"+row;
+            names.Set(key,name);dest.Push(name.AsBytes().AsString());
+        }
+        if(remap){self.Aliases=dest;}
+        return "";
+    }
+}
+pub class Inputs { Error:string; Files:[string]; }
+fn Reject(reason:string)->Bundle{return new Bundle{Error:reason,Pages:[],Aliases:[]};}
+fn Prefix(owner:string)->string{
+    const raw=owner.AsBytes();var end=0;
+    for i in 0..raw.Len(){if(raw[i]==47){end=i+1;}}
+    return raw.Slice(0,end).AsString();
+}
+fn Id(m:P.Model,i:int32)->string{
+    if(i<m.Slots.Len()){return m.Slots[i].Id;}
+    return m.Meshes[i-m.Slots.Len()].Id;
+}
+fn Path(m:P.Model,i:int32)->string{
+    if(i<m.Slots.Len()){return m.Slots[i].AssetPath;}
+    return m.Meshes[i-m.Slots.Len()].AssetPath;
+}
+// Missing regular files stay in the dependency set so later saves recover.
+fn Safe(path:string)->bool{
+    if(path.AsBytes().Len()>4096||path.Contains("%")||path.Contains("?")){return false;}
+    const key=FileSystem.virtual_path(path);if(!key.ok||key.value!=path){return false;}
+    const parts=path.Split("/");if(parts.Len()>64){return false;}
+    var prefix="";var missing=false;
+    for i in 0..parts.Len(){
+        const part=parts[i];
+        if(part.AsBytes().Len()>255||part.ToLower()==".git"||part.Trim()!=part||part.EndsWith(".")){return false;}
+        if(missing){continue;}
+        if(i>0){prefix+="/";}prefix+=part;
+        const stat=Sys.FsStat(prefix,false);
+        if(!Json.AsBool(Json.Get(stat,"ok"))){
+            if(Json.AsString(Json.Get(stat,"kind"))!="NotFound"){return false;}
+            missing=true;continue;
+        }
+        const info=Json.Get(stat,"value");
+        if(Json.AsBool(Json.Get(info,"is_symlink"))){return false;}
+        if(i+1==parts.Len()){return Json.AsBool(Json.Get(info,"is_file"));}
+        if(!Json.AsBool(Json.Get(info,"is_dir"))){return false;}
+    }
+    return missing;
+}
+// Storage order remains stable across pose, key and draw-order edits. Unused
+// author-only catalog entries are never opened or copied to the engine.
+pub fn Paths(owner:string,model:P.Model)->Inputs{
+    const project=Config.Normalize(owner);
+    const out=new Inputs{Error:"",Files:[]};
+    const count=model.Slots.Len()+model.Meshes.Len();
+    if(project==""||count>288){out.Error="invalid atlas project or attachment count";return out;}
+    const prefix=Prefix(project);
+    var seen:Map<string,string> = Map.New();
+    for i in 0..count{
+        const file=Path(model,i);const folded=file.ToLower();
+        if(seen.Has(folded)){
+            if(seen.Get(folded)!=file){out.Error="case collision between PNG references";return out;}
+            continue;
+        }
+        if(out.Files.Len()>=32){out.Error="atlas page limit exceeded";return out;}
+        const key=FileSystem.virtual_path(file);
+        if(!key.ok||key.value!=file||file.AsBytes().Len()>512||!folded.EndsWith(".png")||!Safe(prefix+file)){
+            out.Error="expected safe project-relative PNG: "+file;return out;
+        }
+        out.Files.Push(prefix+file);seen.Set(folded,file);
+    }
+    return out;
+}
+fn Region(m:P.Model,id:string,p:Page)->string{
+    const index=P.AtlasIndex(m,id);
+    if(index<0){return "bounds: 0,0,"+ToString(p.Width)+","+ToString(p.Height)+"\n";}
+    const r=m.Atlas[index];
+    if(!P.ValidAtlasFrame(r)||r.X+r.Width>p.Width||r.Y+r.Height>p.Height||
+       r.OriginalWidth>999999||r.OriginalHeight>999999){return "";}
+    // SPX stores physical packed extent. Spine bounds describe the upright
+    // cropped region. Both store the offset from the lower left.
+    var row="bounds: "+ToString(r.X)+","+ToString(r.Y)+","+ToString(P.AtlasWidth(r))+","+ToString(P.AtlasHeight(r))+"\n";
+    if(P.AtlasFrame(r)){
+        row+="offsets: "+ToString(r.OffsetX)+","+ToString(r.OffsetY)+","+ToString(r.OriginalWidth)+","+ToString(r.OriginalHeight)+"\n";
+        if(r.Rotation!=0){row+="rotate: "+ToString(r.Rotation)+"\n";}
+    }
+    return row;
+}
+// Cache only validated digests, never pixels or a path-based assumption.
+// All callers serialize publications on the same Wang loop.
+var checkedPages:[string]=[];
+var nextCheck:int32=0;
+fn Validate(raw:bytes,hash:string,w:int64,h:int64)->string{
+    const key=hash+"/"+ToString(w)+"/"+ToString(h);
+    for i in 0..checkedPages.Len(){if(checkedPages[i]==key){return "";}}
+    var view=Art.View(raw);if(view.Len()==0){view=raw;}
+    const tex=Image.DecodePngRgba8(view,w*h,8388608,2000000000);
+    if(!tex.Ok||tex.Width!=w||tex.Height!=h||tex.Data.Len()!=w*h*4){
+        return "invalid static RGBA8 PNG: "+tex.Error;
+    }
+    if(checkedPages.Len()<128){checkedPages.Push(key);}
+    else{checkedPages[nextCheck]=key;nextCheck=(nextCheck+1)%128;}
+    return "";
+}
+pub fn Build(owner:string,model:P.Model)->Bundle{
+    const files=Paths(owner,model);if(files.Error!=""){return Reject(files.Error);}
+    const bundle=new Bundle{Error:"",Pages:[],Aliases:[]};
+    var pixels:int64=0;var encoded:int64=0;
+    for i in 0..files.Files.Len(){
+        const file=files.Files[i];const read=FileSystem.read_byte_buf_limited_large(file,8388608);
+        if(!read.ok||read.data.Len()<57){return Reject("missing or unreadable PNG: "+file);}
+        const raw=read.data;const w=Binary.read_be(raw,16,4);const h=Binary.read_be(raw,20,4);
+        if(w<1||h<1||w>4096||h>4096||w*h>4194304){return Reject("atlas PNG dimensions out of range: "+file);}
+        pixels+=w*h;encoded+=raw.Len();
+        if(pixels>16777216||encoded>33554432){return Reject("atlas aggregate budget exceeded");}
+        const hash=Crypto.Sha256Hex(Crypto.HexEncode(raw));if(hash.Len()!=64){return Reject("PNG digest unavailable");}
+        const error=Validate(raw,hash,w,h);
+        if(error!=""){return Reject(file+": "+error);}
+        bundle.Pages.Push(new Page{Path:file.AsBytes().AsString(),Data:raw,Hash:hash,
+            Width:w as int32,Height:h as int32,Regions:""});
+    }
+    const problem=bundle.Bind(model,Prefix(Config.Normalize(owner)));
+    if(problem!=""){return Reject(problem);}
+    return bundle;
+}
+pub fn Text(bundle:Bundle,stem:string)->string{
+    if(bundle.Error!=""||bundle.Pages.Len()==0){return "";}
+    const parts=stem.Split("/");const leaf=parts[parts.Len()-1];
+    if(leaf==""||leaf.Trim()!=leaf||leaf.AsBytes().Len()>235||leaf.Contains("%")||leaf.Contains("?")||
+       leaf.Contains(":")||leaf.Contains("\\")||leaf.Contains("\n")||leaf.Contains("\r")){return "";}
+    var out="";
+    for i in 0..bundle.Pages.Len(){
+        const page=bundle.Pages[i];if(i>0){out+="\n";}
+        out+=leaf+".page-"+ToString(i)+".png\nsize: "+ToString(page.Width)+","+ToString(page.Height)+"\n";
+        out+="filter: Linear,Linear\npma: false\n"+page.Regions;
+    }
+    if(out.AsBytes().Len()>262144){return "";}
+    return out;
+}

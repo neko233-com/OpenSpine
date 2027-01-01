@@ -1,0 +1,67 @@
+import FileSystem;
+import Image;
+import "../src/HotExport.wang" as Hot;
+import "../runtime/src/Project.wang" as P;
+fn Paint(file:string,rgba:string){
+    const png=Image.EncodePngRgba8(Crypto.HexDecodeBytes(rgba),1,1,1,2048);Assert(png.Ok);
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufAtomic(file,png.Data),"ok")));
+}
+fn Clear(dir:string){
+    FileSystem.grant("delete");FileSystem.remove_all(dir);FileSystem.revoke("delete");
+}
+fn Actor()->P.Model{
+    const m=P.NewSample();
+    for id in ["Eyes","Hair"]{
+        m.Slots.Push(new P.RegionSlot{Id:id,Name:id,BoneIndex:1,AssetPath:id+".png",
+            X:0.0,Y:0.0,Rotation:0.0,Width:1.0,Height:1.0});
+    }
+    return m;
+}
+@Test
+fn CacheAndRecoverAfterMissingPage(){
+    const dir=FileSystem.temp_dir("art-cache");const path=dir+"/Rig.spx";const model=Actor();
+    AssertEq(P.Save(model,path),"");Paint(dir+"/Eyes.png","888888ff");
+    AssertEq(Hot.Configure(path,["assets","both","Game"]).Error,"");
+    const w=Hot.NewWatch(path);
+    Assert(w.Tick(0).Contains("unsafe source PNG"));
+    Assert(!FileSystem.exists(dir+"/Game.json"));
+    Paint(dir+"/Hair.png","00112233");
+    Assert(w.Tick(1200000).Contains(r#""pageWrites":2"#));
+    AssertEq(w.Tick(2200000),"");
+    Paint(dir+"/Eyes.png","ff7788ff");
+    const a=w.Tick(3300000);
+    Assert(a.Contains(r#""skeletonReused":true"#)&&a.Contains(r#""pageWrites":1"#));
+    AssertEq(w.Inputs.Invalidated.Len(),1);
+    model.Bones[1].X+=11;AssertEq(P.Save(model,path),"");
+    const b=w.Tick(4600000);
+    Assert(b.Contains(r#""skeletonReused":false"#)&&b.Contains(r#""skeletonWrites":2"#));
+    Assert(b.Contains(r#""pageWrites":0"#));
+    AssertEq(Hot.Configure(path,["json","Game"]).Error,"");
+    const c=w.Tick(6000000);
+    Assert(c.Contains(r#""skeletonReused":false"#)&&c.Contains(r#""atlasWrites":0"#));
+    Assert(Hot.Settings(path).Text.Contains(r#""assets":true"#));
+    Assert(Hot.Configure(path,["assets"]).Error!="");
+    Assert(Hot.Configure(path,["assets","both"]).Error!="");
+    Clear(dir);
+}
+@Test
+fn SessionDoesNotRevertToDiskOnPaint(){
+    const dir=FileSystem.temp_dir("live-art");const path=dir+"/Rig.spx";const model=Actor();
+    AssertEq(P.Save(model,path),"");Paint(dir+"/Eyes.png","888888ff");Paint(dir+"/Hair.png","11336680");
+    AssertEq(Hot.Configure(path,["assets","binary","Actor"]).Error,"");
+    const disk=Hot.NewWatch(path);const live=Hot.NewWatch(path);
+    Assert(disk.Tick(0).Contains(r#""pageWrites":2"#));
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteTextNewAtomic(path+".session","reserved"),"ok")));
+    Assert(disk.Tick(100).Contains("live"));
+    model.Bones[1].X+=4;
+    const text=P.Encode(model);const digest=Crypto.Sha256(text);
+    Assert(live.Poll(0,"live",text,digest).Contains(r#""skeletonWrites":1"#));
+    const last=Sys.FsReadByteBuf(dir+"/Actor.bytes");
+    Paint(dir+"/Hair.png","00117788");
+    Assert(live.Poll(1100000,"live",text,digest).Contains(r#""pageWrites":1"#));
+    FileSystem.grant("delete");FileSystem.remove(path+".session");FileSystem.revoke("delete");
+    Paint(dir+"/Eyes.png","ffcc8888");AssertEq(disk.Tick(3000000),"");
+    AssertEq(Sys.FsReadByteBuf(dir+"/Actor.bytes"),last);
+    model.Bones[1].X+=5;AssertEq(P.Save(model,path),"");
+    Assert(disk.Tick(4200000).Contains(r#""skeletonWrites":1"#));Clear(dir);
+}
