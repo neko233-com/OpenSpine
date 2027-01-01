@@ -1,0 +1,136 @@
+// Explicit one-shot portable Spine bundle. Does not invoke the hot publisher
+// or modify export settings. Receipt is written last, not a directory rename.
+import FileSystem;
+import Utf8;
+import JsonWire;
+import "./HotConfig.wang" as Config;
+import "./HotAtlas.wang" as Atlas;
+import "./HotFiles.wang" as Files;
+import "./Interchange.wang" as Interchange;
+import "./SpineBinary.wang" as Spine;
+import "../runtime/src/Project.wang" as Project;
+import "../storage/src/Manifest.wang" as Manifest;
+pub class Report{Ok:bool;Error:string;Text:string;}
+class Output{Leaf:string;Data:bytes;Sha:string;}
+fn Bad(error:string)->Report{return new Report{Ok:false,Error:error,Text:""};}
+fn Digest(data:bytes)->string{return Crypto.Sha256Hex(Crypto.HexEncode(data));}
+fn Canonical(raw:string)->string{
+    const path=Config.Resolve("",raw);if(path==""){return "";}
+    var root=FileSystem.root().Replace("\\","/");if(!root.EndsWith("/")){root+="/";}
+    if(raw!=path&&raw!=root+path){return "";}
+    const parts=path.Split("/");
+    for i in 0..parts.Len(){
+        const part=parts[i];if(part==""||part.Trim()!=part||part.EndsWith(".")||part.Contains("%")||part.Contains("?")||part.Contains(":")||part.Contains("\\")){return "";}
+        const b=part.AsBytes();for j in 0..b.Len(){if(b[j]<32||b[j]==127){return "";}}
+    }
+    return path;
+}
+fn Read(path:string,cap:int64)->bytes{
+    if(!Config.ParentsPresent(path)||Config.FileState(path)!=1){return b"";}
+    const meta=Sys.FsStat(path,false);const size=Json.AsI64(Json.Get(meta,"value.size"));
+    if(!Json.AsBool(Json.Get(meta,"ok"))||Json.AsBool(Json.Get(meta,"value.is_symlink"))||!Json.AsBool(Json.Get(meta,"value.is_file"))||size<1||size>cap){return b"";}
+    const input=FileSystem.read_byte_buf_limited_large(path,cap);if(!input.ok||input.data.Len() as int64!=size){return b"";}
+    if(!Config.ParentsPresent(path)||Config.FileState(path)!=1){return b"";}
+    const after=Sys.FsStat(path,false);
+    if(!Json.AsBool(Json.Get(after,"ok"))||Json.AsI64(Json.Get(after,"value.size"))!=size||
+        Json.AsI64(Json.Get(after,"value.modified"))!=Json.AsI64(Json.Get(meta,"value.modified"))||
+        Json.AsI64(Json.Get(after,"value.permissions"))!=Json.AsI64(Json.Get(meta,"value.permissions"))){return b"";}
+    return input.data;
+}
+fn Entry(name:string,data:bytes)->Output{return new Output{Leaf:name.AsBytes().AsString(),Data:data.Slice(0,data.Len()),Sha:Digest(data)};}
+fn Write(path:string,data:bytes)->bool{return Json.AsBool(Json.Get(Sys.FsWriteByteBufNewAtomic(path,data),"ok"));}
+fn Directory(path:string)->bool{
+    if(!Config.ParentsPresent(path)){return false;}
+    const info=Sys.FsStat(path,false);
+    return Json.AsBool(Json.Get(info,"ok"))&&Json.AsBool(Json.Get(info,"value.is_dir"))&&!Json.AsBool(Json.Get(info,"value.is_symlink"));
+}
+fn Cleanup(dir:string,entries:[Output],count:int32)->bool{
+    // Never recursively remove the destination. Only remove exact bytes we
+    // have successfully created and only if the regular path still matches.
+    var good=true;var i=count;
+    while(i>0){
+        i-=1;const row=entries[i];const path=dir+"/"+row.Leaf;
+        if(Read(path,row.Data.Len() as int64)!=row.Data||!Files.Remove(path)){good=false;}
+    }
+    if(!good||!Directory(dir)||!Files.Remove(dir)){good=false;}
+    return good;
+}
+fn Recheck(source:string,sourceBytes:bytes,bundle:Atlas.Bundle)->bool{
+    if(Read(source,1048576)!=sourceBytes||bundle.Pages.Len()!=bundle.Inputs.Len()){return false;}
+    for i in 0..bundle.Pages.Len(){
+        const p=bundle.Pages[i];if(p.Path!=bundle.Inputs[i]||p.Used!=p.Data.Len()||Read(p.Path,p.Used as int64)!=p.Data||Digest(p.Data)!=p.Hash.AsString()){return false;}
+    }
+    return true;
+}
+pub fn Export(path:string,expected:string,output:string,mode:string)->Report{
+    const source=Canonical(path);const dir=Canonical(output);
+    if(source==""||Config.Normalize(source)!=source||dir==""||dir.AsBytes().Len()>3960||!Manifest.ValidHex64(expected)||
+        (mode!="json"&&mode!="binary"&&mode!="both")||!Config.ParentsPresent(dir)){return Bad("invalid portable bundle identity, path or mode");}
+    const before=Sys.FsStat(dir,false);
+    if(Json.AsBool(Json.Get(before,"ok"))||Json.AsString(Json.Get(before,"kind"))!="NotFound"){return Bad("expected new bundle directory");}
+    const bytes=Read(source,1048576);
+    if(bytes.Len()==0||Digest(bytes)!=expected||Utf8.first_error(bytes)>=0){return Bad("invalid or stale source SPX");}
+    const text=bytes.AsString();const decoded=Project.Decode(text);
+    if(!decoded.Ok||Project.Encode(decoded.Value)!=text){return Bad("expected canonical SPX");}
+    const store=Atlas.NewStore();const bundle=store.Build(source,decoded.Value);
+    if(bundle.Error!=""||bundle.Pages.Len()<1||bundle.Pages.Len()>32){return Bad("portable bundle atlas: "+bundle.Error);}
+    const atlas=Atlas.Text(bundle,"Skeleton");if(atlas==""){return Bad("portable bundle atlas text refused");}
+    // Same export-only binding as the hot publisher, applied here to
+    // the locally owned decoded rig rather than a borrowed model parameter.
+    if(bundle.Aliases.Len()!=0){
+        const n=decoded.Value.Slots.Len();
+        if(bundle.Aliases.Len()!=n+decoded.Value.Meshes.Len()){return Bad("portable bundle alias count refused");}
+        decoded.Value.AssetRevision=0;decoded.Value.Assets=[];decoded.Value.AssetBindings=[];
+        for i in 0..n{decoded.Value.Slots[i].AssetPath=bundle.Aliases[i].AsBytes().AsString();}
+        for i in 0..decoded.Value.Meshes.Len(){decoded.Value.Meshes[i].AssetPath=bundle.Aliases[n+i].AsBytes().AsString();}
+    }
+    if(Project.Validate(decoded.Value)!=""){return Bad("portable bundle alias model refused");}
+    var entries:[Output]=[];
+    if(mode=="json"||mode=="both"){
+        const wire=Interchange.ExportSpineJson(decoded.Value).AsBytes();
+        if(wire.Len()==0||wire.Len()>4194304||Utf8.first_error(wire)>=0||!JsonWire.scan_window(wire,0,wire.Len(),4194304,64,524288).ok){return Bad("invalid or oversized Spine JSON");}
+        entries.Push(Entry("Skeleton.json",wire));
+    }
+    if(mode=="binary"||mode=="both"){
+        const bin=Spine.EncodeForPath(decoded.Value,"4.3.26","Skeleton.bytes");
+        if(!bin.Ok||bin.Data.Len()==0||bin.Data.Len()>4194304){return Bad("invalid or oversized Spine binary: "+bin.Error);}
+        entries.Push(Entry("Skeleton.bytes",bin.Data));
+    }
+    entries.Push(Entry("Skeleton.atlas",atlas.AsBytes()));
+    var pixels:int64=0;var encoded:int64=0;
+    for i in 0..bundle.Pages.Len(){
+        const p=bundle.Pages[i];encoded+=p.Used as int64;pixels+=(p.Width as int64)*(p.Height as int64);
+        if(p.Used<=0||p.Used>8388608||p.Used!=p.Data.Len()||encoded>33554432||pixels>16777216||Digest(p.Data)!=p.Hash.AsString()){return Bad("portable bundle page budget or identity");}
+        entries.Push(Entry("Skeleton.page-"+ToString(i)+".png",p.Data));
+    }
+    const rows=Json.Array();for i in 0..entries.Len(){
+        const e=entries[i];const row=Json.Object();Json.Set(row,"name",Json.FromString(e.Leaf));Json.Set(row,"bytes",Json.FromI64(e.Data.Len()));
+        Json.Set(row,"sha256",Json.FromString(e.Sha));Json.Push(rows,row);
+    }
+    const receipt=Json.Object();Json.Set(receipt,"schema",Json.FromString("openspine-portable-spine-bundle/v1"));
+    Json.Set(receipt,"sourceSha256",Json.FromString(expected));Json.Set(receipt,"mode",Json.FromString(mode));Json.Set(receipt,"spineVersion",Json.FromString("4.3.26"));
+    Json.Set(receipt,"pageCount",Json.FromI64(bundle.Pages.Len()));Json.Set(receipt,"encodedPageBytes",Json.FromI64(encoded));Json.Set(receipt,"decodedPixels",Json.FromI64(pixels));Json.Set(receipt,"files",rows);
+    const manifest=Json.Stringify(receipt);
+    if(!Recheck(source,bytes,bundle)){return Bad("source or atlas page changed during bundle preparation");}
+    if(!Config.ParentsPresent(dir)||!Json.AsBool(Json.Get(Sys.FsMkdir(dir),"ok"))){return Bad("new portable bundle directory refused");}
+    var count:int32=0;var error="";
+    while(count<entries.Len()){
+        const e=entries[count];const target=dir+"/"+e.Leaf;
+        if(!Config.ParentsPresent(target)||!Write(target,e.Data)){error="portable bundle file publication refused";break;}
+        count+=1;
+    }
+    if(error==""){
+        for i in 0..entries.Len(){
+            const e=entries[i];if(Read(dir+"/"+e.Leaf,e.Data.Len() as int64)!=e.Data){error="portable bundle output changed before manifest";break;}
+        }
+    }
+    if(error==""&&!Recheck(source,bytes,bundle)){error="source or page changed before manifest";}
+    // The complete manifest is a new-only commit marker, not an atomic
+    // directory transaction. External readers must wait for and check it.
+    if(error==""&&(!Config.ParentsPresent(dir+"/Manifest.json")||!Write(dir+"/Manifest.json",manifest.AsBytes()))){error="portable bundle manifest publication refused";}
+    if(error!=""){
+        if(!Cleanup(dir,entries,count)){error+=" (check incomplete destination; unrelated or changed files were not removed)";}
+        return Bad(error);
+    }
+    return new Report{Ok:true,Error:"",Text:manifest};
+}

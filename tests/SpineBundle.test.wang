@@ -1,0 +1,72 @@
+import FileSystem;
+import Image;
+import "../src/SpineBundle.wang" as Bundle;
+import "../src/AtlasImport.wang" as Atlas;
+import "../src/SpineJson.wang" as SpineJson;
+import "../src/SpineBinary.wang" as BinarySpine;
+import "../runtime/src/Project.wang" as P;
+import "../src/Edit.wang" as Edit;
+fn Clean(dir:string){FileSystem.grant("delete");FileSystem.remove_all(dir);FileSystem.revoke("delete");}
+fn Paint(path:string,r:int32)->bytes{
+    const rgba=Bytes.New(48);for i in 0..12{rgba[4*i]=r;rgba[4*i+1]=i;rgba[4*i+2]=255;rgba[4*i+3]=i*20;}
+    const encoded=Image.EncodePngRgba8(rgba,4,3,12,4096);Assert(encoded.Ok);
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufAtomic(path,encoded.Data),"ok")));return encoded.Data;
+}
+fn Slot(id:string,file:string)->P.RegionSlot{return new P.RegionSlot{Id:id,Name:id,BoneIndex:0,AssetPath:file,X:0.0,Y:0.0,Rotation:0.0,Width:4.0,Height:3.0};}
+fn Model()->P.Model{
+    const m=P.NewSample();m.Slots.Push(Slot("Body","Sheet.png"));m.Slots.Push(Slot("Copy","Sheet.png"));m.Slots.Push(Slot("Other","Other.png"));
+    m.Meshes.Push(Edit.SampleMesh("Wing","Feather","Sheet.png",0,1));
+    m.Atlas.Push(new P.AtlasRect{Id:"Wing",X:1,Y:0,Width:2,Height:3,OriginalWidth:4,OriginalHeight:3,OffsetX:1,OffsetY:1,Rotation:270});
+    const edit=Edit.EnableAssetCatalog(m);Assert(edit.Ok);return edit.Value;
+}
+fn Digest(b:bytes)->string{return Crypto.Sha256Hex(Crypto.HexEncode(b));}
+@Test
+fn PortableBothSharesPageAliasesAndExactManifest(){
+    const dir=FileSystem.temp_dir("portable-bundle");const path=dir+"/Rig.spx";const out=dir+"/Export";const m=Model();
+    const a=Paint(dir+"/Sheet.png",12);const b=Paint(dir+"/Other.png",29);
+    const wire=P.Encode(m);const sha=Crypto.Sha256(wire);AssertEq(P.Save(m,path),"");
+    const report=Bundle.Export(path,sha,out,"both");Assert(report.Ok);const receipt=Json.Parse(report.Text);
+    AssertEq(Json.AsString(Json.Get(receipt,"schema")),"openspine-portable-spine-bundle/v1");
+    AssertEq(Json.AsI64(Json.Get(receipt,"pageCount")),2);AssertEq(Json.AsI64(Json.Get(receipt,"decodedPixels")),24);
+    AssertEq(Json.AsI64(Json.Get(receipt,"encodedPageBytes")),a.Len()+b.Len());
+    AssertEq(Sys.FsReadByteBuf(out+"/Manifest.json").AsString(),report.Text);
+    const rows=Json.Get(receipt,"files");AssertEq(Json.Len(rows),5);
+    for i in 0..Json.Len(rows){
+        const row=Json.Get(rows,"["+ToString(i)+"]");const name=Json.AsString(Json.Get(row,"name"));const data=Sys.FsReadByteBuf(out+"/"+name);
+        AssertEq(Json.AsI64(Json.Get(row,"bytes")),data.Len());AssertEq(Json.AsString(Json.Get(row,"sha256")),Digest(data));
+    }
+    const catalog=Atlas.Parse(Sys.FsReadByteBuf(out+"/Skeleton.atlas").AsString());Assert(catalog.Ok);
+    AssertEq(catalog.Pages.Len(),2);AssertEq(catalog.Regions.Len(),3);AssertEq(catalog.Pages[0].Name,"Skeleton.page-0.png");AssertEq(catalog.Pages[1].Name,"Skeleton.page-1.png");
+    AssertEq(catalog.Regions[0].Name,"Sheet.png");AssertEq(catalog.Regions[1].Name,"openspine-frame-0.png");
+    AssertEq(catalog.Regions[1].Width,3);AssertEq(catalog.Regions[1].Height,2);AssertEq(catalog.Regions[1].Rotation,270);
+    AssertEq(catalog.Regions[1].OffsetX,1);AssertEq(catalog.Regions[1].OffsetY,1);
+    const json=SpineJson.Import(Sys.FsReadByteBuf(out+"/Skeleton.json").AsString(),"Check");AssertEq(json.Error,"");
+    const binary=BinarySpine.DecodeCore(Sys.FsReadByteBuf(out+"/Skeleton.bytes"),"Check");AssertEq(binary.Error,"");
+    AssertEq(json.Value.Meshes[0].AssetPath,catalog.Regions[1].Name);AssertEq(binary.Value.Meshes[0].AssetPath,catalog.Regions[1].Name);
+    AssertEq(json.Value.Slots[0].AssetPath,catalog.Regions[0].Name);AssertEq(json.Value.Slots[1].AssetPath,catalog.Regions[0].Name);
+    AssertEq(binary.Value.Slots[0].AssetPath,catalog.Regions[0].Name);AssertEq(binary.Value.Slots[1].AssetPath,catalog.Regions[0].Name);
+    AssertEq(Sys.FsReadByteBuf(out+"/Skeleton.page-0.png"),a);AssertEq(Sys.FsReadByteBuf(out+"/Skeleton.page-1.png"),b);
+    Assert(!FileSystem.exists(path+".export.json"));AssertEq(Sys.FsReadByteBuf(path).AsString(),wire);
+    AssertEq(Sys.FsReadByteBuf(dir+"/Sheet.png"),a);AssertEq(Sys.FsReadByteBuf(dir+"/Other.png"),b);
+    Assert(!Bundle.Export(path,sha,out,"both").Ok);AssertEq(Sys.FsReadByteBuf(out+"/Manifest.json").AsString(),report.Text);
+    const again=Bundle.Export(path,sha,dir+"/Again","both");Assert(again.Ok);AssertEq(again.Text,report.Text);Clean(dir);
+}
+@Test
+fn PortableLateInvalidSourceAndDestinationRefuse(){
+    const dir=FileSystem.temp_dir("portable-bundle-red");const path=dir+"/Rig.spx";const out=dir+"/Export";const m=Model();
+    const a=Paint(dir+"/Sheet.png",14);const b=Paint(dir+"/Other.png",24);const wire=P.Encode(m);const sha=Crypto.Sha256(wire);AssertEq(P.Save(m,path),"");
+    Assert(!Bundle.Export(path,sha,out,"invalid").Ok);Assert(!Bundle.Export(path,Crypto.Sha256("stale"),out,"both").Ok);
+    Assert(!FileSystem.exists(out));
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufAtomic(dir+"/Other.png",b"bad"),"ok")));
+    Assert(!Bundle.Export(path,sha,out,"both").Ok);Assert(!FileSystem.exists(out));
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufAtomic(dir+"/Other.png",b),"ok")));
+    const link=FileSystem.symlink_result("Rig.spx",dir+"/Alias.spx");Assert(Json.AsBool(Json.Get(link,"ok")));
+    Assert(!Bundle.Export(dir+"/Alias.spx",sha,out,"both").Ok);Assert(!FileSystem.exists(out));
+    FileSystem.mkdir_all(dir+"/Existing");Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufAtomic(dir+"/Existing/Keep.txt",b"untouched"),"ok")));
+    Assert(!Bundle.Export(path,sha,dir+"/Existing","both").Ok);AssertEq(Sys.FsReadByteBuf(dir+"/Existing/Keep.txt"),b"untouched");
+    const redirected=FileSystem.symlink_result("Existing",dir+"/Redirect");Assert(Json.AsBool(Json.Get(redirected,"ok")));
+    Assert(!Bundle.Export(path,sha,dir+"/Redirect/New","both").Ok);Assert(!FileSystem.exists(dir+"/Existing/New"));
+    const json=Bundle.Export(path,sha,dir+"/JsonOnly","json");Assert(json.Ok);Assert(!FileSystem.exists(dir+"/JsonOnly/Skeleton.bytes"));
+    const bin=Bundle.Export(path,sha,dir+"/BinOnly","binary");Assert(bin.Ok);Assert(!FileSystem.exists(dir+"/BinOnly/Skeleton.json"));
+    AssertEq(Sys.FsReadByteBuf(path).AsString(),wire);AssertEq(Sys.FsReadByteBuf(dir+"/Sheet.png"),a);AssertEq(Sys.FsReadByteBuf(dir+"/Other.png"),b);Clean(dir);
+}

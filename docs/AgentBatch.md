@@ -669,3 +669,51 @@ two 4×4 PNG pages, deterministic repeated plan and rotated/trimmed frame,
 new-only publication, late invalid/duplicate selection, conflicting page
 identity, stale atlas/page/revision and symlink refusal. No broad suite,
 physical editor, other-target, or installer qualification.
+
+## One-shot portable Spine bundle
+
+The existing standalone JSON/binary commands, configured export-now and
+hot reload remain unchanged. When sending a rig with atlas-backed regions
+to another project, use the one-shot export of a reviewed canonical SPX:
+
+```sh
+openspine export-spine-bundle Rig.spx "$SOURCE_SHA" ExportedRig both
+```
+
+Choose `json`, `binary` or `both`. The source and destination must use
+canonical paths within the same existing Wang filesystem root; the
+destination is a new directory whose ancestors already exist and are
+not observed symlinks. No export sidecar/settings, input project or
+artwork are modified. No network or external codec is required.
+
+The existing unpacked HotAtlas builder validates the referenced PNGs,
+with limits of 32 pages, 8 MiB encoded per page, 32 MiB total encoded,
+16,777,216 total decoded pixels, and the existing per-page dimension
+and pixel limits. Source SPX is at most 1 MiB. The generated atlas is at
+most 256 KiB; each portable skeleton at most 4 MiB. Distinct atlas
+rectangles on a shared PNG receive the same deterministic aliases as
+the configured publisher, only in the temporary export model. The
+output includes `Skeleton.atlas`, `Skeleton.page-N.png`, and the selected
+`Skeleton.json` and/or portable `Skeleton.bytes` (Spine 4.3.26 supported
+profile). The existing codec refusals and modeling limitations remain.
+
+The destination is reserved exclusively; every payload is published
+new-only and read back. Source and referenced PNG bytes are checked before
+publication and again before `Manifest.json` is written last. Its schema
+`openspine-portable-spine-bundle/v1` includes source SHA, selected mode,
+Spine version, page counts/budgets and every payload's filename, byte
+length and SHA-256. Consumers should wait for and verify the manifest.
+Failure cleanup removes only exact, successfully created matching
+payloads, never recursively removes existing directories or unrelated
+files. If removal is unsafe or fails, an incomplete destination may
+remain without the manifest. Externally serialize edits during export:
+this is not atomic directory replacement or crash recovery.
+
+Actual Wang 1.1.0 stock macOS ARM64 CWANG=0 CLI ownership passed (200
+modules, 6052 functions, 809 structs), and both selected cases passed
+VM/native (4/4). The two 4×3 PNGs, JSON and portable binary readers agreed
+on shared-page aliases including a rotated/trimmed mesh; manifest file
+hashes and deterministic repeat matched, source and artwork retained exact
+bytes. JSON-only/binary-only and late corrupt page, stale SHA, redirected
+source/destination and existing destination refusal passed. No broad
+historical suite, other target, physical editor or installer qualification.

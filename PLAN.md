@@ -99,6 +99,14 @@ one new-only sibling application preserve original files and refuse late
 invalid/stale selections. Stock Mac Wang 1.1.0 CLI ownership passed
 (199 modules, 6042 functions, 807 structs), and both selected cases
 passed VM and native (4/4). See [atlas batch scope](docs/AgentBatch.md#reviewed-atlas-attachment-batch).
+One-shot portable Spine bundle export now emits the selected JSON and/or
+portable binary, atlas and exact PNG pages with the same shared-page
+aliases as hot publication, plus a final digest manifest. No export
+settings or source changes are needed; a new destination is reserved
+and readers must wait for the manifest (not an atomic directory
+transaction). Stock Mac Wang 1.1.0 CLI ownership passed (200 modules,
+6052 functions, 809 structs), selected VM/native cases passed 4/4.
+See [portable bundle scope](docs/AgentBatch.md#one-shot-portable-spine-bundle).
 The indexed pilot now also reviews one existing setup bone row and one
 clip row together, bound to the generation/root and their exact token
 digests. Clip inspection is bounded canonical document read, not a new
