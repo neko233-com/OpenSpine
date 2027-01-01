@@ -242,6 +242,13 @@ tooling. The compiler and provider source match this release.
   A launch from a Desktop privacy-protected test location stalled during
   filesystem access. Temporary home and system temporary directory launches
   passed. No privacy settings or Gatekeeper exceptions were changed.
+- Mac installer source now carries distinct fixed predecessor/current
+  canonical manifest version-and-digest tuples, both still 0.2.0.
+  Known-release equal-tree no-op also verifies the exact current tuple
+  before reporting success. The pure shell tuple/mocked-dispatch gate
+  passed exact header/hash and crossed-version/no-op refusal cases.
+  No mounted image, installed copy, update or replacement was executed
+  for this source-only change; all existing package pins remain identical.
 - Developer ID, Windows publisher signing, notarization, physical keyboard
   and IME, general repair, Windows upgrades and crash recovery remain open. Keep only the
   current installers, manifests, verified compiler and checksum record.

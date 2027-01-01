@@ -69,6 +69,14 @@ tools/BuildMacDmg.sh build/stock-mac/release/openspine "$EDITOR_SHA256" build/st
 
 EDITOR_SHA256 是经核验的编辑器摘要。脚本从根锁取得字体，打包器独立核对字体和许可摘要。打包完成并验收后清理该临时输入。Wang 写入 HFSX、APM 和 UDIF。16 MiB 卷最多容纳 15 MiB 载荷。Mac 应用标识为 neko233-com.openspine。tools/AppIcon.wang 用 WangImage 为原有关节图案生成 16 至 1024 像素七档 ICNS。当前 16 项载荷及 CodeResources 共 17 个文件，包括图标、桌面程序、Info.plist、字体、文档、许可和样例。样例在 Contents/Resources/examples。VerifyMacDmg 独立检查 CRC、只读挂载、标识、版本、文件集合、逐文件摘要、644/755 权限和卸载后摘要。
 
+Mac 安装脚本的前代、当代规范清单版本和摘要是两组独立固定值。
+当前两者仍是 0.2.0，旧镜像、前代清单和当代清单摘要保持不变。
+已知发行镜像的重复安装即使目录逐字节相同，仍需核对当代固定清单。
+自定义显式镜像摘要路径的既有验证边界不变。维护者可运行
+`python3 tools/VerifyMacManifestTuple.py`，仅在合成清单上验证版本、
+摘要和拒绝传播（调度桩不验证真实签名）。本次仅为源码级验收，
+未挂载镜像、安装、更新或替换任何真实应用。
+
 ## Windows 独立测试机
 
 使用 PowerShell 7 和当前仓库脚本。只在允许安装和卸载的独立 Windows x64 测试机上运行。将本次 MSI 和 OpenSpine.manifest 放入同一目录。脚本默认采用仓库中独立核验的摘要对。测试其他构建必须同时指定 `-ExpectedMsi` 和 `-ExpectedManifest`，从可信构建记录获取，禁止直接从待测文件推导。

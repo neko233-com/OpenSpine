@@ -67,7 +67,11 @@ mkdir "$lock" || { echo 'Another installation or existing lock. Nothing replaced
 stage=$(mktemp -d "$parent/.openspine.XXXXXXXX") || { rmdir "$lock"; exit 1; }
 # Only the preceding reviewed 17-member application at our default location
 # can be retired. A matching bundle id or ad hoc signature alone is insufficient.
+# Each digest commits to the canonical header version and the exact sealed
+# members. Predecessor and current version are separate fixed records.
+prior_version=0.2.0
 prior=a9c07926e9e4613206fbe146d4374e2dd57efd47dd54f8058d3340a05f105d81
+current_version=0.2.0
 current=d57f2b17edb98036b7cd6ac83db423fa7e2bd9f65e6fb32b122327f2fe58b6e4
 members='Contents/_CodeSignature/CodeResources
 Contents/Info.plist
@@ -86,7 +90,18 @@ Contents/Resources/LICENSE
 Contents/Resources/OpenSpine.icns
 Contents/Resources/README-CN.md
 Contents/Resources/README.md'
+bundle_manifest_header() {
+    [ "$#" -eq 1 ] || return 1
+    printf '%s\n' wang-pc-installer-manifest/1 neko233-com.openspine "$1" macos-arm64 user AOT \
+        OpenSpine.app/Contents/MacOS/openspine '' '' 17
+}
+bundle_manifest_matches() {
+    [ "$#" -eq 2 ] || return 1
+    sum=$(shasum -a 256 < "$1") || return 1
+    [ "${sum%% *}" = "$2" ]
+}
 verify_bundle() (
+    [ "$#" -eq 3 ] || exit 1
     cd -P "$1" || exit 1
     [ -x Contents/MacOS/openspine ] && [ -O . ] || exit 1
     # 17 regular files and eight required directories including the root.
@@ -95,8 +110,7 @@ verify_bundle() (
     invalid=$(find . \( ! -type d ! -type f \) -o \( -type f ! -links 1 \)) || exit 1
     [ -z "$invalid" ] || exit 1
     codesign --verify --strict "$1" || exit 1
-    printf '%s\n' wang-pc-installer-manifest/1 neko233-com.openspine 0.2.0 macos-arm64 user AOT \
-        OpenSpine.app/Contents/MacOS/openspine '' '' 17 > "$stage/check"
+    bundle_manifest_header "$2" > "$stage/check" || exit 1
     for member in $members; do
         [ -f "$member" ] && [ -O "$member" ] || exit 1
         size=$(stat -f %z "$member") || exit 1
@@ -104,9 +118,19 @@ verify_bundle() (
         sum=$(shasum -a 256 < "$member") || exit 1
         printf 'OpenSpine.app/%s\t%s\t%s\n' "$member" "$size" "${sum%% *}" >> "$stage/check"
     done
-    sum=$(shasum -a 256 < "$stage/check") || exit 1
-    [ "${sum%% *}" = "$2" ]
+    bundle_manifest_matches "$stage/check" "$3"
 )
+verify_known_current() {
+    [ "$#" -eq 1 ] || return 1
+    # For the pinned release, equality with the mounted tree is not a
+    # substitute for checking its canonical manifest. Explicit custom
+    # digest installs retain their separate, unchanged verification path.
+    if [ "$sha" = "$release" ]; then
+        verify_bundle "$1" "$current_version" "$current"
+    else
+        return 0
+    fi
+}
 require_idle() {
     if /usr/sbin/lsof -t -- "$1/Contents/MacOS/openspine" > "$stage/users" 2>&1; then
         echo 'Close OpenSpine before updating. The existing application was kept.' >&2
@@ -149,10 +173,11 @@ if [ -e "$dir" ] || [ -L "$dir" ]; then
         [ -z "$(find "$dir" ! -type d ! -type f -print -quit)" ] &&
         codesign --verify --strict "$dir" || exit 1
     if diff -qr "$app" "$dir" >/dev/null; then
+        verify_known_current "$dir" || exit 1
         existing=1
     else
         [ -n "$link" ] && [ -L "$link" ] && [ "$sha" = "$release" ] &&
-            verify_bundle "$dir" "$prior" ||
+            verify_bundle "$dir" "$prior_version" "$prior" ||
             { echo "Unknown or modified application left untouched: $dir" >&2; exit 1; }
         require_idle "$dir"
         existing=2
@@ -163,7 +188,7 @@ if [ "$existing" != 1 ]; then
     diff -qr "$app" "$stage/OpenSpine.app"
     codesign --verify --strict "$stage/OpenSpine.app"
     [ -x "$stage/OpenSpine.app/Contents/MacOS/openspine" ]
-    if [ "$sha" = "$release" ]; then verify_bundle "$stage/OpenSpine.app" "$current"; fi
+    verify_known_current "$stage/OpenSpine.app" || exit 1
 fi
 hdiutil detach "$stage/volume" >/dev/null
 mounted=0
@@ -173,7 +198,7 @@ if [ "$existing" = 2 ]; then
     # publishing or verifying the replacement fails. Never stop a process.
     require_idle "$dir"
     mv -nh "$dir" "$stage/previous.app"
-    verify_bundle "$stage/previous.app" "$prior"
+    verify_bundle "$stage/previous.app" "$prior_version" "$prior"
     require_idle "$stage/previous.app"
 fi
 if [ "$existing" != 1 ]; then
@@ -186,7 +211,7 @@ if [ -n "$link" ] && [ ! -L "$link" ]; then
     ln -s "$dir/Contents/MacOS/openspine" "$link"
 fi
 if [ "$existing" = 2 ]; then
-    verify_bundle "$dir" "$current"
+    verify_bundle "$dir" "$current_version" "$current"
     [ "$(readlink "$link")" = "$dir/Contents/MacOS/openspine" ]
     require_idle "$stage/previous.app"
     published=1
