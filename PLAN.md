@@ -274,6 +274,18 @@ existing plan/apply produced one exact new sibling and refused wrong
 plan/overwrite/altered or mixed requests, original unchanged. No
 native unit harness or release claim.
 
+Bounded indexed whole-project export readiness now has read-only CLI/MCP
+with exact generation/root and document digest, canonical HEAD/manifest,
+≤1 MiB full SPX, 256 distinct ≤16 KiB content-addressed pages and complete
+bone index verification. Stock Wang 1.1.0 strict and selected Source2/2
+passed after corrected absolute generated path admission; separate native
+Main local stdio matched tiny cross-page direct review, refused stale and
+extra output, and the existing exporter produced an exact new sibling
+without overwrite. The legacy exporter still uses unbounded manifest/page
+reads and is not promoted as production-safe. Plan a distinct bounded
+new-only export of exact reviewed bytes; general larger streaming export
+and concurrent storage remain separate. No native harness/release claim.
+
 The larger storage, scalable manifest/index paging and general
 multi-entity transactions remain open. See the [scoped inventory receipt](docs/TypedProjectStorage.md#bounded-bone-inventory-pagination)
 and [multi-row receipt](docs/TypedProjectStorage.md#one-generation-indexed-multi-row-transaction).

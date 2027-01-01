@@ -3,6 +3,7 @@
 import FileSystem;
 import Utf8;
 import "./Batch.wang" as Batch;
+import "./HotConfig.wang" as Config;
 import "../runtime/src/Project.wang" as Project;
 import "../storage/src/Store.wang" as Store;
 import "../storage/src/Manifest.wang" as Manifest;
@@ -168,6 +169,63 @@ fn ExactDocument(store:Store.Store,m:Manifest.Manifest)->string{
         const e=m.Ids[idx];if(e.Offset!=row.Offset||e.Length!=row.Length||e.TokenSha!=row.TokenSha){return "";}
     }
     return text;
+}
+// Bounded whole-document export *review*. This does not call the legacy
+// exporting writer; its independent direct authority and behavior are unchanged.
+fn CanonicalExportStore(raw:string)->string{
+    const dir=Config.Resolve("",raw);if(!Directory(dir)){return "";}
+    var root=FileSystem.root().Replace("\\","/");if(!root.EndsWith("/")){root+="/";}
+    if(raw!=dir&&raw!=root+dir){return "";}return dir;
+}
+fn ExactExportFile(path:string)->bool{
+    // Store paths come from FsJoin, which returns absolute rooted paths.
+    // Config parent checks require canonical root-relative paths.
+    const normalized=path.Replace("\\","/");const relative=Config.Resolve("",normalized);if(relative==""){return false;}
+    var root=FileSystem.root().Replace("\\","/");if(!root.EndsWith("/")){root+="/";}
+    if(normalized!=relative&&normalized!=root+relative){return false;}
+    return Config.ParentsPresent(relative)&&Config.FileState(relative)==1;
+}
+pub fn ReviewExport(dir:string,generation:int64,root:string)->Report{
+    const canonical=CanonicalExportStore(dir);
+    if(canonical==""||generation<1||!Manifest.ValidHex64(root)){return Reject("invalid indexed export review identity");}
+    // At most 256 distinct pages, each <=16KiB, fit within the 4MiB
+    // bounded cache to avoid repeatedly reading fragmented pages.
+    const store=Store.BindBoundedPages(canonical,4194304,16384);
+    const hp=Store.HeadPath(store);const mp=Store.GenPath(store,generation,root);
+    if(!ExactExportFile(hp)){return Reject("invalid indexed head path");}
+    if(!SameHead(store,generation,root)){return Reject("stale or invalid indexed head");}
+    if(!ExactExportFile(mp)){return Reject("invalid indexed manifest path");}
+    const raw=FileSystem.read_byte_buf_limited(mp,524288);
+    if(!raw.ok||!BoundedManifest(raw.data)||!ExactExportFile(mp)){return Reject("indexed manifest exceeds export review bounds or is unreadable");}
+    const head=Manifest.Decode(raw.data.AsString());
+    if(!head.Ok||head.M.Generation!=generation||head.M.Root!=root||!BoundedIndex(head.M)){return Reject("invalid indexed manifest");}
+    const chunk=head.M.Chunks[0];if(chunk.Segments.Len()<1||chunk.Segments.Len()>4096){return Reject("indexed export segment budget");}
+    var seen:Map<string,bool> = Map.New();var paths:[string]=[];
+    for i in 0..chunk.Segments.Len(){
+        const seg=chunk.Segments[i];
+        if(seg.Kind!=0||seg.Start<0||seg.Length<1||seg.Length>16384||seg.Start as int64>16384-seg.Length||!Manifest.ValidHex64(seg.Sha)){return Reject("invalid indexed document segment");}
+        if(!seen.Has(seg.Sha)){
+            if(paths.Len()>=256){return Reject("indexed export distinct page budget");}
+            const path=Store.PagePath(store,seg.Sha);if(!ExactExportFile(path)){return Reject("invalid indexed page path");}
+            seen.Set(seg.Sha,true);paths.Push(path);
+        }
+    }
+    const text=ExactDocument(store,head.M);
+    if(text==""||text.AsBytes().Len() as int64!=chunk.Length||store.Loads!=paths.Len() as int64){return Reject("invalid indexed document");}
+    // Content-addressed bytes were checked during the bounded page reads;
+    // compare the exact generation metadata again and reject redirects.
+    for i in 0..paths.Len(){if(!ExactExportFile(paths[i])){return Reject("indexed page path changed during review");}}
+    if(!ExactExportFile(mp)){return Reject("indexed manifest changed during review");}
+    const again=FileSystem.read_byte_buf_limited(mp,524288);
+    if(!again.ok||again.data!=raw.data||!ExactExportFile(mp)||!ExactExportFile(hp)||!SameHead(store,generation,root)||!ExactExportFile(hp)){return Reject("indexed generation changed during export review");}
+    const value=Info(head.M);Json.Set(value,"schema",Json.FromString("openspine-indexed-export-review/v1"));
+    Json.Set(value,"sourceSha256",Json.FromString(Crypto.Sha256(text)));Json.Set(value,"chunkRootSha256",Json.FromString(chunk.Root));
+    Json.Set(value,"manifestSha256",Json.FromString(Crypto.Sha256(raw.data.AsString())));
+    Json.Set(value,"segments",Json.FromI64(chunk.Segments.Len()));Json.Set(value,"distinctPages",Json.FromI64(paths.Len()));
+    Json.Set(value,"pagesRead",Json.FromI64(store.Loads));Json.Set(value,"applied",Json.FromBool(false));return Success(value);
+}
+pub fn ReviewExportArgs(dir:string,generation:string,root:string)->Report{
+    return ReviewExport(dir,Manifest.ParseNat(generation),root);
 }
 pub fn Export(dir:string,path:string,root:string)->Report{
     if(!Directory(dir)||!path.EndsWith(".spx")||path.AsBytes().Len()>4096){return Reject("invalid store or output path");}

@@ -89,6 +89,7 @@ fn Tool(name:string,description:string,properties:string)->json {
     else if(name=="openspine_apply_atlas_batch"){required=r#"["path","sourceSha256","revision","atlasPath","atlasSha256","selections","output","planSha256"]"#;}
     if(name=="openspine_inspect_index_clip_page"){required=r#"["path","generation","rootSha256","offset","limit"]"#;}
     else if(name=="openspine_plan_indexed_bone_clip_batch"){required=r#"["path","generation","rootSha256","boneGuid","boneTokenSha256","clipOrdinal","clipTokenSha256","request","requestSha256"]"#;}
+    if(name=="openspine_review_indexed_project_export"){required=r#"["path","generation","rootSha256"]"#;}
     if(name=="openspine_plan_indexed_multi_batch"){required=r#"["path","generation","rootSha256","boneGuids","request","requestSha256"]"#;}
     if(name=="openspine_inspect_track_page"){required=r#"["path","sourceSha256","clip","kind","offset","limit"]"#;}
     if(name=="openspine_inspect_attachment_page"){required=r#"["path","sourceSha256","offset","limit"]"#;}
@@ -107,6 +108,7 @@ fn Tool(name:string,description:string,properties:string)->json {
 }
 fn ToolsResult()->json {
     const list=Json.Array();
+    Json.Push(list,Tool("openspine_review_indexed_project_export","Read bounded entire indexed SPX export identity at exact generation/root; no output or publication.",r#"{"path":{"type":"string"},"generation":{"type":"integer","minimum":1},"rootSha256":{"type":"string","minLength":64,"maxLength":64}}"#));
     Json.Push(list,Tool("openspine_inspect_index_clip_page","Read a bounded page of existing clip ordinal/token rows at an exact indexed generation/root.",r#"{"path":{"type":"string"},"generation":{"type":"integer","minimum":1},"rootSha256":{"type":"string","minLength":64,"maxLength":64},"offset":{"type":"integer","minimum":0,"maximum":128},"limit":{"type":"integer","minimum":1,"maximum":64}}"#));
     Json.Push(list,Tool("openspine_plan_indexed_bone_clip_batch","Read-only review of one existing bone and one clip row at exact generation/root, tokens and request SHA; does not apply.",r#"{"path":{"type":"string"},"generation":{"type":"integer","minimum":1},"rootSha256":{"type":"string","minLength":64,"maxLength":64},"boneGuid":{"type":"string","minLength":32,"maxLength":32},"boneTokenSha256":{"type":"string","minLength":64,"maxLength":64},"clipOrdinal":{"type":"integer","minimum":0,"maximum":127},"clipTokenSha256":{"type":"string","minLength":64,"maxLength":64},"request":{"type":"string"},"requestSha256":{"type":"string","minLength":64,"maxLength":64}}"#));
     Json.Push(list,Tool("openspine_plan_indexed_multi_batch","Read-only review of 2..16 exact bone rows at an explicit indexed generation/root and request SHA; does not apply.",r#"{"path":{"type":"string"},"generation":{"type":"integer","minimum":1},"rootSha256":{"type":"string","minLength":64,"maxLength":64},"boneGuids":{"type":"array","minItems":2,"maxItems":16,"uniqueItems":true,"items":{"type":"string","minLength":32,"maxLength":32}},"request":{"type":"string"},"requestSha256":{"type":"string","minLength":64,"maxLength":64}}"#));
@@ -259,7 +261,7 @@ fn IsAtlasBatchTool(name:string)->bool{
     return name=="openspine_plan_atlas_batch"||name=="openspine_apply_atlas_batch";
 }
 fn IsIndexedReviewTool(name:string)->bool{
-    return name=="openspine_inspect_index_clip_page"||name=="openspine_plan_indexed_bone_clip_batch"||name=="openspine_plan_indexed_multi_batch";
+    return name=="openspine_inspect_index_clip_page"||name=="openspine_plan_indexed_bone_clip_batch"||name=="openspine_plan_indexed_multi_batch"||name=="openspine_review_indexed_project_export";
 }
 fn IsClipboardReviewTool(name:string)->bool{
     return name=="openspine_review_copy_track_keys"||name=="openspine_review_paste_track_keys";
@@ -325,6 +327,7 @@ fn ExactVerifiedFileRequest(scan:JsonWire.Scan,name:string)->bool{
     }
     if(name=="openspine_inspect_index_clip_page"){keys="path|generation|rootSha256|offset|limit";count=5;}
     if(name=="openspine_plan_indexed_bone_clip_batch"){keys="path|generation|rootSha256|boneGuid|boneTokenSha256|clipOrdinal|clipTokenSha256|request|requestSha256";count=9;}
+    if(name=="openspine_review_indexed_project_export"){keys="path|generation|rootSha256";count=3;}
     if(name=="openspine_plan_indexed_multi_batch"){keys="path|generation|rootSha256|boneGuids|request|requestSha256";count=6;}
     if(name=="openspine_inspect_track_page"){keys="path|sourceSha256|clip|kind|offset|limit";count=6;}
     if(name=="openspine_inspect_attachment_page"){keys="path|sourceSha256|offset|limit";count=4;}
@@ -406,6 +409,9 @@ fn IndexedReviewCall(name:string,args:json)->json{
         return TextResult("expected exact indexed generation and root",true);
     }
     const generation=Json.AsI64(gen);
+    if(name=="openspine_review_indexed_project_export"){
+        const r=Indexed.ReviewExport(path,generation,root);if(!r.Ok){return TextResult(r.Error,true);}return TextResult(r.Text,false);
+    }
     if(name=="openspine_inspect_index_clip_page"){
         const offset=Json.Get(args,"offset");const limit=Json.Get(args,"limit");
         if(Json.Type(offset)!="int"||Json.Type(limit)!="int"||Json.AsI64(offset)<0||Json.AsI64(offset)>128||Json.AsI64(limit)<1||Json.AsI64(limit)>64){

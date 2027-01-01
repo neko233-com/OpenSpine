@@ -1530,3 +1530,65 @@ refused. Original source and all preparation entries remained
 unchanged, owned scratch and binary cleanup completed. No native
 unit harness rerun, user files, listener/network, GUI, installer or
 other platform qualification.
+
+
+## Bounded indexed project export readiness (read-only)
+
+`review-indexed-project-export STORE GENERATION ROOT_SHA256` and the
+closed `openspine_review_indexed_project_export` MCP route accept exactly
+`path`, `generation`, `rootSha256`. This review accepts only an exact
+canonical root-bound store and existing generation/root. It verifies
+ordinary no-redirect parent and file paths, reads HEAD within 128 bytes,
+and reads a canonical manifest within 512 KiB/4,096 rows/512 bytes per
+line. The existing indexed bone-row identity/token checks apply to the
+entire canonical SPX document, not merely one requested page.
+
+This pilot admits one SPX document ≤1 MiB, ≤256 bone rows,
+≤4,096 ordinary non-hole segments, and ≤256 distinct content-addressed
+pages of at most 16 KiB each. A 4 MiB page cache and the existing digest
+checks require exactly one read per distinct page. The bounded document
+reader verifies the canonical SPX and recomputes every indexed bone
+row identity, offset and digest. The HEAD and exact raw manifest are
+checked again before return; paths are checked for redirects again.
+The `openspine-indexed-export-review/v1` receipt exposes generation,
+manifest/root/chunk/source digests, exact document extent, indexed bone
+count, segment count, distinct pages and actual page reads plus
+`applied:false`. The endpoint never writes a file, updates HEAD,
+publishes a generation or grants a new export authority. Checks are
+cooperative, not a race-free filesystem or concurrent snapshot promise.
+
+The existing separate `export-indexed-project` CLI was deliberately
+left unchanged. The old exporter reads the manifest through
+`Store.LoadHead` / legacy `Store.Bind` and does not enforce this
+review's bounded manifest/page-read admission. Its correct tiny-fixture
+output does not prove production-safe hostile-input or larger-scale
+export. The next step is opt-in reviewed bounded export passing exact
+generation/root and expected document digest, validating and publishing
+only the already bounded canonical bytes to a new destination. A
+larger streaming export contract and equivalent verification are a
+separate planned stage; do not silently substitute the legacy writer
+as a bounded or streaming exporter.
+
+Actual official Wang 1.1.0 Apple ARM64 `CWANG=0` strict ownership
+passed (209 modules, 6159 functions, 822 structs), followed by two
+selected Source cases passing 2/2 after a narrow correction:
+`FileSystem.join` returns rooted absolute Store paths that require
+canonical root-relative conversion before the existing no-follow parent
+and file checks. Source fixtures exercised a 110-bone cross-page
+project, exact legacy new-output tiny parity and refusal, malformed
+oversized manifest/HEAD, corrupt page, stale root/generation, alias and
+ambiguous raw MCP inputs. The original R1 absolute-path refusal is
+retained as evidence; no check was removed.
+
+A separate real stock Main native CLI build passed (5,550,704 bytes;
+SHA-256 `fa846e91bdb7aa2de9588fc63e78c34b1066bad24815fe74e62b39ef4eedccca`).
+A tiny owned 110-bone, 24,396-byte cross-page fixture used two distinct
+pages read once each. Direct and local stdio MCP review matched exact
+receipt and source SHA-256
+`583df3b4116111d0a77d48f6693ffa3bfc762db55ecbce8aa3033bf29e65cd84`;
+stale generation/root and extra output field refused. A separate
+explicit old CLI export produced the identical new sibling and refused
+overwrite; all previous fixture entries stayed unchanged. Owned scratch
+and native binary cleanup passed. No native unit harness, >1 MiB,
+general large-project, new writer, listener/network, GUI, installer or
+other-platform qualification.
