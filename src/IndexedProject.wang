@@ -287,3 +287,116 @@ pub fn Review(dir:string,guid:string,requestPath:string,apply:bool,expected:stri
     }
     return Success(value);
 }
+
+
+// Clips have no persistent GUID in the existing SPX/store profile. This
+// explicit inventory reports generation-local ordinal + exact row token;
+// it reads the bounded entire canonical document, never indexes clip IDs
+// into the manifest or conflates them with persistent bone GUIDs.
+class ClipEntry{Ordinal:int32;Name:string;Offset:int64;Length:int64;Token:string;}
+fn ClipRows(raw:bytes,m:Project.Model)->[ClipEntry]{
+    var rows:[ClipEntry]=[];var start=0;
+    for i in 0..raw.Len(){
+        if(raw[i]!=10){continue;}
+        if(i-start>=5&&raw.Slice(start,start+5)==b"clip\t"){
+            const index=rows.Len();if(index>=m.Clips.Len()||i-start>256){return [];}
+            const clip=m.Clips[index];const text=raw.Slice(start,i).AsString();
+            if(text!="clip\t"+clip.Name+"\t"+Project.FloatHex(clip.Duration)){return [];}
+            rows.Push(new ClipEntry{Ordinal:index,Name:clip.Name.AsBytes().AsString(),Offset:start,Length:i-start,Token:Crypto.Sha256(text)});
+        }start=i+1;
+    }
+    if(rows.Len()!=m.Clips.Len()){return [];}return rows;
+}
+pub fn InspectClipPage(dir:string,generation:int64,root:string,offset:int64,limit:int64)->Report{
+    if(!Directory(dir)||generation<1||!Manifest.ValidHex64(root)||offset<0||offset>128||limit<1||limit>64){return Reject("invalid indexed clip page identity or bounds");}
+    const store=Store.BindBoundedPages(dir,262144,16384);
+    if(!SameHead(store,generation,root)){return Reject("stale or invalid indexed head");}
+    const raw=FileSystem.read_byte_buf_limited(Store.GenPath(store,generation,root),524288);
+    if(!raw.ok||!BoundedManifest(raw.data)){return Reject("indexed manifest exceeds clip inspection bounds or is unreadable");}
+    const head=Manifest.Decode(raw.data.AsString());
+    if(!head.Ok||head.M.Generation!=generation||head.M.Root!=root||!BoundedIndex(head.M)){return Reject("invalid indexed manifest");}
+    const text=ExactDocument(store,head.M);if(text==""){return Reject("invalid indexed document");}
+    const parsed=Project.Decode(text);if(!parsed.Ok||parsed.Value.Clips.Len()>128){return Reject("invalid indexed clips");}
+    const rows=ClipRows(text.AsBytes(),parsed.Value);
+    if(rows.Len()!=parsed.Value.Clips.Len()){return Reject("invalid clip rows");}
+    const total=rows.Len() as int64;if(offset>total){return Reject("indexed clip offset beyond end");}
+    const end=Math.Imin(offset+limit,total);const items=Json.Array();
+    for i in (offset as int32)..(end as int32){
+        const row=rows[i];const item=Json.Object();
+        Json.Set(item,"ordinal",Json.FromI64(row.Ordinal));Json.Set(item,"name",Json.FromString(row.Name));
+        Json.Set(item,"tokenSha256",Json.FromString(row.Token));Json.Push(items,item);
+    }
+    if(!SameHead(store,generation,root)){return Reject("indexed head changed during clip inspection");}
+    const result=Info(head.M);Json.Set(result,"schema",Json.FromString("openspine-indexed-clip-page/v1"));
+    Json.Set(result,"sourceSha256",Json.FromString(Crypto.Sha256(text)));
+    Json.Set(result,"offset",Json.FromI64(offset));Json.Set(result,"total",Json.FromI64(total));
+    if(end<total){Json.Set(result,"nextOffset",Json.FromI64(end));}else{Json.Set(result,"nextOffset",Json.Null());}
+    Json.Set(result,"rows",items);Json.Set(result,"pagesRead",Json.FromI64(store.Loads));return Success(result);
+}
+pub fn InspectClipPageArgs(dir:string,generation:string,root:string,offset:string,limit:string)->Report{
+    return InspectClipPage(dir,Manifest.ParseNat(generation),root,Manifest.ParseNat(offset),Manifest.ParseNat(limit));
+}
+// One explicit setup bone row plus one clip row, both existing at the
+// selected root. The generic Batch planner remains the semantic editor,
+// while exact piece-table materialization rejects any third row change.
+pub fn ReviewBoneClip(dir:string,generation:int64,root:string,boneGuid:string,boneToken:string,clipOrdinal:int64,clipToken:string,
+    requestPath:string,apply:bool,expected:string)->Report{
+    if(!Directory(dir)||generation<1||!Manifest.ValidHex64(root)||!Project.CanonicalGuid(boneGuid)||
+        !Manifest.ValidHex64(boneToken)||clipOrdinal<0||clipOrdinal>=128||!Manifest.ValidHex64(clipToken)||
+        (apply&&!Manifest.ValidHex64(expected))){return Reject("invalid mixed row identity");}
+    const store=Store.BindBoundedPages(dir,262144,16384);
+    if(!SameHead(store,generation,root)){return Reject("stale or invalid indexed head");}
+    const raw=FileSystem.read_byte_buf_limited(Store.GenPath(store,generation,root),524288);
+    if(!raw.ok||!BoundedManifest(raw.data)){return Reject("indexed manifest exceeds review bounds or is unreadable");}
+    const head=Manifest.Decode(raw.data.AsString());
+    if(!head.Ok||head.M.Generation!=generation||head.M.Root!=root||!BoundedIndex(head.M)){return Reject("invalid indexed manifest");}
+    const boneAt=Manifest.FindId(head.M,boneGuid);if(boneAt<0||head.M.Ids[boneAt].TokenSha!=boneToken){return Reject("stale or missing bone row");}
+    const source=ExactDocument(store,head.M);if(source==""){return Reject("invalid indexed document");}
+    const old=Project.Decode(source);if(!old.Ok||old.Value.Clips.Len()>128){return Reject("invalid indexed clips");}
+    const clips=ClipRows(source.AsBytes(),old.Value);
+    if(clips.Len()!=old.Value.Clips.Len()||clipOrdinal>=clips.Len()||clips[clipOrdinal as int32].Token!=clipToken){return Reject("stale or missing clip row");}
+    const clip=clips[clipOrdinal as int32];
+    const req=Batch.ReadRequest(requestPath);if(!req.Ok){return Reject(req.Error);}
+    const batch=Batch.Plan(source,req.Text);if(!batch.Ok){return Reject(batch.Error);}
+    const candidate=Project.Decode(batch.ModelText);if(!candidate.Ok){return Reject("invalid canonical batch document");}
+    const bytes=batch.ModelText.AsBytes();const rows=Rows(bytes,candidate.Value);const nextClips=ClipRows(bytes,candidate.Value);
+    if(rows.Len()!=head.M.Ids.Len()||candidate.Value.Clips.Len()!=old.Value.Clips.Len()||nextClips.Len()!=clips.Len()){return Reject("mixed batch changes row identities");}
+    const rowAt=FindRow(rows,boneGuid);if(rowAt<0){return Reject("mixed batch removes selected bone");}
+    const row=rows[rowAt];const nextClip=nextClips[clipOrdinal as int32];
+    if(row.TokenSha==boneToken||nextClip.Token==clipToken||row.Offset<0||row.Length<1||row.Length>256||
+        row.Offset>bytes.Len()||row.Length>bytes.Len()-row.Offset){return Reject("selected bone and clip rows must both change");}
+    const boneBytes=bytes.Slice(row.Offset as int32,(row.Offset+row.Length) as int32);
+    if(!BoneRow(boneBytes)){return Reject("invalid selected bone row");}
+    const clipText=bytes.Slice(nextClip.Offset as int32,(nextClip.Offset+nextClip.Length) as int32).AsString();
+    const draft=Store.PlanBoneClipReplacements(store,head.M,Store.ReplaceRequest(boneGuid,boneToken,boneBytes.AsString()),
+        clip.Offset,clip.Length,clipToken,clipText,batch.ModelText);
+    if(!draft.Ok){return Reject("invalid mixed candidate: "+draft.Code);}
+    if(!BoundedIndex(draft.M)||!BoundedManifest(Manifest.Encode(draft.M).AsBytes())){return Reject("mixed candidate manifest exceeds review bounds");}
+    for i in 0..rows.Len(){
+        const r=rows[i];const at=Manifest.FindId(draft.M,r.Id);
+        if(at<0){return Reject("candidate row identity mismatch");}
+        const e=draft.M.Ids[at];if(e.Offset!=r.Offset||e.Length!=r.Length||e.TokenSha!=r.TokenSha){return Reject("candidate row extent mismatch");}
+    }
+    const digest=Crypto.Sha256("openspine-indexed-bone-clip-batch/1\n"+ToString(generation)+"\n"+root+"\n"+
+        batch.PlanSha256+"\n"+draft.M.Root+"\n"+boneGuid+"\t"+boneToken+"\t"+row.TokenSha+"\n"+
+        ToString(clipOrdinal)+"\t"+clipToken+"\t"+nextClip.Token+"\n");
+    if(!SameHead(store,generation,root)){return Reject("indexed head changed during mixed review");}
+    const result=Info(head.M);Json.Set(result,"schema",Json.FromString("openspine-indexed-bone-clip-batch/1"));
+    Json.Set(result,"batch",Batch.Report(batch));Json.Set(result,"boneGuid",Json.FromString(boneGuid));
+    Json.Set(result,"oldBoneTokenSha256",Json.FromString(boneToken));Json.Set(result,"newBoneTokenSha256",Json.FromString(row.TokenSha));
+    Json.Set(result,"clipOrdinal",Json.FromI64(clipOrdinal));Json.Set(result,"oldClipTokenSha256",Json.FromString(clipToken));
+    Json.Set(result,"newClipTokenSha256",Json.FromString(nextClip.Token));Json.Set(result,"planSha256",Json.FromString(digest));
+    Json.Set(result,"resultRootSha256",Json.FromString(draft.M.Root));Json.Set(result,"proposedFragments",Json.FromI64(draft.Pages.Len()));
+    Json.Set(result,"applied",Json.FromBool(apply));
+    if(apply){
+        if(expected!=digest){return Reject("mixed plan SHA-256 mismatch");}
+        // Existing externally serialized writer contract only.
+        const published=store.Publish(draft,generation,root);if(!published.Ok){return Reject(published.Code);}
+        Json.Set(result,"published",Info(published.M));Json.Set(result,"newPages",Json.FromI64(published.Pages));
+    }
+    return Success(result);
+}
+pub fn ReviewBoneClipArgs(dir:string,generation:string,root:string,boneGuid:string,boneToken:string,clipOrdinal:string,clipToken:string,
+    requestPath:string,apply:bool,expected:string)->Report{
+    return ReviewBoneClip(dir,Manifest.ParseNat(generation),root,boneGuid,boneToken,Manifest.ParseNat(clipOrdinal),clipToken,requestPath,apply,expected);
+}

@@ -298,3 +298,14 @@ plus independently identified target PNG SHA. Review first; apply with the
 outer plan digest to a new sibling SPX only. Never guess the replacement,
 overwrite source artwork or treat atlas-backed references as admitted.
 See docs/AgentBatch.md#reviewed-missing-asset-relink.
+
+### Exact mixed indexed transaction
+
+For one existing setup bone and one clip row, inspect the bone GUID page
+and `inspect-index-clip-page` using the same current generation/root.
+Use the explicit plan/apply-indexed-bone-clip-batch commands with both
+exact token digests and generation-local clip ordinal. Require actual
+changes to both selected rows, exact nonselected bytes and the outer
+plan digest. Review writes nothing; serialize all writers externally.
+The clip ordinal is not a persistent GUID. See
+docs/AgentBatch.md#mixed-bone-and-clip-row-transaction.

@@ -573,3 +573,53 @@ filesystem snapshot or descriptor-relative security sandbox. Stock
 macOS ARM64 Wang 1.1.0 strict CLI ownership and the three new selected
 MissingAssetRelink tests passed VM and native (6/6). No actual user
 art migration, visible editor or other target acceptance is claimed.
+
+## Mixed bone and clip row transaction
+
+This explicit indexed-store pilot edits exactly two existing rows in
+one immutable publication: a setup bone identified by its persistent
+GUID and exact token SHA, and a clip identified by the selected
+generation's ordinal and exact token SHA. Clips do not acquire a
+persistent GUID or a new storage/manifest format. Their ordinal has
+meaning only under the reviewed generation and root. The separate clip
+inventory reads and revalidates the whole bounded canonical indexed
+document (not partial clip pages from an index); it returns clip
+name/ordinal/token SHA, total and nextOffset (null at end).
+
+```sh
+openspine inspect-index-page Rig.spxstore "$GENERATION" "$ROOT" 0 16
+openspine inspect-index-clip-page Rig.spxstore "$GENERATION" "$ROOT" 0 16
+openspine plan-indexed-bone-clip-batch Rig.spxstore "$GENERATION" "$ROOT" "$BONE_GUID" "$BONE_TOKEN" "$CLIP_ORDINAL" "$CLIP_TOKEN" Edit.json
+openspine apply-indexed-bone-clip-batch Rig.spxstore "$GENERATION" "$ROOT" "$BONE_GUID" "$BONE_TOKEN" "$CLIP_ORDINAL" "$CLIP_TOKEN" Edit.json "$PLAN_SHA"
+```
+
+Use an ordinary reviewed `openspine-agent-batch/v1` request with its
+exact expected source SHA (returned by clip inventory). For example,
+a `rename-bone-guid` operation combined with `set-clip` renaming an
+existing clip while retaining its keys and duration. Review must
+actually change both selected rows, preserve all other bytes including
+any key/mesh/slot/other clip records, and retain all persistent bone
+identities. A stale root/token, invalid ordinal, third-row edit,
+unchanged selection or plan digest mismatch refuses before publication.
+Both old and candidate document must remain canonical and at most
+1 MiB; existing manifest/row/page bounds apply. The mixed plan schema
+is `openspine-indexed-bone-clip-batch/1` with both old/new token digests,
+nested batch, result root and outer plan digest.
+
+The same piece-table builder verifies the complete candidate bytes,
+reuses unchanged segments and publishes exactly one generation.
+Review writes nothing. Apply requires the exact outer plan digest,
+and writers must remain **externally serialized** (not concurrent CAS,
+crash durability or automatic rollback). The original SPX, old
+generation and old immutable manifest are retained; a refused
+prepublication request leaves HEAD and journal unchanged. Existing
+store staged orphan policy is unchanged. This is an explicit CLI
+pilot, not an arbitrary mixed-entity or general large-document API.
+
+Actual stock Wang 1.1.0 macOS ARM64 strict CLI ownership passed, three
+new mixed-generation tests passed in both Source/VM and native
+modes, and the one affected previous same-page multi-row control passed
+in both modes (8/8). Tiny same/cross-page documents, exact old generation
+and export, stable other bone IDs/pages, selected change and stale or
+third-row refusal were observed. No full old suite, other-target,
+physical GUI or installer qualification is claimed.

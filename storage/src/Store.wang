@@ -533,6 +533,10 @@ pub fn PlanRowReplacements(store:Store,base:Mf.Manifest,requests:[EditRequest],e
         var index=0;while(index<rows.Len()&&rows[index].Entry.Offset<e.Offset){index+=1;}
         rows.Insert(index,row);seen.Set(req.Id,true);
     }
+    return BuildIndexedRowDraft(store,base,rows,expectedText);
+}
+fn BuildIndexedRowDraft(store:Store,base:Mf.Manifest,rows:[RowReplacement],expectedText:string)->Draft{
+    const chunk=base.Chunks[0];const expectedBytes=expectedText.AsBytes();
     var segs:[Mf.Segment]=[];var pages:[PageData]=[];var cursor:int64=0;var delta:int64=0;
     for i in 0..rows.Len(){
         const row=rows[i];const e=row.Entry;
@@ -563,6 +567,46 @@ pub fn PlanRowReplacements(store:Store,base:Mf.Manifest,requests:[EditRequest],e
     var next=CopyManifest(base);next.Generation=base.Generation+1;next.Parent=base.Root.AsBytes().AsString();
     next.Chunks[0]=nextChunk;next.Ids=ids;next.Root="";next=Mf.Seal(next);
     return DraftFromManifest(next,pages);
+}
+
+ // The old row-GUID API and this explicit mixed pilot share only the
+ // already-reviewed piece-table construction. The extra clip identity
+ // is transient, checked against the exact generation and never stored
+ // in the bone GUID index or manifest schema.
+pub fn PlanBoneClipReplacements(store:Store,base:Mf.Manifest,bone:EditRequest,clipOffset:int64,clipLength:int64,
+    clipToken:string,clipReplacement:string,expectedText:string)->Draft{
+    if(base.Generation<1||!Mf.ValidHex64(base.Root)||base.PageSize!=16384||base.Chunks.Len()!=1||
+        base.Chunks[0].Id!="doc"||base.Chunks[0].Kind!="spx"||base.Assets.Len()!=0||
+        base.Ids.Len()<1||base.Ids.Len()>256||!Mf.CheckedAdd(base.Generation,1)){return FailDraft("invalid_mixed_row_scope");}
+    const chunk=base.Chunks[0];const expectedBytes=expectedText.AsBytes();
+    if(chunk.Length<1||chunk.Length>1048576||expectedBytes.Len()<1||expectedBytes.Len()>1048576){return FailDraft("indexed_document_limit");}
+    const clipBytes=clipReplacement.AsBytes();const boneBytes=bone.Replacement.AsBytes();
+    if(clipOffset<1||clipLength<1||clipLength>256||clipLength>=chunk.Length||
+        clipOffset>=chunk.Length-clipLength||clipBytes.Len()<1||clipBytes.Len()>256||
+        !clipReplacement.StartsWith("clip\t")||clipReplacement.Contains("\n")||!Mf.ValidHex64(clipToken)||
+        bone.Kind!="replace"||boneBytes.Len()<1||boneBytes.Len()>256||
+        !bone.Replacement.StartsWith("bone\t")||bone.Replacement.Contains("\n")){return FailDraft("invalid_mixed_row");}
+    for i in 0..base.Ids.Len(){
+        const e=base.Ids[i];if(e.ChunkId!="doc"||!Project.CanonicalGuid(e.Id)||!Mf.ValidHex64(e.TokenSha)||
+            e.Offset<0||e.Length<1||e.Length>256||e.Length>chunk.Length||e.Offset>chunk.Length-e.Length){return FailDraft("invalid_indexed_row");}
+        // Canonical SPX clips follow the setup bone rows; never admit any
+        // partial intersection with indexed records.
+        if(e.Offset+e.Length>clipOffset){return FailDraft("invalid_clip_position");}
+        for j in 0..i{const other=base.Ids[j];if(e.Id==other.Id||(e.Offset<other.Offset+other.Length&&other.Offset<e.Offset+e.Length)){return FailDraft("overlapping_indexed_rows");}}
+    }
+    const at=Mf.FindId(base,bone.Id);if(at<0){return FailDraft("unknown_bone");}const e=base.Ids[at];
+    if(bone.ExpectedTokenSha!=e.TokenSha||(bone.ChunkId!=""&&bone.ChunkId!=e.ChunkId)){return FailDraft("stale_row_token");}
+    const oldBone=ReadChunkRange(store,[],chunk,e.Offset,e.Length);const oldClip=ReadChunkRange(store,[],chunk,clipOffset,clipLength);
+    const left=ReadChunkRange(store,[],chunk,clipOffset-1,1);const right=ReadChunkRange(store,[],chunk,clipOffset+clipLength,1);
+    if(!oldBone.Ok||!oldBone.Data.AsString().StartsWith("bone\t")||ShaBytes(oldBone.Data)!=e.TokenSha||oldBone.Data==boneBytes||
+        !oldClip.Ok||!oldClip.Data.AsString().StartsWith("clip\t")||oldClip.Data.AsString().Contains("\n")||
+        ShaBytes(oldClip.Data)!=clipToken||oldClip.Data==clipBytes||!left.Ok||left.Data!=b"\n"||!right.Ok||right.Data!=b"\n"){
+        return FailDraft("stale_or_unchanged_mixed_row");
+    }
+    const clipEntry=new Mf.IdEntry{Id:"",ChunkId:"doc",Offset:clipOffset,Length:clipLength,TokenSha:clipToken};
+    const boneRow=new RowReplacement{Entry:Mf.CloneIdEntry(e),Text:bone.Replacement.AsBytes().AsString(),Sha:ShaBytes(boneBytes)};
+    const clipRow=new RowReplacement{Entry:clipEntry,Text:clipReplacement.AsBytes().AsString(),Sha:ShaBytes(clipBytes)};
+    return BuildIndexedRowDraft(store,base,[boneRow,clipRow],expectedText);
 }
 
 fn DraftFromManifest(m:Mf.Manifest,pages:[PageData])->Draft{

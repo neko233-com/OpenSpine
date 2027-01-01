@@ -86,6 +86,15 @@ Stock Wang 1.1.0 macOS CLI ownership passed (198 modules, 6023 functions,
 801 structs); three new MissingAssetRelink tests passed VM and native
 (6/6). This is not a filesystem transaction or an automatic repair of
 arbitrary assets. See [the reviewed relink workflow](docs/AgentBatch.md#reviewed-missing-asset-relink).
+The indexed pilot now also reviews one existing setup bone row and one
+clip row together, bound to the generation/root and their exact token
+digests. Clip inspection is bounded canonical document read, not a new
+persistent clip GUID or storage schema. One immutable piece-table
+publication preserves the old generation and all nonselected bytes;
+external single-writer ownership remains required. Stock Mac Wang 1.1.0
+CLI ownership passed (198 modules, 6030 functions, 802 structs), all
+three new mixed tests and one affected existing multi-row control passed
+VM and native (8/8). See [mixed transaction scope](docs/AgentBatch.md#mixed-bone-and-clip-row-transaction).
 The larger storage, scalable manifest/index paging and general
 multi-entity transactions remain open. See the [scoped inventory receipt](docs/TypedProjectStorage.md#bounded-bone-inventory-pagination)
 and [multi-row receipt](docs/TypedProjectStorage.md#one-generation-indexed-multi-row-transaction).
