@@ -1,0 +1,58 @@
+import FileSystem;
+import "../runtime/src/Project.wang" as P;
+import "../src/Edit.wang" as Edit;
+import "../src/RigInventory.wang" as Rig;
+import "../src/Mcp.wang" as Mcp;
+fn Good(r:Edit.EditResult)->P.Model{Assert(r.Ok);return r.Value;}
+fn Request(path:string,sha:string,kind:string,offset:int64,limit:int64)->string{
+    const a=Json.Object();Json.Set(a,"path",Json.FromString(path));Json.Set(a,"sourceSha256",Json.FromString(sha));Json.Set(a,"kind",Json.FromString(kind));
+    Json.Set(a,"offset",Json.FromI64(offset));Json.Set(a,"limit",Json.FromI64(limit));
+    const p=Json.Object();Json.Set(p,"name",Json.FromString("openspine_inspect_rig_page"));Json.Set(p,"arguments",a);
+    const r=Json.Object();Json.Set(r,"jsonrpc",Json.FromString("2.0"));Json.Set(r,"id",Json.FromI64(7));Json.Set(r,"method",Json.FromString("tools/call"));Json.Set(r,"params",p);return Json.Stringify(r);
+}
+fn Text(req:string)->string{
+    const r=Json.Get(Json.Parse(Mcp.Dispatch(req)),"result");AssertEq(Json.Type(Json.Get(r,"isError")),"bool");Assert(!Json.AsBool(Json.Get(r,"isError")));
+    return Json.AsString(Json.Get(Json.Get(Json.Get(r,"content"),"[0]"),"text"));
+}
+fn Refused(req:string)->bool{
+    const parsed=Json.Parse(Mcp.Dispatch(req));const r=Json.Get(parsed,"result");
+    return Json.Type(Json.Get(parsed,"error"))=="object"||(Json.Type(r)=="object"&&Json.Type(Json.Get(r,"isError"))=="bool"&&Json.AsBool(Json.Get(r,"isError")));
+}
+fn Clean(dir:string){FileSystem.grant("delete");FileSystem.remove_all(dir);FileSystem.revoke("delete");}
+@Test
+fn ExactSavedRigSelectorsAndAuthoredClipCounts(){
+    var m=P.NewSample();m=Good(Edit.SetBoneScale(m,0,-2.0,1.5));m=Good(Edit.SetBoneShear(m,0,10.0,0.0));
+    m=Good(Edit.SetScaleKey(m,0,0,0,0.5,1.25,false,true));
+    m=Good(Edit.SetEventDefinition(m,"Hit",17,0.0,""));m=Good(Edit.SetEventKey(m,"First",0,0.25,"Hit",0,0,0.0,""));
+    m=Good(Edit.SetEventKey(m,"Second",0,0.25,"Hit",0,0,0.0,""));
+    m=Good(Edit.AddClip(m,"Other",2.0));m=Good(Edit.SetKey(m,1,1,0.0,0.0,0.0,0.0));
+    const dir=FileSystem.temp_dir("rig-page");const path=dir+"/Rig.spx";const wire=P.Encode(m);AssertEq(P.Save(m,path),"");const sha=Crypto.Sha256(wire);
+    const first=Rig.Page(path,sha,"bone",0,2);Assert(first.Ok);const page=Json.Parse(first.Text);const rows=Json.Get(page,"rows");
+    AssertEq(Json.AsI64(Json.Get(page,"total")),3);AssertEq(Json.AsI64(Json.Get(page,"nextOffset")),2);
+    const root=Json.Get(rows,"[0]");const child=Json.Get(rows,"[1]");const setup=Json.Get(root,"setup");
+    AssertEq(Json.AsString(Json.Get(root,"id")),"bone:0");AssertEq(Json.AsString(Json.Get(root,"guid")),"");
+    AssertEq(Json.Type(Json.Get(root,"parentId")),"null");AssertEq(Json.AsI64(Json.Get(root,"parentIndex")),-1);
+    AssertEq(Json.AsString(Json.Get(child,"name")),"Wing");AssertEq(Json.AsString(Json.Get(child,"parentId")),"bone:0");
+    AssertEq(Json.AsString(Json.Get(setup,"lengthHex")),P.FloatHex(80.0));AssertEq(Json.AsString(Json.Get(setup,"scaleXHex")),P.FloatHex(-2.0));
+    AssertEq(Json.AsString(Json.Get(setup,"shearXHex")),P.FloatHex(10.0));Assert(Json.AsBool(Json.Get(setup,"scaleAuthored"))&&Json.AsBool(Json.Get(setup,"shearAuthored")));
+    const guid=Good(Edit.EnableBoneGuids(m));const guidWire=P.Encode(guid);const guidPath=dir+"/Guid.spx";AssertEq(P.Save(guid,guidPath),"");const guidSha=Crypto.Sha256(guidWire);
+    const tail=Rig.Page(guidPath,guidSha,"bone",2,2);Assert(tail.Ok);const t=Json.Parse(tail.Text);const feather=Json.Get(Json.Get(t,"rows"),"[0]");
+    AssertEq(Json.Type(Json.Get(t,"nextOffset")),"null");AssertEq(Json.AsString(Json.Get(feather,"id")),P.BoneSemanticId(guid,2));AssertEq(Json.AsString(Json.Get(feather,"guid")),P.BoneGuid(guid,2));AssertEq(Json.AsString(Json.Get(feather,"parentId")),P.BoneSemanticId(guid,1));
+    AssertEq(Text(Request(guidPath,guidSha,"bone",2,2)),tail.Text);
+    const clips=Rig.Page(path,sha,"clip",0,2);Assert(clips.Ok);const cp=Json.Parse(clips.Text);const cr=Json.Get(cp,"rows");
+    const flap=Json.Get(cr,"[0]");const other=Json.Get(cr,"[1]");const counts=Json.Get(flap,"authoredMarkerCounts");
+    AssertEq(Json.AsString(Json.Get(flap,"name")),"Flap");AssertEq(Json.AsI64(Json.Get(flap,"authoredMarkerTotal")),6);
+    AssertEq(Json.AsI64(Json.Get(counts,"bone")),3);AssertEq(Json.AsI64(Json.Get(counts,"event")),2);AssertEq(Json.AsI64(Json.Get(counts,"scale")),1);AssertEq(Json.AsI64(Json.Get(counts,"ik")),0);
+    AssertEq(Json.AsString(Json.Get(other,"name")),"Other");AssertEq(Json.AsString(Json.Get(other,"durationHex")),P.FloatHex(2.0));AssertEq(Json.AsI64(Json.Get(other,"authoredMarkerTotal")),1);
+    AssertEq(Text(Request(path,sha,"clip",0,2)),clips.Text);AssertEq(Sys.FsReadByteBuf(path).AsString(),wire);AssertEq(Sys.FsReadByteBuf(guidPath).AsString(),guidWire);Clean(dir);
+}
+@Test
+fn RigPageStaleBoundsAndRedirectKeepSource(){
+    const m=P.NewSample();const dir=FileSystem.temp_dir("rig-page-red");const path=dir+"/Rig.spx";const wire=P.Encode(m);AssertEq(P.Save(m,path),"");const sha=Crypto.Sha256(wire);
+    const end=Rig.Page(path,sha,"clip",1,1);Assert(end.Ok);AssertEq(Json.Len(Json.Get(Json.Parse(end.Text),"rows")),0);
+    Assert(!Rig.Page(path,Crypto.Sha256("stale"),"bone",0,1).Ok);Assert(!Rig.Page(path,sha,"unknown",0,1).Ok);Assert(!Rig.Page(path,sha,"bone",4,1).Ok);Assert(!Rig.Page(path,sha,"bone",0,65).Ok);
+    const link=FileSystem.symlink_result("Rig.spx",dir+"/Alias.spx");Assert(Json.AsBool(Json.Get(link,"ok")));Assert(!Rig.Page(dir+"/Alias.spx",sha,"bone",0,1).Ok);
+    const req=Request(path,sha,"bone",0,1);
+    for bad in [req.Replace(r#""offset":0"#,r#""offset":0.0"#),req.Replace(r#""offset":0"#,r#""offset":0,"offset":0"#),req.Replace(r#""arguments":{"#,r#""arguments":{"apply":true,"#)]{Assert(bad!=req);Assert(Refused(bad));}
+    Assert(Refused(Request(path,Crypto.Sha256("stale"),"clip",0,1)));AssertEq(Sys.FsReadByteBuf(path).AsString(),wire);Clean(dir);
+}

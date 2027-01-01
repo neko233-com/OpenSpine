@@ -1,0 +1,82 @@
+// Bounded exact saved rig selector discovery. No pose, index or writes.
+import FileSystem;
+import Utf8;
+import "./HotConfig.wang" as Config;
+import "./Edit.wang" as Edit;
+import "../runtime/src/Project.wang" as P;
+import "../storage/src/Manifest.wang" as Manifest;
+pub class Report{Ok:bool;Error:string;Text:string;}
+fn Fail(error:string)->Report{return new Report{Ok:false,Error:error,Text:""};}
+fn Canonical(raw:string)->string{
+    const path=Config.Resolve("",raw);if(path==""){return "";}
+    var root=FileSystem.root().Replace("\\","/");if(!root.EndsWith("/")){root+="/";}
+    if(raw!=path&&raw!=root+path){return "";}return path;
+}
+fn Read(path:string)->bytes{
+    if(!Config.ParentsPresent(path)||Config.FileState(path)!=1){return b"";}
+    const r=FileSystem.read_byte_buf_limited_large(path,1048576);
+    if(!r.ok||r.data.Len()==0||!Config.ParentsPresent(path)||Config.FileState(path)!=1){return b"";}
+    return r.data;
+}
+fn Number(row:json,key:string,v:float64){
+    Json.Set(row,key,Json.FromF64(v));Json.Set(row,key+"Hex",Json.FromString(P.FloatHex(v)));
+}
+fn BoneRow(m:P.Model,index:int32)->json{
+    const bone=m.Bones[index];const row=Json.Object();
+    Json.Set(row,"index",Json.FromI64(index));Json.Set(row,"id",Json.FromString(P.BoneSemanticId(m,index)));
+    Json.Set(row,"guid",Json.FromString(P.BoneGuid(m,index)));Json.Set(row,"name",Json.FromString(bone.Name));
+    Json.Set(row,"parentIndex",Json.FromI64(bone.Parent));
+    if(bone.Parent<0){Json.Set(row,"parentId",Json.Null());Json.Set(row,"parentName",Json.Null());}
+    else{Json.Set(row,"parentId",Json.FromString(P.BoneSemanticId(m,bone.Parent)));Json.Set(row,"parentName",Json.FromString(m.Bones[bone.Parent].Name));}
+    const setup=Json.Object();Number(setup,"x",bone.X);Number(setup,"y",bone.Y);Number(setup,"rotation",bone.Rotation);Number(setup,"length",bone.Length);
+    Number(setup,"scaleX",P.SetupScale(m,index,0));Number(setup,"scaleY",P.SetupScale(m,index,1));
+    Number(setup,"shearX",P.SetupShear(m,index,0));Number(setup,"shearY",P.SetupShear(m,index,1));
+    Json.Set(setup,"scaleAuthored",Json.FromBool(P.ScaleIndex(m,index)>=0));Json.Set(setup,"shearAuthored",Json.FromBool(P.ShearIndex(m,index)>=0));
+    Json.Set(row,"setup",setup);return row;
+}
+fn ClipRow(m:P.Model,index:int32,counts:Map<int32,int32>)->json{
+    const clip=m.Clips[index];const row=Json.Object();Json.Set(row,"index",Json.FromI64(index));Json.Set(row,"name",Json.FromString(clip.Name));
+    Number(row,"duration",clip.Duration);
+    const keys=Json.Object();const names=["event","draw","attachment","skin","tint","scale","shear","deform","ik","bone"];
+    var total:int32=0;
+    for k in 0..10{
+        var n:int32=0;
+        if(k==9){n=clip.Keys.Len();}else{const tag=index*10+k;if(counts.Has(tag)){n=counts.Get(tag);}}
+        Json.Set(keys,names[k],Json.FromI64(n));total+=n;
+    }
+    Json.Set(row,"authoredMarkerCounts",keys);Json.Set(row,"authoredMarkerTotal",Json.FromI64(total));return row;
+}
+pub fn Page(path:string,expected:string,kind:string,offset:int64,limit:int64)->Report{
+    const src=Canonical(path);
+    if(src==""||Config.Normalize(src)!=src||src.AsBytes().Len()>4096||!Manifest.ValidHex64(expected)||
+       (kind!="bone"&&kind!="clip")||offset<0||offset>256||limit<1||limit>64){return Fail("invalid rig page identity or bounds");}
+    const raw=Read(src);if(raw.Len()==0||Utf8.first_error(raw)>=0){return Fail("invalid bounded saved SPX");}
+    const wire=raw.AsString();if(Crypto.Sha256(wire)!=expected){return Fail("stale saved SPX digest");}
+    const decoded=P.Decode(wire);if(!decoded.Ok||P.Encode(decoded.Value)!=wire){return Fail("expected canonical SPX");}
+    const m=decoded.Value;var total=m.Bones.Len();if(kind=="clip"){total=m.Clips.Len();}
+    if(total<0||total>256||offset>total as int64){return Fail("rig page offset or extent");}
+    const counts:Map<int32,int32> = Map.New();
+    if(kind=="clip"){
+        var scan:int32=0;for i in 0..m.Clips.Len(){const n=m.Clips[i].Keys.Len();if(n>16384-scan){return Fail("rig marker scan budget exceeded");}scan+=n;}
+        for k in 0..9{const n=Edit.TrackKeyCount(m,k);if(n<0||n>16384-scan){return Fail("rig marker scan budget exceeded");}scan+=n;}
+        for k in 0..9{
+            for i in 0..Edit.TrackKeyCount(m,k){
+                const key=Edit.TrackKeyAt(m,k,i);if(!key.Ok||key.Clip<0||key.Clip>=m.Clips.Len()){return Fail("invalid authored marker");}
+                const tag=key.Clip*10+k;var n:int32=0;if(counts.Has(tag)){n=counts.Get(tag);}counts.Set(tag,n+1);
+            }
+        }
+    }
+    const rows=Json.Array();
+    for i in 0..total{
+        if((i as int64)<offset||(i as int64)>=offset+limit){continue;}
+        if(kind=="bone"){Json.Push(rows,BoneRow(m,i));}else{Json.Push(rows,ClipRow(m,i,counts));}
+    }
+    if(Read(src)!=raw){return Fail("saved SPX changed during rig page review");}
+    const result=Json.Object();Json.Set(result,"schema",Json.FromString("openspine-rig-page/v1"));Json.Set(result,"sourceSha256",Json.FromString(expected));
+    Json.Set(result,"kind",Json.FromString(kind));Json.Set(result,"offset",Json.FromI64(offset));Json.Set(result,"total",Json.FromI64(total));Json.Set(result,"rows",rows);
+    if(offset+limit<total as int64){Json.Set(result,"nextOffset",Json.FromI64(offset+limit));}else{Json.Set(result,"nextOffset",Json.Null());}
+    return new Report{Ok:true,Error:"",Text:Json.Stringify(result)};
+}
+pub fn PageArgs(path:string,expected:string,kind:string,offset:string,limit:string)->Report{
+    return Page(path,expected,kind,Manifest.ParseNat(offset),Manifest.ParseNat(limit));
+}

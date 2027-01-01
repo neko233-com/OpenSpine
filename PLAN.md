@@ -225,6 +225,14 @@ and separate real native Main local stdio reversed-selection receipt
 matched direct review, refusing duplicate/stale/extra apply while the
 fixture remained unchanged. See
 [deletion review](docs/AgentBatch.md#read-only-exact-timeline-deletion-review).
+Ordinary saved SPX now has exact-SHA read-only bone/clip selector
+pagination through CLI/MCP, including existing parent/semantic IDs, raw
+local setup/duration bits and all ten authored marker counts, without
+creating an index or evaluating a pose. Stock Mac Wang 1.1.0 strict
+ownership passed (207 modules, 6131 functions, 820 structs), selected
+Source 2/2 and a separate real native Main local stdio bone/clip page
+matched direct receipts with stale/extra refusal and unchanged fixture.
+See [rig inventory](docs/AgentBatch.md#bounded-saved-rig-bone-and-clip-inventory).
 The larger storage, scalable manifest/index paging and general
 multi-entity transactions remain open. See the [scoped inventory receipt](docs/TypedProjectStorage.md#bounded-bone-inventory-pagination)
 and [multi-row receipt](docs/TypedProjectStorage.md#one-generation-indexed-multi-row-transaction).

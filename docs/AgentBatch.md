@@ -1288,3 +1288,46 @@ stale source SHA and extra apply field refused; source and fixture
 directory entries stayed unchanged. The owned binary and fixture were
 removed. No native unit harness rerun, listener/network, visible editor,
 installer or other-platform claim.
+
+
+## Bounded saved rig bone and clip inventory
+
+`inspect-rig-page INPUT.spx SOURCE_SHA256 bone|clip OFFSET LIMIT` and
+`openspine_inspect_rig_page` return exact read-only selector pages directly
+from a saved SPX, without creating an indexed store. The MCP shape is
+exactly `path`, `sourceSha256`, `kind`, `offset`, `limit`. The reader
+requires a regular nonredirected canonical source inside the working
+root, ≤1 MiB, and the exact SHA. Existing source model order is preserved,
+with 1–64 rows per page, total and next offset or null at end.
+
+Bone rows include original ordinal, name, existing semantic ID/GUID
+(empty GUID for the index-based profile), parent ordinal and identity
+(null parent ID/name for a root). Local setup X/Y/rotation/length and
+effective setup scale/shear are returned as numeric values and exact
+float64 bits; separate flags distinguish explicitly authored scale/shear
+from defaults. Clip rows include original ordinal, name, duration and
+exact bits, and counts for each of the existing ten authored marker
+kinds plus total. Clip count review bounds the whole underlying marker
+scan to 16,384 rows. This counts authored keys, not sampled or evaluated
+poses. The original bytes are reread before return. The exact source SHA
+anchors the selector identity; no persistent-index, concurrent snapshot,
+new permission, source edit or global discovery is claimed.
+
+Actual official Wang 1.1.0 macOS ARM64 `CWANG=0` strict ownership passed
+(207 modules, 6131 functions, 820 structs); two selected Source VM cases
+passed (2/2). Canonical index-based and GUID-based bone snapshots checked
+exact parent identity, local affine setup bits/presence, end/continuation
+and authored clip counts including same-time events, scale keys and an
+independent other clip, along with direct/MCP parity. Stale digest,
+invalid kind/offset/limit, malformed/duplicate/extra fields and redirected
+source refused with original bytes unchanged.
+
+A separate real native stock CLI `src/Main.wang --mode server --no-plugins`
+build passed (5,484,656 bytes; SHA-256
+`7d6cce05951722c963147c3b947587bae0790364e58a196643f873e3bc166ccc`).
+One owned tiny three-bone GUID fixture and one saved clip returned exact
+direct and local stdio MCP hierarchy/clip-count receipts, stale digest and
+extra apply field refused, source and fixture directory entries unchanged.
+Owned fixture and binary cleanup completed. No native unit harness rerun,
+pose evaluation, index creation, listener/network, editor, installer or
+other-platform claim.
