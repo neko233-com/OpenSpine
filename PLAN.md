@@ -172,6 +172,15 @@ The root CLI's historical short preview is unchanged. No implicit file
 publication, transparent scene, full editor timeline integration,
 old media rerun or other-target qualification is claimed.
 
+The same optional Media profile now has an explicit bounded APNG file
+export CLI with parsed request schema, exact saved SPX and resource
+identities, and atomic new-only sibling publication. Stock strict
+ownership (87 modules, 2059 functions, 343 structs) passed; real Source
+and native commands each produced identical 691-byte APNG and refused
+five stale/invalid/conflicting requests, preserving exact source,
+request, asset and lock. See the [explicit file export gate](tools/typed-preview/profiles/Media/README.md#explicit-apng-file-export-entry).
+This is a separate optional profile entry, not root GUI/export integration.
+
 ## Current native editor candidate
 
 The unified Apple ARM64 EditorMain was built once from exact source

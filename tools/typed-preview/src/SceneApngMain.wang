@@ -1,0 +1,111 @@
+// Explicit optional Media-profile APNG file entry. The product's root
+// CLI/media preview, source format, runtime and existing codec stay unchanged.
+import FileSystem;
+import Utf8;
+import OperatingSystem;
+import "SceneExport.wang" as Scene;
+import "MediaExport.wang" as Media;
+import "EditorAssets.wang" as Assets;
+fn Safe(path:string)->bool{
+    const raw=path.AsBytes();if(raw.Len()<1||raw.Len()>4096){return false;}
+    for i in 0..raw.Len(){if(raw[i]<32||raw[i]==127||raw[i]==92||raw[i]==58){return false;}}
+    const p=FileSystem.virtual_path(path);return p.ok&&p.value==path;
+}
+fn Folder(path:string)->string{
+    const raw=path.AsBytes();var at:int32=-1;
+    for i in 0..raw.Len(){if(raw[i]==47){at=i;}}
+    if(at<1){return "";}return raw.Slice(0,at).AsString();
+}
+// Observe the chosen relative directory chain and exact leaf type. These
+// checks cannot guarantee a concurrent filesystem snapshot.
+fn Ordinary(path:string,newLeaf:bool)->bool{
+    if(!Safe(path)){return false;}const parts=path.Split("/");var at="";
+    for i in 0..parts.Len(){
+        if(i>0){at+="/";}at+=parts[i];const observed=Sys.FsStat(at,false);
+        if(!Json.AsBool(Json.Get(observed,"ok"))){
+            return i==parts.Len()-1&&newLeaf&&Json.AsString(Json.Get(observed,"kind"))=="NotFound";
+        }
+        if(Json.AsBool(Json.Get(observed,"value.is_symlink"))){return false;}
+        if(i==parts.Len()-1){return !newLeaf&&Json.AsBool(Json.Get(observed,"value.is_file"));}
+        if(!Json.AsBool(Json.Get(observed,"value.is_dir"))){return false;}
+    }return false;
+}
+fn Hex(text:string,n:int32)->bool{
+    const b=text.AsBytes();if(b.Len()!=n){return false;}
+    for i in 0..b.Len(){if(!((b[i]>=48&&b[i]<=57)||(b[i]>=97&&b[i]<=102))){return false;}}return true;
+}
+fn String(value:json,key:string)->string{
+    const field=Json.Get(value,key);if(Json.Type(field)!="string"){return "";}return Json.AsString(field);
+}
+fn Integer(value:json,key:string)->int64{return Json.AsI64(Json.Get(value,key));}
+fn Num(value:json,key:string)->float64{return Json.AsF64(Json.Get(value,key));}
+fn Fail(code:string){Io.Println("Scene APNG refused: "+code);OperatingSystem.exit(1);}
+fn main(){
+    const args=OperatingSystem.args();
+    if(args.Len()!=3){Fail("expected SOURCE.spx REQUEST.json NEW_OUTPUT.apng");return;}
+    const path=args.Get(0);const requestPath=args.Get(1);const output=args.Get(2);
+    const root=Folder(path);
+    if(root==""||!path.EndsWith(".spx")||!requestPath.EndsWith(".json")||!output.EndsWith(".apng")||
+        Folder(output)!=root||!Ordinary(path,false)||!Ordinary(requestPath,false)||!Ordinary(output,true)){
+        Fail("expected safe relative source/request and absent sibling APNG");return;
+    }
+    const request=FileSystem.read_byte_buf_limited(requestPath,65536);
+    const source=FileSystem.read_byte_buf_limited(path,1048576);
+    if(!source.ok||!request.ok||Utf8.first_error(source.data)>=0||Utf8.first_error(request.data)>=0){Fail("bounded UTF-8 input");return;}
+    const q=Json.Parse(request.data.AsString());
+    if(Json.Type(q)!="object"||Json.Len(q)!=18||String(q,"schema")!="openspine-scene-apng-request/v1"||
+       !Hex(String(q,"sourceSha256"),64)||String(q,"clip")==""||Json.Type(Json.Get(q,"skin"))!="string"){
+        Fail("request identity/schema");return;
+    }
+    for key in ["width","height","matte","sampler","geometryBudget","fpsNumerator","fpsDenominator","first","count","loop"]{
+        if(Json.Type(Json.Get(q,key))!="int"){Fail("integer request field");return;}
+    }
+    for key in ["originX","originY","scale"]{
+        const kind=Json.Type(Json.Get(q,key));if(kind!="int"&&kind!="float"){Fail("numeric request field");return;}
+    }
+    const expected=String(q,"sourceSha256");
+    if(Crypto.Sha256Hex(Crypto.HexEncode(source.data))!=expected){Fail("stale source digest");return;}
+    const width= Integer(q,"width");const height=Integer(q,"height");const matte=Integer(q,"matte");
+    const sampler=Integer(q,"sampler");const geometry=Integer(q,"geometryBudget");
+    const num=Integer(q,"fpsNumerator");const den=Integer(q,"fpsDenominator");
+    const first=Integer(q,"first");const count=Integer(q,"count");const loop=Integer(q,"loop");
+    if(width<1||height<1||width>1024||height>1024||matte<0||matte>16777215||sampler<0||sampler>1||
+       geometry<1||geometry>4096||num<1||num>65535||den<1||den>65535||first<0||first>1000000||
+       count<1||count>256||count>1000001-first||loop<0||loop>4294967295||count>8388608/(width*height*4)){
+        Fail("request budget");return;
+    }
+    const images=Json.Get(q,"resources");if(Json.Type(images)!="array"||Json.Len(images)>4){Fail("resource pin count");return;}
+    var pins:[Assets.ExpectedImage]=[];
+    for i in 0..Json.Len(images){
+        const row=Json.Get(images,"["+ToString(i)+"]");
+        const guid=String(row,"guid");const relative=String(row,"path");const sha=String(row,"encodedSha256");
+        if(Json.Type(row)!="object"||Json.Len(row)!=3||!Hex(guid,32)||!Hex(sha,64)||!Safe(relative)||
+            relative.AsBytes().Len()>256||!relative.EndsWith(".png")||!Ordinary(root+"/"+relative,false)){
+            Fail("resource pin identity/path");return;
+        }
+        pins.Push(new Assets.ExpectedImage{Guid:guid,Path:relative,EncodedSha:sha});
+    }
+    const cursor=Scene.Open(source.data.AsString(),expected,root,pins,String(q,"clip"),String(q,"skin"),
+        width as int32,height as int32,Num(q,"originX"),Num(q,"originY"),Num(q,"scale"),
+        "OpaqueMatte",matte,sampler as int32,geometry as int32,1,num as int32,den as int32,first,count);
+    if(!cursor.Ready()){Fail("scene:"+cursor.Error());return;}
+    const media=Media.EncodeApngSequence(cursor,width as int32,height as int32,first,count as int32,num as int32,den as int32,
+        loop,256,8388608,8388608,100000000);
+    const closed=cursor.Close();
+    if(!media.Ok||!closed){Fail("encode:"+media.Code);return;}
+    // The validated resource bytes are already owned by the cursor. Recheck
+    // the saved request/source and the chosen paths before one new-only write.
+    if(!Ordinary(path,false)||!Ordinary(requestPath,false)||!Ordinary(output,true)){Fail("path changed before publication");return;}
+    const again=FileSystem.read_byte_buf_limited(path,1048576);const rq=FileSystem.read_byte_buf_limited(requestPath,65536);
+    if(!again.ok||!rq.ok||again.data!=source.data||rq.data!=request.data){Fail("input changed before publication");return;}
+    const sha=Crypto.Sha256Hex(Crypto.HexEncode(media.Data));
+    const saved=Sys.FsWriteByteBufNewAtomic(output,media.Data);
+    if(!Json.AsBool(Json.Get(saved,"ok"))){Fail("new APNG publication:"+Json.AsString(Json.Get(saved,"kind")));return;}
+    const receipt=Json.Object();Json.Set(receipt,"schema",Json.FromString("openspine-scene-apng-export/v1"));
+    Json.Set(receipt,"sourceSha256",Json.FromString(expected));Json.Set(receipt,"requestSha256",Json.FromString(Crypto.Sha256Hex(Crypto.HexEncode(request.data))));
+    Json.Set(receipt,"outputSha256",Json.FromString(sha));Json.Set(receipt,"bytes",Json.FromI64(media.Data.Len()));
+    Json.Set(receipt,"width",Json.FromI64(width));Json.Set(receipt,"height",Json.FromI64(height));
+    Json.Set(receipt,"first",Json.FromI64(first));Json.Set(receipt,"count",Json.FromI64(count));Json.Set(receipt,"loop",Json.FromI64(loop));
+    Json.Set(receipt,"fpsNumerator",Json.FromI64(num));Json.Set(receipt,"fpsDenominator",Json.FromI64(den));
+    Io.Println(Json.Stringify(receipt));
+}

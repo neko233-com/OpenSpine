@@ -66,6 +66,72 @@ No historical JPEG/WebP/MOV probe rerun, external codec, root CLI
 integration, file publication, GUI or other target claim.
 
 
+### Explicit APNG file export entry
+
+The optional `SceneApngMain.wang` entry uses the same exact Media profile,
+not the root OpenSpine CLI. In an owned installed profile copy, select
+`src/SceneApngMain.wang` as the manifest entry instead of its probe,
+copy the same scene/model/asset/media sources, and build with
+`CWANG=0 wang build . --target native --no-plugins -o Out`. Run from the
+chosen project-relative working root:
+
+```sh
+./Out/openspine-typed-preview fixture/Scene.spx fixture/Request.json fixture/Clip.apng
+```
+
+The source must be a canonical safe relative SPX under an explicit
+relative folder; request is a bounded safe relative JSON file, and the
+output must be a new sibling .apng. No source or asset bytes are written.
+The parsed JSON request has exactly these fields (illustrative original
+synthetic scene, replace identities for a different saved project):
+
+```json
+{
+  "schema": "openspine-scene-apng-request/v1",
+  "sourceSha256": "a4af3d64659df50a33f6f2f222a257a67ba1df85b06986280567551171664b71",
+  "clip": "Move", "skin": "",
+  "width": 7, "height": 5, "originX": 1, "originY": 4, "scale": 1,
+  "matte": 2113632, "sampler": 0, "geometryBudget": 32,
+  "fpsNumerator": 30000, "fpsDenominator": 1001,
+  "first": 0, "count": 3, "loop": 2,
+  "resources": [{
+    "guid": "1234567890abcdef1234567890abcdef",
+    "path": "Art/Scene.png",
+    "encodedSha256": "ef72435971adf56b2cac9758121b47df84552741825b1a51c529fabd90fa0fb7"
+  }]
+}
+```
+
+The command caps source at 1 MiB, request at 64 KiB, resources at four
+exact GUID/path/hash pins, each viewport dimension at 1024, requested
+frames at 256 and logical RGBA/frame sequence and output at 8 MiB.
+It uses the existing bounded raster and image writer, not an external
+codec. Rate, range and geometry are explicit, with alpha255 opaque
+matte; no automatic target selection, transparent scene or discovery.
+The request is checked as a parsed JSON object, not a separate duplicate
+key wire scanner. Observed directory/leaf symlinks are refused and
+the exact saved request/source bytes rechecked before atomic new-only
+publication; the caller must serialize filesystem edits. This is not
+a concurrent filesystem snapshot or an OS security sandbox.
+The success receipt `openspine-scene-apng-export/v1` includes source,
+request and output digests, extent, dimensions, first/count/rate/loop.
+The output is new-only: a conflict refuses rather than replacing it.
+
+Actual separate stock Mac ARM64 Source and native CLI qualification:
+strict 87 modules, 2059 functions, 343 structs. Both independently
+published exactly the established 691-byte three-frame APNG and identical
+receipt (same output SHA above, request SHA
+`e12f4d3c6362fc890008d247345e01582874a00e7afe07c2db93bf4d66a87f78`).
+Each refused existing output, another output directory, stale source
+digest, stale resource digest and noninteger schema field. Source,
+request, asset and six-package lock remained byte-identical. Run
+`python3 tools/typed-preview/VerifySceneApngCli.py build/stock-mac/wang`
+from repository root with the exact previously installed dependencies
+(no acquisition). It stages only a tiny synthetic project and runs both
+real command modes, then removes its owned directory. No root CLI,
+physical GUI, other-target, broader media, installer or release claim.
+
+
 ## Exact source and reproducible gate
 
 Use the Wang 1.1.0 candidate from [the agent guide](../../../../docs/AgentGuide.md).
