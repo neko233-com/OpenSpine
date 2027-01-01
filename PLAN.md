@@ -305,6 +305,16 @@ CLI verified a virtual 1 TiB+4 chunk with only four actual page bytes, a
 No typed SPX cap/format change, MCP writer or complete export claim.
 Streaming publication and typed segmented authoring remain separate.
 
+The separate S2 Mac ARM64 cooperating reviewed opaque window publisher
+now streams selected bounded blocks to the existing new-only held-byte
+writer. Stock strict and selected Source 4/4 passed (two new, two
+affected S1); separate real native CLI verified 6/4097/8195-byte
+owned sibling outputs from virtual 1 TiB+4 logical metadata (four
+actual page bytes), exact SHA/receipt and nine refusals. Provider
+reports known stable visibility but durability unconfirmed; never
+replay an unknown commit. No source/store mutation or other platform,
+large physical output, broader typed format or new MCP writer.
+
 The larger storage, scalable manifest/index paging and general
 multi-entity transactions remain open. See the [scoped inventory receipt](docs/TypedProjectStorage.md#bounded-bone-inventory-pagination)
 and [multi-row receipt](docs/TypedProjectStorage.md#one-generation-indexed-multi-row-transaction).

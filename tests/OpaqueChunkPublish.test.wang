@@ -1,0 +1,70 @@
+import FileSystem;
+import "../src/HotConfig.wang" as Config;
+import "../src/IndexedProject.wang" as Index;
+import "../storage/src/Manifest.wang" as Mf;
+import "../storage/src/Store.wang" as Store;
+class Fixture{Dir:string;Folder:string;Root:string;Generation:int64;ChunkRoot:string;Tail:string;}
+fn Make()->Fixture{
+    // Stock Source tests have an isolated host environment. The process-local
+    // umask 077 creates only this unique fixture directory as owner-private.
+    const folder=FileSystem.temp_dir("opaque-publish-owned");const relative=Config.Resolve("",folder);
+    var root=FileSystem.root().Replace("\\","/");if(!root.EndsWith("/")){root+="/";}
+    Assert(relative.StartsWith(".wang-tmp/opaque-publish-owned-")&&relative.Split("/").Len()==2&&folder==root+relative);
+    Assert(Config.ParentsPresent(relative+"/Probe.bin")&&Config.FileState(relative+"/Probe.bin")==0);
+    const stat=Sys.FsStat(folder,false);
+    Assert(Json.AsBool(Json.Get(stat,"ok"))&&Json.AsBool(Json.Get(stat,"value.is_dir"))&&!Json.AsBool(Json.Get(stat,"value.is_symlink")));
+    Assert(Json.AsI64(Json.Get(stat,"value.permissions"))%512==448);
+    const dir=folder+"/Opaque.spxstore";Assert(!FileSystem.exists(dir));const store=Store.Open(dir,64);
+    const hole:int64=1099511627776;const tail=Crypto.Sha256("TAIL");
+    var segs:[Mf.Segment]=[];segs.Push(new Mf.Segment{Kind:1,Sha:"-",Start:0,Length:hole});segs.Push(new Mf.Segment{Kind:0,Sha:tail,Start:0,Length:4});
+    var blobs:[Store.PageData]=[];blobs.Push(new Store.PageData{Sha:tail,Data:b"TAIL"});
+    var draft=store.DraftBuilder(256);Assert(draft.PutChunkRaw("huge","data",hole+4,segs,blobs));const p=store.Publish(draft,0,"");Assert(p.Ok);
+    return new Fixture{Folder:folder,Dir:dir,Root:p.RootSha,Generation:p.Generation,ChunkRoot:Mf.ChunkRoot("data",hole+4,segs),Tail:tail};
+}
+fn Save(f:Fixture,offset:int64,length:int64,digest:string,path:string)->Index.Report{
+    return Index.PublishChunkWindow(f.Dir,f.Generation,f.Root,"huge",f.ChunkRoot,offset,length,digest,path,"macos-cooperating");
+}
+fn Check(f:Fixture,offset:int64,length:int64,digest:string,path:string)->bool{
+    const r=Save(f,offset,length,digest,path);if(!r.Ok){Io.Println(r.Error);}Assert(r.Ok);
+    const value=Json.Parse(r.Text);const receipt=Json.Get(value,"providerReceipt");const state=Json.Get(receipt,"value");
+    const read=FileSystem.read_byte_buf_limited(path,16384);Assert(read.ok);AssertEq(read.data.Len() as int64,length);
+    AssertEq(Crypto.Sha256Hex(Crypto.HexEncode(read.data)),digest);
+    Assert(Json.AsBool(Json.Get(value,"applied"))&&Json.AsString(Json.Get(value,"publicationState"))=="Committed");
+    AssertEq(Json.AsString(Json.Get(value,"submittedWindowSha256")),digest);
+    Assert(Json.AsBool(Json.Get(state,"committed"))&&Json.AsBool(Json.Get(state,"visibilityKnown"))&&Json.AsBool(Json.Get(state,"pathStable"))&&!Json.AsBool(Json.Get(state,"durable")));
+    AssertEq(Json.AsString(Json.Get(state,"acceptedBytes")),ToString(length));return true;
+}
+@Test
+fn OpaqueCooperatingPublicationStreamsOnlyExactReviewedOwnedWindows(){
+    const f=Make();const st=Store.Bind(f.Dir,0);const hp=Store.HeadPath(st);const mp=Store.GenPath(st,f.Generation,f.Root);
+    const jp=Store.JournalPath(st);const page=Store.PagePath(st,f.Tail);const head=Sys.FsReadByteBuf(hp);const manifest=Sys.FsReadByteBuf(mp);const journal=Sys.FsReadByteBuf(jp);
+    const hole:int64=1099511627776;
+    const a=f.Folder+"/Tail.bin";const b=f.Folder+"/Zeros.bin";const c=f.Folder+"/Mixed.bin";const refuse=f.Folder+"/Refuse.bin";
+    const digest="3f5c01e030274d521ed60170b7af550f646dc6113328ca33565dd03d8a5838cd";
+    Assert(!Save(f,hole-2,6,Crypto.Sha256("wrong"),refuse).Ok);Assert(!FileSystem.exists(refuse));
+    Assert(!Index.PublishChunkWindow(f.Dir,f.Generation+1,f.Root,"huge",f.ChunkRoot,hole-2,6,digest,refuse,"macos-cooperating").Ok);
+    Assert(!Index.PublishChunkWindow(f.Dir,f.Generation,f.Root,"huge",f.ChunkRoot,hole-2,6,digest,refuse,"linux-anonymous").Ok);
+    Assert(!Save(f,hole-2,6,digest,f.Dir+"/Inside.bin").Ok);Assert(!Save(f,hole-2,6,digest,f.Folder+"/./Alias.bin").Ok);
+    Assert(!Save(f,9223372036854775807,1,digest,refuse).Ok);Assert(!Save(f,0,16777217,digest,refuse).Ok);
+    Assert(Check(f,hole-2,6,digest,a));Assert(Check(f,0,4097,"b587fa297299ce9c602e58292b51379402bf7b1074f6b18679c2fb871c917ca8",b));
+    Assert(Check(f,hole-8191,8195,"99db2ff9536f8fa9977bbf8420b268f9bff2523c7c4f930d09171b55ed93a641",c));
+    Assert(!Save(f,hole-2,6,digest,a).Ok);const actual=Sys.FsReadByteBuf(a);AssertEq(actual.Len(),6);AssertEq(actual[0],0);AssertEq(actual[1],0);AssertEq(actual.Slice(2,6),b"TAIL");
+    const alias=f.Folder+"/Redirect.bin";Assert(Json.AsBool(Json.Get(FileSystem.symlink_result("Tail.bin",alias),"ok")));
+    Assert(!Save(f,hole-2,6,digest,alias).Ok);const again=Sys.FsReadByteBuf(a);AssertEq(again,actual);
+    Assert(!FileSystem.exists(refuse)&&!FileSystem.exists(f.Dir+"/Inside.bin")&&!FileSystem.exists(f.Folder+"/Alias.bin"));
+    AssertEq(Sys.FsReadByteBuf(hp),head);AssertEq(Sys.FsReadByteBuf(mp),manifest);AssertEq(Sys.FsReadByteBuf(jp),journal);AssertEq(Sys.FsReadByteBuf(page),b"TAIL");
+    FileSystem.grant("delete");FileSystem.remove_all(f.Folder);FileSystem.revoke("delete");
+}
+@Test
+fn OpaqueCooperatingCommitClassificationDoesNotReplayUnknown(){
+    const good=Json.Parse(r#"{"ok":true,"value":{"committed":true,"visibilityKnown":true,"pathStable":true,"durable":false,"acceptedBytes":"6","warning":"DurabilityUnconfirmed"}}"#);
+    AssertEq(Index.CooperatingCommitState(good,6),"Committed");AssertEq(Index.CooperatingCommitState(good,7),"CommittedUnconfirmed");
+    const unknown=Json.Parse(r#"{"ok":true,"value":{"committed":false,"visibilityKnown":false,"pathStable":false,"durable":false,"acceptedBytes":"6","warning":"PublicationUnknown"}}"#);
+    AssertEq(Index.CooperatingCommitState(unknown,6),"PublicationUnknown");
+    const unstable=Json.Parse(r#"{"ok":true,"value":{"committed":true,"visibilityKnown":true,"pathStable":false,"durable":false,"acceptedBytes":"6","warning":"PathAndDurabilityUnconfirmed"}}"#);
+    AssertEq(Index.CooperatingCommitState(unstable,6),"CommittedUnconfirmed");
+    const wrong=Json.Parse(r#"{"ok":true,"value":{"committed":true,"visibilityKnown":true,"pathStable":true,"durable":true,"acceptedBytes":"6","warning":"DurabilityUnconfirmed"}}"#);
+    AssertEq(Index.CooperatingCommitState(wrong,6),"CommittedUnconfirmed");
+    AssertEq(Index.CooperatingCommitState(Json.Parse(r#"{"ok":false,"kind":"AlreadyExists"}"#),6),"ProviderRefused");
+    AssertEq(Index.CooperatingCommitState(Json.Parse(r#"{"ok":true,"value":{"committed":"true"}}"#),6),"MalformedReceipt");
+}

@@ -1689,3 +1689,65 @@ without any page read. Four native refusal controls passed, every
 fixture entry remained unchanged, and owned scratch cleanup passed.
 No large actual file, general streaming publication, other platform,
 native unit harness, installation or release qualification.
+
+### Explicit cooperating opaque window publication (S2)
+
+`publish-opaque-chunk-window STORE GENERATION ROOT_SHA256 CHUNK_ID CHUNK_ROOT_SHA256 OFFSET LENGTH WINDOW_SHA256 NEW.bin macos-cooperating`
+is a separate CLI-only opt-in on the existing Mac ARM64 cooperating
+held-byte writer profile. Caller supplies the exact S1 reviewed window
+digest and an absent canonical .bin sibling in the same existing
+parent as the store. No implicit directory, root/capability expansion,
+MCP write route, store or source mutation, legacy exporter call,
+overwrite or fallback to a different writer. The existing provider
+enforces owner-private directories. This is not an anonymous descriptor
+only or hostile same-UID guarantee.
+
+The first bounded S1 review must match the caller's digest before
+opening any writer. A fresh second pass uses the same exact manifest
+SHA and identity/bounds, checks selected paths, then hashes and appends
+the same sequential data or zero blocks (at most 16 KiB/4 KiB).
+Each pass retains the existing page and manifest budgets; no full
+window allocation or unselected page read. The second digest must
+match the first; final metadata and destination checks occur before
+one consumptive commit. Live uncommitted handles are aborted on
+precommit failure. A rejected append consumes the writer, and an
+unconfirmed cleanup is reported without path-based deletion or retries.
+
+Success returns `openspine-opaque-chunk-window-publish/v1` with
+exact submitted window SHA, identity and counters, canonical output,
+profile, actual provider receipt and `applied:true`. Only a typed
+receipt establishing committed, visibilityKnown, pathStable and exact
+decimal acceptedBytes is accepted; this cooperating profile explicitly
+returns durable:false and DurabilityUnconfirmed. Unknown, unstable,
+malformed or otherwise unconfirmed commit is reported with the actual
+receipt, `applied:false` and nonzero exit, not a claim of absence or
+authorization for replay, overwrite or deletion. The checks are
+cooperative, not a concurrent source snapshot or crash durability
+guarantee. No Linux/Windows provider qualification or typed SPX limit
+change. S1's existing read-only receipt remains unchanged.
+
+Actual official Wang 1.1.0 Apple ARM64 `CWANG=0` strict ownership
+passed (209 modules, 6177 functions, 823 structs). Two new Source
+cases and both directly affected earlier S1 cases passed 4/4. The
+initial fixture-only attempt failed before any writer because stock
+Source test host environment is isolated; the corrected fixture uses
+its unique owner-private temporary directory under process-local
+umask 077, with exact canonical and permission checks.
+Production source was unchanged by the correction. Pure inert receipt
+controls include unknown and unstable commit, short acceptance,
+unexpected durability and malformed receipt, without actual uncertain
+publication or replay.
+
+A separate real stock Main CLI native build passed (5,600,240 bytes;
+SHA-256 `158ca9ab07761d0d2fd677a13496cd92d4b9bb3a2b53be09e7bdeb33aa5169c9`).
+A virtual 1 TiB+4 logical chunk contained just four physical page
+bytes. Three owned new siblings were independently reread:
+6 bytes (SHA-256 `3f5c01e030274d521ed60170b7af550f646dc6113328ca33565dd03d8a5838cd`),
+4097 zeros (SHA-256 `b587fa297299ce9c602e58292b51379402bf7b1074f6b18679c2fb871c917ca8`),
+and 8195 mixed bytes (SHA-256 `99db2ff9536f8fa9977bbf8420b268f9bff2523c7c4f930d09171b55ed93a641`).
+All three actual provider receipts confirmed known stable publication,
+exact accepted byte counts and durable:false. Nine native refusal
+controls, unchanged original store and preexisting fixture entries,
+no remaining named stage, and owned scratch cleanup passed.
+No user-file output, large physical output, native unit harness,
+other platform, installer, general streaming export or release claim.

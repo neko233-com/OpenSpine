@@ -1,6 +1,7 @@
 // Explicit bounded bridge between the SPX codec and immutable paged storage.
 // A batch may change one indexed bone row. No directory or asset enumeration.
 import FileSystem;
+import OperatingSystem;
 import Utf8;
 import "./Batch.wang" as Batch;
 import "./HotConfig.wang" as Config;
@@ -498,7 +499,18 @@ pub fn ReviewBoneClipArgs(dir:string,generation:string,root:string,boneGuid:stri
  // no materialization, SPX interpretation, output path or publication.
 fn WindowMax(a:int64,b:int64)->int64{if(a>b){return a;}return b;}
 fn WindowMin(a:int64,b:int64)->int64{if(a<b){return a;}return b;}
-fn HashChunkWindow(store:Store.Store,chunk:Manifest.Chunk,offset:int64,length:int64,hash:int64)->bool{
+// Result 0 accepted, -1 failure with any writer still live, -2 append
+// refusal already consumed the writer. Hash state always stays caller-owned.
+fn AppendChunkBlock(hash:int64,writer:int64,at:int64,block:bytes)->int32{
+    const next=at+block.Len() as int64;
+    if(Result.UnwrapOr(Crypto.Sha256Append(hash,at,block),-1 as int64)!=next){return -1;}
+    if(writer>0){
+        const posted=Result.UnwrapOr(FileSystem.append_byte_writer(writer,at,block),-1 as int64);
+        if(posted<0){return -2;}if(posted!=next){return -1;}
+    }
+    return 0;
+}
+fn HashChunkWindow(store:Store.Store,chunk:Manifest.Chunk,offset:int64,length:int64,hash:int64,writer:int64)->int32{
     const end=offset+length;var position:int64=0;var accepted:int64=0;const zero=Bytes.New(4096);
     for i in 0..chunk.Segments.Len(){
         const seg=chunk.Segments[i];const next=position+seg.Length;
@@ -508,24 +520,52 @@ fn HashChunkWindow(store:Store.Store,chunk:Manifest.Chunk,offset:int64,length:in
                 var remaining=last-first;
                 while(remaining>0){
                     const n=WindowMin(remaining,4096);const block=zero.Slice(0,n as int32);
-                    if(Result.UnwrapOr(Crypto.Sha256Append(hash,accepted,block),-1 as int64)!=accepted+n){return false;}
+                    const status=AppendChunkBlock(hash,writer,accepted,block);if(status!=0){return status;}
                     accepted+=n;remaining-=n;
                 }
             }else{
                 const page=store.LoadPage(seg.Sha);
-                if(!page.Ok||seg.Start as int64+seg.Length>page.Data.Len() as int64){return false;}
+                if(!page.Ok||seg.Start as int64+seg.Length>page.Data.Len() as int64){return -1;}
                 const start=seg.Start as int64+(first-position);const stop=start+(last-first);
                 const block=page.Data.Slice(start as int32,stop as int32);
                 const n=last-first;
-                if(Result.UnwrapOr(Crypto.Sha256Append(hash,accepted,block),-1 as int64)!=accepted+n){return false;}
+                const status=AppendChunkBlock(hash,writer,accepted,block);if(status!=0){return status;}
                 accepted+=n;
             }
         }
         position=next;
     }
-    return accepted==length;
+    if(accepted!=length){return -1;}return 0;
 }
-pub fn ReviewChunkWindow(dir:string,generation:int64,root:string,id:string,chunkRoot:string,offset:int64,length:int64)->Report{
+fn AbortChunkWriter(writer:int64,reason:string)->Report{
+    if(writer>0&&!Result.UnwrapOr(FileSystem.abort_byte_writer(writer),false)){
+        return Reject(reason+"; held writer cleanup unconfirmed; do not retry automatically");
+    }
+    return Reject(reason);
+}
+fn SafeChunkOutput(path:string)->bool{return Config.ParentsPresent(path)&&Config.FileState(path)==0;}
+// Pure provider outcome classifier, used for exact inert failure controls.
+pub fn CooperatingCommitState(receipt:json,length:int64)->string{
+    if(Json.Type(receipt)!="object"||Json.Type(Json.Get(receipt,"ok"))!="bool"){return "MalformedReceipt";}
+    if(!Json.AsBool(Json.Get(receipt,"ok"))){return "ProviderRefused";}
+    const v=Json.Get(receipt,"value");
+    if(Json.Type(v)!="object"||Json.Len(v)!=6||Json.Type(Json.Get(v,"committed"))!="bool"||
+        Json.Type(Json.Get(v,"visibilityKnown"))!="bool"||Json.Type(Json.Get(v,"pathStable"))!="bool"||
+        Json.Type(Json.Get(v,"durable"))!="bool"||Json.Type(Json.Get(v,"acceptedBytes"))!="string"||
+        Json.Type(Json.Get(v,"warning"))!="string"){return "MalformedReceipt";}
+    const accepted=Manifest.ParseNat(Json.AsString(Json.Get(v,"acceptedBytes")));
+    if(length<0||accepted<0||accepted>length){return "MalformedReceipt";}
+    const committed=Json.AsBool(Json.Get(v,"committed"));const known=Json.AsBool(Json.Get(v,"visibilityKnown"));
+    const stable=Json.AsBool(Json.Get(v,"pathStable"));const durable=Json.AsBool(Json.Get(v,"durable"));
+    const warning=Json.AsString(Json.Get(v,"warning"));
+    if(committed&&known&&stable&&!durable&&accepted==length&&warning=="DurabilityUnconfirmed"){return "Committed";}
+    if(committed){return "CommittedUnconfirmed";}
+    if(!known||!stable){return "PublicationUnknown";}return "PublicationUnconfirmed";
+}
+// Second pass uses the identical S1 scope and exact first-pass manifest pin.
+// Empty output is always read-only and never opens a writer.
+fn ReviewChunkWindowPass(dir:string,generation:int64,root:string,id:string,chunkRoot:string,offset:int64,length:int64,
+    output:string,expected:string,manifestPin:string)->Report{
     const canonical=CanonicalExportStore(dir);
     if(canonical==""||generation<1||!Manifest.ValidHex64(root)||!Manifest.ValidToken(id,128)||!Manifest.ValidHex64(chunkRoot)||
         offset<0||length<0||length>16777216||!Manifest.CheckedAdd(offset,length)){return Reject("invalid opaque chunk window identity or bounds");}
@@ -535,6 +575,8 @@ pub fn ReviewChunkWindow(dir:string,generation:int64,root:string,id:string,chunk
     if(!ExactExportFile(mp)){return Reject("invalid chunk manifest path");}
     const raw=FileSystem.read_byte_buf_limited(mp,524288);
     if(!raw.ok||!BoundedManifest(raw.data)||!ExactExportFile(mp)){return Reject("chunk manifest exceeds window review bounds or is unreadable");}
+    const manifestSha=Crypto.Sha256(raw.data.AsString());
+    if(output!=""&&manifestSha!=manifestPin){return Reject("chunk manifest differs from exact first review");}
     const head=Manifest.Decode(raw.data.AsString());
     if(!head.Ok||head.M.Generation!=generation||head.M.Root!=root||head.M.PageSize>16384){return Reject("invalid chunk manifest");}
     const found=Manifest.FindChunk(head.M,id);if(found<0){return Reject("unknown opaque chunk");}
@@ -557,23 +599,72 @@ pub fn ReviewChunkWindow(dir:string,generation:int64,root:string,id:string,chunk
     }
     const hash=Result.UnwrapOr(Crypto.Sha256Begin(length),0 as int64);
     if(hash<=0){return Reject("incremental SHA-256 unavailable");}
-    if(!HashChunkWindow(store,chunk,offset,length,hash)||store.Loads!=paths.Len() as int64){
-        Crypto.Sha256Abort(hash);return Reject("invalid chunk window bytes");
+    var writer:int64=0;
+    if(output!=""){
+        if(!SafeChunkOutput(output)||!ExactExportFile(hp)||!SameHead(store,generation,root)||!ExactExportFile(hp)){
+            Crypto.Sha256Abort(hash);return Reject("chunk head or destination changed before held writer");
+        }
+        writer=Result.UnwrapOr(FileSystem.open_cooperating_byte_writer(output,length),0 as int64);
+        if(writer<=0){Crypto.Sha256Abort(hash);return Reject("cooperating held writer refused; no fallback");}
+    }
+    const status=HashChunkWindow(store,chunk,offset,length,hash,writer);
+    if(status!=0||store.Loads!=paths.Len() as int64){
+        Crypto.Sha256Abort(hash);
+        if(status==-2){return Reject("held writer append refused and consumed; cleanup unconfirmed; do not retry automatically");}
+        return AbortChunkWriter(writer,"invalid chunk window bytes");
     }
     const digest=Result.UnwrapOr(Crypto.Sha256Finish(hash),"");
-    if(!Manifest.ValidHex64(digest)){return Reject("incremental SHA-256 finish failed");}
-    for i in 0..paths.Len(){if(!ExactExportFile(paths[i])){return Reject("chunk page path changed during review");}}
-    if(!ExactExportFile(mp)){return Reject("chunk manifest changed during review");}
+    if(!Manifest.ValidHex64(digest)){return AbortChunkWriter(writer,"incremental SHA-256 finish failed");}
+    if(output!=""&&digest!=expected){return AbortChunkWriter(writer,"chunk window differs from exact first review");}
+    for i in 0..paths.Len(){if(!ExactExportFile(paths[i])){return AbortChunkWriter(writer,"chunk page path changed during review");}}
+    if(!ExactExportFile(mp)){return AbortChunkWriter(writer,"chunk manifest changed during review");}
     const again=FileSystem.read_byte_buf_limited(mp,524288);
-    if(!again.ok||again.data!=raw.data||!ExactExportFile(mp)||!ExactExportFile(hp)||!SameHead(store,generation,root)||!ExactExportFile(hp)){return Reject("chunk generation changed during review");}
+    if(!again.ok||again.data!=raw.data||!ExactExportFile(mp)||!ExactExportFile(hp)||!SameHead(store,generation,root)||!ExactExportFile(hp)){return AbortChunkWriter(writer,"chunk generation changed during review");}
     const value=Json.Object();Json.Set(value,"schema",Json.FromString("openspine-opaque-chunk-window-review/v1"));
     Json.Set(value,"generation",Json.FromI64(generation));Json.Set(value,"rootSha256",Json.FromString(root));
-    Json.Set(value,"manifestSha256",Json.FromString(Crypto.Sha256(raw.data.AsString())));
+    Json.Set(value,"manifestSha256",Json.FromString(manifestSha));
     Json.Set(value,"chunkId",Json.FromString(id));Json.Set(value,"chunkRootSha256",Json.FromString(chunkRoot));
     Json.Set(value,"logicalBytes",Json.FromI64(chunk.Length));Json.Set(value,"offset",Json.FromI64(offset));Json.Set(value,"length",Json.FromI64(length));
     Json.Set(value,"windowSha256",Json.FromString(digest));Json.Set(value,"selectedSegments",Json.FromI64(selected));
     Json.Set(value,"distinctPages",Json.FromI64(paths.Len()));Json.Set(value,"pagesRead",Json.FromI64(store.Loads));
-    Json.Set(value,"peakCacheBytes",Json.FromI64(store.Peak));Json.Set(value,"applied",Json.FromBool(false));return Success(value);
+    Json.Set(value,"peakCacheBytes",Json.FromI64(store.Peak));Json.Set(value,"applied",Json.FromBool(false));
+    if(output==""){return Success(value);}
+    if(!SafeChunkOutput(output)){return AbortChunkWriter(writer,"chunk destination changed before commit");}
+    // Commit consumes the writer once. Preserve the actual outcome, including
+    // unknown or unstable publication; never retry or remove by path.
+    const committed=FileSystem.commit_byte_writer(writer);
+    const state=CooperatingCommitState(committed,length);
+    Json.Set(value,"schema",Json.FromString("openspine-opaque-chunk-window-publish/v1"));
+    Json.Set(value,"output",Json.FromString(output));Json.Set(value,"profile",Json.FromString("macos-cooperating"));
+    Json.Set(value,"submittedWindowSha256",Json.FromString(digest));Json.Set(value,"publicationState",Json.FromString(state));
+    Json.Set(value,"providerReceipt",committed);
+    if(state!="Committed"){return new Report{Ok:false,Error:"held writer commit not confirmed; inspect outcome; do not retry automatically",Text:Json.Stringify(value)};}
+    Json.Set(value,"applied",Json.FromBool(true));return Success(value);
+}
+pub fn ReviewChunkWindow(dir:string,generation:int64,root:string,id:string,chunkRoot:string,offset:int64,length:int64)->Report{
+    return ReviewChunkWindowPass(dir,generation,root,id,chunkRoot,offset,length,"","","");
+}
+fn CanonicalChunkOutput(raw:string)->string{
+    const output=Config.Resolve("",raw);if(output==""||!output.EndsWith(".bin")||output==".bin"||output.EndsWith("/.bin")){return "";}
+    var root=FileSystem.root().Replace("\\","/");if(!root.EndsWith("/")){root+="/";}
+    if(raw!=output&&raw!=root+output){return "";}return output;
+}
+pub fn PublishChunkWindow(dir:string,generation:int64,root:string,id:string,chunkRoot:string,offset:int64,length:int64,
+    expected:string,path:string,profile:string)->Report{
+    if(profile!="macos-cooperating"||OperatingSystem.platform()!="macos"){return Reject("unsupported opaque window publication profile");}
+    const canonical=CanonicalExportStore(dir);const output=CanonicalChunkOutput(path);
+    if(canonical==""||output==""||Config.Parent(canonical)!=Config.Parent(output)||!Manifest.ValidHex64(expected)||!SafeChunkOutput(output)){
+        return Reject("expected exact reviewed digest and new canonical sibling binary");
+    }
+    const reviewed=ReviewChunkWindow(canonical,generation,root,id,chunkRoot,offset,length);
+    if(!reviewed.Ok){return Reject(reviewed.Error);}
+    const receipt=Json.Parse(reviewed.Text);const manifestPin=Json.AsString(Json.Get(receipt,"manifestSha256"));
+    if(!Manifest.ValidHex64(manifestPin)||Json.AsString(Json.Get(receipt,"windowSha256"))!=expected){return Reject("reviewed window SHA-256 mismatch");}
+    return ReviewChunkWindowPass(canonical,generation,root,id,chunkRoot,offset,length,output,expected,manifestPin);
+}
+pub fn PublishChunkWindowArgs(dir:string,generation:string,root:string,id:string,chunkRoot:string,offset:string,length:string,
+    expected:string,path:string,profile:string)->Report{
+    return PublishChunkWindow(dir,Manifest.ParseNat(generation),root,id,chunkRoot,Manifest.ParseNat(offset),Manifest.ParseNat(length),expected,path,profile);
 }
 pub fn ReviewChunkWindowArgs(dir:string,generation:string,root:string,id:string,chunkRoot:string,offset:string,length:string)->Report{
     return ReviewChunkWindow(dir,Manifest.ParseNat(generation),root,id,chunkRoot,Manifest.ParseNat(offset),Manifest.ParseNat(length));
