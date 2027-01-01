@@ -891,3 +891,33 @@ original canonical bytes. Unrepresentable Float32 shift, incompatible
 topology/weights, existing target track, stale source, redirected
 request and existing output refused. No broad suite, physical editor,
 other platform or installer claim.
+
+## Explicit Spine 4.3 materialized mesh links
+
+`openspine import-spine-materialized-links INPUT.json SOURCE_SHA256 NEW.spx`
+opts into a narrow Spine 4.3.26 JSON profile. A linked mesh must declare
+its own safe relative image path, the concrete parent skin and `source`
+attachment name in the same slot, and `timelines:false`. Up to 16 links
+are accepted within 32 skins, 256 slots, 288 attachments and a 256 KiB
+source and expanded-document budget. Geometry is independently materialized
+from the concrete source mesh; separate child deform timelines authored in
+the input may be converted by the existing strict rich importer. Parent
+color is not inherited. Cross-slot links, legacy parent fields, missing or
+chained sources, cycles, unsupported linked fields, and inherited/implicit
+timelines refuse. This is not a live link or a general Spine importer change.
+
+The operation verifies the exact input SHA-256, bounded regular non-symlink
+source under the existing Wang filesystem root, and canonical SPX output
+(up to 1 MiB). It rechecks source bytes and only publishes a new sibling
+SPX. It does not read or copy image files and leaves the source unchanged;
+externally serialize concurrent filesystem edits.
+
+Actual official Wang 1.1.0 macOS ARM64 `CWANG=0` CLI ownership passed
+(203 modules, 6086 functions, 816 structs); two selected Source VM/native
+cases passed (4/4). The independent concrete weighted mesh oracle matched
+canonical output exactly; alternate skin imagery, identical ordered
+influences/UV/topology, and child-only deformation displacement were verified.
+Both supported mesh type spellings produced identical output. Stale source,
+legacy/unsupported/inherited/cyclic links, redirected input and existing
+output refused with original bytes unchanged. No broad suite, physical
+editor, other platform or installer claim.

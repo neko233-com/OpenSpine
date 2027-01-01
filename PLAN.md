@@ -132,6 +132,14 @@ checks sampled key and midpoint displacement against each own neutral.
 Stock Mac Wang 1.1.0 CLI ownership passed (202 modules, 6077 functions,
 813 structs), both new selected VM/native cases passed 4/4. See
 [deform transfer scope](docs/AgentBatch.md#transfer-an-existing-mesh-deform-track).
+The opt-in Spine 4.3.26 geometry materialization route now resolves
+explicit same-slot concrete mesh sources only with separate child imagery
+and `timelines:false`. Existing strict import is unchanged; nested,
+legacy, cross-slot and inherited links remain refused. Exact saved-source
+review publishes only a new sibling SPX. Stock Mac Wang 1.1.0 CLI
+ownership passed (203 modules, 6086 functions, 816 structs), both new
+selected VM/native cases passed 4/4. See
+[materialized mesh links](docs/AgentBatch.md#explicit-spine-43-materialized-mesh-links).
 The indexed pilot now also reviews one existing setup bone row and one
 clip row together, bound to the generation/root and their exact token
 digests. Clip inspection is bounded canonical document read, not a new

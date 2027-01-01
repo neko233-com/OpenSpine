@@ -1,0 +1,147 @@
+// Opt-in finite materialization of explicit Spine 4.3.26 JSON mesh links.
+// This is an independent token transformation, not a live linked-mesh
+// relation or an implementation of a vendor renderer.
+import FileSystem;
+import Utf8;
+import JsonWire;
+import "./JsonFields.wang" as F;
+import "./EditorImport.wang" as Rich;
+import "./HotConfig.wang" as Config;
+import "../runtime/src/Project.wang" as P;
+import "../storage/src/Manifest.wang" as Manifest;
+const CAP:int32=262144; // existing bounded rich Spine document converter
+pub class Result{Error:string;Text:string;Links:int32;}
+class Attachment{Skin:string;Slot:string;Name:string;Token:int32;}
+class Patch{Start:int32;End:int32;Wire:string;}
+fn Failure(error:string)->Result{return new Result{Error:error,Text:"",Links:0};}
+fn Text(scan:JsonWire.Scan,f:F.Fields,key:string)->string{return F.Text(scan,F.FieldAt(f,key));}
+fn ValidPath(path:string)->bool{
+    const b=path.AsBytes();if(b.Len()<1||b.Len()>512||Utf8.first_error(b)>=0){return false;}
+    for i in 0..b.Len(){if(b[i]<32||b[i]==127||b[i]==92||b[i]==58){return false;}}
+    const normalized=FileSystem.virtual_path(path);return normalized.ok&&normalized.value==path;
+}
+fn Find(rows:[Attachment],skin:string,slot:string,name:string)->int32{
+    for i in 0..rows.Len(){const r=rows[i];if(r.Skin==skin&&r.Slot==slot&&r.Name==name){return i;}}return -1;
+}
+// The parent is one concrete mesh; materialize only its geometry fields,
+// preserving each original value's raw JSON. Per-attachment visual settings
+// are independent, so parent color is not inherited by the child.
+fn Materialized(scan:JsonWire.Scan,parent:Attachment,pathToken:int32)->string{
+    const p=F.Object(scan,parent.Token,"type|path|uvs|triangles|vertices|hull|edges|width|height|color");
+    if(!p.Ok||Text(scan,p,"type")!="mesh"||!ValidPath(Text(scan,p,"path"))){return "";}
+    for name in ["uvs","triangles","vertices"]{
+        if(F.Kind(scan,F.FieldAt(p,name))!="array_start"){return "";}
+    }
+    var wire=r#"{"type":"mesh","path":"#+F.Raw(scan,pathToken);
+    for name in ["uvs","triangles","vertices","hull","edges","width","height"]{
+        const at=F.FieldAt(p,name);if(at>=0){
+            const value=F.RawSubtree(scan,at);
+            if(value==""||wire.AsBytes().Len()+value.AsBytes().Len()+name.AsBytes().Len()+5>CAP){return "";}
+            wire+=r#",""#+name+r#"":"#+value;
+        }
+    }
+    return wire+"}";
+}
+pub fn Plan(source:string,expected:string)->Result{
+    const raw=source.AsBytes();
+    if(raw.Len()<1||raw.Len()>CAP||Utf8.first_error(raw)>=0||!Manifest.ValidHex64(expected)||Crypto.Sha256(source)!=expected){
+        return Failure("invalid or stale bounded Spine JSON");
+    }
+    const scan=JsonWire.scan_window(raw,0,raw.Len(),CAP,32,65536);
+    if(!scan.ok){return Failure("invalid Spine JSON");}
+    const root=F.Object(scan,0,"*");if(!root.Ok){return Failure("invalid Spine document fields");}
+    const header=F.Object(scan,F.FieldAt(root,"skeleton"),"*");
+    if(!header.Ok||Text(scan,header,"spine")!="4.3.26"){return Failure("materialized mesh links require exact Spine 4.3.26 profile");}
+    const skinAt=F.FieldAt(root,"skins");const slotAt=F.FieldAt(root,"slots");
+    if(F.Kind(scan,skinAt)!="array_start"||F.Kind(scan,slotAt)!="array_start"){return Failure("expected slots and skins arrays");}
+    var slots:Map<string,bool> = Map.New();var i=slotAt+1;var slotCount:int32=0;
+    while(F.Kind(scan,i)!="array_end"){
+        const row=F.Object(scan,i,"*");const name=Text(scan,row,"name");
+        if(!row.Ok||name==""||slots.Has(name)||slotCount>=256){return Failure("invalid or duplicate source slot");}
+        slots.Set(name,true);slotCount+=1;i=F.Next(scan,i);
+        if(F.Kind(scan,i)=="comma"){i+=1;}else if(F.Kind(scan,i)!="array_end"){return Failure("invalid slot array");}
+    }
+    var rows:[Attachment]=[];var skinNames:Map<string,bool> = Map.New();var skinCount:int32=0;i=skinAt+1;
+    while(F.Kind(scan,i)!="array_end"){
+        const skin=F.Object(scan,i,"*");const name=Text(scan,skin,"name");
+        if(!skin.Ok||name==""||skinNames.Has(name)||skinCount>=32){return Failure("invalid or duplicate source skin");}
+        skinNames.Set(name,true);skinCount+=1;const at=F.FieldAt(skin,"attachments");
+        if(at>=0&&F.Kind(scan,at)!="null"){
+            const attachments=F.Object(scan,at,"*");if(!attachments.Ok){return Failure("invalid skin attachments");}
+            for j in 0..attachments.Value.Len(){
+                const slot=attachments.Value[j];if(!slots.Has(slot.Name)){return Failure("unknown skin slot");}
+                const entries=F.Object(scan,slot.Value,"*");if(!entries.Ok){return Failure("duplicate or invalid attachment identity");}
+                for k in 0..entries.Value.Len(){
+                    const e=entries.Value[k];if(rows.Len()>=288){return Failure("source attachment count limit");}
+                    rows.Push(new Attachment{Skin:name.AsBytes().AsString(),Slot:slot.Name.AsBytes().AsString(),Name:e.Name.AsBytes().AsString(),Token:e.Value});
+                }
+            }
+        }
+        i=F.Next(scan,i);if(F.Kind(scan,i)=="comma"){i+=1;}else if(F.Kind(scan,i)!="array_end"){return Failure("invalid skin array");}
+    }
+    var patches:[Patch]=[];var expanded=raw.Len();
+    for j in 0..rows.Len(){
+        const child=rows[j];const general=F.Object(scan,child.Token,"*");
+        if(!general.Ok){return Failure("invalid source attachment");}
+        const typ=Text(scan,general,"type");
+        if(F.FieldAt(general,"parent")>=0||F.FieldAt(general,"deform")>=0){return Failure("legacy linked mesh fields unsupported");}
+        if(typ!="linkedmesh"&&F.FieldAt(general,"source")<0&&F.FieldAt(general,"timelines")<0){continue;}
+        const fields=F.Object(scan,child.Token,"type|path|skin|source|timelines|slot");
+        const parentSkin=Text(scan,fields,"skin");const parentName=Text(scan,fields,"source");const pathToken=F.FieldAt(fields,"path");
+        if(!fields.Ok||(fields.Value.Len()!=5&&fields.Value.Len()!=6)||(typ!="mesh"&&typ!="linkedmesh")||
+           parentSkin==""||parentName==""||!ValidPath(F.Text(scan,pathToken))||F.Raw(scan,F.FieldAt(fields,"timelines"))!="false"){
+            return Failure("linked mesh requires explicit skin, source, path and disabled timelines");
+        }
+        const slotToken=F.FieldAt(fields,"slot");
+        if(slotToken>=0&&F.Text(scan,slotToken)!=child.Slot){return Failure("cross-slot linked mesh refused");}
+        const parent=Find(rows,parentSkin,child.Slot,parentName);
+        if(parent<0||parent==j){return Failure("missing or self-referential linked mesh source");}
+        if(patches.Len()>=16){return Failure("linked mesh count limit");}
+        const wire=Materialized(scan,rows[parent],pathToken);
+        if(wire==""){return Failure("linked source must be a concrete supported mesh (no chain)");}
+        const start=scan.tokens.Get(child.Token).start;const end=scan.tokens.Get(F.Next(scan,child.Token)-1).end;
+        if(start<0||end<=start||end>raw.Len()||(patches.Len()>0&&patches[patches.Len()-1].End>start)){
+            return Failure("invalid linked mesh token extent");
+        }
+        expanded+=wire.AsBytes().Len()-(end-start);
+        if(expanded>CAP){return Failure("materialized Spine document exceeds rich import budget");}
+        patches.Push(new Patch{Start:start,End:end,Wire:wire});
+    }
+    if(patches.Len()==0){return Failure("no explicitly supported linked mesh to materialize");}
+    var output="";var pos:int32=0;
+    for j in 0..patches.Len(){
+        const p=patches[j];output+=raw.Slice(pos,p.Start).AsString()+p.Wire;pos=p.End;
+    }
+    output+=raw.Slice(pos,raw.Len()).AsString();
+    if(output.AsBytes().Len()!=expanded||expanded>CAP){return Failure("materialized Spine document size mismatch");}
+    // Use the existing strict rich importer for all original and new
+    // geometry, skins and separate child timelines. Never make ordinary
+    // Spine JSON import accept or reinterpret a live link.
+    const imported=Rich.ConvertSpineDocument(output);
+    if(!imported.Ok){return Failure(imported.Error);}
+    const result=P.Encode(imported.Value);
+    if(result==""||result.AsBytes().Len()>1048576){return Failure("materialized SPX budget refused");}
+    const checked=P.Decode(result);if(!checked.Ok||P.Encode(checked.Value)!=result){return Failure("invalid canonical materialized SPX");}
+    return new Result{Error:"",Text:result,Links:patches.Len()};
+}
+fn Canonical(raw:string)->string{
+    const path=Config.Resolve("",raw);if(path==""){return "";}
+    var root=FileSystem.root().Replace("\\","/");if(!root.EndsWith("/")){root+="/";}
+    if(raw!=path&&raw!=root+path){return "";}return path;
+}
+fn Read(path:string)->bytes{
+    if(!Config.ParentsPresent(path)||Config.FileState(path)!=1){return b"";}
+    const r=FileSystem.read_byte_buf_limited_large(path,CAP);
+    if(!r.ok||r.data.Len()==0||!Config.ParentsPresent(path)||Config.FileState(path)!=1){return b"";}
+    return r.data;
+}
+pub fn Run(path:string,expected:string,output:string)->string{
+    const src=Canonical(path);const dst=Canonical(output);
+    if(src==""||dst==""||!src.EndsWith(".json")||Config.Normalize(dst)!=dst||
+       Config.Parent(src)!=Config.Parent(dst)||Config.FileState(dst)!=0){return "expected same-directory new SPX for linked mesh materialization";}
+    const raw=Read(src);if(raw.Len()==0||Utf8.first_error(raw)>=0){return "invalid source linked mesh JSON";}
+    const plan=Plan(raw.AsString(),expected);if(plan.Error!=""){return plan.Error;}
+    if(Read(src)!=raw){return "source linked mesh JSON changed during review";}
+    if(!Config.ParentsPresent(dst)||!Json.AsBool(Json.Get(Sys.FsWriteTextNewAtomic(dst,plan.Text),"ok"))){return "new materialized SPX publication refused";}
+    return "";
+}

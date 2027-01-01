@@ -1,0 +1,65 @@
+import FileSystem;
+import "../src/LinkedMeshImport.wang" as Links;
+import "../src/EditorImport.wang" as Rich;
+import "../runtime/src/Project.wang" as P;
+import "../runtime/src/Skinning.wang" as Skin;
+fn Parent()->string{return r#"{"type":"mesh","path":"Art/Base.png","uvs":[0,0,1,0,0,1],"triangles":[0,1,2],"vertices":[2,0,0,0,0.5,1,-4,0,0.5,2,0,4,0,0.5,1,0,0,0.5,2,0,0,3,0.5,1,-4,3,0.5],"hull":3,"width":4,"height":3}"#;}
+fn Link()->string{return r#"{"type":"linkedmesh","path":"Art/Alt.png","skin":"default","source":"Shape","timelines":false}"#;}
+fn Fixture()->string{
+    return r#"{"skeleton":{"spine":"4.3.26"},"bones":[{"name":"Root","length":4},{"name":"Tip","parent":"Root","x":4,"length":2}],"slots":[{"name":"Body","bone":"Root","attachment":"Shape"}],"skins":[{"name":"default","attachments":{"Body":{"Shape":"#+Parent()+
+        r#"}}},{"name":"Alternate","attachments":{"Body":{"Shape":"#+Link()+r#"}}}],"animations":{"Move":{"attachments":{"Alternate":{"Body":{"Shape":{"deform":[{"time":0},{"time":1,"vertices":[2,0,2,0]}]}}}}}}}"#;
+}
+fn Reject(text:string)->string{
+    const r=Links.Plan(text,Crypto.Sha256(text));Assert(r.Error!="");AssertEq(r.Text,"");AssertEq(r.Links,0);return r.Error;
+}
+@Test
+fn ExplicitLinkedMeshOwnGeometryAndIndependentChildDeform(){
+    const source=Fixture();Assert(!Rich.ConvertSpineDocument(source).Ok);
+    const r=Links.Plan(source,Crypto.Sha256(source));AssertEq(r.Error,"");AssertEq(r.Links,1);
+    const explicit=source.Replace(Link(),Parent().Replace("Art/Base.png","Art/Alt.png"));
+    const oracle=Rich.ConvertSpineDocument(explicit);Assert(oracle.Ok);AssertEq(r.Text,P.Encode(oracle.Value));
+    const alternate=source.Replace(r#""type":"linkedmesh""#,r#""type":"mesh""#);
+    const alt=Links.Plan(alternate,Crypto.Sha256(alternate));AssertEq(alt.Text,r.Text);
+    const decoded=P.Decode(r.Text);Assert(decoded.Ok);const m=decoded.Value;
+    AssertEq(m.Meshes.Len(),2);AssertEq(m.Skins.Len(),2);AssertEq(m.SkinVariants.Len(),2);
+    AssertEq(m.Meshes[0].AssetPath,"Art/Base.png");AssertEq(m.Meshes[1].AssetPath,"Art/Alt.png");
+    AssertEq(m.Meshes[0].Indices,m.Meshes[1].Indices);
+    for i in 0..3{
+        const a=m.Meshes[0].Vertices[i];const b=m.Meshes[1].Vertices[i];
+        AssertEq(a.U,b.U);AssertEq(a.V,b.V);AssertEq(a.Influences.Len(),2);AssertEq(b.Influences.Len(),2);
+        for j in 0..2{
+            AssertEq(a.Influences[j].BoneIndex,b.Influences[j].BoneIndex);AssertEq(a.Influences[j].WeightUnits,b.Influences[j].WeightUnits);
+            AssertEq(a.Influences[j].X,b.Influences[j].X);AssertEq(a.Influences[j].Y,b.Influences[j].Y);
+        }
+    }
+    const p=P.VisibleAttachmentOrderAtSkin(m,m.Skins[0].Id,0,1.0);const q=P.VisibleAttachmentOrderAtSkin(m,m.Skins[1].Id,0,1.0);
+    AssertEq(p.Len(),1);AssertEq(q.Len(),1);AssertEq(p[0].Id,m.Meshes[0].Id);AssertEq(q[0].Id,m.Meshes[1].Id);
+    Assert(!P.HasDeform(m,m.Meshes[0].Id));Assert(P.HasDeform(m,m.Meshes[1].Id));
+    const base=Skin.EvaluateMesh(m,0,0,1.0);const child=Skin.EvaluateMesh(m,1,0,1.0);Assert(base.Ok&&child.Ok);
+    Assert(Math.Abs(child.Points[0].X-base.Points[0].X-2.0)<0.000001);
+    Assert(Math.Abs(child.Points[1].X-base.Points[1].X)<0.000001);
+}
+@Test
+fn LinkedMeshProfileRefusalsAndNewOnlyPublication(){
+    const source=Fixture();const link=Link();
+    Assert(Reject(source.Replace(r#""timelines":false"#,r#""timelines":true"#)).Contains("disabled timelines"));
+    Assert(Reject(source.Replace(r#","timelines":false"#,"")).Contains("requires"));
+    Assert(Reject(source.Replace(r#""source":"Shape""#,r#""source":"Absent""#)).Contains("missing"));
+    Assert(Reject(source.Replace(r#""source":"Shape""#,r#""parent":"Shape""#)).Contains("legacy"));
+    Assert(Reject(source.Replace(r#""timelines":false"#,r#""slot":"Other","timelines":false"#)).Contains("cross-slot"));
+    Assert(Reject(source.Replace(r#""path":"Art/Alt.png""#,r#""path":"../Alt.png""#)).Contains("requires"));
+    Assert(Reject(source.Replace(r#""timelines":false"#,r#""timelines":false,"sequence":{"count":2}"#)).Contains("requires"));
+    const cycle=source.Replace(Parent(),link.Replace(r#""skin":"default""#,r#""skin":"Alternate""#));
+    Assert(Reject(cycle).Contains("concrete"));
+    Assert(Reject(source.Replace("4.3.26","4.2.0")).Contains("4.3.26"));
+    Assert(Links.Plan(source,Crypto.Sha256(source+" ")).Error.Contains("stale"));
+    const dir=FileSystem.temp_dir("materialized-links");const input=dir+"/Rig.json";const output=dir+"/Rig.spx";
+    Assert(Json.AsBool(Json.Get(Sys.FsWriteTextNewAtomic(input,source),"ok")));
+    AssertEq(Links.Run(input,Crypto.Sha256(source),output),"");const outputBytes=Sys.FsReadByteBuf(output);
+    AssertEq(outputBytes.AsString(),Links.Plan(source,Crypto.Sha256(source)).Text);
+    Assert(Links.Run(input,Crypto.Sha256(source),output)!="");
+    const alias=FileSystem.symlink_result("Rig.json",dir+"/Alias.json");Assert(Json.AsBool(Json.Get(alias,"ok")));
+    Assert(Links.Run(dir+"/Alias.json",Crypto.Sha256(source),dir+"/Rejected.spx")!="");Assert(!FileSystem.exists(dir+"/Rejected.spx"));
+    AssertEq(Sys.FsReadByteBuf(input).AsString(),source);AssertEq(Sys.FsReadByteBuf(output),outputBytes);
+    FileSystem.grant("delete");FileSystem.remove_all(dir);FileSystem.revoke("delete");
+}
