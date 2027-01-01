@@ -241,6 +241,15 @@ proposed canonical SHA, using existing in-memory delegates only with
 Main local stdio reversed-selection receipt matched direct preview
 with five refusal controls and unchanged source. See
 [retiming review](docs/AgentBatch.md#read-only-exact-selected-timeline-translation-review).
+An additional read-only exact saved SPX constraint page exposes typed
+authored IK, transform, path and physics rows through CLI and closed MCP,
+with exact digest, ≤1 MiB canonical read, per-kind/index identity and
+float bits, 32 rows per kind and 64 per page. No opaque timeline parsing,
+solve, sample, write or apply authority was added. Actual official Wang
+1.1.0 CWANG=0 strict and two selected Source tests passed; one separately
+built native Main CLI verified local stdio parity/refusal on a tiny
+saved IK fixture and unchanged files. No native test harness claim.
+
 The larger storage, scalable manifest/index paging and general
 multi-entity transactions remain open. See the [scoped inventory receipt](docs/TypedProjectStorage.md#bounded-bone-inventory-pagination)
 and [multi-row receipt](docs/TypedProjectStorage.md#one-generation-indexed-multi-row-transaction).

@@ -1,0 +1,115 @@
+// Bounded authored constraint inventory. No evaluation or opaque payload parsing.
+import FileSystem;
+import Utf8;
+import "./HotConfig.wang" as Config;
+import "../runtime/src/Project.wang" as P;
+import "../storage/src/Manifest.wang" as Manifest;
+pub class Report{Ok:bool;Error:string;Text:string;}
+fn Fail(error:string)->Report{return new Report{Ok:false,Error:error,Text:""};}
+fn Canonical(raw:string)->string{
+    const path=Config.Resolve("",raw);if(path==""){return "";}
+    var root=FileSystem.root().Replace("\\","/");if(!root.EndsWith("/")){root+="/";}
+    if(raw!=path&&raw!=root+path){return "";}return path;
+}
+fn Read(path:string)->bytes{
+    if(!Config.ParentsPresent(path)||Config.FileState(path)!=1){return b"";}
+    const r=FileSystem.read_byte_buf_limited_large(path,1048576);
+    if(!r.ok||r.data.Len()==0||!Config.ParentsPresent(path)||Config.FileState(path)!=1){return b"";}
+    return r.data;
+}
+fn Number(row:json,key:string,v:float64){
+    Json.Set(row,key,Json.FromF64(v));Json.Set(row,key+"Hex",Json.FromString(P.FloatHex(v)));
+}
+fn Bone(m:P.Model,index:int32)->json{
+    if(index<0){return Json.Null();}
+    const row=Json.Object();Json.Set(row,"index",Json.FromI64(index));Json.Set(row,"id",Json.FromString(P.BoneSemanticId(m,index)));return row;
+}
+fn Bones(m:P.Model,indices:[int32])->json{
+    const rows=Json.Array();for i in 0..indices.Len(){Json.Push(rows,Bone(m,indices[i]));}return rows;
+}
+fn Row(id:string,kind:string,index:int32)->json{
+    const row=Json.Object();Json.Set(row,"id",Json.FromString(id));Json.Set(row,"kind",Json.FromString(kind));Json.Set(row,"index",Json.FromI64(index));return row;
+}
+fn IkRow(m:P.Model,index:int32)->json{
+    const c=m.Ik[index];const row=Row(c.Id,"ik",index);Json.Set(row,"root",Bone(m,c.Root));Json.Set(row,"child",Bone(m,c.Child));
+    Json.Set(row,"targetBone",Bone(m,P.IkTargetBone(m,c.Id)));Json.Set(row,"bend",Json.FromI64(c.Bend));
+    Number(row,"targetX",c.TargetX);Number(row,"targetY",c.TargetY);Number(row,"setupMix",P.SetupIkValue(m,c.Id,2));Json.Set(row,"setupMixAuthored",Json.FromBool(P.IkMixIndex(m,c.Id)>=0));return row;
+}
+fn TransformRow(m:P.Model,index:int32)->json{
+    const c=m.TransformConstraints[index];const row=Row(c.Id,"transform",index);
+    Json.Set(row,"sourceBone",Bone(m,c.SourceBone));Json.Set(row,"bones",Bones(m,c.Bones));Json.Set(row,"relative",Json.FromBool(c.Relative));Json.Set(row,"local",Json.FromBool(c.Local));
+    Number(row,"mixRotate",c.MixRotate);
+    Number(row,"mixX",c.MixX);
+    Number(row,"mixY",c.MixY);
+    Number(row,"mixScaleX",c.MixScaleX);
+    Number(row,"mixScaleY",c.MixScaleY);
+    Number(row,"mixShearY",c.MixShearY);
+    Number(row,"offsetRotation",c.OffsetRotation);
+    Number(row,"offsetX",c.OffsetX);
+    Number(row,"offsetY",c.OffsetY);
+    Number(row,"offsetScaleX",c.OffsetScaleX);
+    Number(row,"offsetScaleY",c.OffsetScaleY);
+    Number(row,"offsetShearY",c.OffsetShearY);
+    return row;
+}
+fn PathRow(m:P.Model,index:int32)->json{
+    const c=m.PathConstraints[index];const row=Row(c.Id,"path",index);
+    Json.Set(row,"slotIndex",Json.FromI64(c.Slot));Json.Set(row,"slotName",Json.FromString(c.SlotName));Json.Set(row,"bones",Bones(m,c.Bones));
+    Json.Set(row,"positionMode",Json.FromI64(c.PositionMode));Json.Set(row,"spacingMode",Json.FromI64(c.SpacingMode));Json.Set(row,"rotateMode",Json.FromI64(c.RotateMode));
+    Json.Set(row,"pointCount",Json.FromI64(c.Points.Len()/2));Json.Set(row,"closed",Json.FromBool(c.Closed));
+    Number(row,"targetOffsetX",c.TargetOffsetX);
+    Number(row,"targetOffsetY",c.TargetOffsetY);
+    Number(row,"position",c.Position);
+    Number(row,"spacing",c.Spacing);
+    Number(row,"mixRotate",c.MixRotate);
+    Number(row,"mixX",c.MixX);
+    Number(row,"mixY",c.MixY);
+    return row;
+}
+fn PhysicsRow(m:P.Model,index:int32)->json{
+    const c=m.PhysicsConstraints[index];const row=Row(c.Id,"physics",index);
+    Json.Set(row,"bone",Bone(m,c.Bone));
+    Number(row,"x",c.X);
+    Number(row,"y",c.Y);
+    Number(row,"rotate",c.Rotate);
+    Number(row,"scaleX",c.ScaleX);
+    Number(row,"shearX",c.ShearX);
+    Number(row,"inertia",c.Inertia);
+    Number(row,"strength",c.Strength);
+    Number(row,"damping",c.Damping);
+    Number(row,"mass",c.Mass);
+    Number(row,"wind",c.Wind);
+    Number(row,"gravity",c.Gravity);
+    Number(row,"mix",c.Mix);
+    return row;
+}
+pub fn Page(path:string,expected:string,kind:string,offset:int64,limit:int64)->Report{
+    const src=Canonical(path);
+    if(src==""||Config.Normalize(src)!=src||src.AsBytes().Len()>4096||!Manifest.ValidHex64(expected)||
+       (kind!="all"&&kind!="ik"&&kind!="transform"&&kind!="path"&&kind!="physics")||offset<0||offset>128||limit<1||limit>64){return Fail("invalid constraint page identity or bounds");}
+    const raw=Read(src);if(raw.Len()==0||Utf8.first_error(raw)>=0){return Fail("invalid bounded saved SPX");}
+    const wire=raw.AsString();if(Crypto.Sha256(wire)!=expected){return Fail("stale saved SPX digest");}
+    const decoded=P.Decode(wire);if(!decoded.Ok||P.Encode(decoded.Value)!=wire){return Fail("expected canonical SPX");}
+    const m=decoded.Value;const kinds=["ik","transform","path","physics"];const counts=[m.Ik.Len(),m.TransformConstraints.Len(),m.PathConstraints.Len(),m.PhysicsConstraints.Len()];
+    var total:int32=0;for k in 0..4{if(counts[k]>32){return Fail("constraint count limit");}if(kind=="all"||kind==kinds[k]){total+=counts[k];}}
+    if(offset>total as int64){return Fail("constraint page offset or extent");}
+    const rows=Json.Array();var ordinal:int64=0;
+    for k in 0..4{
+        if(kind!="all"&&kind!=kinds[k]){continue;}
+        for i in 0..counts[k]{
+            const at=ordinal;ordinal+=1;if(at<offset||at>=offset+limit){continue;}
+            if(k==0){Json.Push(rows,IkRow(m,i));}
+            else if(k==1){Json.Push(rows,TransformRow(m,i));}
+            else if(k==2){Json.Push(rows,PathRow(m,i));}
+            else{Json.Push(rows,PhysicsRow(m,i));}
+        }
+    }
+    if(Read(src)!=raw){return Fail("saved SPX changed during constraint page review");}
+    const result=Json.Object();Json.Set(result,"schema",Json.FromString("openspine-constraint-page/v1"));Json.Set(result,"sourceSha256",Json.FromString(expected));
+    Json.Set(result,"kind",Json.FromString(kind));Json.Set(result,"offset",Json.FromI64(offset));Json.Set(result,"total",Json.FromI64(total));Json.Set(result,"rows",rows);
+    if(offset+limit<total as int64){Json.Set(result,"nextOffset",Json.FromI64(offset+limit));}else{Json.Set(result,"nextOffset",Json.Null());}
+    return new Report{Ok:true,Error:"",Text:Json.Stringify(result)};
+}
+pub fn PageArgs(path:string,expected:string,kind:string,offset:string,limit:string)->Report{
+    return Page(path,expected,kind,Manifest.ParseNat(offset),Manifest.ParseNat(limit));
+}

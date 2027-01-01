@@ -1379,3 +1379,47 @@ extra apply field, malformed delta and occupied destination refused;
 original source and fixture directory entries stayed unchanged. Owned
 fixture and binary cleanup completed. No native unit harness rerun,
 listener/network, visible editor, installer or other-platform claim.
+
+
+## Read-only exact authored constraint inventory
+
+`inspect-constraint-page INPUT.spx SOURCE_SHA256 all|ik|transform|path|physics
+OFFSET LIMIT` and `openspine_inspect_constraint_page` return a bounded
+saved-project typed constraint page. MCP fields are exactly `path`,
+`sourceSha256`, `kind`, `offset`, and `limit`. The source must be
+canonical SPX at the exact digest, a regular nonredirected file within
+the working root and at most 1 MiB. Each typed kind is capped at 32 rows,
+and a page is 1–64 entries. Selected kind order, or all of IK,
+transform, path and physics, retains the existing authored array
+order per kind, with per-kind index, ID, total and next offset.
+
+`openspine-constraint-page/v1` receipts contain authored target/root/
+child or affected-bone references using existing exact bone semantic
+IDs and indices, IK fixed target bits, optional target bone, bend and
+setup mix (with explicit authored flag), transform mixes/offsets and
+flags, path raw slot name/index and target offsets, position, spacing,
+mixes, modes, closed flag and authored point count (not sampled
+geometry), and typed physics values. All returned float values have
+their exact float64 hex bits. The existing canonical SPX decoder
+validates the model, and the source is reread unchanged before success.
+The route does not solve or sample constraints, interpret opaque
+constraint/animation data, discover arbitrary path geometry, write
+files, add an apply operation or guarantee concurrent snapshots.
+
+Actual official Wang 1.1.0 macOS ARM64 `CWANG=0` strict ownership
+passed (208 modules, 6145 functions, 821 structs), and two selected
+Source tests passed 2/2. An independent rigid contiguous IK fixture
+and a rich typed transform/path/physics fixture checked identities,
+raw bits, optional binding, pagination and exact direct/MCP parity.
+Stale hashes, invalid kind/bounds, redirect and malformed or extra
+arguments refused without source changes.
+
+A separate real stock native CLI `src/Main.wang --mode server
+--no-plugins` build passed (5,534,192 bytes; SHA-256
+`bbcaf58248282411362ce970ead5a910fc96575db4baf22588a87bc41da5fb1f`).
+A tiny owned saved IK fixture checked exact direct and local stdio
+MCP all-kind and empty physics receipts, stale digest and extra
+apply field refusals. Source and fixture directory entries stayed
+unchanged after preparation; owned fixture and binary cleanup passed.
+No native unit harness rerun, listener/network, constraint evaluation,
+visible editor, installer or other-platform claim.

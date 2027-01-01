@@ -1,0 +1,63 @@
+import FileSystem;
+import "../runtime/src/Project.wang" as P;
+import "../src/Edit.wang" as Edit;
+import "../src/ConstraintInventory.wang" as Constraints;
+import "../src/Mcp.wang" as Mcp;
+fn Good(r:Edit.EditResult)->P.Model{Assert(r.Ok);return r.Value;}
+fn Request(path:string,sha:string,kind:string,offset:int64,limit:int64)->string{
+    const a=Json.Object();Json.Set(a,"path",Json.FromString(path));Json.Set(a,"sourceSha256",Json.FromString(sha));Json.Set(a,"kind",Json.FromString(kind));
+    Json.Set(a,"offset",Json.FromI64(offset));Json.Set(a,"limit",Json.FromI64(limit));
+    const p=Json.Object();Json.Set(p,"name",Json.FromString("openspine_inspect_constraint_page"));Json.Set(p,"arguments",a);
+    const r=Json.Object();Json.Set(r,"jsonrpc",Json.FromString("2.0"));Json.Set(r,"id",Json.FromI64(7));Json.Set(r,"method",Json.FromString("tools/call"));Json.Set(r,"params",p);return Json.Stringify(r);
+}
+fn Text(req:string)->string{
+    const r=Json.Get(Json.Parse(Mcp.Dispatch(req)),"result");AssertEq(Json.Type(Json.Get(r,"isError")),"bool");Assert(!Json.AsBool(Json.Get(r,"isError")));
+    return Json.AsString(Json.Get(Json.Get(Json.Get(r,"content"),"[0]"),"text"));
+}
+fn Refused(req:string)->bool{
+    const parsed=Json.Parse(Mcp.Dispatch(req));const r=Json.Get(parsed,"result");
+    return Json.Type(Json.Get(parsed,"error"))=="object"||(Json.Type(r)=="object"&&Json.Type(Json.Get(r,"isError"))=="bool"&&Json.AsBool(Json.Get(r,"isError")));
+}
+fn Clean(dir:string){FileSystem.grant("delete");FileSystem.remove_all(dir);FileSystem.revoke("delete");}
+@Test
+fn ExactSavedAuthoredConstraintRows(){
+    const dir=FileSystem.temp_dir("constraint-page");
+    var ik=P.NewEmpty("IK");
+    ik.Bones.Push(new P.Bone{Name:"Root",Parent:-1,X:0.0,Y:0.0,Rotation:0.0,Length:10.0});
+    ik.Bones.Push(new P.Bone{Name:"Child",Parent:0,X:10.0,Y:0.0,Rotation:0.0,Length:10.0});
+    ik=Good(Edit.SetIk(ik,"Aim",0,1,10.0,10.0,1));const ikPath=dir+"/Ik.spx";const ikWire=P.Encode(ik);
+    AssertEq(P.Save(ik,ikPath),"");const ikSha=Crypto.Sha256(ikWire);
+    const ip=Constraints.Page(ikPath,ikSha,"all",0,64);Assert(ip.Ok);
+    const irow=Json.Get(Json.Get(Json.Parse(ip.Text),"rows"),"[0]");
+    AssertEq(Json.AsString(Json.Get(irow,"id")),"Aim");AssertEq(Json.AsString(Json.Get(Json.Get(irow,"child"),"id")),"bone:1");
+    AssertEq(Json.AsString(Json.Get(irow,"targetXHex")),P.FloatHex(10.0));AssertEq(Json.Type(Json.Get(irow,"targetBone")),"null");
+    AssertEq(Json.AsString(Json.Get(irow,"setupMixHex")),P.FloatHex(1.0));Assert(!Json.AsBool(Json.Get(irow,"setupMixAuthored")));
+    AssertEq(Text(Request(ikPath,ikSha,"all",0,64)),ip.Text);
+    const m=P.NewSample();
+    m.TransformConstraints.Push(new P.TransformConstraint{Id:"Follow",SourceBone:2,Bones:[1],MixRotate:0.5,MixX:0.25,MixY:0.75,MixScaleX:0.5,MixScaleY:0.5,MixShearY:0.5,OffsetRotation:15.0,OffsetX:3.0,OffsetY:4.0,OffsetScaleX:0.1,OffsetScaleY:0.2,OffsetShearY:0.3,Relative:false,Local:true});
+    m.PathAttachments.Push(new P.PathAttachment{Slot:"Rail",Name:"Guide",Closed:true,Points:[0.0,0.0,10.0,0.0,20.0,10.0]});
+    m.PathConstraints.Push(new P.PathConstraint{Id:"Guide",Slot:-1,SlotName:"Rail",Bones:[1],TargetOffsetX:2.0,TargetOffsetY:3.0,Position:0.25,Spacing:4.0,MixRotate:0.5,MixX:0.25,MixY:0.75,PositionMode:1,SpacingMode:2,RotateMode:1,Closed:true,Points:[0.0,0.0,10.0,0.0,20.0,10.0]});
+    m.PhysicsConstraints.Push(new P.PhysicsConstraint{Id:"Spring",Bone:1,X:0.1,Y:0.2,Rotate:0.3,ScaleX:1.2,ShearX:0.4,Inertia:0.5,Strength:100.0,Damping:0.85,Mass:2.0,Wind:1.0,Gravity:3.0,Mix:0.75});
+    AssertEq(P.Validate(m),"");const wire=P.Encode(m);const path=dir+"/Rich.spx";AssertEq(P.Save(m,path),"");const sha=Crypto.Sha256(wire);
+    const first=Constraints.Page(path,sha,"all",0,2);Assert(first.Ok);const page=Json.Parse(first.Text);const rows=Json.Get(page,"rows");
+    AssertEq(Json.AsI64(Json.Get(page,"total")),3);AssertEq(Json.AsI64(Json.Get(page,"nextOffset")),2);
+    const t=Json.Get(rows,"[0]");const p=Json.Get(rows,"[1]");
+    AssertEq(Json.AsString(Json.Get(t,"kind")),"transform");AssertEq(Json.AsString(Json.Get(Json.Get(t,"sourceBone"),"id")),"bone:2");Assert(Json.AsBool(Json.Get(t,"local")));
+    AssertEq(Json.AsString(Json.Get(t,"offsetXHex")),P.FloatHex(3.0));AssertEq(Json.AsString(Json.Get(p,"kind")),"path");AssertEq(Json.AsString(Json.Get(p,"slotName")),"Rail");
+    AssertEq(Json.AsI64(Json.Get(p,"pointCount")),3);AssertEq(Json.AsI64(Json.Get(p,"slotIndex")),-1);Assert(Json.AsBool(Json.Get(p,"closed")));
+    const tail=Constraints.Page(path,sha,"all",2,1);Assert(tail.Ok);const end=Json.Parse(tail.Text);const spring=Json.Get(Json.Get(end,"rows"),"[0]");
+    AssertEq(Json.Type(Json.Get(end,"nextOffset")),"null");AssertEq(Json.AsString(Json.Get(spring,"kind")),"physics");AssertEq(Json.AsString(Json.Get(spring,"massHex")),P.FloatHex(2.0));
+    const only=Constraints.Page(path,sha,"path",0,1);Assert(only.Ok);AssertEq(Json.Stringify(Json.Get(Json.Get(Json.Parse(only.Text),"rows"),"[0]")),Json.Stringify(p));
+    AssertEq(Text(Request(path,sha,"all",0,2)),first.Text);AssertEq(Text(Request(path,sha,"all",2,1)),tail.Text);
+    AssertEq(Sys.FsReadByteBuf(path).AsString(),wire);AssertEq(Sys.FsReadByteBuf(ikPath).AsString(),ikWire);Clean(dir);
+}
+@Test
+fn ConstraintPageStaleBoundsAndRedirectKeepSource(){
+    const m=P.NewSample();const dir=FileSystem.temp_dir("constraint-page-red");const path=dir+"/Rig.spx";const wire=P.Encode(m);AssertEq(P.Save(m,path),"");const sha=Crypto.Sha256(wire);
+    const end=Constraints.Page(path,sha,"all",0,1);Assert(end.Ok);AssertEq(Json.Len(Json.Get(Json.Parse(end.Text),"rows")),0);
+    Assert(!Constraints.Page(path,Crypto.Sha256("stale"),"ik",0,1).Ok);Assert(!Constraints.Page(path,sha,"unknown",0,1).Ok);Assert(!Constraints.Page(path,sha,"all",1,1).Ok);Assert(!Constraints.Page(path,sha,"all",0,65).Ok);
+    const link=FileSystem.symlink_result("Rig.spx",dir+"/Alias.spx");Assert(Json.AsBool(Json.Get(link,"ok")));Assert(!Constraints.Page(dir+"/Alias.spx",sha,"all",0,1).Ok);
+    const req=Request(path,sha,"all",0,1);
+    for bad in [req.Replace(r#""offset":0"#,r#""offset":0.0"#),req.Replace(r#""offset":0"#,r#""offset":0,"offset":0"#),req.Replace(r#""arguments":{"#,r#""arguments":{"apply":true,"#)]{Assert(bad!=req);Assert(Refused(bad));}
+    Assert(Refused(Request(path,Crypto.Sha256("stale"),"physics",0,1)));AssertEq(Sys.FsReadByteBuf(path).AsString(),wire);Clean(dir);
+}
