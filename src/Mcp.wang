@@ -35,6 +35,8 @@ import "./SpineBundle.wang" as SpineBundle;
 import "./LinkedMeshImport.wang" as LinkedMeshImport;
 import "./WeightSmooth.wang" as WeightSmooth;
 import "./DeformTransfer.wang" as DeformTransfer;
+import "./AtlasBatch.wang" as AtlasBatch;
+import "../storage/src/Manifest.wang" as Manifest;
 import "./JsonFields.wang" as Strict;
 import "./Edit.wang" as Edit;
 
@@ -77,12 +79,17 @@ fn Tool(name:string,description:string,properties:string)->json {
     else if(name=="openspine_import_spine_bundle"){required=r#"["path","manifestSha256","mode","output"]"#;}
     else if(name=="openspine_import_spine_materialized_links"){required=r#"["path","sourceSha256","output"]"#;}
     if(IsReviewedMeshFileTool(name)){required=r#"["path","request","output"]"#;}
+    if(name=="openspine_plan_atlas_batch"){required=r#"["path","sourceSha256","revision","atlasPath","atlasSha256","selections"]"#;}
+    else if(name=="openspine_apply_atlas_batch"){required=r#"["path","sourceSha256","revision","atlasPath","atlasSha256","selections","output","planSha256"]"#;}
     const schema=Json.Parse(r#"{"type":"object","properties":"#+properties+r#","required":"#+required+r#"}"#);
     if(name=="openspine_inspect_index_page"||name=="openspine_audit_asset_page"||name=="openspine_plan_missing_asset_relink"||name=="openspine_apply_missing_asset_relink"||IsVerifiedFileTool(name)){Json.Set(schema,"additionalProperties",Json.FromBool(false));}
     Json.Set(t,"inputSchema",schema);return t;
 }
 fn ToolsResult()->json {
     const list=Json.Array();
+    const atlasProps=r#""path":{"type":"string"},"sourceSha256":{"type":"string","minLength":64,"maxLength":64},"revision":{"type":"integer","minimum":1,"maximum":2147483614},"atlasPath":{"type":"string","maxLength":256},"atlasSha256":{"type":"string","minLength":64,"maxLength":64},"selections":{"type":"array","minItems":2,"maxItems":16,"items":{"type":"object","required":["id","region","pageSha256"],"additionalProperties":false,"properties":{"id":{"type":"string","maxLength":256},"region":{"type":"string","maxLength":512},"pageSha256":{"type":"string","minLength":64,"maxLength":64}}}}"#;
+    Json.Push(list,Tool("openspine_plan_atlas_batch","Review selected atlas region/page bindings without writing; pin exact source, revision and atlas/page digests.",r#"{"#+atlasProps+r#"}"#));
+    Json.Push(list,Tool("openspine_apply_atlas_batch","Recheck the exact reviewed atlas binding plan and publish only a new sibling SPX.",r#"{"#+atlasProps+r#","output":{"type":"string"},"planSha256":{"type":"string","minLength":64,"maxLength":64}}"#));
     Json.Push(list,Tool("openspine_smooth_mesh_weights","Apply a bounded selected weight-smoothing request with exact source SPX digest to a new sibling SPX.",r#"{"path":{"type":"string"},"request":{"type":"string"},"output":{"type":"string"}}"#));
     Json.Push(list,Tool("openspine_transfer_mesh_deform","Transfer one compatible mesh deform track using a reviewed source-digest request to a new sibling SPX.",r#"{"path":{"type":"string"},"request":{"type":"string"},"output":{"type":"string"}}"#));
     Json.Push(list,Tool("openspine_export_spine_bundle","Export a reviewed canonical SPX to an exclusive new portable Spine bundle directory.",r#"{"path":{"type":"string"},"sourceSha256":{"type":"string","minLength":64,"maxLength":64},"output":{"type":"string"},"mode":{"type":"string","enum":["json","binary","both"]}}"#));
@@ -214,11 +221,31 @@ fn SaveEdited(model:Project.Model,args:json)->json {
 fn IsReviewedMeshFileTool(name:string)->bool{
     return name=="openspine_smooth_mesh_weights"||name=="openspine_transfer_mesh_deform";
 }
-fn IsVerifiedFileTool(name:string)->bool{
-    return name=="openspine_export_spine_bundle"||name=="openspine_import_spine_bundle"||name=="openspine_import_spine_materialized_links"||IsReviewedMeshFileTool(name);
+fn IsAtlasBatchTool(name:string)->bool{
+    return name=="openspine_plan_atlas_batch"||name=="openspine_apply_atlas_batch";
 }
-// This new write-capable route requires an unambiguous raw request and a
-// closed string-only argument object. Existing MCP routes remain unchanged.
+fn IsVerifiedFileTool(name:string)->bool{
+    return name=="openspine_export_spine_bundle"||name=="openspine_import_spine_bundle"||name=="openspine_import_spine_materialized_links"||IsReviewedMeshFileTool(name)||IsAtlasBatchTool(name);
+}
+// These write-capable routes require unambiguous raw requests and closed
+// exact argument shapes. The atlas batch also has bounded typed rows.
+// Existing MCP routes remain unchanged.
+fn ExactAtlasRows(scan:JsonWire.Scan,at:int32)->bool{
+    if(Strict.Kind(scan,at)!="array_start"){return false;}
+    var i=at+1;var count:int32=0;
+    while(Strict.Kind(scan,i)!="array_end"){
+        if(count>=16){return false;}
+        const row=Strict.Object(scan,i,"id|region|pageSha256");
+        if(!row.Ok||row.Value.Len()!=3){return false;}
+        const id=Strict.Text(scan,Strict.FieldAt(row,"id"));
+        const region=Strict.Text(scan,Strict.FieldAt(row,"region"));
+        const sha=Strict.Text(scan,Strict.FieldAt(row,"pageSha256"));
+        if(id==""||id.AsBytes().Len()>256||region==""||region.AsBytes().Len()>512||!Manifest.ValidHex64(sha)){return false;}
+        count+=1;i=Strict.Next(scan,i);
+        if(Strict.Kind(scan,i)=="comma"){i+=1;}else if(Strict.Kind(scan,i)!="array_end"){return false;}
+    }
+    return count>=2;
+}
 fn ExactVerifiedFileRequest(scan:JsonWire.Scan,name:string)->bool{
     if(scan.data.Len()>32768){return false;}
     const envelope=Strict.Object(scan,0,"jsonrpc|id|method|params");
@@ -229,12 +256,50 @@ fn ExactVerifiedFileRequest(scan:JsonWire.Scan,name:string)->bool{
     if(name=="openspine_export_spine_bundle"){keys+="|mode";count=4;}
     if(name=="openspine_import_spine_bundle"){keys="path|manifestSha256|mode|output";count=4;}
     if(IsReviewedMeshFileTool(name)){keys="path|request|output";count=3;}
+    if(IsAtlasBatchTool(name)){
+        keys="path|sourceSha256|revision|atlasPath|atlasSha256|selections";count=6;
+        if(name=="openspine_apply_atlas_batch"){keys+="|output|planSha256";count=8;}
+    }
     const args=Strict.Object(scan,Strict.FieldAt(params,"arguments"),keys);
     if(!args.Ok||args.Value.Len()!=count){return false;}
-    for i in 0..args.Value.Len(){if(Strict.Kind(scan,args.Value[i].Value)!="string"){return false;}}
+    for i in 0..args.Value.Len(){
+        const field=args.Value[i];
+        if(IsAtlasBatchTool(name)&&field.Name=="revision"){
+            if(Strict.Kind(scan,field.Value)!="number"){return false;}
+            const revision=AtlasBatch.Revision(Strict.Raw(scan,field.Value));
+            if(revision<1||revision>2147483614){return false;}
+        }else if(IsAtlasBatchTool(name)&&field.Name=="selections"){
+            if(!ExactAtlasRows(scan,field.Value)){return false;}
+        }else if(Strict.Kind(scan,field.Value)!="string"){return false;}
+    }
     return true;
 }
+fn AtlasBatchCall(name:string,args:json)->json{
+    const path=ArgString(args,"path");const sha=ArgString(args,"sourceSha256");const atlas=ArgString(args,"atlasPath");const atlasSha=ArgString(args,"atlasSha256");
+    const rev=Json.Get(args,"revision");const list=Json.Get(args,"selections");
+    if(path==""||path.AsBytes().Len()>4096||atlas==""||atlas.AsBytes().Len()>256||!Manifest.ValidHex64(sha)||!Manifest.ValidHex64(atlasSha)||
+       Json.Type(rev)!="int"||Json.AsI64(rev)<1||Json.AsI64(rev)>2147483614||Json.Type(list)!="array"||Json.Len(list)<2||Json.Len(list)>16){
+        return TextResult("expected exact bounded atlas batch identities",true);
+    }
+    var selected:[AtlasBatch.Selection]=[];
+    for i in 0..Json.Len(list){
+        const row=Json.Get(list,"["+ToString(i)+"]");const id=ArgString(row,"id");const region=ArgString(row,"region");const page=ArgString(row,"pageSha256");
+        if(Json.Type(row)!="object"||Json.Len(row)!=3||id==""||id.AsBytes().Len()>256||region==""||region.AsBytes().Len()>512||!Manifest.ValidHex64(page)){
+            return TextResult("expected exact bounded atlas selection",true);
+        }
+        selected.Push(new AtlasBatch.Selection{Id:id.AsBytes().AsString(),Region:region.AsBytes().AsString(),PageSha256:page.AsBytes().AsString()});
+    }
+    if(name=="openspine_apply_atlas_batch"){
+        const output=ArgString(args,"output");const pin=ArgString(args,"planSha256");
+        if(output==""||output.AsBytes().Len()>4096||!Manifest.ValidHex64(pin)){return TextResult("expected reviewed plan digest and new output",true);}
+        const r=AtlasBatch.Apply(path,sha,Json.AsI64(rev),atlas,atlasSha,selected,output,pin);
+        if(!r.Ok){return TextResult(r.Error,true);}return TextResult(r.Text,false);
+    }
+    const r=AtlasBatch.Plan(path,sha,Json.AsI64(rev),atlas,atlasSha,selected);
+    if(!r.Ok){return TextResult(r.Error,true);}return TextResult(r.Text,false);
+}
 fn VerifiedFileTool(name:string,args:json)->json{
+    if(IsAtlasBatchTool(name)){return AtlasBatchCall(name,args);}
     const path=ArgString(args,"path");const output=ArgString(args,"output");const mode=ArgString(args,"mode");
     if(IsReviewedMeshFileTool(name)){
         const request=ArgString(args,"request");
@@ -628,6 +693,7 @@ pub fn Dispatch(request:string)->string {
             if(!ExactVerifiedFileRequest(scan,name)){
                 var message="expected exact unambiguous interchange arguments";
                 if(IsReviewedMeshFileTool(name)){message="expected exact unambiguous mesh file arguments";}
+                if(IsAtlasBatchTool(name)){message="expected exact unambiguous atlas batch arguments";}
                 return Json.Stringify(Success(id,TextResult(message,true)));
             }
             const result=VerifiedFileTool(name,Json.Get(params,"arguments"));return Json.Stringify(Success(id,result));

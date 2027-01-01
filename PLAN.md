@@ -157,6 +157,14 @@ on the stock 4 MiB slot limit before execution, but the distinct real
 stock0 CLI native build succeeded and both local stdio MCP outputs matched
 direct native CLI bytes, with two refusal controls. See
 [MCP mesh file evidence](docs/AgentBatch.md#mcp-reviewed-mesh-file-operations).
+The atlas batch binding review/apply delegates also expose closed nested
+MCP schemas with canonical integer revision and exact selected rows,
+source/atlas/page/plan digest pins and new-only sibling publication.
+Stock Mac Wang 1.1.0 CLI ownership passed (203 modules, 6093 functions,
+816 structs), two new direct JSON-RPC Source tests passed 2/2, and the
+real stock0 native CLI local stdio plan/apply matched the direct receipts
+and bytes on two pages and three selected regions, with two refusal controls.
+See [MCP atlas binding scope](docs/AgentBatch.md#mcp-reviewed-atlas-batch-binding).
 The indexed pilot now also reviews one existing setup bone row and one
 clip row together, bound to the generation/root and their exact token
 digests. Clip inspection is bounded canonical document read, not a new

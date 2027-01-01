@@ -996,3 +996,44 @@ output files; source and request bytes remained unchanged. The isolated
 native binary and fixture directory were removed. This is native product
 CLI/stdio evidence, not a passed native test harness, native editor window,
 installer, multi-platform qualification or changed compiler capacity.
+
+## MCP reviewed atlas batch binding
+
+`openspine_plan_atlas_batch` takes the exact fields `path`,
+`sourceSha256`, `revision` (integer 1–2147483614), `atlasPath` (relative
+atlas), `atlasSha256`, and `selections`. The last is an ordered array of
+2–16 objects with exactly `id`, `region`, and `pageSha256` string fields.
+`openspine_apply_atlas_batch` requires the same arguments plus `output`
+(new sibling SPX) and the reviewed `planSha256`. The raw JSON-RPC request
+is bounded to 32 KiB; nested row and envelope key duplicates, unknown
+fields, noncanonical or out-of-range revision lexemes, invalid field types,
+lengths, digests and row counts refuse before the existing delegate.
+
+Plan and apply call the same verified deterministic atlas binding routines
+as the CLI, retaining exact source/revision/atlas/PNG page pins and
+rechecks, existing rotation and trim handling, page and pixel budgets,
+read-only plan, and new-only apply. The caller-selected project directory
+remains the trust boundary; no permission, profile, file format, external
+command or concurrent filesystem guarantee is added. Older MCP routes
+retain their closed schemas and behavior.
+
+Actual official Wang 1.1.0 macOS ARM64 `CWANG=0` CLI ownership passed
+(203 modules, 6093 functions, 816 structs) after a raw string literal-only
+correction to the two schema concatenations. Two selected direct JSON-RPC
+Source VM cases passed (2/2): exact deterministic plan/apply and result
+bytes matched the existing delegate on two pages/three regions, including
+rotated/trimmed frame and untouched attachment. Malformed nested objects,
+noncanonical revisions, selection count, stale plan/page and notification
+refused without a new SPX. Original source and atlas/PNG bytes were intact.
+
+A separate actual native stock CLI `src/Main.wang --mode server --no-plugins`
+build succeeded (5,369,072 bytes; SHA-256
+`6888cfc28e72c2152cb2e9011bd355f89f32868ef52da68e2a11facda34419ad`).
+On a tiny synthetic rig with two 4×3 PNG page paths and three selected
+regions, actual local stdio MCP plan and apply receipts matched the real
+native direct CLI results, including identical canonical output bytes and
+result SHA. Extra nested fields and fractional revision lexemes refused
+without output; input source/catalog, atlas and both pages were unchanged.
+The owned binary and fixture were removed. The known native test harness
+slot-capacity issue was not rerun. No visible editor, listener/network,
+installer, broader native test harness or other-platform claim.

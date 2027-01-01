@@ -1,0 +1,101 @@
+import FileSystem;
+import Image;
+import "../runtime/src/Project.wang" as Project;
+import "../src/Edit.wang" as Edit;
+import "../src/AtlasBatch.wang" as Batch;
+import "../src/Mcp.wang" as Mcp;
+fn Good(r:Edit.EditResult)->Project.Model{Assert(r.Ok);return r.Value;}
+fn Clean(dir:string){FileSystem.grant("delete");FileSystem.remove_all(dir);FileSystem.revoke("delete");}
+fn Write(path:string,data:bytes){Assert(Json.AsBool(Json.Get(Sys.FsWriteByteBufAtomic(path,data),"ok")));}
+fn Paint(path:string,red:int32)->bytes{
+    const pixels=Bytes.New(64);for i in 0..16{pixels[i*4]=red;pixels[i*4+3]=255;}
+    const image=Image.EncodePngRgba8(pixels,4,4,16,4096);Assert(image.Ok);Write(path,image.Data);return image.Data;
+}
+fn Digest(data:bytes)->string{return Crypto.Sha256Hex(Crypto.HexEncode(data));}
+fn Model()->Project.Model{
+    var m=Good(Edit.SetRegion(Project.NewSample(),"A","A",0,"A.png",1.0,2.0,3.0,4.0,3.0));
+    m=Good(Edit.SetRegion(m,"B","B",0,"B.png",5.0,6.0,7.0,4.0,3.0));
+    m=Good(Edit.SetRegion(m,"C","C",0,"C.png",8.0,9.0,0.0,4.0,3.0));
+    m=Good(Edit.SetRegion(m,"D","D",0,"D.png",9.0,8.0,7.0,4.0,3.0));return Good(Edit.EnableAssetCatalog(m));
+}
+fn AtlasText()->string{return "PageA.png\nsize: 4,4\npma: false\nLeft\nbounds: 0,0,2,2\nRight\nbounds: 2,0,2,2\n\nPageB.png\nsize: 4,4\npma: false\nTurn\nbounds: 0,0,3,2\nrotate: 90\noffsets: 1,1,5,4\n";}
+fn Picks(a:string,b:string)->[Batch.Selection]{
+    return [new Batch.Selection{Id:"A",Region:"Left",PageSha256:a},new Batch.Selection{Id:"B",Region:"Right",PageSha256:a},new Batch.Selection{Id:"C",Region:"Turn",PageSha256:b}];
+}
+fn Args(path:string,sha:string,rev:int64,atlas:string,atlasSha:string,rows:[Batch.Selection])->json{
+    const args=Json.Object();Json.Set(args,"path",Json.FromString(path));Json.Set(args,"sourceSha256",Json.FromString(sha));
+    Json.Set(args,"revision",Json.FromI64(rev));Json.Set(args,"atlasPath",Json.FromString(atlas));Json.Set(args,"atlasSha256",Json.FromString(atlasSha));
+    const arr=Json.Array();for i in 0..rows.Len(){
+        const r=rows[i];const j=Json.Object();Json.Set(j,"id",Json.FromString(r.Id));Json.Set(j,"region",Json.FromString(r.Region));Json.Set(j,"pageSha256",Json.FromString(r.PageSha256));Json.Push(arr,j);
+    }
+    Json.Set(args,"selections",arr);return args;
+}
+fn Request(name:string,args:json)->string{
+    const p=Json.Object();Json.Set(p,"name",Json.FromString(name));Json.Set(p,"arguments",args);
+    const r=Json.Object();Json.Set(r,"jsonrpc",Json.FromString("2.0"));Json.Set(r,"id",Json.FromI64(18));Json.Set(r,"method",Json.FromString("tools/call"));Json.Set(r,"params",p);return Json.Stringify(r);
+}
+fn Result(req:string)->json{return Json.Get(Json.Parse(Mcp.Dispatch(req)),"result");}
+fn Text(result:json)->string{return Json.AsString(Json.Get(Json.Get(Json.Get(result,"content"),"[0]"),"text"));}
+fn OK(result:json)->bool{return Json.Type(result)=="object"&&Json.Type(Json.Get(result,"isError"))=="bool"&&!Json.AsBool(Json.Get(result,"isError"));}
+fn Refused(req:string)->bool{
+    const parsed=Json.Parse(Mcp.Dispatch(req));const r=Json.Get(parsed,"result");
+    return Json.Type(Json.Get(parsed,"error"))=="object"||(Json.Type(r)=="object"&&Json.Type(Json.Get(r,"isError"))=="bool"&&Json.AsBool(Json.Get(r,"isError")));
+}
+fn CheckSchema(name:string,count:int32){
+    const l=Json.Parse(Mcp.Dispatch(r#"{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}"#));const tools=Json.Get(Json.Get(l,"result"),"tools");
+    var hits:int32=0;
+    for i in 0..Json.Len(tools){
+        const tool=Json.Get(tools,"["+ToString(i)+"]");if(Json.AsString(Json.Get(tool,"name"))!=name){continue;}
+        hits+=1;const schema=Json.Get(tool,"inputSchema");const props=Json.Get(schema,"properties");const rows=Json.Get(props,"selections");
+        AssertEq(Json.Len(props),count);AssertEq(Json.Len(Json.Get(schema,"required")),count);
+        AssertEq(Json.Type(Json.Get(schema,"additionalProperties")),"bool");Assert(!Json.AsBool(Json.Get(schema,"additionalProperties")));
+        AssertEq(Json.AsString(Json.Get(rows,"type")),"array");AssertEq(Json.AsI64(Json.Get(rows,"minItems")),2);AssertEq(Json.AsI64(Json.Get(rows,"maxItems")),16);
+        const item=Json.Get(rows,"items");AssertEq(Json.Type(Json.Get(item,"additionalProperties")),"bool");Assert(!Json.AsBool(Json.Get(item,"additionalProperties")));AssertEq(Json.Len(Json.Get(item,"required")),3);
+    }
+    AssertEq(hits,1);
+}
+@Test
+fn McpAtlasBatchReviewedTwoPageParity(){
+    const planName="openspine_plan_atlas_batch";const applyName="openspine_apply_atlas_batch";CheckSchema(planName,6);CheckSchema(applyName,8);
+    const dir=FileSystem.temp_dir("mcp-atlas");const root=dir+"/";const path=root+"Rig.spx";const output=root+"Bound.spx";
+    FileSystem.mkdir_all(root+"Art");const a=Paint(root+"Art/PageA.png",11);const b=Paint(root+"Art/PageB.png",22);
+    const atlas=AtlasText();Write(root+"Art/Rig.atlas",atlas.AsBytes());const m=Model();const wire=Project.Encode(m);AssertEq(Project.Save(m,path),"");
+    const hash=Crypto.Sha256(wire);const atlasSha=Crypto.Sha256(atlas);const rows=Picks(Digest(a),Digest(b));
+    const oracle=Batch.Plan(path,hash,m.AssetRevision,"Art/Rig.atlas",atlasSha,rows);Assert(oracle.Ok);
+    const args=Args(path,hash,m.AssetRevision,"Art/Rig.atlas",atlasSha,rows);
+    const reviewed=Result(Request(planName,args));Assert(OK(reviewed));AssertEq(Text(reviewed),oracle.Text);Assert(!FileSystem.exists(output));
+    const r=Json.Parse(Text(reviewed));AssertEq(Json.AsI64(Json.Get(r,"pages")),2);AssertEq(Json.AsI64(Json.Get(r,"decodedPixels")),32);AssertEq(Json.Len(Json.Get(r,"rows")),3);
+    const pin=Json.AsString(Json.Get(r,"planSha256"));
+    const direct=Batch.Apply(path,hash,m.AssetRevision,"Art/Rig.atlas",atlasSha,rows,root+"Direct.spx",pin);Assert(direct.Ok);
+    Json.Set(args,"output",Json.FromString(output));Json.Set(args,"planSha256",Json.FromString(pin));
+    const call=Request(applyName,args);const applied=Result(call);Assert(OK(applied));AssertEq(Text(applied),oracle.Text);AssertEq(Text(applied),direct.Text);
+    const actual=Sys.FsReadByteBuf(output);AssertEq(actual,Sys.FsReadByteBuf(root+"Direct.spx"));AssertEq(Crypto.Sha256(actual.AsString()),Json.AsString(Json.Get(r,"resultSha256")));
+    const decoded=Project.Decode(actual.AsString());Assert(decoded.Ok);const bound=decoded.Value;
+    const rot=bound.Atlas[Project.AtlasIndex(bound,"C")];AssertEq(rot.Rotation,90);AssertEq(rot.OffsetX,1);AssertEq(rot.OffsetY,1);AssertEq(rot.OriginalWidth,5);AssertEq(rot.OriginalHeight,4);
+    AssertEq(bound.Slots[Edit.FindSlot(bound,"D")].AssetPath,"D.png");AssertEq(Project.AtlasIndex(bound,"D"),-1);
+    Assert(Refused(call));AssertEq(Sys.FsReadByteBuf(path).AsString(),wire);AssertEq(Sys.FsReadByteBuf(root+"Art/PageA.png"),a);AssertEq(Sys.FsReadByteBuf(root+"Art/PageB.png"),b);
+    AssertEq(Sys.FsReadByteBuf(root+"Art/Rig.atlas"),atlas.AsBytes());Clean(dir);
+}
+@Test
+fn McpAtlasBatchNestedSchemaAndStalePlanRefusals(){
+    const planName="openspine_plan_atlas_batch";const applyName="openspine_apply_atlas_batch";
+    const dir=FileSystem.temp_dir("mcp-atlas-red");const root=dir+"/";const path=root+"Rig.spx";const output=root+"Bound.spx";
+    const a=Paint(root+"PageA.png",14);const b=Paint(root+"PageB.png",24);const atlas=AtlasText();Write(root+"Rig.atlas",atlas.AsBytes());
+    const m=Model();const wire=Project.Encode(m);AssertEq(Project.Save(m,path),"");const sha=Crypto.Sha256(wire);const atlasSha=Crypto.Sha256(atlas);const rows=Picks(Digest(a),Digest(b));
+    const args=Args(path,sha,m.AssetRevision,"Rig.atlas",atlasSha,rows);const call=Request(planName,args);
+    const revision=r#""revision":"#+ToString(m.AssetRevision);
+    for req in [call.Replace(r#""id":"A""#,r#""id":"A","id":"A""#),call.Replace(r#""id":"A""#,r#""id":"A","extra":true"#),call.Replace(r#""id":"A""#,r#""id":123"#),
+        call.Replace(revision,revision+".0"),call.Replace(revision,revision+"e0"),call.Replace(revision,r#""revision":2147483615"#)]{
+        Assert(req!=call);Assert(Refused(req));Assert(!FileSystem.exists(output));
+    }
+    const short:[Batch.Selection]=[new Batch.Selection{Id:"A",Region:"Left",PageSha256:Digest(a)}];Assert(Refused(Request(planName,Args(path,sha,m.AssetRevision,"Rig.atlas",atlasSha,short))));
+    var tooMany:[Batch.Selection]=[];for i in 0..17{tooMany.Push(new Batch.Selection{Id:"A",Region:"Left",PageSha256:Digest(a)});}
+    Assert(Refused(Request(planName,Args(path,sha,m.AssetRevision,"Rig.atlas",atlasSha,tooMany))));
+    const reviewed=Result(call);Assert(OK(reviewed));const pin=Json.AsString(Json.Get(Json.Parse(Text(reviewed)),"planSha256"));
+    Json.Set(args,"output",Json.FromString(output));Json.Set(args,"planSha256",Json.FromString(sha));Assert(Refused(Request(applyName,args)));
+    Json.Set(args,"planSha256",Json.FromString(pin));const apply=Request(applyName,args);
+    const original=Json.Parse(apply);const notice=Json.Object();Json.Set(notice,"jsonrpc",Json.FromString("2.0"));Json.Set(notice,"method",Json.FromString("tools/call"));Json.Set(notice,"params",Json.Get(original,"params"));
+    AssertEq(Mcp.Dispatch(Json.Stringify(notice)),"");
+    Paint(root+"PageB.png",25);Assert(Refused(apply));Assert(!FileSystem.exists(output));Write(root+"PageB.png",b);
+    Assert(!FileSystem.exists(output));AssertEq(Sys.FsReadByteBuf(path).AsString(),wire);AssertEq(Sys.FsReadByteBuf(root+"PageA.png"),a);AssertEq(Sys.FsReadByteBuf(root+"PageB.png"),b);Clean(dir);
+}
