@@ -1,9 +1,11 @@
 #!/bin/sh
-# Every replacement has unique content. Keep the consumer running across
-# producer boundaries. Only Wang touches the image contents.
+# Every replacement has unique content. Keep both processes running
+# across all generations. Only Wang touches the image contents.
 set -eu
 export CWANG=0 LC_ALL=C
-[ "$#" -eq 3 ] || { echo 'usage: VerifyWindow.sh CLI RELAY HOT_ART_PROBE' >&2; exit 2; }
+case "$#" in 3|4) ;; *) echo 'usage: VerifyWindow.sh CLI RELAY HOT_ART_PROBE [4096|8192]' >&2; exit 2;; esac
+edge=${4-4096}
+case "$edge" in 4096|8192) ;; *) exit 2;; esac
 root=$PWD
 absolute() { case "$1" in /*) printf '%s\n' "$1";; *) printf '%s/%s\n' "$root" "$1";; esac; }
 cli=$(absolute "$1"); relay=$(absolute "$2"); art=$(absolute "$3")
@@ -30,10 +32,10 @@ trap 'exit 1' HUP INT TERM
 cp examples/Atelier/Fox.png examples/Atelier/Wyrm.png \
    examples/Vesper/Portrait.png examples/Vesper/Field.png "$work/"
 cd "$work"
-PATH=/nonexistent "$art" 4096 seed
-PATH=/nonexistent "$art" 4096 sequence
-# About three unique 4096 paints per window. Never run the caller's editor.
-OPENSPINE_WATCH_MIB=224 PATH=/nonexistent /bin/sh "$root/tools/HotReload/Watch.sh" "$cli" 50 Rig.spx > writer.log 2>&1 &
+PATH=/nonexistent "$art" "$edge" seed
+PATH=/nonexistent "$art" "$edge" sequence
+# Watch.sh execs the native publisher in this same PID.
+PATH=/nonexistent /bin/sh "$root/tools/HotReload/Watch.sh" "$cli" 50 Rig.spx > writer.log 2>&1 &
 writer=$!
 tries=0
 until [ -s Packed.openspine-hot.json ]; do
@@ -55,39 +57,49 @@ while [ "$i" -le 16 ]; do
         tries=$((tries+1)); [ "$tries" -lt 900 ] || exit 1; sleep 0.05
     done
     hash=$(shasum -a 256 Packed.page-0.png | awk '{print $1}')
-    grep -F "\"generation\":$gen," reader.log | grep -Fq "\"pageSha256\":[\"$hash\"]"
+    grep -F "\"generation\":$gen," reader.log | grep -F '"error":""' | grep -Fq "\"pageSha256\":[\"$hash\"]"
     printf '%s\n' "$hash" >> hashes
-    pid=$(pgrep -P "$writer" | head -n 1)
-    if [ -n "$pid" ]; then ps -p "$pid" -o pid= -o rss= >> samples || :; fi
-    ps -p "$reader" -o rss= >> engine
+    ps -p "$writer,$reader" -o pid= -o rss= >> samples
     i=$((i+1))
 done
 [ "$(sort -u hashes | wc -l)" -eq 17 ]
-[ "$(grep -c 'watch-window-drained' writer.log)" -ge 2 ]
-# A new edit can arrive while the fresh process checks the current
-# generation. A stale snapshot must be refused, then successfully retried.
+# Each edit waits for the previous generation. No superseded snapshots
+# or restarts are expected, even if a later retry would succeed.
 awk '
-    /"ok":false/ {
-        if (!/"error":"(export inputs changed during packing|source PNG changed during snapshot|export inputs changed before marker)"/) bad=1
-        stale++; pending=1
+    /watch-window-drained/ || /"ok":false/ {bad=1}
+    /"ok":true/ && /"pageWrites":1,/ {
+        written++
+        if (/"packedBufferReuses":1,/) reused++
+        if (written>1 && (!/"packedPagePatches":1,/ || !/"packedSourceDecodes":1,/ || /"revisionReused":true/)) bad=1
     }
-    /"ok":true/ && /"pageWrites":1,/ {pending=0; written++}
     END {
-        printf "%d unique page writes, %d superseded snapshots.\n",written,stale
-        if (bad || pending || written!=17) exit 1
+        if (bad || written!=17 || reused<14) exit 1
+        printf "%d unique page writes, %d reused inactive PNG buffers.\n",written,reused
     }' writer.log
+[ "$(grep -c '"generation":' reader.log)" -eq 17 ]
 [ "$(grep -c '"texturesOnly":true' reader.log)" -eq 16 ]
 ls -di Rig.spx Packed.atlas Packed.bytes Packed.json > last
 shasum -a 256 Rig.spx Packed.atlas Packed.bytes Packed.json >> last
 cmp initial last
-PATH=/nonexistent "$art" 4096 verify
-awk '{if($2>m)m=$2; w[$1]=1} END {for(i in w)n++; if(n<3)exit 1;printf "%d sampled writer processes, peak sample %.2f MiB.\n",n,m/1024}' samples
-# The first alternate revision needs a second wire buffer. Allow that
-# warmup but reject retaining another full buffer for every new input.
-awk '
-    NR==1 {s=$1}
-    {if($1>peak)peak=$1; if($1<=0) bad=1}
+PATH=/nonexistent "$art" "$edge" verify
+# Allow one-time buffer warmup. Enforce the same growth limit independently
+# for the original publisher and engine, measured after each generation.
+awk -v writer="$writer" -v reader="$reader" '
+    BEGIN {name[writer]="writer"; name[reader]="engine"}
+    {
+        if(NF!=2 || !($1 in name) || $2<=0) bad=1
+        if(++count[$1]==1) first[$1]=$2
+        if(count[$1]==4) warm[$1]=$2
+        if($2>peak[$1]) peak[$1]=$2
+        last[$1]=$2
+    }
     END {
-        printf "One engine, %d distinct generations. RSS %.2f to %.2f MiB, peak sample %.2f MiB.\n",NR,s/1024,$1/1024,peak/1024
-        if(bad || NR!=17 || peak-s>128*1024) exit 1
-    }' engine
+        for(pid in name) {
+            printf "%s PID %s, %d generations. RSS MiB first %.2f, peak sample %.2f, last %.2f.\n",name[pid],pid,count[pid],first[pid]/1024,peak[pid]/1024,last[pid]/1024
+            printf "%s after warmup (generation 4 to 17) %+.2f MiB.\n",name[pid],(last[pid]-warm[pid])/1024
+            if(count[pid]!=17 || peak[pid]-first[pid]>128*1024) bad=1
+        }
+        if(bad) exit 1
+    }' samples
+kill -0 "$writer"
+kill -0 "$reader"

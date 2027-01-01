@@ -73,3 +73,58 @@ fn RejectInvalidIntermediateKeysEvenIfLaterRepaired(){
     Assert(!broken.Ok);AssertEq(broken.FailedIndex,1);AssertEq(broken.ModelText,"");
     AssertEq(broken.Error,Edit.SetKey(ik.Value,0,2,0.0,42.0,0.0,0.0).Error);
 }
+@Test
+fn MoveAndRemoveRunKeepsOrderMasksAndExactTimes(){
+    const ids=Edit.EnableBoneGuids(Project.NewSample());Assert(ids.Ok);
+    const m=ids.Value;const source=Project.Encode(m);const id=Project.BoneGuid(m,1);
+    const stepped=r#"{"op":"set-step","clip":"Flap","bone":"Wing","time":0.5,"mask":5}"#;
+    const move=r#"{"op":"move-key","clip":"Flap","boneGuid":""#+id+r#"","timeHex":"3fe0000000000000","toHex":"3fd0000000000000"}"#;
+    const drop=r#"{"op":"remove-key","clip":"Flap","bone":"Wing","timeHex":"8000000000000000"}"#;
+    const insert=r#"{"op":"set-key","clip":"Flap","bone":"Wing","time":0,"x":19,"y":1,"rotation":2}"#;
+    const p=Batch.Plan(source,Request(source,stepped+","+move+","+drop+","+insert));Assert(p.Ok);
+    const a=Edit.SetStepMask(m,0,1,0.5,5);Assert(a.Ok);
+    const b=Edit.MoveKey(a.Value,0,1,0.5,0.25);Assert(b.Ok);
+    const c=Edit.RemoveKey(b.Value,0,1,0.0);Assert(c.Ok);
+    const d=Edit.SetKey(c.Value,0,1,0.0,19.0,1.0,2.0);Assert(d.Ok);
+    AssertEq(p.ModelText,Project.Encode(d.Value));AssertEq(Project.Encode(m),source);
+    AssertEq(p.Operations[1],"move-key Flap/"+id+" @"+ToString(0.5)+" -> "+ToString(0.25));
+    AssertEq(p.Operations.Len(),4);
+    const fail=Batch.Plan(source,Request(source,stepped+","+drop+","+drop+","+insert));
+    Assert(!fail.Ok);AssertEq(fail.Error,"unknown key");AssertEq(fail.FailedIndex,2);AssertEq(fail.ModelText,"");
+}
+@Test
+fn RetimeAndInsertRefusalsMatchEdit(){
+    const m=Project.NewSample();const source=Project.Encode(m);
+    const first=r#"{"op":"set-step","clip":"Flap","bone":"Wing","time":1,"mask":4},"#;
+    const move=r#"{"op":"move-key","clip":"Flap","bone":"Wing","time":"#;
+    const overlap=Batch.Plan(source,Request(source,first+move+r#"0.3,"to":1}"#));
+    Assert(!overlap.Ok);AssertEq(overlap.FailedIndex,1);
+    AssertEq(overlap.Error,Edit.MoveKey(m,0,1,0.3,1.0).Error);
+    const late=Batch.Plan(source,Request(source,first+move+r#"0.5,"to":1.001}"#));
+    Assert(!late.Ok);AssertEq(late.Error,Edit.MoveKey(m,0,1,0.5,1.001).Error);
+    const alias=Batch.Plan(source,Request(source,first+move+r#"0.5,"to":0.75,"toHex":"3fe8000000000000"}"#));
+    Assert(!alias.Ok);AssertEq(alias.Error,"key fields");
+    const invalid=r#"{"op":"set-key","clip":"Flap","bone":"Wing","time":-0.1,"x":13,"y":1,"rotation":2}"#;
+    const remove=r#"{"op":"remove-key","clip":"Flap","bone":"Wing","time":-0.1}"#;
+    const refused=Batch.Plan(source,Request(source,first+invalid+","+remove));
+    Assert(!refused.Ok);AssertEq(refused.FailedIndex,1);
+    AssertEq(refused.Error,Edit.SetKey(m,0,1,-0.1,13.0,1.0,2.0).Error);
+}
+@Test
+fn CurveAndAffineDependenciesStillValidateEveryEdit(){
+    const curved=Edit.SetCurve(Project.NewSample(),0,1,0.0,0,0.25,10.0,0.75,20.0);Assert(curved.Ok);
+    const source=Project.Encode(curved.Value);
+    const move=r#"{"op":"move-key","clip":"Flap","bone":"Wing","time":0.5,"to":0.25}"#;
+    const drop=r#"{"op":"remove-key","clip":"Flap","bone":"Wing","time":0.25}"#;
+    const p=Batch.Plan(source,Request(source,move));Assert(p.Ok);
+    const moved=Edit.MoveKey(curved.Value,0,1,0.5,0.25);Assert(moved.Ok);
+    AssertEq(p.ModelText,Project.Encode(moved.Value));
+    const other=Batch.Plan(source,Request(source,move+","+drop));
+    Assert(!other.Ok);AssertEq(other.FailedIndex,1);AssertEq(other.Error,Edit.RemoveKey(moved.Value,0,1,0.25).Error);
+    const root=Edit.SetBoneScale(Project.NewSample(),0,32.0,32.0);Assert(root.Ok);
+    const child=Edit.SetBoneScale(root.Value,1,32.0,32.0);Assert(child.Ok);
+    const add=r#"{"op":"set-key","clip":"Flap","bone":"Feather","time":1,"x":1000000,"y":0,"rotation":0}"#;
+    const repair=r#"{"op":"remove-key","clip":"Flap","bone":"Feather","time":1}"#;
+    const bad=Batch.Plan(Project.Encode(child.Value),Request(Project.Encode(child.Value),add+","+repair));
+    Assert(!bad.Ok);AssertEq(bad.FailedIndex,0);AssertEq(bad.Error,Edit.SetKey(child.Value,0,2,1.0,1000000.0,0.0,0.0).Error);
+}

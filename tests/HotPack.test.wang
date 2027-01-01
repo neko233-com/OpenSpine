@@ -1,9 +1,12 @@
+import Binary;
+import Checksum;
 import FileSystem;
 import Image;
 import "../runtime/src/Project.wang" as P;
 import "../src/Edit.wang" as Edit;
 import "../src/AtlasImport.wang" as Reader;
 import "../src/HotPack.wang" as Pack;
+import "../src/HotPatch.wang" as Patch;
 import "../src/HotAtlas.wang" as Atlas;
 
 fn Clean(dir:string){FileSystem.grant("delete");FileSystem.remove_all(dir);FileSystem.revoke("delete");}
@@ -220,4 +223,79 @@ fn WorkerStoresEvictTheLeastRecentlyUsedPage(){
     AssertEq(other.BuildPacked(d+"/0.spx",m,512).Error,"");AssertEq(other.PackedSourceDecodes(),1);
     other.Reset();AssertEq(other.Memory(),0);AssertEq(store.Memory(),occupied);
     Clean(d);
+}
+
+@Test
+fn DirectTileMatchesCropBlitAndTracksVectorTail(){
+    // Use the same staging primitive as large, single-use tiles with a
+    // tiny sentinel fixture. A five-pixel row has one full vector and a tail.
+    const w=5;const h=3;const source=Bytes.New(w*h*4);
+    for i in 0..source.Len(){source[i]=(219+i*7)%256;}
+    source[3]=0;source[39]=0;
+    const png=Image.EncodePngLargeCompressedRgba8(source,w,h,w*h,1024,16000000000);
+    Assert(png.Ok);
+    const tile=new Pack.Tile{Source:0,X:0,Y:0,Width:w,Height:h,PadX:2,PadY:2,Names:[]};
+    const place=new Pack.Placement{TileIndex:0,Left:3,Top:1};
+    const book=Patch.New();
+    const slot=book.Open("Test","geometry",13,9);const page=book.Entries[slot];
+    const bad=png.Data.Slice(0,png.Data.Len());bad[29]=((bad[29] as int32)+1)%256;
+    Assert(!page.PlaceNew(bad,place,tile));AssertEq(page.Rgba.Len(),0);
+    Assert(!page.PlaceNew(png.Data.Slice(0,png.Data.Len()-1),place,tile));
+    Assert(page.PlaceNew(png.Data,place,tile));
+    const expected=Bytes.New(13*9*4);
+    const pixels=new Pack.Pixels{Rgba:source,Remaining:1};
+    Assert(pixels.Blit(expected,13,w,place,tile));AssertEq(page.Rgba,expected);
+    page.Accept("key","hash",0,["first"]);
+    Assert(!page.PlaceNew(png.Data,place,tile));
+    AssertEq(page.Paint(0,pixels,w,place,tile),0);Assert(!page.DirtyPixels());
+    // Only change hidden RGB in the final pixel of the central row.
+    source[38]=42;
+    AssertEq(page.Paint(0,pixels,w,place,tile),1);
+    AssertEq(page.Dirty,Crypto.HexDecodeBytes("000000000100000000"));
+    Assert(pixels.Blit(expected,13,w,place,tile));AssertEq(page.Rgba,expected);
+    page.Accept("updated","checksum",0,["second"]);Assert(!page.DirtyPixels());
+    source[12]=87;source[40]=6;
+    AssertEq(page.Paint(0,pixels,w,place,tile),1);
+    AssertEq(page.Dirty,Crypto.HexDecodeBytes("000101010001010100"));
+    Assert(pixels.Blit(expected,13,w,place,tile));AssertEq(page.Rgba,expected);
+}
+
+@Test
+fn DirectPatchInvalidatesTentativeRowsAndRepairsAllGutters(){
+    const raw=Bytes.New(4*5*3);raw[0]=185;raw[59]=51;
+    const first=Image.EncodePngLargeCompressedRgba8(raw,5,3,15,1024,16000000000);
+    Assert(first.Ok);
+    const t=new Pack.Tile{Source:0,X:0,Y:0,Width:5,Height:3,PadX:2,PadY:2,Names:[]};
+    const at=new Pack.Placement{TileIndex:0,Left:1,Top:1};
+    const book=Patch.New();
+    const slot=book.Open("A","shape",11,9);const page=book.Entries[slot];
+    Assert(page.PlaceNew(first.Data,at,t));page.Accept("a","hash",0,["s1"]);
+    AssertEq(page.PlaceChanged(0,first.Data,at,t),0);Assert(!page.DirtyPixels());
+    raw[36]=58;
+    const center=Image.EncodePngLargeCompressedRgba8(raw,5,3,15,1024,16000000000);
+    Assert(center.Ok);AssertEq(page.PlaceChanged(0,center.Data,at,t),1);
+    AssertEq(page.Dirty,Crypto.HexDecodeBytes("000000000100000000"));
+    page.Accept("b","hash",0,["s2"]);
+    raw[0]=27;raw[59]=254;
+    const last=Image.EncodePngLargeCompressedRgba8(raw,5,3,15,1024,16000000000);
+    Assert(last.Ok);
+    // Damage Adler but keep the containing IDAT CRC valid. The decoder
+    // must have restored tentative pixels before rejecting this frame.
+    const bad=last.Data.Slice(0,last.Data.Len());const n=bad.Len();
+    var pos=33;
+    for i in 0..2{pos+=12+(Binary.read_be(bad,pos,4) as int32);}
+    bad[n-17]=((bad[n-17] as int32)+1)%256;
+    Binary.write_be(bad,n-16,4,Checksum.crc32(bad.Slice(pos+4,n-16)));
+    AssertEq(page.PlaceChanged(0,bad,at,t),-1);
+    AssertEq(page.Key,"b");AssertEq(page.Sources[0],"");
+    AssertEq(page.Dirty,Crypto.HexDecodeBytes("000101010101010100"));
+    AssertEq(page.Rgba[(3*11+3)*4],27);
+    // Corrected data has the same interior as the tentative rows.
+    // The old edge pixels still need to be refreshed before publication.
+    AssertEq(page.PlaceChanged(0,last.Data,at,t),1);
+    const reference=Bytes.New(11*9*4);const pixels=new Pack.Pixels{Rgba:raw,Remaining:1};
+    Assert(pixels.Blit(reference,11,5,at,t));AssertEq(page.Rgba,reference);
+    page.Accept("c","hash",0,["s3"]);
+    AssertEq(page.PlaceChanged(0,bad,at,t),-1);
+    AssertEq(page.Paint(0,pixels,5,at,t),1);AssertEq(page.Rgba,reference);
 }

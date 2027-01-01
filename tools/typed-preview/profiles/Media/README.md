@@ -26,7 +26,7 @@ previous frames and publishes no movie. The caller owns and closes the cursor.
 
 Use the Wang 1.1.0 candidate from [the agent guide](../../../../docs/AgentGuide.md).
 This profile is independent of the older CPU/GPU root profile. Its v3 lock
-SHA-256 is `185b6baf43fcb0fe7112aea6276080db4bf3c5e81738710d41fcffe93169cff6`.
+SHA-256 is `caf10e2b8ee0dea0527e6f0c0dd7ec2b7ef76f4c3953a128483545d1774c6fa6`.
 Use the exact six Git revisions in the lock. Install ByteCodec and WangJson from
 the root graph first if a fresh cache needs the transitive sources. Only
 the four direct aliases below are accepted by the profile installer.
@@ -54,7 +54,7 @@ done
   wang get . --reachable \
     --install Rig --commit b12ef3f39dd8daf4f10fd8ca93f21090a64367aa \
     --install Paint --commit 7f4a92ae244e644515f46a5d27bddaf282774dac \
-    --install Image --commit 04f2911c46b94f5519b8ca499b9fa8a006e72003 \
+    --install Image --commit 635bf35761dbc6ffb833d1de05c202a08ef1dbb2 \
     --install Av --commit 4cac3997b17d9862e779b0392f14752e440ae10b
   shasum -a 256 wang.lock
   wang check .

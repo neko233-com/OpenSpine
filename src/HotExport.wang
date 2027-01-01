@@ -148,12 +148,12 @@ fn MissingSidecar(path:string)->bool{
 pub class Watch {
     Path:string;LastStamp:string;LastInput:string;NextAudit:int64;LastError:string;
     Background:bool;Trace:bool;
-    private Known:[Config.Config];private Revision:string;private Disk:string;private DiskHash:string;
+    private Known:[Config.Config];private Revision:string;private Fingerprint:string;private Disk:string;private DiskHash:string;
     fn RefreshSettings(path:string,reviewed:string){
         if(reviewed!=""&&self.Revision==reviewed&&self.Known.Len()>0&&
            Config.FileState(path+".export.json")==1&&Config.ParentsSafe(path)&&Config.FileState(path)==1&&
            self.Cache.SettingsRevision(path)==reviewed){return;}
-        self.Known=[];self.Revision="";
+        self.Known=[];self.Revision="";self.Fingerprint="";
         const c=Config.ReadBound(path,reviewed);self.Known.Push(c);
         if(c.Error==""&&c.Present){self.Revision=reviewed.AsBytes().AsString();}
     }
@@ -257,13 +257,17 @@ pub class Watch {
                 return self.Notice("SPX changed during linked refresh","");
             }
         }
-        const source=Crypto.Sha256(text);const settings=Json.Array();
-        for i in 0..c.Targets.Len(){
-            const t=c.Targets[i];Json.Push(settings,Json.FromString(t.Stem));
-            Json.Push(settings,Json.FromBool(t.JsonEnabled));Json.Push(settings,Json.FromBool(t.BinaryEnabled));
+        const source=Crypto.Sha256(text);
+        if(self.Fingerprint==""){
+            const settings=Json.Array();
+            for i in 0..c.Targets.Len(){
+                const t=c.Targets[i];Json.Push(settings,Json.FromString(t.Stem));
+                Json.Push(settings,Json.FromBool(t.JsonEnabled));Json.Push(settings,Json.FromBool(t.BinaryEnabled));
+            }
+            Json.Push(settings,Json.FromBool(c.Assets));Json.Push(settings,Json.FromI64(c.Pack));
+            self.Fingerprint=Crypto.Sha256(Json.Stringify(settings));
         }
-        Json.Push(settings,Json.FromBool(c.Assets));Json.Push(settings,Json.FromI64(c.Pack));
-        const revision=source+Crypto.Sha256(Json.Stringify(settings));
+        const revision=source+self.Fingerprint;
         // A live host owns its in-memory revision. Dropping the descriptor
         // must not publish an older skeleton when the next input is a PNG.
         if(mode!="live"&&FileSystem.exists(path+".session")){
@@ -295,12 +299,7 @@ pub class Watch {
         }
         if(self.Background){
             self.Cache.Settings=reviewed;self.Cache.CheckDisk=!memory||self.Layers.Rig!="";
-            self.Cache.Art.Reset();
-            for i in 0..self.Inputs.Pages.Len(){
-                const page=self.Inputs.Pages[i];
-                self.Cache.Art.Pages.Push(new Art.Page{Path:page.Path.AsBytes().AsString(),
-                    Stamp:page.Stamp.AsBytes().AsString(),Digest:page.Digest.AsBytes().AsString(),Published:"",Size:page.Size,NextAudit:0});
-            }
+            self.Cache.Art.Capture(self.Inputs);
         }
         if(self.Trace){
             const trace=Json.Object();Json.Set(trace,"project",Json.FromString(path));
@@ -314,7 +313,7 @@ pub class Watch {
     }
 }
 pub fn NewWatch(path:string)->Watch{
-    return new Watch{Disk:"",DiskHash:"",Known:[],Revision:"",Background:false,Trace:false,Path:path.AsBytes().AsString(),LastStamp:"",LastInput:"",NextAudit:0,LastError:"",Inputs:Art.Create(),Layers:PSD.Create(),Suspended:"",Cache:Publish.NewCache(true)};
+    return new Watch{Disk:"",DiskHash:"",Known:[],Revision:"",Fingerprint:"",Background:false,Trace:false,Path:path.AsBytes().AsString(),LastStamp:"",LastInput:"",NextAudit:0,LastError:"",Inputs:Art.Create(),Layers:PSD.Create(),Suspended:"",Cache:Publish.NewCache(true)};
 }
 
 // One watch per native task. Only immutable snapshots, scalar fields and
@@ -322,10 +321,11 @@ pub fn NewWatch(path:string)->Watch{
 fn RunWorker(inbox:Channel<string>,outbox:Channel<string>,cancel:Channel<int>,gate:int64){
     Managed.Attach(gate);const path=inbox.Receive();
     const watch=NewWatch(path);watch.Background=true;watch.Cache.Cancel=cancel;
+    var reported:int64= -1;
     watch.Trace=OperatingSystem.env("OPENSPINE_PACK_TRACE")=="1";
     while(true){
         const action=inbox.Receive();if(action=="quit"){return;}
-        if(action=="drop"){watch.Cache.Reset();outbox.Send(r#"{}"#);continue;}
+        if(action=="drop"){reported= -1;watch.Cache.Reset();outbox.Send(r#"{}"#);continue;}
         if(action=="disk"||action=="cycle"){
             const line=watch.PollBound(Time.NowUs(),"disk","","","disk");
             var cost="";
@@ -336,8 +336,11 @@ fn RunWorker(inbox:Channel<string>,outbox:Channel<string>,cancel:Channel<int>,ga
                 else if(line!=""){n+=watch.Cache.Cost;}
                 cost=ToString(n)+"|";
             }
-            outbox.Send(cost+ToString(watch.Cache.Memory())+"|"+line);continue;
+            const memory=watch.Cache.Memory();
+            if(action=="disk"&&line==""&&memory==reported){outbox.Send("");continue;}
+            reported=memory;outbox.Send(cost+ToString(memory)+"|"+line);continue;
         }
+        reported= -1;
         const header=Json.Parse(action);
         const mode=Json.AsString(Json.Get(header,"mode"));
         const identity=Json.AsString(Json.Get(header,"id"));
@@ -373,7 +376,8 @@ pub class Worker {
             self.Inbox.Send(Json.Stringify(h));
             if(mode=="preview"||mode=="draft"){self.Inbox.Send(text);}
         }
-        self.Mode=mode.AsBytes().AsString();self.Busy=true;return true;
+        if(self.Mode!=mode){self.Mode=mode.AsBytes().AsString();}
+        self.Busy=true;return true;
     }
     pub fn Revoke(){if(self.Busy&&!self.Closed){self.Cancel.TrySend(1);}}
     pub fn Failed()->bool{return !self.Closed&&self.Handle.IsDone();}
@@ -381,6 +385,7 @@ pub class Worker {
         if(self.Closed||!self.Busy||self.Outbox.Len()==0){return "";}
         self.Busy=false;
         var raw=self.Outbox.Receive();
+        if(self.Mode=="disk"&&raw==""){return "";}
         if(self.Mode=="cycle"){
             const sep=raw.IndexOf("|");
             // Each fresh task first inspects the current generation. Do

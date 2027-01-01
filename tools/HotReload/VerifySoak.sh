@@ -1,5 +1,5 @@
 #!/bin/sh
-# Default to fixed PIDs. The shell only schedules edits, compares
+# Keep all three PIDs fixed. The shell only schedules edits, compares
 # file identities and digests, and samples logs and RSS. Wang handles pixels.
 set -eu
 export CWANG=0 LC_ALL=C OPENSPINE_PACK_TRACE=1
@@ -20,8 +20,6 @@ relay=$(absolute "$2")
 rounds=${3-60}
 cap=${OPENSPINE_SOAK_RSS_MIB-2048}
 pause=${OPENSPINE_SOAK_PAUSE-0.2}
-window=${OPENSPINE_SOAK_WINDOW_MIB-}
-if [ -n "$window" ]; then number "$window" 1 2048; fi
 number "$rounds" 6 1200
 number "$cap" 8 4096
 case "$pause" in 0|0.2|0.5|1|2) ;; *) usage;; esac
@@ -81,20 +79,7 @@ replace() {
 # Sample only our own children. Keep in-flight readings out of the
 # settled-window calculation but subject them to the same memory ceiling.
 sample() {
-    measured=$writer
-    if [ -n "$window" ] && [ -n "$writer" ]; then
-        # The launcher holds no pixels. Sample its live Wang child only.
-        retry=0
-        while :; do
-            kill -0 "$writer"
-            measured=$(pgrep -P "$writer" | head -n 1)
-            if [ -n "$measured" ] && kill -0 "$measured" 2>/dev/null; then break; fi
-            retry=$((retry+1)); [ "$retry" -lt 40 ] || exit 1
-            sleep 0.05
-        done
-        printf '%s\n' "$measured" >>writer-pids
-    fi
-    pids=$pet${measured:+,$measured}${big:+,$big}
+    pids=$pet${writer:+,$writer}${big:+,$big}
     ps -p "$pids" -o pid= -o rss= | awk -v ids="$pids" -v cap="$cap" -v r="$1" '
         {rss[$1]=$2}
         END {
@@ -165,13 +150,8 @@ echo "Soak rounds=$rounds pause=$pause capMiB=$cap rgbaBytes=$bytes"
 PATH=/nonexistent "$relay" 864000 Game/Pet json Flap Game/Pet bytes Flap >pet.log 2>&1 &
 pet=$!
 await pet_seen 1
-if [ -n "$window" ]; then
-    OPENSPINE_WATCH_MIB="$window" PATH=/nonexistent /bin/sh "$root/tools/HotReload/Watch.sh" "$cli" 50 Big/Rig.spx Pet/Rig.spx >writer.log 2>&1 &
-    writer=$!
-else
-    PATH=/nonexistent "$cli" watch-exports 50 Big/Rig.spx Pet/Rig.spx >writer.log 2>&1 &
-    writer=$!
-fi
+PATH=/nonexistent "$cli" watch-exports 50 Big/Rig.spx Pet/Rig.spx >writer.log 2>&1 &
+writer=$!
 await started
 replace "$colors/Data.png" Pet/Art/Triangle.png 202001010102
 await pet_seen 2
@@ -268,17 +248,16 @@ awk -v rounds="$rounds" '
 if [ -n "$probe" ]; then art verify; fi
 
 stage=rss
-if [ -n "$window" ]; then
-    count=$(sort -u writer-pids | awk 'END{print NR}')
-    echo "Managed budget $window MiB, $count sampled publishers. Writer readings span process boundaries."
-    [ "$count" -ge 2 ] || { echo "No writer turnover observed" >&2; exit 1; }
-fi
 awk -v rounds="$rounds" '
     BEGIN {w=int(rounds/3); name[2]="writer"; name[3]="Pet"; name[4]="Big"}
     {
         if($1!=NR-1 || NF!=4) bad=1
         for(i=2;i<=4;i++){
             if($1==0) first[i]=$i
+            # Keep allocator churn visible even if the OS reclaims a large
+            # cold canvas between windows. Exclude only the first two swaps.
+            if($1>2 && $i>previous[i]) growth[i]+=$i-previous[i]
+            previous[i]=$i
             if($i>peak[i]) peak[i]=$i
             if($1>rounds-w) late[i]+=$i
             else if($1>rounds-2*w) middle[i]+=$i
@@ -288,6 +267,7 @@ awk -v rounds="$rounds" '
         for(i=2;i<=4;i++){
             drift=(late[i]-middle[i])/w/1024
             printf "%s RSS MiB first %.2f, peak sample %.2f, last %.2f, mean delta over two %d-round windows %+.2f.\n",name[i],first[i]/1024,peak[i]/1024,$i/1024,w,drift
+            if(rounds>2) printf "%s positive RSS deltas after warmup %.2f KiB/round.\n",name[i],growth[i]/(rounds-2)
             if(drift>16) bad=1
         }
         if(NR!=rounds+1 || bad) exit 1

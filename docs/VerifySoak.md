@@ -9,10 +9,12 @@
 ```sh
 set -eu
 export CWANG=0
+: "${OPENSPINE_WANG:?set the checked native compiler path first}"
+export PATH="$(dirname "$OPENSPINE_WANG"):$PATH"
 mkdir -p build
 bin=$(mktemp -d "$PWD/build/soak-tools.XXXXXXXX")
 trap 'rm -r -- "$bin"' EXIT
-wang build src/EditorMain.wang -o "$bin/editor"
+"$OPENSPINE_WANG" build src/EditorMain.wang -o "$bin/editor"
 sh tools/HotReload/Build.sh ../BlackEngine-Spine2D "$bin/reader"
 cli="$bin/editor/openspine"
 reader="$bin/reader/relay"
@@ -28,7 +30,7 @@ OPENSPINE_SOAK_PAUSE=1 sh tools/HotReload/VerifySoak.sh "$cli" "$reader" 300
 只有改动大页合图、内存管理或引擎读图时才追加[实绘原画探针](HotArtProbe.md)。先测 4096，按需将末尾的边长换为 8192。旧版本可能提前触发内存上限。先定位增长原因，再增加轮数。
 
 ```sh
-wang build tests/HotArtProbe.wang -o "$bin/art"
+"$OPENSPINE_WANG" build tests/HotArtProbe.wang -o "$bin/art"
 sh tools/HotReload/VerifySoak.sh "$cli" "$reader" 30 "$bin/art/openspine" 4096
 ```
 
@@ -54,38 +56,46 @@ sh tools/HotReload/VerifySoak.sh "$cli" "$reader" 30 "$bin/art/openspine" 4096
 
 汇总表按进程报告首次 RSS、各代采样峰值、最后一次 RSS 和两段平均值之差，单位为 MiB。取窗口长度 `floor(N / 3)`，比较最后两个连续窗口。以 60 轮为例，前 20 轮预热，比较第 41–60 轮与第 21–40 轮的平均占用。任何一个进程的后段均值增加超过 16 MiB，脚本以非零状态结束。内存门限用于发现回归。通过短测只说明本次样本在门限内，仍需结合更长窗口、实际 RSS 序列和多种素材判断长期稳定性。
 
-## 多次换进程和不重复的原画
+系统可能在测试中压缩或回收整段冷画布。为避免负增长掩盖后续累积，脚本额外累加第 3 轮开始所有正向 RSS 差值，除以实测轮数减二。这个读数包含分配器重新使用内存和系统调页的影响，不能单独判定泄漏量。观察到稳定上升时，优先用 Wang 的 [AOT 生命周期探针](https://github.com/neko233-com/wang-lang/blob/4770007507e64c3450a5eed0d7c6b2148f4653c8/tests/AotBufferLifetimeProbe.wang) 区分文件读取、属性查询、独占写入和局部字节分配。
 
-要在同一组订阅中检查 [Watch.sh](../tools/HotReload/Watch.sh) 的受控重启，可设置 `OPENSPINE_SOAK_WINDOW_MIB`。保持两个引擎进程不动。脚本采样发布器的 Wang 子进程，要求至少观察到两个不同的发布进程。该模式下发布端窗口均值跨进程，不能证明单个进程内存稳定。默认不设置该变量，三份进程始终保持不变。
+## 不重复的原画
 
 ```sh
-OPENSPINE_SOAK_WINDOW_MIB=48 OPENSPINE_SOAK_PAUSE=1 sh tools/HotReload/VerifySoak.sh "$cli" "$reader" 132
-sh tools/HotReload/VerifyWindow.sh "$cli" "$reader" "$bin/art/openspine"
+sh tools/HotReload/VerifyWindow.sh "$cli" "$reader" "$bin/art/openspine" 8192
 ```
 
-第二条命令使用[独立的顺序换图脚本](../tools/HotReload/VerifyWindow.sh)。在 4096 实绘样例上，依次把月狐贴片中的更多像素替换成星龙的对应行，形成 16 份内容不同的修改。检查整页的 17 个不同摘要、每代引擎接收的摘要、骨架和图集文件身份以及最终 RGBA。使用 224 MiB 工作预算，至少采样三个发布进程。引擎必须始终为同一进程，17 次采样的峰值相对初始值增加超过 128 MiB 即失败。该回归门限包含第二份压缩数据预热的开销。重启期间若源文件已经被替换，可拒绝过期快照。所有代数和最终内容仍须完整通过。
+[顺序换图脚本](../tools/HotReload/VerifyWindow.sh) 默认边长 4096，也可指定 8192。该脚本通过 Watch.sh 原地进入原生发布程序。它依次将月狐贴片中连续的十五行替换成星龙的对应行，生成 16 张内容不同的贴片。每次等待引擎确认并核对整页摘要，再换下一张图。
 
-## 回归对照
+- 要求 17 个不同的页面摘要。每次改图都要重绘一张源图，禁止把两版来回切换的缓存命中计入。至少 14 次实际复用备用 PNG 缓冲。
+- 骨架和图集文件的标识、内容须保持不变。末次独立解码核对五个区域、隐藏 RGB 和两圈挤出边。
+- 两个进程的 PID 全程不变。任一个进程在这 17 代的采样峰值比首次高出 128 MiB 以上即失败。另列第 4 代至第 17 代的变化，单独观察预热后的增量。
 
-Apple ARM64、Wang 1.1.0、`CWANG=0`，在 OpenSpine `014179a` 上用小图运行 45 轮，`OPENSPINE_SOAK_PAUSE=0`。三个订阅分别完成 46、47、47 代，内容检查均通过。按 15 轮窗口计算，发布端平均 RSS 增加 161.73 MiB，Pet 和 Big 读取端分别增加 21.36 和 23.90 MiB。三个进程都触发了增长检查。另一次将上限设为 8 MiB 的测试在启动期间按预期中止并清理。
+## 当前锁定版本实测
 
-## 本轮实测
+macOS ARM64，`CWANG=0`，Wang `47700075`，WangImage `635bf357`，BlackEngine-Spine2D `c7a61577`。使用四张仓库内插画和一块 252×252 贴片。三项运行时探针分别构建为原生程序，执行时 `PATH=/nonexistent`。没有更换任一测试中的发布器或读取器。
 
-同机、同编译模式，WangImage `04f2911c`、BlackEngine-Spine2D `c7a61577`。大页采用仓库四张原画的整数倍率排版，未使用原生 8K 画稿。两种测试回答不同的问题。
+**双工程与两版交替**使用 `OPENSPINE_SOAK_PAUSE=0.2` 和 8192 方页。120 轮更新用时 59 秒。Big 的 bytes 验证 121 代，Pet 的 JSON 与 bytes 各验证 122 代。发布平均 41.77 毫秒，最慢 142.22 毫秒，包含已缓存的版本切换。Big 读取与采样平均 86.79 毫秒。Pet 两种订阅分别为 0.38 和 0.26 毫秒。首次大页发布完成前，Pet 的两种订阅已接收更新。
 
-- 固定进程，8192 方页。设置 `OPENSPINE_SOAK_PAUSE=1`，60 轮更新用时 76 秒。Big、Pet JSON、Pet bytes 依次验证 61、62、62 代。Big 发布平均 42.19 毫秒，最慢 235.53 毫秒，引擎读取和采样平均 96.16 毫秒，最慢 142.72 毫秒。原图与替换图交替，包含撤销和重做命中。全新局部修改请看[单次换图](VerifyAsync.md)。
-- 不同内容，4096 方页。16 次修改都生成不同页面。启动预热期间先后拒绝 5 次已过期快照，之后成功提交。6 个发布进程的采样峰值为 281.44 MiB。引擎进程未更换，17 代从 195.30 MiB 到 213.61 MiB，中间峰值 237.11 MiB。另一次相同测试从 195.19 MiB 到 244.69 MiB。复用压缩缓冲前曾从 194.67 MiB 增至 611.64 MiB。
-
-| 固定进程，8192 | 首次 RSS | 采样峰值 | 最终 RSS | 后两个 20 轮窗口均值之差 |
+| 进程 | 首次 RSS | 最后与采样峰值 | 后两个 40 轮窗口均值差 | 预热后每轮正向差之和除以轮数 |
 | --- | ---: | ---: | ---: | ---: |
-| 发布器 | 664.55 MiB | 714.80 MiB | 662.20 MiB | −48.55 MiB |
-| Pet 双订阅 | 6.05 MiB | 8.70 MiB | 8.05 MiB | −0.54 MiB |
-| Big 单订阅 | 708.52 MiB | 782.94 MiB | 701.62 MiB | −77.13 MiB |
+| 发布器 | 365.03 MiB | 426.25 MiB | +8.00 MiB | 218.85 KiB |
+| Pet 读取器 | 5.61 MiB | 10.92 MiB | +1.61 MiB | 43.80 KiB |
+| Big 读取器 | 687.61 MiB | 750.03 MiB | +2.00 MiB | 78.78 KiB |
 
-第 40 至 50 轮之间三个进程的驻留量同时下降。RSS 受系统内存管理影响，不能据此判断分配已经全部回收。空闲轮询优化前，同样节奏的发布器后两个窗口之差为 +22.36 MiB，超过 16 MiB 门限。优化后第 10 至 40 轮发布器仍每 10 轮增加约 6.3 MiB。固定进程内持续编辑仍有增长风险，尤其是不断换入未出现过的图片。长时间无人值守建议使用[工作预算启动器](HotConfig.md#持续换图)。
+**新内容连续换图**按上面的顺序脚本更换 16 次，收到了 17 个不同的页面摘要，14 次使用已有的非活动 PNG 缓冲。8192 发布器 RSS 从 360.97 MiB 到 458.81 MiB，读取器从 687.67 MiB 到 739.56 MiB。第 4 至第 17 代的变化分别为 +25.23 MiB 和 +11.14 MiB。逐行暂存优化前，同样的测试分别增长 42.33 和 11.31 MiB。
 
-## 多工程受控重启实测
+两项验收都通过了预设限额，仍观察到随编辑次数累积的内存。单次验证不能证明长期运行的内存上界。后续应分别分析版本切换产生的小对象、不同长度的源图、脏行和读取端备用行的生命周期。下面较慢节奏的双工程样本每轮多出约 0.8 秒空闲轮询，不能把两次结果的差值全部归因于编码器。
 
-使用上面的 48 MiB 压力配置、520×544 页和 Pet 双格式订阅。132 轮更新用时 158 秒。观察到 21 个发布进程，两个引擎进程全程未重启。Big 验证 133 代，两份 Pet 订阅各验证 134 代。发布器的跨进程 RSS 采样峰值为 31.78 MiB。相邻两个 44 轮窗口间，发布端平均 RSS 变化 −0.61 MiB，Pet 和 Big 读取端分别为 +1.95 和 +3.41 MiB。发布耗时平均 6.11 毫秒，最慢 27.20 毫秒。该读数不包含等待新进程启动的时间。
+## 双工程固定进程实测（逐行暂存优化前）
 
-此次使用 macOS 的 sh 启动器。PowerShell 启动器在 macOS 上另外检查了带空格的双路径、原生工作进程以 75 退出后的重启和其他错误码的透传。Windows x64 完成交叉编译，未在 Windows 上运行这组持续换图测试。
+macOS ARM64，显式 `CWANG=0`，开发编译器 [Wang 47700075](AgentGuide.md#工具链和锁)，WangImage `dc189081`，BlackEngine-Spine2D `c7a61577`。必须重新编译本次使用的三个程序。原先按工作量退出并重启的记录不参与本次比较。以下大图使用仓库内四张插画按整数倍率裁排，另加一块 252×252 贴片。
+
+使用 `OPENSPINE_SOAK_PAUSE=1` 连续执行 120 轮实绘大页换图，更新阶段耗时 153 秒。两个工程、三个订阅全程保持同一组进程。表内 RSS 使用 MiB，最后一列按两段相邻的 40 轮窗口求均值差。
+
+| 进程 | 首次 | 采样峰值 | 最后 | 后一段均值变化 |
+| --- | ---: | ---: | ---: | ---: |
+| 发布器 | 365.48 | 442.00 | 442.00 | +12.38 |
+| Pet 读取器 | 5.62 | 12.36 | 12.36 | +2.10 |
+| Big 读取器 | 687.64 | 754.38 | 754.38 | +3.25 |
+
+Big 核验 121 代，Pet 的 JSON 与 bytes 各核验 122 代。大图发布平均 41.34 毫秒，最慢 190.52 毫秒，读取与采样平均 90.38 毫秒。该组包含两版交替命中。三个窗口差值都低于 16 MiB，但发布器预热后仍有约 328 KiB/轮的正向变化。不能据此认定可以无限换图而无增长。PowerShell 与 sh 启动器另在 macOS 通过带空格路径、只调用一次和退出码 75 透传检查。没有在 Windows 主机执行长测。

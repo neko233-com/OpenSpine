@@ -72,6 +72,12 @@ coherent feature wave. No private source or assets in public commits.
 - 按[工程手册](docs/SpineProject.md)区分已有 .spine 的保留式改写、4.3 JSON 加散图和游戏运行时资源。保留 SPX、SVG 和 .opfx。按需将粒子烘焙为附件切换。
 - 全程 CWANG=0。禁止调用官方编辑器及其 CLI。已有 .spine 先检查版本、动作目录和解压载荷摘要，只在支持范围内新建副本，回读并验证改动区域。区分真实工程和合成记录测试。禁止覆盖、伪装扩展名或提交外部工程。用 `sh tools/VerifySpine43.sh` 复核导入材料。
 
+## 持续换图和性能验证
+
+- 对照 [AgentGuide](docs/AgentGuide.md) 中已验证的 Wang 主线修订。发布器、原画探针与引擎读取器使用相同的原生编译器与精确依赖。单独标注发行工具链，不能把开发构建当作发布包。
+- 多工程监听和内存验收保持原进程。不得用自动重启或重置全部工程缓存来消除增长。定位时先用小样本隔离读块、文件属性和解码，再按需运行 [VerifySoak 和 VerifyWindow](docs/VerifySoak.md)。区分两版交替、全新贴片和骨骼编辑，分别记录预热、峰值、窗口差和回读结果。
+- 复用暂存区时只覆盖非活动位置。所有目标提交完成前保留上一版，哈希、对比、写入和恢复均按实际 PNG 长度。失败后的待修复像素不能进入已验证的快照。
+
 ## 安装和交付
 
 - 只交付 Windows x64 MSI、macOS ARM64 图形版 DMG 和当前校验信息。使用

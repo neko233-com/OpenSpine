@@ -130,26 +130,43 @@ success). Run `python3 tools/VerifyBatch.py <built-native-openspine>`.
 
 ## Planning keyframe edits
 
-For a run of `set-key` and `set-step` operations, send one request in the
-intended order. The planner edits its private candidate and validates each
-step. A later edit cannot repair an invalid intermediate state. Updating a
-transform preserves existing step bits. Inserting a key starts with mask 0.
-Changing a mask requires an existing key. An intervening operation such as
-a bone rename starts a new run, so use the new identity for following edits.
+Send consecutive `set-key`, `set-step`, `move-key` and `remove-key` operations
+in one request, in their intended order. The planner edits its private
+candidate and checks each step. A later edit cannot repair an invalid
+intermediate state. For example, with 4,096 keys already in the project,
+remove a key before adding its replacement. Updating or moving a key
+preserves existing step bits. A new key starts with mask 0. Changing a
+mask requires an existing key. After a bone rename use its new identity.
 
-The planner reserves space for new key rows and a possible SPX/6 mask on
-every existing key. Close to the byte or line limit, it keeps the full
-per-operation SPX round trips. Every successful plan still passes final
-encoding, decoding and the same review digest checks.
+For independent tracks, the planner checks target identity, occupied
+times, duration, value bounds and key count without rescanning unrelated
+geometry. Edits to tracks with cubic curves also check endpoint, adjacency
+and mask constraints. Changes to transforms in rigs with IK, scale or
+shear still run the full project validator. The planner reserves space for
+new key rows and a possible SPX/6 mask on every existing key. Near byte or
+line limits it keeps the full per-operation SPX round trips. Every accepted
+plan still passes final encoding, decoding and the same review digest checks.
 
-[BatchTimingProbe](../tests/BatchTimingProbe.wang) uses a 19,702-byte synthetic
-SPX with 259 keys. The 64 operations replace 16 keys, add 16 keys and set
-32 masks. The probe checks the plan hash against the previous planner.
-On macOS ARM64 with Wang 1.1.0 and `CWANG=0`, median `Batch.Plan` time over
-three native runs fell from 345.00 ms at `014179a` to 11.98 ms. Median
-peak process RSS fell from 378.50 MB to 12.06 MB. Planning time excludes
-startup, fixture creation, disk publication and editor refresh. The memory
-measurement includes the whole process. These figures apply to this fixture.
+[BatchTimingProbe](../tests/BatchTimingProbe.wang) builds synthetic projects
+with 259 keys and checks each plan hash against the planner at `432fbf6`.
+`keys` uses eight extra clips with 32 keys each. `dense` puts all 256 extra
+keys on one track. Both replace 16 keys, insert 16 and set 32 masks.
+`retime` uses the eight-clip project for 16 moves and 16 deletions.
+
+| Probe | SPX bytes | Operations | Plan at `432fbf6` | New plan | Previous peak RSS | New peak RSS |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `keys` | 19,702 | 64 | 9.22 ms | 5.70 ms | 12.08 MB | 12.01 MB |
+| `dense` | 19,499 | 64 | 27.69 ms | 6.86 ms | 12.01 MB | 11.93 MB |
+| `retime` | 19,702 | 32 | 123.06 ms | 4.52 ms | 181.58 MB | 10.94 MB |
+
+These are medians of five alternating native runs per version on macOS
+ARM64 with Wang 1.1.0 (`a6eaeb61`) and `CWANG=0`. Only `Batch.Plan` is
+timed. Peak RSS includes startup and fixture creation. Disk publication
+and editor refresh are outside the probe. Rebuilding with Wang `47700075` gave
+5.78 ms, 6.92 ms and 4.59 ms respectively across three native runs
+per case (medians). All three plan hashes matched the previous planner.
+The earlier `keys` sample at
+`014179a` took 345.00 ms with 378.50 MB peak RSS over three runs.
 
 ```sh
 set -eu
@@ -158,7 +175,9 @@ mkdir -p build
 work=$(mktemp -d "$PWD/build/key-plan.XXXXXXXX")
 trap 'rm -r -- "$work"' EXIT
 wang build tests/BatchTimingProbe.wang -o "$work/probe"
-PATH=/nonexistent /usr/bin/time -l "$work/probe/openspine"
+for mode in keys dense retime; do
+    PATH=/nonexistent /usr/bin/time -l "$work/probe/openspine" "$mode"
+done
 ```
 
 ## Live Dev review and one history entry (native macOS gate)

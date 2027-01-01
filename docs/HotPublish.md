@@ -38,6 +38,16 @@ openspine watch-exports 200 art/Bird.spx
 
 使用 [`packed-2048` 等合图配置](AtlasPack.md)时，`pack` 表示最长边限制。逐图模式为 0。`sourcePngs` 是引用的源文件数，`pages` 是输出页数，`rgbaBytes` 和 `pngBytes` 分别统计一套纹理的解码和编码字节。合图模式下，`packedSourceDecodes` 表示本次实际解码的不同源 PNG 数。路径不同但文件内容相同的散图可共享一次解码。缓存命中时该值可以为零。`packedPageEncodes` 和 `packedPageReuses` 分别表示当次实际编码和从内存复用的图集页数。`packedPagePatches` 统计编码页中基于旧画布局部重绘的页数。`packedTileBlits` 统计实际复制的图块数。`packedRowEncodes`、`packedRowReuses` 分别统计重新编码和复用的行数，整页命中单独计入 `packedPageReuses`。只换像素时可核对 `skeletonReused`，再看 `pageWrites`、`pageRemovals`、`atlasWrites` 和 `skeletonWrites`。存在[关联原画](PsdSync.md)时，观察器会把本次拆层报告放在与 `result` 同级的 `psd` 字段，含实际写入的文件、`extracted`、`added`、`moved`、`resized`、`removed`、`restored` 和 `rigChanged`。移动图层可能只改变骨架。
 
+对于未裁切且只需放置一次的大图，发布器可将源 PNG 直接解码到图集画布。`packedDirectDecodes` 是 `packedSourceDecodes` 中走这条路径的次数，两者不能相加。首次放置时恰好铺满一页的单图还可直接沿用解码出的像素缓冲。用 `packedRowEncodes` 和 `packedRowReuses` 判断局部更新的工作量，另行采样进程内存。
+
+### 合图缓存与页面长度
+
+单页达到 262,144 像素后，同步发布和每个工作任务分别维护两个提交位置。准备新版本时只复用非活动位置。成功提交所有目标后才切换活动位置。若源图损坏，保留上次已验证的行数据，后续快照使用独立的全零行掩码，避免把失败时的临时像素写入文件。
+
+- `packedBufferReuses` 统计将新页面或快照写入已有备用缓冲的次数。容量不足时分配新缓冲，预留最多 256 KiB，始终遵守 32 MiB 上限。摘要、逐字节比对、原子替换和回滚均使用实际 PNG 长度。首次创建依旧要求独占写入。
+- `revisionReused` 表示已有完整版本命中。此时无需重新组装 PNG，因此 `packedBufferReuses` 可以为零。两者都不能跳过目标所有权和当前输入校验。
+- 大页中只放置一次且未裁切的源图从 4,096 像素起可直接解码到画布。在 262,144 像素、1,200,000 输入字节以内，常见单 IDAT、单个固定哈夫曼块的贴片可复用页面私有的解码缓冲。其他布局继续由 WangImage 校验和解码。多区域和裁切源保留共享解码路径。
+
 ## 处理冲突与失败
 
 - 每个目标由一个 SPX 独占。避免把生成的页当成原画。发布器检查本次所有输入 PNG 与输出页的路径冲突。目标旁的 `.openspine-hot.lock` 是零字节文件，系统锁在写入结束时释放。请勿在发布时移动目录或删除锁文件。
@@ -50,4 +60,4 @@ openspine watch-exports 200 art/Bird.spx
 
 监视器在内存中保留最近两份可复用的发布结果。`revisionReused=true` 表示跨版本复用完整结果。命中时仍核对配置、SPX 和源图内容，并按原规则检查目标文件、回滚及最终标志。还原刚撤销的贴图时，`packedSourceDecodes` 和 `packedPageEncodes` 可同时为 0，`pageWrites` 仍会是 1。页面是完整的标准 PNG。文件没有变化时不会为了命中缓存重写它。指标属于监视器回执，游戏侧提交文件格式不变。
 
-分别测量新画面和最近版本来回切换的耗时。改动输入检查或缓存淘汰时，复核[同大小同时间换图和连续换图](VerifySoak.md)，并用[PSD 恢复](VerifyPsd.md)确认骨架、网格、权重和动画保持不变。
+用[同一个发布进程](HotConfig.md#持续换图)分别测量新画面和最近版本来回切换的耗时。改动输入检查或缓存淘汰时，复核[同大小同时间换图和连续换图](VerifySoak.md)，并用[PSD 恢复](VerifyPsd.md)确认骨架、网格、权重和动画保持不变。

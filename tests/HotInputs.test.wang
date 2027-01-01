@@ -170,3 +170,36 @@ fn IdleDiskPollStillChecksAuthorityAndSettings(){
     AssertEq(Hot.Configure(path,["off"]).Error,"");Assert(w.Tick(1500000).Contains("disabled"));
     Clear(dir);
 }
+@Test
+fn BoundedWireNeverPublishesOrComparesSpareCapacity(){
+    const dir=FileSystem.temp_dir("page-prefix");const path=dir+"/Packed.png";
+    const wire=Bytes.New(65545);wire[0]=23;wire[65536]=42;wire[65537]=37;
+    const size=65537;const check=Pages.NewCompare();
+    const hash=Pages.Digest(wire.Slice(0,size));
+    AssertEq(check.DigestPrefix(wire,size),hash);
+    Assert(Pages.Publish(path,wire,size,true));Assert(!Pages.Publish(path,wire,size,true));
+    wire[65537]=90;
+    Assert(check.MatchesPrefix(path,wire,size));Assert(!check.Matches(path,wire));
+    AssertEq(Pages.Audit(path,size as int64),hash);
+    wire[65536]=31;Assert(!check.MatchesPrefix(path,wire,size));
+    Assert(!Pages.Publish(path,wire,0,false));Assert(!Pages.Publish(path,wire,wire.Len()+1,false));
+    AssertEq(Pages.Audit(path,size as int64),hash);
+    Assert(Pages.Publish(path,wire,size,false));
+    AssertEq(Pages.Audit(path,size as int64),check.DigestPrefix(wire,size));
+    AssertEq(check.DigestPrefix(wire,wire.Len()+1),"");
+    Clear(dir);
+}
+@Test
+fn CapturedRevisionsKeepOwnedMetadataInSourceOrder(){
+    const original=Inputs.Create();const held=Inputs.Create();
+    for name in ["a","b","c"]{
+        original.Pages.Push(new Inputs.Page{Path:name,Stamp:"v1",Digest:"red",Published:"",Size:30,NextAudit:0});
+    }
+    held.Capture(original);original.Pages[0].Path="renamed";original.Pages[1].Digest="blue";
+    original.Pages[1].Stamp="v2";original.Pages[1].Size=45;original.Pages.Pop();
+    AssertEq(held.Pages[0].Path,"a");AssertEq(held.Pages[1].Digest,"red");AssertEq(held.Pages.Len(),3);
+    held.Capture(original);
+    AssertEq(held.Pages.Len(),2);AssertEq(held.Pages[0].Path,"renamed");
+    AssertEq(held.Pages[1].Stamp,"v2");AssertEq(held.Pages[1].Digest,"blue");AssertEq(held.Pages[1].Size,45);
+    original.Reset();held.Capture(original);AssertEq(held.Pages.Len(),0);
+}

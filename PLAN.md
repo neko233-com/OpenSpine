@@ -7,7 +7,7 @@ fixtures are original synthetic bounded data.
 
 ## Current source verification
 
-The root, Dev and isolated Media locks pin WangImage 04f2911c. The
+The root, Dev and isolated Media locks pin WangImage 635bf357. The
 [optional square probe](docs/AtlasPack.md) packed four synthetic source
 images into a complete 4096² page and a separate 8192² page. The pinned
 BlackEngine reader loaded both. Its decoded pixel budget is divided among
@@ -18,9 +18,12 @@ The editor and project watcher now queue packing independently. The
 The [two-project test](docs/VerifyAsync.md) checks progress during a cold pack,
 row reuse on both sides and recovery after invalid artwork. The
 [continuous replacement checks](docs/VerifySoak.md) cover alternating and
-distinct revisions. The CLI can drain and restart after an estimated work
-budget. Unbounded native sessions still retain some memory. Track the
-publisher and both engine processes separately.
+distinct revisions. Both watch launchers keep a fixed publisher PID.
+Rebuild all participants with the [reviewed native compiler](docs/AgentGuide.md#工具链和锁)
+to activate the byte-buffer lifetime fixes. Verify the rolling RSS trend
+as well as post-warmup increases. Unbounded native sessions still need work.
+The synchronous packing lane and each background worker retain their own
+inactive PNG storage, with the active revision reserved for rollback.
 
 [Automatic atlas publication](docs/HotAtlas.md) now follows PNG references
 from the saved SPX, an approved desktop draft or a local session. A [v2

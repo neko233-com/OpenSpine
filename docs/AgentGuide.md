@@ -29,13 +29,16 @@
 
 ## 工具链和锁
 
-当前工具链为 Wang 1.1.0 候选源码 `a6eaeb61f8f780cecf22120eb6aa56d0643beba7`。Apple ARM64 本地编译器 SHA-256 为 `dc88d44c4058109838ec7199960cabbd9400c867af90cddc46ca29cb2a273070`。独立核对目标平台、来源、版本和摘要。Windows 旧版桌面快照仍见 StockWindows.json，新打包入口需要显式提供 Windows 编译器及其独立摘要。不要替换系统工具链。
+连续换图的原生开发验证使用 [Wang 主线 47700075](https://github.com/neko233-com/wang-lang/commit/4770007507e64c3450a5eed0d7c6b2148f4653c8)。原生代码生成器现在会回收可证明未逃逸的局部字节数组，借用只读结果载荷，并在读取文件属性标量后释放临时映射。需要用同一个新编译器重新构建发布器、原画探针与引擎读取器。用 `OPENSPINE_WANG` 指定绝对路径，并将该目录放在 `PATH` 最前。核对编译器来源后再跑[持续换图验收](VerifySoak.md)。本机这次开发构建的 SHA-256 为 `db460830b4b1e27a4a639a8e7743a3de8992baf98afb8b8ca7aab94ac9e5dbe2`，对应构建机与配置，其他构建应独立记录校验值。
 
-在仓库根目录的独立 shell 中执行以下命令。示例使用已核验的本地路径。其他机器将 OPENSPINE_WANG 指到自行核验的同一源码版本。所有子进程继承 CWANG=0。PowerShell 先设 `$env:CWANG='0'`。
+安装包的工具链仍为 Wang 1.1.0 候选源码 `a6eaeb61f8f780cecf22120eb6aa56d0643beba7`。Apple ARM64 本地编译器 SHA-256 为 `dc88d44c4058109838ec7199960cabbd9400c867af90cddc46ca29cb2a273070`。独立核对目标平台、来源、版本和摘要。Windows 旧版桌面快照仍见 StockWindows.json，新打包入口需要显式提供 Windows 编译器及其独立摘要。不要替换系统工具链。
+
+在仓库根目录的独立 shell 中执行以下命令。示例指向本机开发编译器。发行验收请显式指定 `build/stock-mac/wang` 并核对发行摘要。其他机器将 OPENSPINE_WANG 指到自行核验的同一源码版本。所有子进程继承 CWANG=0。PowerShell 先设 `$env:CWANG='0'`。
 
 ```sh
 export CWANG=0
-export OPENSPINE_WANG="$PWD/build/stock-mac/wang"
+export OPENSPINE_WANG="$PWD/build/current-aot/wang"
+test -x "$OPENSPINE_WANG" || exit 1
 export PATH="$(dirname "$OPENSPINE_WANG"):$PATH"
 "$OPENSPINE_WANG" --version
 shasum -a 256 "$OPENSPINE_WANG" wang.lock profiles/Dev/wang.lock
@@ -52,11 +55,15 @@ wang get . --reachable \
   --install Presentation --commit cb86c5af4fd1cae878ac7fc9d0466a6e9d8be2cd \
   --install ByteCodec --commit e5fda831df8bcdfb8f518cdf58fb2223ad042fce \
   --install WangJson --commit 773cb30ac82968053c8108b3193bffce6f522b84 \
-  --install Image --commit 04f2911c46b94f5519b8ca499b9fa8a006e72003 \
+  --install Image --commit 635bf35761dbc6ffb833d1de05c202a08ef1dbb2 \
   --install Av --commit 4cac3997b17d9862e779b0392f14752e440ae10b
 ```
 
 更新依赖时先查共享库公开入口和验证范围，检查引擎使用的像素布局、时间基、缓冲区所有权和上限。同步复核根、Dev 和独立 Media 的相关锁项，保留各自独有的别名。Dev 复制 src、runtime、storage 到新目录，再复制 profiles/Dev 下的清单与锁。另装同版 GuiDev 并在该目录运行 `wang check .`。不要将 Dev 权限和监控协议并入 Release。
+
+### 连续换图的增量验收
+
+用[持续换图入口](HotConfig.md#持续换图)启动一个 `watch-exports` 进程。发布器和所有引擎消费者全程保留各自的 PID。记录编译器提交与摘要、WangImage 锁版本、实际页尺寸、代数和每个 PID 的 RSS。先用 [VerifySoak](VerifySoak.md) 的小页检查多工程刷新，再按改动范围选择复杂原画。用 [VerifyWindow](../tools/HotReload/VerifyWindow.sh) 单独检查每次都不同的贴图，防止把撤销重做的缓存命中当成新图解码。只在显式单次诊断中使用 `watch-exports-window`，退出码 75 表示已完成预算内的工作并退出。
 
 ## 视觉链路
 

@@ -48,9 +48,12 @@ pub class Compare {
         if(size<=65536&&size==data.Len()){
             if(Check(h,0,data)){at=size;}
         }else{
-            const full=self.Window(65536);var scratch=self.Scratch[full];
+            // Large regular ranges amortize reader calls. Do not fill the
+            // tail cache with dozens of nearly-megabyte allocations.
             while(at<size){
-                if(scratch.Len()>size-at){const tail=self.Window(size-at);scratch=self.Scratch[tail];}
+                var n=size-at;
+                if(n>=1048576){n=1048576;}else if(n>=65536){n=65536;}
+                const index=self.Window(n);const scratch=self.Scratch[index];
                 if(!Binary.copy(scratch,0,data,at,scratch.Len())||!Check(h,at,scratch)){break;}
                 at+=scratch.Len();
             }
@@ -58,6 +61,24 @@ pub class Compare {
         const after=Result.UnwrapOr(FileSystem.byte_reader_size(h),-1 as int64);
         const closed=Result.UnwrapOr(FileSystem.close_byte_reader(h),false);
         return at==size&&after==size&&closed;
+    }
+    // Capacity beyond the PNG extent is private. Never hash, publish or
+    // compare that tail. Reuse the reader windows instead of making a copy.
+    pub fn DigestPrefix(data:bytes,size:int32)->string{
+        if(size<1||size>data.Len()||size>33554432){return "";}
+        const hash=Result.UnwrapOr(Crypto.Sha256Begin(size as int64),0 as int64);
+        if(hash<=0){return "";}
+        var at=0;
+        while(at<size){
+            var n=size-at;if(n>=1048576){n=1048576;}else if(n>=65536){n=65536;}
+            const index=self.Window(n);const block=self.Scratch[index];
+            if(!Binary.copy(block,0,data,at,n)||
+                Result.UnwrapOr(Crypto.Sha256Append(hash,at as int64,block),-1 as int64)!=at+n){
+                Crypto.Sha256Abort(hash);return "";
+            }
+            at+=n;
+        }
+        return Result.UnwrapOr(Crypto.Sha256Finish(hash),"");
     }
     // Refill a private, inactive buffer. Each retained range compares
     // exactly against a held file. A length-changing patch often displaces
@@ -169,10 +190,9 @@ pub fn Read(path:string,limit:int64)->FileSystem.BoundedByteRead{
     if(limit<0||limit>33554432){return Failure(path,"InvalidLimit");}
     if(limit>262144){
         const stat=Sys.FsStat(path,false);
-        if(!Ok(stat)){return Failure(path,"StatFailed");}
-        const info=Json.Get(stat,"value");
-        if(!Json.AsBool(Json.Get(info,"is_file"))||Json.AsBool(Json.Get(info,"is_symlink"))){return Failure(path,"UnsafePage");}
-        if(Json.AsI64(Json.Get(info,"size"))>262144){return ReadHeld(path,limit,1048576);}
+        if(!Json.AsBool(Json.Get(stat,"ok"))){return Failure(path,"StatFailed");}
+        if(!Json.AsBool(Json.Get(stat,"value.is_file"))||Json.AsBool(Json.Get(stat,"value.is_symlink"))){return Failure(path,"UnsafePage");}
+        if(Json.AsI64(Json.Get(stat,"value.size"))>262144){return ReadHeld(path,limit,1048576);}
         return FileSystem.read_byte_buf_limited_large(path,262144);
     }
     return FileSystem.read_byte_buf_limited_large(path,limit);
@@ -193,7 +213,7 @@ fn WriteHeld(path:string,data:bytes,window:int32)->bool{
     while(at<data.Len()){
         var n=data.Len()-at;if(n>window){n=window;}
         const block=data.Slice(at,at+n);
-        const next=Result.UnwrapOr(FileSystem.append_byte_writer(h,at as int64,block),-1 as int64);
+        const next=Result.UnwrapOr(Sys.FsAppendByteWriter(h,at as int64,block),-1 as int64);
         // A rejected append already consumes the writer.
         if(next<0){return false;}
         at+=n;
@@ -222,6 +242,18 @@ fn WriteWindows(path:string,data:bytes)->bool{
         if(own.ok&&own.data==check.data){Managed.Remove(stage);}
     }
     return published;
+}
+// A newly created file is always exclusive. Replacing an owned page
+// uses a lexical slice, consumed synchronously by the atomic writer.
+pub fn Publish(path:string,data:bytes,size:int32,fresh:bool)->bool{
+    if(size<1||size>data.Len()||size>33554432){return false;}
+    if(fresh){
+        if(size==data.Len()){return WriteNew(path,data);}
+        return WriteNew(path,data.Slice(0,size));
+    }
+    if(size==data.Len()){return Ok(Sys.FsWriteByteBufAtomic(path,data));}
+    const exact=data.Slice(0,size);
+    return Ok(Sys.FsWriteByteBufAtomic(path,exact));
 }
 pub fn WriteNew(path:string,data:bytes)->bool{
     if(data.Len()<=8388608){return Ok(Sys.FsWriteByteBufNewAtomic(path,data));}
@@ -267,9 +299,12 @@ pub class Depot {
                 e.Last=self.Tick;return i;
             }
         }
-        const read=Read(path,limit);
+        // Read real artwork through a held descriptor, even below the
+        // large-file threshold. No hex transport or duplicate byte snapshot.
+        var read=Failure(path,"OpenFailed");
+        if(limit>4096){read=ReadHeld(path,limit,262144);}else{read=Read(path,limit);}
         if(!read.ok||read.data.Len()==0){return -1;}
-        const hash=Digest(read.data);if(hash.Len()!=64){return -1;}
+        const hash=self.Check.DigestPrefix(read.data,read.data.Len());if(hash.Len()!=64){return -1;}
         if(second>=0){slot=second;self.Drop(slot);}
         while(self.Size+read.data.Len()>37748736||(slot<0&&self.Entries.Len()>=512)){
             var oldest= -1;

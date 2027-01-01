@@ -148,10 +148,18 @@ fn ReadKeyTarget(m:Project.Model,scan:JsonWire.Scan,f:Strictjson.Fields,op:strin
     key.Time=time.Value;key.Label=op+" "+clipName+"/"+boneName+" @"+ToString(time.Value);
     return key;
 }
-// Only the private model created by Plan is mutable here. Each operation
-// must still pass all curve, IK, affine and count checks independently.
+// Each run starts from a validated, canonical private model. The token
+// readers check finite native bounds, bone/clip identity and step masks.
+// Unconstrained updates only need uniqueness, time and count checks.
 class KeyDraft {
     Model:Project.Model;
+    fn Curved(at:KeyTarget)->bool{
+        for i in 0..self.Model.Curves.Len(){
+            const c=self.Model.Curves[i];
+            if(c.ClipIndex==at.Clip&&c.BoneIndex==at.Bone){return true;}
+        }
+        return false;
+    }
     // A negative mask selects the transform operation and preserves any
     // existing step bits. Masks 0..7 require an existing key.
     fn Change(at:KeyTarget,mask:int32,x:float64,y:float64,rotation:float64)->string{
@@ -166,8 +174,34 @@ class KeyDraft {
         if(!found){
             if(mask>=0){return "unknown key";}
             track.Keys.Push(new Project.Key{BoneIndex:at.Bone,Time:at.Time,X:x,Y:y,Rotation:rotation,StepMask:0});
+            // Only inserts can change the total. Reuse the full validator
+            // on a boundary violation to retain its diagnostic precedence.
+            var total=0;
+            for i in 0..self.Model.Clips.Len(){total+=self.Model.Clips[i].Keys.Len();}
+            if(total>4096||at.Time<0.0||at.Time>track.Duration){return Project.Validate(self.Model);}
         }
-        return Project.Validate(self.Model);
+        // These features can depend on adjacency, mask bits, sampled
+        // endpoints, rigid child translations or the world-space budget.
+        if(self.Curved(at)||(mask<0&&(self.Model.Ik.Len()>0||Project.HasAffine(self.Model)))){
+            return Project.Validate(self.Model);
+        }
+        return "";
+    }
+    // Only for tracks without transform curves. A move preserves all
+    // values and masks. Removing a key can only decrease affine bounds.
+    fn Retime(at:KeyTarget,remove:bool,to:float64)->string{
+        const track=self.Model.Clips[at.Clip];
+        if(!remove&&(to<0.0||to>track.Duration)){return "invalid key destination";}
+        var found= -1;
+        for i in 0..track.Keys.Len(){
+            const k=track.Keys[i];if(k.BoneIndex!=at.Bone){continue;}
+            if(k.Time==at.Time){found=i;}
+            else if(!remove&&k.Time==to){return "destination key exists";}
+        }
+        if(found<0){return "unknown key";}
+        if(remove){track.Keys.Remove(found);}
+        else{track.Keys[found].Time=to;}
+        return "";
     }
 }
 fn Operation(m:Project.Model,scan:JsonWire.Scan,f:Strictjson.Fields,op:string)->Attempt{
@@ -221,11 +255,9 @@ fn Operation(m:Project.Model,scan:JsonWire.Scan,f:Strictjson.Fields,op:string)->
         if(op=="add-clip"){const applied=Edit.AddClip(m,name,duration.Value);return new Attempt{Edit:applied,Operation:"add clip:"+name};}const i=Edit.FindClip(m,Str(scan,f,"clip"));if(i<0){return Bad("unknown clip");}
         const applied=Edit.SetClip(m,i,name,duration.Value);return new Attempt{Edit:applied,Operation:"set clip:"+Str(scan,f,"clip")+" -> "+name};
     }
-    if(op=="remove-key"||op=="move-key"||op=="set-curve"||op=="remove-curve"){
+    if(op=="set-curve"||op=="remove-curve"){
         const key=ReadKeyTarget(m,scan,f,op);if(key.Error!=""){return Bad(key.Error);}
         const clip=key.Clip;const bone=key.Bone;const target=key.Label;
-        if(op=="remove-key"){const applied=Edit.RemoveKey(m,clip,bone,key.Time);return new Attempt{Edit:applied,Operation:target};}
-        if(op=="move-key"){const to=TimeValue(scan,f,"to");if(!to.Ok){return Bad("invalid destination time");}const applied=Edit.MoveKey(m,clip,bone,key.Time,to.Value);return new Attempt{Edit:applied,Operation:target+" -> "+ToString(to.Value)};}
         const name=Str(scan,f,"channel");var channel:int32=-1;if(name=="x"){channel=0;}else if(name=="y"){channel=1;}else if(name=="rotation"){channel=2;}if(channel<0){return Bad("invalid curve channel");}
         if(op=="remove-curve"){const applied=Edit.RemoveCurve(m,clip,bone,key.Time,channel);return new Attempt{Edit:applied,Operation:target+" "+name};}
         const x1=Num(scan,f,"x1");const y1=Num(scan,f,"y1");const x2=Num(scan,f,"x2");const y2=Num(scan,f,"y2");if(!x1.Ok||!y1.Ok||!x2.Ok||!y2.Ok){return Bad("invalid curve controls");}
@@ -265,18 +297,21 @@ pub fn Plan(source:string,request:string)->PlanResult{
     const parsed=Project.Decode(source);if(!parsed.Ok){return Failure(parsed.Error,-1);}
     const initial=Project.Encode(parsed.Value);var m=parsed.Value;const at=Strictjson.FieldAt(root,"operations");if(Strictjson.Kind(scan,at)!="array_start"){return Failure("operations must be array",-1);}
     // Reject over-limit batches before executing even the first edit copy.
+    var offsets:[int32]=[];
     var probe=at+1;var count:int32=0;while(Strictjson.Kind(scan,probe)!="array_end"){
         if(Strictjson.Kind(scan,probe)!="object_start"||count>=64){return Failure("operation limit or shape",count);}
+        offsets.Push(probe);
         count+=1;probe=Strictjson.Next(scan,probe);if(Strictjson.Kind(scan,probe)=="comma"){probe+=1;}else if(Strictjson.Kind(scan,probe)!="array_end"){return Failure("invalid operation array",count);}
     }
     if(count==0){return Failure("empty batch",-1);}
     var keyRun=false;var localKeys=false;
-    var modelOps=0;var i=at+1;var operations:[string]=[];while(Strictjson.Kind(scan,i)!="array_end"){
-        if(operations.Len()>=64){return Failure("operation limit",operations.Len());}
-        const f=Strictjson.Object(scan,i,"*");
+    var modelOps=0;var operations:[string]=[];
+    for n in 0..count{
+        const f=Strictjson.Object(scan,offsets[n],"*");
         if(!f.Ok){return Failure("invalid or duplicate operation fields",operations.Len());}
         const op=Str(scan,f,"op");
-        const key=op=="set-key"||op=="set-step";
+        const retime=op=="move-key"||op=="remove-key";
+        const key=op=="set-key"||op=="set-step"||retime;
         if(key&&!keyRun){
             // Check the budget once per run. Other operations may change
             // the serialized size, the record count or the wire version.
@@ -291,7 +326,26 @@ pub fn Plan(source:string,request:string)->PlanResult{
             }
         }
         keyRun=key;
-        if(key){
+        if(retime){
+            const index=operations.Len();
+            const target=ReadKeyTarget(m,scan,f,op);if(target.Error!=""){return Failure(target.Error,index);}
+            var to=0.0;var label=target.Label;
+            if(op=="move-key"){
+                const time=TimeValue(scan,f,"to");if(!time.Ok){return Failure("invalid destination time",index);}
+                to=time.Value;label+=" -> "+ToString(to);
+            }
+            const draft=new KeyDraft{Model:m};
+            if(localKeys&&!draft.Curved(target)){
+                const issue=draft.Retime(target,op=="remove-key",to);if(issue!=""){return Failure(issue,index);}
+            }else if(op=="move-key"){
+                const changed=Edit.MoveKey(m,target.Clip,target.Bone,target.Time,to);
+                if(!changed.Ok){return Failure(changed.Error,index);}m=changed.Value;
+            }else{
+                const changed=Edit.RemoveKey(m,target.Clip,target.Bone,target.Time);
+                if(!changed.Ok){return Failure(changed.Error,index);}m=changed.Value;
+            }
+            operations.Push(label);
+        }else if(key){
             const index=operations.Len();
             const target=ReadKeyTarget(m,scan,f,op);if(target.Error!=""){return Failure(target.Error,index);}
             var mask= -1;var x=0.0;var y=0.0;var rotation=0.0;
@@ -355,8 +409,6 @@ pub fn Plan(source:string,request:string)->PlanResult{
             const changed=Operation(m,scan,f,op);if(!changed.Edit.Ok){return Failure(changed.Edit.Error,operations.Len());}
             m=changed.Edit.Value;operations.Push(changed.Operation.AsBytes().AsString());
         }
-        i=Strictjson.Next(scan,i);
-        if(Strictjson.Kind(scan,i)=="comma"){i+=1;}else if(Strictjson.Kind(scan,i)!="array_end"){return Failure("invalid operation array",operations.Len());}
     }
     if(operations.Len()==0){return Failure("empty batch",-1);}const text=Project.Encode(m);if(text==""||text==initial||!Project.Decode(text).Ok){return Failure("unchanged or invalid complete candidate",-1);}
     const requestHash=Crypto.Sha256(request);const resultHash=Crypto.Sha256(text);const planHash=Crypto.Sha256("openspine-agent-batch/v1\n"+sourceHash+"\n"+requestHash+"\n"+resultHash);

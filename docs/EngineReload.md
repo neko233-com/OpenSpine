@@ -29,6 +29,8 @@ cli=build/editor/openspine
 "$cli" watch-exports 100 Art/Hero.spx Art/Fox.spx
 ```
 
+也可用 [Watch.sh 或 Watch.ps1](HotConfig.md#持续换图) 执行最后一条命令。两份工程共用一个发布进程，脚本不自动重启。做长时间联调时，把下方的轮询次数调到足以覆盖整段测试，并分别记录发布器和每个 `relay` 的 PID 与 RSS。
+
 在另一终端订阅这两个角色。桌面保存已触发自动导出时可以直接订阅。配置中的相对位置以 SPX 的目录为起点，消费者命令则使用[解析后的路径](HotConfig.md)，不含扩展名。
 
 ```sh

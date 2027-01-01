@@ -6,9 +6,8 @@ import "../runtime/src/Project.wang" as Project;
 pub fn Stamp(path:string)->string{
     const stat=Sys.FsStat(path,false);
     if(!Json.AsBool(Json.Get(stat,"ok"))){return "-";}
-    const v=Json.Get(stat,"value");
-    if(!Json.AsBool(Json.Get(v,"is_file"))||Json.AsBool(Json.Get(v,"is_symlink"))){return "!";}
-    return ToString(Json.AsI64(Json.Get(v,"size")))+":"+ToString(Json.AsI64(Json.Get(v,"modified")));
+    if(!Json.AsBool(Json.Get(stat,"value.is_file"))||Json.AsBool(Json.Get(stat,"value.is_symlink"))){return "!";}
+    return ToString(Json.AsI64(Json.Get(stat,"value.size")))+":"+ToString(Json.AsI64(Json.Get(stat,"value.modified")));
 }
 
 pub class Page { Path:string; Stamp:string; Digest:string; Published:string; Size:int64; NextAudit:int64; }
@@ -46,7 +45,26 @@ pub class Inputs {
         }
     }
     pub fn Accept(){
-        for i in 0..self.Pages.Len(){self.Pages[i].Published=self.Pages[i].Digest.AsBytes().AsString();}
+        for i in 0..self.Pages.Len(){
+            const page=self.Pages[i];
+            if(page.Published!=page.Digest){page.Published=page.Digest.AsBytes().AsString();}
+        }
+    }
+    // Publication owns a stable view of the scanner. Copy only changed
+    // scalar fields, preserving order across insertions and removals.
+    pub fn Capture(inputs:Inputs){
+        while(self.Pages.Len()>inputs.Pages.Len()){self.Pages.Pop();}
+        for i in 0..inputs.Pages.Len(){
+            const src=inputs.Pages[i];
+            if(i==self.Pages.Len()){
+                self.Pages.Push(new Page{Path:"",Stamp:"",Digest:"",Published:"",Size:0,NextAudit:0});
+            }
+            const dst=self.Pages[i];
+            if(dst.Path!=src.Path){dst.Path=src.Path.AsBytes().AsString();}
+            if(dst.Stamp!=src.Stamp){dst.Stamp=src.Stamp.AsBytes().AsString();}
+            if(dst.Digest!=src.Digest){dst.Digest=src.Digest.AsBytes().AsString();}
+            dst.Size=src.Size;
+        }
     }
     pub fn Scan(now:int64)->string{return self.ScanUsing(now,Sheets.NewDepot());}
     pub fn ScanUsing(now:int64,files:Sheets.Depot)->string{
@@ -84,7 +102,9 @@ pub class Inputs {
             if(stamp=="!"||stamp=="-"){return "missing or unsafe source PNG: "+page.Path;}
             if(stamp!=page.Stamp||(now>=page.NextAudit&&(i+self.Pages.Len()-audit)%self.Pages.Len()<count)){
                 var limit=33554432-total;if(limit>8388608){limit=8388608;}
-                const size=Json.AsI64(Json.Get(Json.Get(Sys.FsStat(page.Path,false),"value"),"size"));
+                const info=Sys.FsStat(page.Path,false);
+                if(!Json.AsBool(Json.Get(info,"ok"))){return "missing or unsafe source PNG: "+page.Path;}
+                const size=Json.AsI64(Json.Get(info,"value.size"));
                 if(size<1||size>limit){return "PNG read or input budget failed: "+page.Path;}
                 const id=files.Get(page.Path,size);
                 if(id<0||files.Entries[id].Data.Len()!=size){return "unreadable or unstable PNG: "+page.Path;}

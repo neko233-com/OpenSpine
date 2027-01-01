@@ -14,7 +14,8 @@
   mkdir -p build
   work=$(mktemp -d "$PWD/build/art-probe.XXXXXXXX")
   trap 'rm -r -- "$work"' EXIT
-  wang build tests/HotArtProbe.wang -o "$work/probe"
+  : "${OPENSPINE_WANG:?set the checked native compiler path first}"
+  "$OPENSPINE_WANG" build tests/HotArtProbe.wang -o "$work/probe"
   mkdir -m 700 "$work/art"
   cp examples/Atelier/Fox.png examples/Atelier/Wyrm.png \
      examples/Vesper/Portrait.png examples/Vesper/Field.png "$work/art/"
@@ -43,6 +44,23 @@
 若要在其他进程进行[多工程联调](EngineReload.md)，保留 `seed` 步骤并省略 `bench`。在同一工作目录观察 `Rig.spx`，从引擎订阅 `Packed` 的 `Flap`。首发就绪后调用一次 `probe 8192 change`，等待引擎看到新版本，再调用 `probe 8192 verify`。这里的 `probe` 代指上面构建出的可执行文件。两次调用使用与 `seed` 相同的边长。`change` 检查 `HotArt.seed` 中的边长和两个 PNG 的摘要，不接受已被改写的输入。多路订阅共享像素预算，8192 方页占满单路上限。
 
 ## 同步发布实测
+
+macOS ARM64，`CWANG=0`，Wang 原生编译器 `47700075`，WangImage `635bf357`。同一份 8192 样例，最终一轮在并行编译结束后单独运行。时间为单次观测，内存使用十进制 MB。
+
+| 8192 方页 | OpenSpine `432fbf6` | 本轮 |
+| --- | ---: | ---: |
+| 首次发布 | 3.442 秒 | 2.476 秒 |
+| 新贴片首次发布 | 314.30 毫秒 | 122.70 毫秒 |
+| 骨骼更新 | 115.06 毫秒 | 19.49 毫秒 |
+| 三次发布及独立校验的进程峰值 RSS | 1566.57 MB | 1050.48 MB |
+
+首次直接放置五张源图。改图只解码和重绘一块，重编 256 行、复用 7936 行，输出 17,862,033 字节。改骨骼没有触发图像解码、页面编码或页面写入。与逐行暂存优化前的版本相比，冷页和更新页分别逐字节一致，末次提交文件也一致。最终核对五个区域和挤出边的全部像素。
+
+如需分离首发内存，在新的私有目录中运行 `seed` 后，仅执行 `/usr/bin/time -l "$cli" export-now Rig.spx`。此时 `cli` 应为同版编译器构建的绝对路径。本轮首发进程峰值 RSS 为 378.52 MB，包含一张占 268.44 MB 的 RGBA 画布。该命令不包含后续改图和独立像素检查。对照测试中，多个并发编译和验证任务运行时，逐行暂存优化前的首发耗时曾达到 3.79 秒。请记录测量时的系统负载。
+
+首次和局部打包共用 WangImage 的有界 PNG 解码器。单张 252×252、212,766 字节的普通固定块贴片连续解码 64 次，临时分配版本的进程峰值为 85.61 MB，复用版本为 3.51 MB，耗时从 5.80 秒降到 0.66 秒。复用同一解码器执行 512 次时峰值为 3.57 MB。这是隔离解码测试。完整进程仍会分配发布和读取状态，见[连续换图实测](VerifySoak.md#当前锁定版本实测)。
+
+### 上一版基准
 
 Apple ARM64、Wang 1.1.0、`CWANG=0`。使用 WangImage `2306f15` 的编码器（后续 `04f2911c` 增加了读取接口）测试 8192 实绘样例。一次冷发布用时 3.442 秒，首次局部换图 314.30 毫秒，骨骼更新 115.06 毫秒。只重编了 256 行，复用 7936 行。五个区域和两圈挤出边逐像素通过。
 
