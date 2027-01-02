@@ -1,0 +1,93 @@
+import "../src/BatchExport.wang" as Bake;
+import "../runtime/src/Project.wang" as Project;
+
+fn BudgetModel(projectName:string,secondName:string,secondDuration:float64)->Project.Model {
+    var m=Project.NewEmpty(projectName);
+    m.Bones.Push(new Project.Bone{Name:"Root",Parent:-1,X:0.0,Y:0.0,Rotation:0.0,Length:1.0});
+    m.Bones.Push(new Project.Bone{Name:"Second",Parent:-1,X:2.0,Y:1.0,Rotation:0.0,Length:2.0});
+    var first=new Project.Clip{Name:"Keyframe",Duration:1.0,Keys:[]};
+    first.Keys.Push(new Project.Key{BoneIndex:0,StepMask:0,Time:0.0,X:1.0,Y:0.0,Rotation:0.0});
+    var second=new Project.Clip{Name:secondName,Duration:secondDuration,Keys:[]};
+    second.Keys.Push(new Project.Key{BoneIndex:0,StepMask:0,Time:0.0,X:3.0,Y:0.0,Rotation:0.0});
+    m.Clips.Push(first);m.Clips.Push(second);
+    return m;
+}
+
+// An independent literal wire oracle, not computed from the planner,
+// evaluator, or current encoder. Both bones are independent roots.
+fn BudgetGolden(projectName:string,secondName:string,secondEndHex:string)->string {
+    const firstRoot="pose\t0\t3ff0000000000000\t0000000000000000\t0000000000000000\t3ff0000000000000\n";
+    const secondRoot="pose\t0\t4008000000000000\t0000000000000000\t0000000000000000\t3ff0000000000000\n";
+    const other="pose\t1\t4000000000000000\t3ff0000000000000\t0000000000000000\t4000000000000000\n";
+    return "OPENSPINE-BATCH/1\nproject\t"+projectName+"\nclips\t2\n"
+        +"clip\t0\tKeyframe\t3ff0000000000000\t1\n"
+        +"clip\t1\t"+secondName+"\t"+secondEndHex+"\t1\n"
+        +"baked\t0\t3\n"
+        +"frame\t0\t0000000000000000\t2\n"+firstRoot+other
+        +"frame\t1\t3fe0000000000000\t2\n"+firstRoot+other
+        +"frame\t2\t3ff0000000000000\t2\n"+firstRoot+other
+        +"baked\t1\t3\n"
+        +"frame\t0\t0000000000000000\t2\n"+secondRoot+other
+        +"frame\t1\t3fe0000000000000\t2\n"+secondRoot+other
+        +"frame\t2\t"+secondEndHex+"\t2\n"+secondRoot+other;
+}
+fn AssertBudgetRefusal(m:Project.Model,fps:int32,frames:int64,poses:int64,bytes:int64,reason:string) {
+    const plan=Bake.PlanProjectAll(m,fps,frames,poses,bytes);
+    Assert(!plan.Ok);AssertEq(plan.Error,reason);
+    AssertEq(plan.FrameCount,0);AssertEq(plan.PoseCount,0);AssertEq(plan.Utf8Bytes,0);
+    const output=Bake.BakeProjectAllBounded(m,fps,frames,poses,bytes);
+    Assert(!output.Ok);AssertEq(output.Error,reason);AssertEq(output.Text,"");
+}
+
+@Test
+fn BatchAggregateBudgetBoundaries() {
+    const m=BudgetModel("骨架","飞行",1.0);
+    AssertEq(Project.Validate(m),"");
+    const expected=BudgetGolden("骨架","飞行","3ff0000000000000");
+    AssertEq(expected.AsBytes().Len(),1191);
+    const plan=Bake.PlanProjectAll(m,2,6,12,1191);
+    Assert(plan.Ok);AssertEq(plan.Error,"");
+    AssertEq(plan.FrameCount,6);AssertEq(plan.PoseCount,12);AssertEq(plan.Utf8Bytes,1191);
+    AssertBudgetRefusal(m,2,5,12,1191,"batch frame budget exceeded");
+    AssertBudgetRefusal(m,2,6,11,1191,"batch pose budget exceeded");
+    AssertBudgetRefusal(m,2,6,12,1190,"batch UTF-8 byte budget exceeded");
+    const output=Bake.BakeProjectAllBounded(m,2,6,12,1191);
+    Assert(output.Ok);AssertEq(output.Error,"");
+    AssertEq(output.Text,expected);AssertEq(output.Text.AsBytes().Len(),1191);
+
+    const ascii=BudgetModel("Batch","Flap",1.0);
+    const asciiExpected=BudgetGolden("Batch","Flap","3ff0000000000000");
+    AssertEq(asciiExpected.AsBytes().Len(),1188);
+    const asciiOutput=Bake.BakeProjectAllBounded(ascii,2,6,12,1188);
+    Assert(asciiOutput.Ok);AssertEq(asciiOutput.Text,asciiExpected);
+    AssertEq(Bake.BakeProjectAll(ascii,2),asciiExpected);
+
+    const offGrid=BudgetModel("骨架","飞行",0.75);
+    const offGridPlan=Bake.PlanProjectAll(offGrid,2,6,12,1191);
+    Assert(offGridPlan.Ok);AssertEq(offGridPlan.FrameCount,6);AssertEq(offGridPlan.PoseCount,12);AssertEq(offGridPlan.Utf8Bytes,1191);
+    const offGridOutput=Bake.BakeProjectAllBounded(offGrid,2,6,12,1191);
+    Assert(offGridOutput.Ok);AssertEq(offGridOutput.Text,BudgetGolden("骨架","飞行","3fe8000000000000"));
+    AssertEq(offGridOutput.Text.AsBytes().Len(),1191);
+
+    var empty=Project.NewEmpty("骨架");
+    empty.Bones.Push(new Project.Bone{Name:"Root",Parent:-1,X:0.0,Y:0.0,Rotation:0.0,Length:1.0});
+    const emptyPlan=Bake.PlanProjectAll(empty,2,0,0,41);
+    Assert(emptyPlan.Ok);AssertEq(emptyPlan.FrameCount,0);AssertEq(emptyPlan.PoseCount,0);AssertEq(emptyPlan.Utf8Bytes,41);
+    const emptyOutput=Bake.BakeProjectAllBounded(empty,2,0,0,41);
+    Assert(emptyOutput.Ok);AssertEq(emptyOutput.Text,"OPENSPINE-BATCH/1\nproject\t骨架\nclips\t0\n");
+    AssertBudgetRefusal(empty,2,0,0,40,"batch UTF-8 byte budget exceeded");
+
+    AssertBudgetRefusal(m,0,6,12,1191,"fps outside 1..240");
+    AssertBudgetRefusal(m,241,6,12,1191,"fps outside 1..240");
+    AssertBudgetRefusal(m,2,-1,12,1191,"negative batch budget");
+    AssertBudgetRefusal(m,2,6,-1,1191,"negative batch budget");
+    AssertBudgetRefusal(m,2,6,12,-1,"negative batch budget");
+    const noBones=Project.NewEmpty("Invalid");
+    AssertBudgetRefusal(noBones,2,6,12,1191,"project count limit");
+    const zeroDuration=BudgetModel("Batch","Flap",0.0);
+    AssertBudgetRefusal(zeroDuration,2,6,12,1191,"invalid clip");
+    const extreme=BudgetModel("Batch","Flap",1000001.0);
+    AssertBudgetRefusal(extreme,2,6,12,1191,"invalid clip");
+    const tooMany=BudgetModel("Batch","Flap",100001.0);
+    AssertBudgetRefusal(tooMany,240,1000,2000,200000,"bake frame count exceeds bound");
+}

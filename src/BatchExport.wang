@@ -90,3 +90,179 @@ pub fn BakeProjectAll(m:Project.Model,fps:int32)->string {
     }
     return text;
 }
+
+// Opt-in aggregate budget. Counters describe canonical output bytes, not
+// allocator peak or evaluation complexity. The legacy bake entry points above
+// remain unchanged; callers choose explicit limits for this separate path.
+pub class BatchPlan {
+    Ok:bool;
+    Error:string;
+    FrameCount:int64;
+    PoseCount:int64;
+    Utf8Bytes:int64;
+}
+pub class BatchEncodeResult { Ok:bool; Error:string; Text:string; }
+
+fn RejectBatchPlan(reason:string)->BatchPlan {
+    return new BatchPlan{Ok:false,Error:reason,FrameCount:0,PoseCount:0,Utf8Bytes:0};
+}
+fn RejectBatchEncoding(reason:string)->BatchEncodeResult {
+    return new BatchEncodeResult{Ok:false,Error:reason,Text:""};
+}
+
+// Under an admitted full-clip range the float check precedes narrowing.
+// Ordered comparisons also refuse NaN. Keep the original sampling formula
+// for this path, including its epsilon and optional exact terminal sample.
+fn BatchGridIntervals(duration:float64,fps:int32)->int32 {
+    const scaled=Math.Floor(duration*(fps as float64)+0.000000001);
+    if(!(scaled>=0.0&&scaled<=24000.0)){return -1;}
+    return scaled as int32;
+}
+fn BatchGridTime(duration:float64,fps:int32,intervals:int32,index:int32)->float64 {
+    if(index>intervals){return duration;}
+    const time=0.0+(index as float64)/(fps as float64);
+    if(time>duration){return duration;}
+    return time;
+}
+fn BatchGridCount(duration:float64,fps:int32,intervals:int32)->int32 {
+    if(intervals<0){return 0;}
+    if(BatchGridTime(duration,fps,intervals,intervals)<duration-0.000000001){return intervals+2;}
+    return intervals+1;
+}
+
+fn BatchDigits(value:int64)->int64 {
+    var width:int64=1;var remaining=value;
+    while(remaining>=10){remaining=remaining/10;width+=1;}
+    return width;
+}
+// Sum the decimal widths of indexes 0..count-1. Admitted counts never
+// exceed 24002, so the five decimal groups below are complete.
+fn BatchDigitTotal(count:int64)->int64 {
+    var total=count;
+    if(count>10){total+=count-10;}
+    if(count>100){total+=count-100;}
+    if(count>1000){total+=count-1000;}
+    if(count>10000){total+=count-10000;}
+    return total;
+}
+fn BatchNameBytes(value:string)->int64 {return value.AsBytes().Len() as int64;}
+fn BatchManifestRowBytes(index:int64,name:string,keyCount:int64)->int64 {
+    return 25+BatchDigits(index)+BatchNameBytes(name)+BatchDigits(keyCount);
+}
+fn BatchBakedRowBytes(index:int64,count:int64)->int64 {
+    return 8+BatchDigits(index)+BatchDigits(count);
+}
+fn BatchFrameRowBytes(index:int64,bones:int64)->int64 {
+    return 25+BatchDigits(index)+BatchDigits(bones);
+}
+fn BatchPoseRowBytes(index:int64)->int64 {return 74+BatchDigits(index);}
+fn BatchPoseRowsBytes(bones:int64)->int64 {return 74*bones+BatchDigitTotal(bones);}
+fn BatchAdmits(used:int64,limit:int64,extra:int64)->bool {
+    return used>=0&&limit>=used&&extra>=0&&extra<=limit-used;
+}
+
+pub fn PlanProjectAll(m:Project.Model,fps:int32,maxFrames:int64,maxPoses:int64,maxUtf8Bytes:int64)->BatchPlan {
+    if(fps<1||fps>240){return RejectBatchPlan("fps outside 1..240");}
+    if(maxFrames<0||maxPoses<0||maxUtf8Bytes<0){return RejectBatchPlan("negative batch budget");}
+    const bones=m.Bones.Len() as int64;const clips=m.Clips.Len() as int64;
+    if(bones<1||bones>256||clips>32){return RejectBatchPlan("project count limit");}
+    // This inexpensive pass bounds the aggregate before full model validation.
+    var keys:int64=0;
+    for i in 0..m.Clips.Len(){
+        const count=m.Clips[i].Keys.Len() as int64;
+        if(!BatchAdmits(keys,4096,count)){return RejectBatchPlan("key count limit");}
+        keys+=count;
+    }
+    const invalid=Project.Validate(m);
+    if(invalid!=""){return RejectBatchPlan(invalid);}
+    // Validated names are at most 128 UTF-8 bytes, without row separators.
+    // All operands are bounded (32 clips, 256 bones, 24002 frames per clip);
+    // totals are below 18 billion bytes, far inside signed int64.
+    var frameCount:int64=0;var poseCount:int64=0;
+    var bytes:int64=18+9+BatchNameBytes(m.Name)+7+BatchDigits(clips);
+    if(bytes>maxUtf8Bytes){return RejectBatchPlan("batch UTF-8 byte budget exceeded");}
+    for i in 0..m.Clips.Len(){
+        const c=m.Clips[i];
+        const intervals=BatchGridIntervals(c.Duration,fps);
+        if(intervals<0){return RejectBatchPlan("bake frame count exceeds bound");}
+        const count=BatchGridCount(c.Duration,fps,intervals) as int64;
+        const poseRows=count*bones;
+        if(!BatchAdmits(frameCount,maxFrames,count)){return RejectBatchPlan("batch frame budget exceeded");}
+        if(!BatchAdmits(poseCount,maxPoses,poseRows)){return RejectBatchPlan("batch pose budget exceeded");}
+        const clipBytes=BatchManifestRowBytes(i as int64,c.Name,c.Keys.Len() as int64)
+            +BatchBakedRowBytes(i as int64,count)
+            +count*(25+BatchDigits(bones))+BatchDigitTotal(count)
+            +count*BatchPoseRowsBytes(bones);
+        if(!BatchAdmits(bytes,maxUtf8Bytes,clipBytes)){return RejectBatchPlan("batch UTF-8 byte budget exceeded");}
+        frameCount+=count;poseCount+=poseRows;bytes+=clipBytes;
+    }
+    return new BatchPlan{Ok:true,Error:"",FrameCount:frameCount,PoseCount:poseCount,Utf8Bytes:bytes};
+}
+
+class BatchTextWriter {
+    Parts:[string];
+    Remaining:int64;
+    fn CanAppend(expected:int64)->bool {
+        return expected>=0&&expected<=self.Remaining;
+    }
+    fn Append(row:string,expected:int64)->bool {
+        if(!self.CanAppend(expected)||BatchNameBytes(row)!=expected){return false;}
+        self.Parts.Push(row);self.Remaining-=expected;return true;
+    }
+}
+
+// One in-memory output; never a partial successful result. For larger logical
+// plans a separate transactional streaming writer will be needed.
+pub fn BakeProjectAllBounded(m:Project.Model,fps:int32,maxFrames:int64,maxPoses:int64,maxUtf8Bytes:int64)->BatchEncodeResult {
+    const plan=PlanProjectAll(m,fps,maxFrames,maxPoses,maxUtf8Bytes);
+    if(!plan.Ok){return RejectBatchEncoding(plan.Error);}
+    if(plan.Utf8Bytes>2147483647){return RejectBatchEncoding("batch cannot be represented as one string");}
+    const writer=new BatchTextWriter{Parts:[],Remaining:plan.Utf8Bytes};
+    if(!writer.Append("OPENSPINE-BATCH/1\n",18)){return RejectBatchEncoding("batch shape changed");}
+    const projectBytes=9+BatchNameBytes(m.Name);
+    if(!writer.CanAppend(projectBytes)){return RejectBatchEncoding("batch shape changed");}
+    if(!writer.Append("project\t"+m.Name+"\n",projectBytes)){return RejectBatchEncoding("batch shape changed");}
+    const clips=m.Clips.Len() as int64;
+    const clipsBytes=7+BatchDigits(clips);
+    if(!writer.CanAppend(clipsBytes)){return RejectBatchEncoding("batch shape changed");}
+    if(!writer.Append("clips\t"+ToString(m.Clips.Len())+"\n",clipsBytes)){return RejectBatchEncoding("batch shape changed");}
+    for i in 0..m.Clips.Len(){
+        const c=m.Clips[i];const expected=BatchManifestRowBytes(i as int64,c.Name,c.Keys.Len() as int64);
+        if(!writer.CanAppend(expected)){return RejectBatchEncoding("batch shape changed");}
+        const row="clip\t"+ToString(i)+"\t"+c.Name+"\t"+Project.FloatHex(c.Duration)+"\t"+ToString(c.Keys.Len())+"\n";
+        if(!writer.Append(row,expected)){return RejectBatchEncoding("batch shape changed");}
+    }
+    const bones=m.Bones.Len() as int64;
+    var actualFrames:int64=0;var actualPoses:int64=0;
+    for i in 0..m.Clips.Len(){
+        const c=m.Clips[i];const intervals=BatchGridIntervals(c.Duration,fps);
+        const count=BatchGridCount(c.Duration,fps,intervals);
+        if(count<1){return RejectBatchEncoding("batch shape changed");}
+        const bakedBytes=BatchBakedRowBytes(i as int64,count as int64);
+        if(!writer.CanAppend(bakedBytes)){return RejectBatchEncoding("batch shape changed");}
+        if(!writer.Append("baked\t"+ToString(i)+"\t"+ToString(count)+"\n",bakedBytes)){return RejectBatchEncoding("batch shape changed");}
+        for j in 0..count{
+            const frameBytes=BatchFrameRowBytes(j as int64,bones);
+            // Check the whole next frame before its one evaluation.
+            if(!BatchAdmits(actualFrames,plan.FrameCount,1)||!BatchAdmits(actualPoses,plan.PoseCount,bones)
+                ||!writer.CanAppend(frameBytes+BatchPoseRowsBytes(bones))){return RejectBatchEncoding("batch shape changed");}
+            const time=BatchGridTime(c.Duration,fps,intervals,j);
+            const poses=Project.Evaluate(m,i,time);
+            if((poses.Len() as int64)!=bones){return RejectBatchEncoding("unexpected batch pose count");}
+            const frame="frame\t"+ToString(j)+"\t"+Project.FloatHex(time)+"\t"+ToString(poses.Len())+"\n";
+            if(!writer.Append(frame,frameBytes)){return RejectBatchEncoding("batch shape changed");}
+            for k in 0..poses.Len(){
+                const poseBytes=BatchPoseRowBytes(k as int64);
+                if(!writer.CanAppend(poseBytes)){return RejectBatchEncoding("batch shape changed");}
+                const p=poses[k];
+                const row="pose\t"+ToString(k)+"\t"+Project.FloatHex(p.X)+"\t"+Project.FloatHex(p.Y)+"\t"+Project.FloatHex(p.Rotation)+"\t"+Project.FloatHex(p.Length)+"\n";
+                if(!writer.Append(row,poseBytes)){return RejectBatchEncoding("batch shape changed");}
+            }
+            actualFrames+=1;actualPoses+=bones;
+        }
+    }
+    if(actualFrames!=plan.FrameCount||actualPoses!=plan.PoseCount||writer.Remaining!=0){return RejectBatchEncoding("batch shape changed");}
+    const text=writer.Parts.Join("");
+    if(BatchNameBytes(text)!=plan.Utf8Bytes){return RejectBatchEncoding("batch shape changed");}
+    return new BatchEncodeResult{Ok:true,Error:"",Text:text};
+}
