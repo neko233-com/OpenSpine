@@ -2,6 +2,7 @@ import "./BatchExport.wang" as Bake;
 import "../runtime/src/Project.wang" as Project;
 import FileSystem;
 import OperatingSystem;
+import Utf8;
 
 // Exact decimal parsing before any narrowing or filesystem access.
 fn ReadUnsigned(value:string,limit:int64)->int64 {
@@ -74,6 +75,8 @@ fn Refuse(error:string)->json {
 // Explicit opt-in, not the default Main/packaging entry. This helper never
 // changes the filesystem root, exposes provider handles, retries or deletes.
 pub fn Run(args:List<string>)->json {
+    if(args.Len()>0&&args.Get(0)=="plan-bake-all-stream"){return PlanArgs(args);}
+    if(args.Len()>0&&args.Get(0)=="bake-all-stream-reviewed"){return ReviewedArgs(args);}
     if(args.Len()!=9){return Refuse("expected bake-all-stream INPUT.spx FPS NEW.bake macos-cooperating MAX_FRAMES MAX_POSES MAX_UTF8_BYTES MAX_BLOCK_BYTES");}
     if(args.Get(0)!="bake-all-stream"){return Refuse("expected bake-all-stream");}
     if(args.Get(4)!="macos-cooperating"||OperatingSystem.platform()!="macos"){return Refuse("unsupported generated batch stream profile");}
@@ -89,4 +92,86 @@ pub fn Run(args:List<string>)->json {
     if(!loaded.Ok){return Refuse("invalid or unreadable SPX input");}
     const result=Bake.BakeProjectAllToNewFile(loaded.Value,fps as int32,frames,poses,bytes,destination,args.Get(4),block as int32);
     return Report(result.Ok,result.Error,result.PublicationState,result.AcceptedBytes,result.BlockCount,result.PeakBlockBytes,result.SubmittedSha256,result.ProviderReceipt);
+}
+
+// Read a single bounded immutable-in-process snapshot. The reviewed path
+// compares exact raw bytes before Decode and never reopens the source path.
+class StreamReviewSnapshot {
+    Ok:bool;
+    Error:string;
+    Model:Project.Model;
+    Sha256:string;
+    Bytes:int64;
+}
+fn FailedSnapshot(error:string)->StreamReviewSnapshot {
+    return new StreamReviewSnapshot{Ok:false,Error:error,Model:Project.NewEmpty("Invalid"),Sha256:"",Bytes:0};
+}
+fn CanonicalSha256(value:string)->bool {
+    const b=value.AsBytes();if(b.Len()!=64){return false;}
+    for i in 0..b.Len(){const c=b[i];if(!((c>=48&&c<=57)||(c>=97&&c<=102))){return false;}}
+    return true;
+}
+fn ReadReviewSnapshot(path:string,expected:string)->StreamReviewSnapshot {
+    const raw=FileSystem.read_byte_buf_limited(path,1048576);
+    if(!raw.ok||raw.data.Len()<1||raw.data.Len()>1048576){return FailedSnapshot("invalid or unreadable SPX input");}
+    const digest=Crypto.Sha256Hex(Crypto.HexEncode(raw.data));
+    if(!CanonicalSha256(digest)){return FailedSnapshot("invalid SPX snapshot digest");}
+    if(expected!=""&&digest!=expected){return FailedSnapshot("source SHA-256 changed since review");}
+    if(Utf8.first_error(raw.data)>=0){return FailedSnapshot("invalid or unreadable SPX input");}
+    const loaded=Project.Decode(raw.data.AsString());
+    if(!loaded.Ok){return FailedSnapshot("invalid or unreadable SPX input");}
+    return new StreamReviewSnapshot{Ok:true,Error:"",Model:loaded.Value,Sha256:digest,Bytes:raw.data.Len() as int64};
+}
+fn PlanReport(ok:bool,error:string,digest:string,sourceBytes:int64,frames:int64,poses:int64,bytes:int64)->json {
+    const r=Json.Object();
+    Json.Set(r,"schema",Json.FromString("openspine-batch-stream-plan/v1"));
+    Json.Set(r,"ok",Json.FromBool(ok));Json.Set(r,"error",Json.FromString(error));
+    Json.Set(r,"sourceSha256",Json.FromString(digest));Json.Set(r,"sourceBytes",Json.FromString(ToString(sourceBytes)));
+    Json.Set(r,"frameCount",Json.FromString(ToString(frames)));Json.Set(r,"poseCount",Json.FromString(ToString(poses)));
+    Json.Set(r,"utf8Bytes",Json.FromString(ToString(bytes)));
+    return r;
+}
+fn PlanRefuse(error:string)->json {return PlanReport(false,error,"",0,0,0,0);}
+fn PlanArgs(args:List<string>)->json {
+    if(args.Len()!=6){return PlanRefuse("expected plan-bake-all-stream INPUT.spx FPS MAX_FRAMES MAX_POSES MAX_UTF8_BYTES");}
+    const fps=ReadUnsigned(args.Get(2),240);
+    const frames=ReadUnsigned(args.Get(3),9223372036854775807);
+    const poses=ReadUnsigned(args.Get(4),9223372036854775807);
+    const bytes=ReadUnsigned(args.Get(5),9223372036854775807);
+    if(fps<1||frames<0||poses<0||bytes<0){return PlanRefuse("invalid canonical decimal limits");}
+    const source=args.Get(1);
+    if(source.AsBytes().Len()<=4||!CanonicalPath(source,".spx")){return PlanRefuse("expected canonical relative .spx input");}
+    const snapshot=ReadReviewSnapshot(source,"");
+    if(!snapshot.Ok){return PlanRefuse(snapshot.Error);}
+    const plan=Bake.PlanProjectAll(snapshot.Model,fps as int32,frames,poses,bytes);
+    // Source identity belongs to the bounded snapshot even when a valid
+    // model's requested work budget is refused. Counts remain zero on refusal.
+    return PlanReport(plan.Ok,plan.Error,snapshot.Sha256,snapshot.Bytes,plan.FrameCount,plan.PoseCount,plan.Utf8Bytes);
+}
+fn ReviewedReport(ok:bool,error:string,state:string,accepted:int64,blocks:int64,peak:int64,sha:string,receipt:json,sourceSha256:string)->json {
+    const r=Report(ok,error,state,accepted,blocks,peak,sha,receipt);
+    Json.Set(r,"schema",Json.FromString("openspine-batch-stream-reviewed-result/v1"));
+    Json.Set(r,"sourceSha256",Json.FromString(sourceSha256));
+    return r;
+}
+fn ReviewedRefuse(error:string)->json {return ReviewedReport(false,error,"PreflightRefused",0,0,0,"",Json.Object(),"");}
+fn ReviewedArgs(args:List<string>)->json {
+    if(args.Len()!=10){return ReviewedRefuse("expected bake-all-stream-reviewed INPUT.spx SOURCE_SHA256 FPS NEW.bake macos-cooperating MAX_FRAMES MAX_POSES MAX_UTF8_BYTES MAX_BLOCK_BYTES");}
+    if(args.Get(5)!="macos-cooperating"||OperatingSystem.platform()!="macos"){return ReviewedRefuse("unsupported generated batch stream profile");}
+    const expected=args.Get(2);
+    if(!CanonicalSha256(expected)){return ReviewedRefuse("invalid canonical source SHA-256");}
+    const fps=ReadUnsigned(args.Get(3),240);
+    const frames=ReadUnsigned(args.Get(6),9223372036854775807);
+    const poses=ReadUnsigned(args.Get(7),9223372036854775807);
+    const bytes=ReadUnsigned(args.Get(8),9223372036854775807);
+    const block=ReadUnsigned(args.Get(9),1048576);
+    if(fps<1||frames<0||poses<0||bytes<0||block<256){return ReviewedRefuse("invalid canonical decimal limits");}
+    const source=args.Get(1);const destination=args.Get(4);
+    if(source.AsBytes().Len()<=4||!CanonicalPath(source,".spx")||!CanonicalPath(destination,".bake")){return ReviewedRefuse("expected canonical relative .spx input and new .bake output");}
+    const snapshot=ReadReviewSnapshot(source,expected);
+    if(!snapshot.Ok){return ReviewedRefuse(snapshot.Error);}
+    // The same decoded snapshot whose exact input digest matched is passed
+    // directly to the existing new-only stream exporter. No second read.
+    const result=Bake.BakeProjectAllToNewFile(snapshot.Model,fps as int32,frames,poses,bytes,destination,args.Get(5),block as int32);
+    return ReviewedReport(result.Ok,result.Error,result.PublicationState,result.AcceptedBytes,result.BlockCount,result.PeakBlockBytes,result.SubmittedSha256,result.ProviderReceipt,snapshot.Sha256);
 }

@@ -1,0 +1,90 @@
+import "../src/BatchStreamCli.wang" as Cli;
+import "../runtime/src/Project.wang" as Project;
+import FileSystem;
+import OperatingSystem;
+
+fn PlanCommand(input:string,fps:string,frames:string,poses:string,bytes:string)->List<string> {
+    var a:List<string> = List.New();
+    a.Push("plan-bake-all-stream");a.Push(input);a.Push(fps);a.Push(frames);a.Push(poses);a.Push(bytes);return a;
+}
+fn ReviewedCommand(input:string,sha:string,output:string)->List<string> {
+    var a:List<string> = List.New();
+    a.Push("bake-all-stream-reviewed");a.Push(input);a.Push(sha);a.Push("2");a.Push(output);a.Push("macos-cooperating");
+    a.Push("2");a.Push("2");a.Push("284");a.Push("256");return a;
+}
+fn CheckPlan(report:json,ok:bool,error:string,sha:string,sourceBytes:string,frames:string,poses:string,bytes:string) {
+    AssertEq(Json.Len(report),8);AssertEq(Json.AsString(Json.Get(report,"schema")),"openspine-batch-stream-plan/v1");
+    AssertEq(Json.AsBool(Json.Get(report,"ok")),ok);AssertEq(Json.AsString(Json.Get(report,"error")),error);
+    AssertEq(Json.AsString(Json.Get(report,"sourceSha256")),sha);AssertEq(Json.AsString(Json.Get(report,"sourceBytes")),sourceBytes);
+    AssertEq(Json.AsString(Json.Get(report,"frameCount")),frames);AssertEq(Json.AsString(Json.Get(report,"poseCount")),poses);
+    AssertEq(Json.AsString(Json.Get(report,"utf8Bytes")),bytes);
+}
+fn CheckReviewedRefusal(report:json,error:string) {
+    AssertEq(Json.Len(report),10);AssertEq(Json.AsString(Json.Get(report,"schema")),"openspine-batch-stream-reviewed-result/v1");
+    Assert(!Json.AsBool(Json.Get(report,"ok")));AssertEq(Json.AsString(Json.Get(report,"error")),error);
+    AssertEq(Json.AsString(Json.Get(report,"publicationState")),"PreflightRefused");
+    AssertEq(Json.AsString(Json.Get(report,"acceptedBytes")),"0");AssertEq(Json.AsString(Json.Get(report,"blockCount")),"0");
+    AssertEq(Json.AsString(Json.Get(report,"peakBlockBytes")),"0");AssertEq(Json.AsString(Json.Get(report,"submittedSha256")),"");
+    AssertEq(Json.AsString(Json.Get(report,"sourceSha256")),"");AssertEq(Json.Len(Json.Get(report,"providerReceipt")),0);
+}
+fn ExactSmallFile(path:string,expected:string,sha:string) {
+    const got=FileSystem.read_byte_buf_limited(path,512);Assert(got.ok);
+    AssertEq(got.data.AsString(),expected);AssertEq(Crypto.Sha256Hex(Crypto.HexEncode(got.data)),sha);
+}
+
+// Original synthetic fixture only; explicit source replacement models a stale
+// review, never an overwrite of a user output. The runner cleans its own root.
+@Test
+@Platform("macos")
+fn BatchStreamReviewedSnapshot(){
+    AssertEq(OperatingSystem.platform(),"macos");
+    const folder=FileSystem.temp_dir("batch-stream-review");
+    var root=FileSystem.root().Replace("\\","/");if(!root.EndsWith("/")){root+="/";}
+    Assert(folder.StartsWith(root));
+    const raw=folder.AsBytes();const parent=raw.Slice(root.AsBytes().Len(),raw.Len()).AsString();
+    Assert(parent.StartsWith(".wang-tmp/batch-stream-review-")&&parent.Split("/").Len()==2);
+    const stat=Sys.FsStat(folder,false);
+    Assert(Json.AsBool(Json.Get(stat,"ok"))&&Json.AsBool(Json.Get(stat,"value.is_dir"))&&!Json.AsBool(Json.Get(stat,"value.is_symlink")));
+    AssertEq(Json.AsI64(Json.Get(stat,"value.permissions"))%512,448);
+    const input=parent+"/Input.spx";const output=parent+"/Reviewed.bake";
+    const source="SPX\t1\nproject\tPlan\nbone\tRoot\t-1\t0000000000000000\t0000000000000000\t0000000000000000\t3ff0000000000000\nclip\tIdle\t3fe0000000000000\nend\n";
+    const changed="SPX\t1\nproject\tNext\nbone\tRoot\t-1\t0000000000000000\t0000000000000000\t0000000000000000\t3ff0000000000000\nclip\tIdle\t3fe0000000000000\nend\n";
+    const expected="OPENSPINE-BATCH/1\nproject\tNext\nclips\t1\nclip\t0\tIdle\t3fe0000000000000\t0\nbaked\t0\t2\nframe\t0\t0000000000000000\t1\npose\t0\t0000000000000000\t0000000000000000\t0000000000000000\t3ff0000000000000\nframe\t1\t3fe0000000000000\t1\npose\t0\t0000000000000000\t0000000000000000\t0000000000000000\t3ff0000000000000\n";
+    const oldSha="c2d7ad0ae12de7250aee456f9ea85f59fffe939e3b34d2402464acf9e559b0bf";
+    const newSha="6809da38b64baa8db4ee47d3211b978d9142ca2c089d2512cffa5e72e7d6d683";
+    const resultSha="74382620dd3c878b626f3a48c920f86f0517af56515bb5d1c32a50e7650b6fa6";
+    AssertEq(source.AsBytes().Len(),131);AssertEq(changed.AsBytes().Len(),131);AssertEq(expected.AsBytes().Len(),284);
+    AssertEq(Crypto.Sha256Hex(Crypto.HexEncode(source.AsBytes())),oldSha);
+    AssertEq(Crypto.Sha256Hex(Crypto.HexEncode(changed.AsBytes())),newSha);
+    AssertEq(Crypto.Sha256Hex(Crypto.HexEncode(expected.AsBytes())),resultSha);
+    var model=Project.NewEmpty("Plan");
+    model.Bones.Push(new Project.Bone{Name:"Root",Parent:-1,X:0.0,Y:0.0,Rotation:0.0,Length:1.0});
+    model.Clips.Push(new Project.Clip{Name:"Idle",Duration:0.5,Keys:[]});
+    AssertEq(Project.Validate(model),"");AssertEq(Project.Encode(model),source);
+    Assert(!FileSystem.exists(input)&&!FileSystem.exists(output));
+    const created=Sys.FsWriteTextNewAtomic(input,source);Assert(Json.AsBool(Json.Get(created,"ok")));
+    CheckPlan(Cli.Run(PlanCommand(input,"2","2","2","284")),true,"",oldSha,"131","2","2","284");
+    CheckPlan(Cli.Run(PlanCommand(input,"2","2","2","283")),false,"batch UTF-8 byte budget exceeded",oldSha,"131","0","0","0");
+    CheckPlan(Cli.Run(PlanCommand(input,"02","2","2","284")),false,"invalid canonical decimal limits","","0","0","0","0");
+    CheckPlan(Cli.Run(PlanCommand(parent+"/./Input.spx","2","2","2","284")),false,"expected canonical relative .spx input","","0","0","0","0");
+    CheckPlan(Cli.Run(PlanCommand(".spx","2","2","2","284")),false,"expected canonical relative .spx input","","0","0","0","0");
+    CheckReviewedRefusal(Cli.Run(ReviewedCommand(".spx",oldSha,output)),"expected canonical relative .spx input and new .bake output");
+    ExactSmallFile(input,source,oldSha);Assert(!FileSystem.exists(output));AssertEq(FileSystem.walk(parent).Len(),1);
+    const replaced=Sys.FsWriteTextAtomic(input,changed);Assert(Json.AsBool(Json.Get(replaced,"ok")));
+    ExactSmallFile(input,changed,newSha);
+    CheckReviewedRefusal(Cli.Run(ReviewedCommand(input,oldSha,output)),"source SHA-256 changed since review");
+    CheckReviewedRefusal(Cli.Run(ReviewedCommand(input,"ABC",output)),"invalid canonical source SHA-256");
+    Assert(!FileSystem.exists(output));AssertEq(FileSystem.walk(parent).Len(),1);
+    CheckPlan(Cli.Run(PlanCommand(input,"2","2","2","284")),true,"",newSha,"131","2","2","284");
+    const result=Cli.Run(ReviewedCommand(input,newSha,output));
+    AssertEq(Json.Len(result),10);AssertEq(Json.AsString(Json.Get(result,"schema")),"openspine-batch-stream-reviewed-result/v1");
+    Assert(Json.AsBool(Json.Get(result,"ok")));AssertEq(Json.AsString(Json.Get(result,"publicationState")),"Committed");
+    AssertEq(Json.AsString(Json.Get(result,"sourceSha256")),newSha);AssertEq(Json.AsString(Json.Get(result,"error")),"");
+    AssertEq(Json.AsString(Json.Get(result,"acceptedBytes")),"284");AssertEq(Json.AsString(Json.Get(result,"blockCount")),"2");
+    AssertEq(Json.AsString(Json.Get(result,"peakBlockBytes")),"209");AssertEq(Json.AsString(Json.Get(result,"submittedSha256")),resultSha);
+    const receipt=Json.Get(result,"providerReceipt");Assert(Json.AsBool(Json.Get(receipt,"ok")));
+    const v=Json.Get(receipt,"value");AssertEq(Json.Len(v),6);
+    Assert(Json.AsBool(Json.Get(v,"committed"))&&Json.AsBool(Json.Get(v,"visibilityKnown"))&&Json.AsBool(Json.Get(v,"pathStable"))&&!Json.AsBool(Json.Get(v,"durable")));
+    AssertEq(Json.AsString(Json.Get(v,"acceptedBytes")),"284");AssertEq(Json.AsString(Json.Get(v,"warning")),"DurabilityUnconfirmed");
+    ExactSmallFile(input,changed,newSha);ExactSmallFile(output,expected,resultSha);AssertEq(FileSystem.walk(parent).Len(),2);
+}
