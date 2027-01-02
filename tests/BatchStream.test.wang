@@ -1,0 +1,76 @@
+import "../src/BatchExport.wang" as Bake;
+import "../runtime/src/Project.wang" as Project;
+import FileSystem;
+import OperatingSystem;
+
+fn StreamBudgetModel(secondDuration:float64)->Project.Model {
+    var m=Project.NewEmpty("骨架");
+    m.Bones.Push(new Project.Bone{Name:"Root",Parent:-1,X:0.0,Y:0.0,Rotation:0.0,Length:1.0});
+    m.Bones.Push(new Project.Bone{Name:"Second",Parent:-1,X:2.0,Y:1.0,Rotation:0.0,Length:2.0});
+    var first=new Project.Clip{Name:"Keyframe",Duration:1.0,Keys:[]};
+    first.Keys.Push(new Project.Key{BoneIndex:0,StepMask:0,Time:0.0,X:1.0,Y:0.0,Rotation:0.0});
+    var second=new Project.Clip{Name:"飞行",Duration:secondDuration,Keys:[]};
+    second.Keys.Push(new Project.Key{BoneIndex:0,StepMask:0,Time:0.0,X:3.0,Y:0.0,Rotation:0.0});
+    m.Clips.Push(first);m.Clips.Push(second);
+    return m;
+}
+fn StreamBudgetFolder()->string {
+    const folder=FileSystem.temp_dir("batch-stream-exact");
+    var root=FileSystem.root().Replace("\\","/");if(!root.EndsWith("/")){root+="/";}
+    Assert(folder.StartsWith(root));
+    const raw=folder.AsBytes();const parent=raw.Slice(root.AsBytes().Len(),raw.Len()).AsString();
+    Assert(parent.StartsWith(".wang-tmp/batch-stream-exact-")&&parent.Split("/").Len()==2);
+    const stat=Sys.FsStat(folder,false);
+    Assert(Json.AsBool(Json.Get(stat,"ok"))&&Json.AsBool(Json.Get(stat,"value.is_dir"))&&!Json.AsBool(Json.Get(stat,"value.is_symlink")));
+    AssertEq(Json.AsI64(Json.Get(stat,"value.permissions"))%512,448);
+    return parent;
+}
+
+fn VerifyStreamPublication(m:Project.Model,path:string,digest:string)->bool {
+    const output=Bake.BakeProjectAllToNewFile(m,2,6,12,1191,path,"macos-cooperating",256);
+    if(!output.Ok){Io.Println(output.Error);}Assert(output.Ok);AssertEq(output.Error,"");
+    AssertEq(output.PublicationState,"Committed");AssertEq(output.SubmittedSha256,digest);
+    // Independent partition oracle: five blocks, peak 252 bytes. This
+    // receipt checks count/peak and full digest, not each exact offset.
+    AssertEq(output.AcceptedBytes,1191);AssertEq(output.BlockCount,5);AssertEq(output.PeakBlockBytes,252);
+    const receipt=output.ProviderReceipt;Assert(Json.AsBool(Json.Get(receipt,"ok")));
+    const v=Json.Get(receipt,"value");AssertEq(Json.Len(v),6);
+    Assert(Json.AsBool(Json.Get(v,"committed"))&&Json.AsBool(Json.Get(v,"visibilityKnown"))
+        &&Json.AsBool(Json.Get(v,"pathStable"))&&!Json.AsBool(Json.Get(v,"durable")));
+    AssertEq(Json.AsString(Json.Get(v,"acceptedBytes")),"1191");AssertEq(Json.AsString(Json.Get(v,"warning")),"DurabilityUnconfirmed");
+    // Independent fixed literal wire SHA, not the planner/encoder itself.
+    const actual=FileSystem.read_byte_buf_limited(path,2048);Assert(actual.ok);
+    AssertEq(actual.data.Len(),1191);AssertEq(Crypto.Sha256Hex(Crypto.HexEncode(actual.data)),digest);
+    return true;
+}
+
+// Fresh owned qualification sandbox under umask 077; the runner cleans
+// .wang-tmp after each case, not this test. No delete grant is used here.
+@Test
+@Platform("macos")
+fn BatchGeneratedCooperatingStreamBoundaries() {
+    AssertEq(OperatingSystem.platform(),"macos");
+    const parent=StreamBudgetFolder();
+    const m=StreamBudgetModel(1.0);const off=StreamBudgetModel(0.75);
+    const path=parent+"/Exact.bake";const offPath=parent+"/OffGrid.bake";const refused=parent+"/Refused.bake";
+    Assert(!FileSystem.exists(path)&&!FileSystem.exists(offPath)&&!FileSystem.exists(refused));
+    const poses=Bake.BakeProjectAllToNewFile(m,2,6,11,1191,refused,"macos-cooperating",256);
+    Assert(!poses.Ok);AssertEq(poses.PublicationState,"PreflightRefused");AssertEq(poses.Error,"batch pose budget exceeded");
+    const bytes=Bake.BakeProjectAllToNewFile(m,2,6,12,1190,refused,"macos-cooperating",256);
+    Assert(!bytes.Ok);AssertEq(bytes.PublicationState,"PreflightRefused");AssertEq(bytes.Error,"batch UTF-8 byte budget exceeded");
+    Assert(!FileSystem.exists(refused));AssertEq(FileSystem.walk(parent).Len(),0);
+    const profile=Bake.BakeProjectAllToNewFile(m,2,6,12,1191,refused,"linux-anonymous",256);
+    Assert(!profile.Ok);AssertEq(profile.PublicationState,"PreflightRefused");
+    const block=Bake.BakeProjectAllToNewFile(m,2,6,12,1191,refused,"macos-cooperating",255);
+    Assert(!block.Ok);AssertEq(block.PublicationState,"PreflightRefused");
+    const alias=Bake.BakeProjectAllToNewFile(m,2,6,12,1191,parent+"/./Refused.bake","macos-cooperating",256);
+    Assert(!alias.Ok);AssertEq(alias.PublicationState,"PreflightRefused");
+    Assert(!FileSystem.exists(refused));
+    Assert(VerifyStreamPublication(m,path,"99063056328b236495f5fcb67cec70aeba7e67fd0d8cce0fb05d756c3b930b88"));
+    Assert(VerifyStreamPublication(off,offPath,"ac30837027cd6f035a44afaaf10a8990aa196856f9adacbafa073343980b0a04"));
+    const first=FileSystem.read_byte_buf_limited(path,2048);Assert(first.ok);
+    const occupied=Bake.BakeProjectAllToNewFile(off,2,6,12,1191,path,"macos-cooperating",256);
+    Assert(!occupied.Ok);
+    const same=FileSystem.read_byte_buf_limited(path,2048);Assert(same.ok);AssertEq(same.data,first.data);
+    Assert(!FileSystem.exists(refused));AssertEq(FileSystem.walk(parent).Len(),2);
+}
