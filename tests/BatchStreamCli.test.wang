@@ -1,0 +1,80 @@
+import "../src/BatchStreamCli.wang" as Cli;
+import "../runtime/src/Project.wang" as Project;
+import FileSystem;
+import OperatingSystem;
+
+fn CliArgs(input:string,fps:string,output:string,profile:string,frames:string,poses:string,bytes:string,block:string)->List<string>{
+    var a:List<string> = List.New();
+    a.Push("bake-all-stream");a.Push(input);a.Push(fps);a.Push(output);a.Push(profile);
+    a.Push(frames);a.Push(poses);a.Push(bytes);a.Push(block);return a;
+}
+fn CliRefusal(report:json,error:string) {
+    AssertEq(Json.AsString(Json.Get(report,"schema")),"openspine-batch-stream-result/v1");
+    Assert(!Json.AsBool(Json.Get(report,"ok")));
+    AssertEq(Json.AsString(Json.Get(report,"error")),error);
+    AssertEq(Json.AsString(Json.Get(report,"publicationState")),"PreflightRefused");
+    AssertEq(Json.AsString(Json.Get(report,"acceptedBytes")),"0");
+    AssertEq(Json.AsString(Json.Get(report,"blockCount")),"0");
+    AssertEq(Json.AsString(Json.Get(report,"peakBlockBytes")),"0");
+    AssertEq(Json.AsString(Json.Get(report,"submittedSha256")),"");
+    AssertEq(Json.Len(Json.Get(report,"providerReceipt")),0);
+}
+fn CliNewText(path:string,text:string) {
+    Assert(!FileSystem.exists(path));
+    const written=Sys.FsWriteTextNewAtomic(path,text);
+    Assert(Json.AsBool(Json.Get(written,"ok")));
+}
+
+// Owned scratch only; the qualification runner removes its own directory.
+@Test
+@Platform("macos")
+fn BatchStreamCliBoundaries(){
+    AssertEq(OperatingSystem.platform(),"macos");
+    const folder=FileSystem.temp_dir("batch-stream-cli");
+    var root=FileSystem.root().Replace("\\","/");if(!root.EndsWith("/")){root+="/";}
+    Assert(folder.StartsWith(root));
+    const raw=folder.AsBytes();const parent=raw.Slice(root.AsBytes().Len(),raw.Len()).AsString();
+    Assert(parent.StartsWith(".wang-tmp/batch-stream-cli-")&&parent.Split("/").Len()==2);
+    const stat=Sys.FsStat(folder,false);
+    Assert(Json.AsBool(Json.Get(stat,"ok"))&&Json.AsBool(Json.Get(stat,"value.is_dir"))&&!Json.AsBool(Json.Get(stat,"value.is_symlink")));
+    AssertEq(Json.AsI64(Json.Get(stat,"value.permissions"))%512,448);
+    const input=parent+"/Input.spx";const output=parent+"/Output.bake";const bad=parent+"/Invalid.spx";
+    const sentinel=parent+"/Existing.bake";const refused=parent+"/Refused.bake";
+    var model=Project.NewEmpty("CLI");
+    model.Bones.Push(new Project.Bone{Name:"Root",Parent:-1,X:0.0,Y:0.0,Rotation:0.0,Length:1.0});
+    model.Clips.Push(new Project.Clip{Name:"Idle",Duration:0.5,Keys:[]});
+    AssertEq(Project.Validate(model),"");
+    const source=Project.Encode(model);
+    AssertEq(source,"SPX\t1\nproject\tCLI\nbone\tRoot\t-1\t0000000000000000\t0000000000000000\t0000000000000000\t3ff0000000000000\nclip\tIdle\t3fe0000000000000\nend\n");
+    const expected="OPENSPINE-BATCH/1\nproject\tCLI\nclips\t1\nclip\t0\tIdle\t3fe0000000000000\t0\nbaked\t0\t2\nframe\t0\t0000000000000000\t1\npose\t0\t0000000000000000\t0000000000000000\t0000000000000000\t3ff0000000000000\nframe\t1\t3fe0000000000000\t1\npose\t0\t0000000000000000\t0000000000000000\t0000000000000000\t3ff0000000000000\n";
+    const sha="b39223bd1c00b3cc2bb2f210e91f82397d5b99ed6e11d0448789bbf43e82c0cd";
+    AssertEq(source.AsBytes().Len(),130);AssertEq(expected.AsBytes().Len(),283);
+    AssertEq(Crypto.Sha256Hex(Crypto.HexEncode(expected.AsBytes())),sha);
+    const decoded=Project.Decode(source);Assert(decoded.Ok);AssertEq(Project.Encode(decoded.Value),source);
+    CliNewText(input,source);CliNewText(bad,source.Replace("3fe0000000000000","0000000000000000"));CliNewText(sentinel,"sentinel");
+    const profile="macos-cooperating";const decimalError="invalid canonical decimal limits";
+    const pathError="expected canonical relative .spx input and new .bake output";
+    CliRefusal(Cli.Run(CliArgs(input,"2.0",refused,profile,"2","2","283","256")),decimalError);
+    CliRefusal(Cli.Run(CliArgs(input,"2",refused,profile,"9223372036854775808","2","283","256")),decimalError);
+    CliRefusal(Cli.Run(CliArgs(input,"02",refused,profile,"2","2","283","256")),decimalError);
+    CliRefusal(Cli.Run(CliArgs(input,"2",refused,profile,"2","2","283","255")),decimalError);
+    CliRefusal(Cli.Run(CliArgs(input,"2",refused,"other","2","2","283","256")),"unsupported generated batch stream profile");
+    CliRefusal(Cli.Run(CliArgs(input,"2",parent+"/../Refused.bake",profile,"2","2","283","256")),pathError);
+    CliRefusal(Cli.Run(CliArgs(bad,"2",refused,profile,"2","2","283","256")),"invalid or unreadable SPX input");
+    CliRefusal(Cli.Run(CliArgs(input,"2",refused,profile,"2","2","282","256")),"batch UTF-8 byte budget exceeded");
+    Assert(!FileSystem.exists(refused));
+    const old=Cli.Run(CliArgs(input,"2",sentinel,profile,"2","2","283","256"));
+    Assert(!Json.AsBool(Json.Get(old,"ok")));
+    const oldRead=FileSystem.read_byte_buf_limited(sentinel,8);Assert(oldRead.ok);AssertEq(oldRead.data.AsString(),"sentinel");
+    const result=Cli.Run(CliArgs(input,"2",output,profile,"2","2","283","256"));
+    Assert(Json.AsBool(Json.Get(result,"ok")));AssertEq(Json.AsString(Json.Get(result,"error")),"");
+    AssertEq(Json.AsString(Json.Get(result,"publicationState")),"Committed");
+    AssertEq(Json.AsString(Json.Get(result,"acceptedBytes")),"283");AssertEq(Json.AsString(Json.Get(result,"blockCount")),"2");
+    AssertEq(Json.AsString(Json.Get(result,"peakBlockBytes")),"208");AssertEq(Json.AsString(Json.Get(result,"submittedSha256")),sha);
+    const receipt=Json.Get(result,"providerReceipt");Assert(Json.AsBool(Json.Get(receipt,"ok")));
+    const v=Json.Get(receipt,"value");AssertEq(Json.Len(v),6);
+    Assert(Json.AsBool(Json.Get(v,"committed"))&&Json.AsBool(Json.Get(v,"visibilityKnown"))&&Json.AsBool(Json.Get(v,"pathStable"))&&!Json.AsBool(Json.Get(v,"durable")));
+    AssertEq(Json.AsString(Json.Get(v,"warning")),"DurabilityUnconfirmed");AssertEq(Json.AsString(Json.Get(v,"acceptedBytes")),"283");
+    const content=FileSystem.read_byte_buf_limited(output,283);Assert(content.ok);AssertEq(content.data.AsString(),expected);
+    AssertEq(FileSystem.walk(parent).Len(),4);
+}

@@ -1,0 +1,92 @@
+import "./BatchExport.wang" as Bake;
+import "../runtime/src/Project.wang" as Project;
+import FileSystem;
+import OperatingSystem;
+
+// Exact decimal parsing before any narrowing or filesystem access.
+fn ReadUnsigned(value:string,limit:int64)->int64 {
+    const b=value.AsBytes();
+    if(limit<0||b.Len()<1||b.Len()>19||(b.Len()>1&&b[0]==48)){return -1;}
+    var n:int64=0;
+    for i in 0..b.Len(){
+        const c=b[i];if(c<48||c>57){return -1;}
+        const digit=(c-48) as int64;
+        if(digit>limit||n>(limit-digit)/10){return -1;}
+        n=n*10+digit;
+    }
+    return n;
+}
+fn CanonicalPath(path:string,suffix:string)->bool {
+    const bytes=path.AsBytes();
+    if(bytes.Len()<1||bytes.Len()>4096||!path.EndsWith(suffix)){return false;}
+    for i in 0..bytes.Len(){if(bytes[i]<32||bytes[i]==127){return false;}}
+    // Do not depend on normalization to refuse a drive or absolute path.
+    if(path.StartsWith("/")||path.StartsWith("\\")||path.Contains(":")||path.Contains("\\")){return false;}
+    const pieces=path.Split("/");
+    for i in 0..pieces.Len(){if(pieces[i]==""||pieces[i]=="."||pieces[i]==".."){return false;}}
+    const resolved=FileSystem.virtual_path(path);
+    return resolved.ok&&resolved.value==path;
+}
+fn SafeReceipt(receipt:json)->json {
+    const clean=Json.Object();
+    if(Json.Type(receipt)!="object"||Json.Type(Json.Get(receipt,"ok"))!="bool"){return clean;}
+    const ok=Json.AsBool(Json.Get(receipt,"ok"));
+    Json.Set(clean,"ok",Json.FromBool(ok));
+    if(!ok){return clean;}
+    const v=Json.Get(receipt,"value");
+    if(Json.Type(v)!="object"||Json.Len(v)!=6||Json.Type(Json.Get(v,"committed"))!="bool"||
+        Json.Type(Json.Get(v,"visibilityKnown"))!="bool"||Json.Type(Json.Get(v,"pathStable"))!="bool"||
+        Json.Type(Json.Get(v,"durable"))!="bool"||Json.Type(Json.Get(v,"acceptedBytes"))!="string"||
+        Json.Type(Json.Get(v,"warning"))!="string"){return clean;}
+    const count=Json.AsString(Json.Get(v,"acceptedBytes"));
+    const warning=Json.AsString(Json.Get(v,"warning"));
+    // No raw or arbitrary malformed provider text; keep public state even if
+    // the receipt cannot be represented by this deliberately narrow projection.
+    if(ReadUnsigned(count,1099511627776)<0){return clean;}
+    if(warning!="DurabilityUnconfirmed"&&warning!="PathAndDurabilityUnconfirmed"&&warning!="PublicationUnknown"){return clean;}
+    const value=Json.Object();
+    Json.Set(value,"committed",Json.FromBool(Json.AsBool(Json.Get(v,"committed"))));
+    Json.Set(value,"visibilityKnown",Json.FromBool(Json.AsBool(Json.Get(v,"visibilityKnown"))));
+    Json.Set(value,"pathStable",Json.FromBool(Json.AsBool(Json.Get(v,"pathStable"))));
+    Json.Set(value,"durable",Json.FromBool(Json.AsBool(Json.Get(v,"durable"))));
+    Json.Set(value,"acceptedBytes",Json.FromString(count));
+    Json.Set(value,"warning",Json.FromString(warning));
+    Json.Set(clean,"value",value);return clean;
+}
+fn Report(ok:bool,error:string,state:string,accepted:int64,blocks:int64,peak:int64,sha:string,receipt:json)->json {
+    const r=Json.Object();
+    Json.Set(r,"schema",Json.FromString("openspine-batch-stream-result/v1"));
+    Json.Set(r,"ok",Json.FromBool(ok));
+    Json.Set(r,"error",Json.FromString(error));
+    Json.Set(r,"publicationState",Json.FromString(state));
+    // Canonical strings preserve int64 values for JavaScript-based agents.
+    Json.Set(r,"acceptedBytes",Json.FromString(ToString(accepted)));
+    Json.Set(r,"blockCount",Json.FromString(ToString(blocks)));
+    Json.Set(r,"peakBlockBytes",Json.FromString(ToString(peak)));
+    Json.Set(r,"submittedSha256",Json.FromString(sha));
+    Json.Set(r,"providerReceipt",SafeReceipt(receipt));
+    return r;
+}
+fn Refuse(error:string)->json {
+    return Report(false,error,"PreflightRefused",0,0,0,"",Json.Object());
+}
+
+// Explicit opt-in, not the default Main/packaging entry. This helper never
+// changes the filesystem root, exposes provider handles, retries or deletes.
+pub fn Run(args:List<string>)->json {
+    if(args.Len()!=9){return Refuse("expected bake-all-stream INPUT.spx FPS NEW.bake macos-cooperating MAX_FRAMES MAX_POSES MAX_UTF8_BYTES MAX_BLOCK_BYTES");}
+    if(args.Get(0)!="bake-all-stream"){return Refuse("expected bake-all-stream");}
+    if(args.Get(4)!="macos-cooperating"||OperatingSystem.platform()!="macos"){return Refuse("unsupported generated batch stream profile");}
+    const fps=ReadUnsigned(args.Get(2),240);
+    const frames=ReadUnsigned(args.Get(5),9223372036854775807);
+    const poses=ReadUnsigned(args.Get(6),9223372036854775807);
+    const bytes=ReadUnsigned(args.Get(7),9223372036854775807);
+    const block=ReadUnsigned(args.Get(8),1048576);
+    if(fps<1||frames<0||poses<0||bytes<0||block<256){return Refuse("invalid canonical decimal limits");}
+    const source=args.Get(1);const destination=args.Get(3);
+    if(!CanonicalPath(source,".spx")||!CanonicalPath(destination,".bake")){return Refuse("expected canonical relative .spx input and new .bake output");}
+    const loaded=Project.Load(source);
+    if(!loaded.Ok){return Refuse("invalid or unreadable SPX input");}
+    const result=Bake.BakeProjectAllToNewFile(loaded.Value,fps as int32,frames,poses,bytes,destination,args.Get(4),block as int32);
+    return Report(result.Ok,result.Error,result.PublicationState,result.AcceptedBytes,result.BlockCount,result.PeakBlockBytes,result.SubmittedSha256,result.ProviderReceipt);
+}
